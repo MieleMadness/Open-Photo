@@ -897,7 +897,7 @@ export default function App() {
     setEditorError("");
     if(!selection.length){setEditorInitial(null);setView("editor");return;}
     const media=(result?.photos||[]).filter(p=>selection.includes(p.path));
-    if(media.some(p=>!["mp4","mov","m4v","mkv","webm","avi"].includes(p.extension.toLowerCase()))){setEditorError("Photo clips are planned for the shared timeline. For this first timeline update, select videos only.");return;}
+    if(media.some(p=>!["mp4","mov","m4v","mkv","webm","avi","jpg","jpeg","png","bmp","tif","tiff"].includes(p.extension.toLowerCase()))){setEditorError("Select supported videos or JPEG, PNG, BMP and TIFF photos. Other still formats need a validated timeline decoder.");return;}
     const workspaceAtStart=activeWorkspace;setEditorBusy(true);
     try{const value=await workspaceProject(activeWorkspace,{type:"create",paths:media.map(p=>p.path)});if(editorWorkspace.current===workspaceAtStart){setEditorInitial(value);setView("editor");}}
     catch(cause){if(editorWorkspace.current===workspaceAtStart)setEditorError(String(cause));}

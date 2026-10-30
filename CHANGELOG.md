@@ -1,3 +1,12 @@
+# 0.56.9 — Photos and videos in one continuous editing project
+
+- Accept mixed photo/video Library selections and **Add media…** into the same workspace-owned media bin and timeline. Keep the workspace dropdown at the top left, with no separate Video Projects navigation tab.
+- Give still clips a default 3-second hold and an editable 0.04–600-second duration. Share split/reorder/delete, transforms/crop/color, undo/redo, revision-safe autosave and continuous preview/export with video clips. Hide video audio controls on photos.
+- Introduce explicit video/photo asset types in project schema 3. Read older v1/v2 documents into the common model without changing their source documents or history. Keep photo geometry separate from video duration/audio metadata.
+- Normalize oriented JPEG/PNG/BMP/TIFF stills one at a time into job-owned processing files; composite transparency on black, retain the shared output frame clock, and insert silence when other clips supply audio. Reject disguised/animated sources rather than using their first frame silently.
+- Preserve fingerprint-checked workspace relinking, no-overwrite publication, source revalidation, decode/geometry checks and bounded temporary space. Unused photos do not change a one-video project's source timing.
+- Validation: 115 frontend tests, TypeScript/build, native formatting/lint and 136 Rust tests passed (6 acceptance modes ignored). Short native and browser fixtures cover mixed continuous output, still-only output, photo duration, source safety, alpha, orientation, old-project migration and playback. Existing bundle-size warnings remain. Pushed CI, other still formats, full color-managed HDR/wide-gamut conversion and installed GUI acceptance are separate gates.
+
 # 0.56.8 — Continuous multi-video preview and export
 
 - Render one continuous hard-cut sequence from the shared workspace editor, including trims, transforms, crop, color adjustments, mixed source geometry/frame rates, repeated clips and linked original audio.

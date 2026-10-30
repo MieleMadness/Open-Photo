@@ -26,6 +26,14 @@ Joining Matroska parts uses a private working directory and a generated relative
 
 ## Limits and presets
 
-Only MP4/H.264 SDR and optional AAC stereo are exposed. Explicit HDR/non-BT709 transfer/primaries requiring conversion are rejected. Export size resolves separately from saved edits, caps the requested envelope and never enlarges a smaller canvas. Canvas shape and fit/fill remain editing decisions. The 50-asset/200-clip project bounds and processing/output byte limits still apply; temporary PCM needs additional disk space. Photos, transitions and extra audio tracks require a later schema/renderer extension in this same editor. Long-form optimization remains in 1.x.
+Only MP4/H.264 SDR and optional AAC stereo are exposed. Explicit HDR/non-BT709 transfer/primaries requiring conversion are rejected. Export size resolves separately from saved edits, caps the requested envelope and never enlarges a smaller canvas. Canvas shape and fit/fill remain editing decisions. The 50-asset/200-clip project bounds and processing/output byte limits still apply; temporary PCM needs additional disk space. Photo clips join the same pipeline in 0.56.9; transitions and extra audio tracks require later extensions. Long-form optimization remains in 1.x.
 
 Native acceptance uses sub-second synthetic source clips, including Unicode paths, mixed geometry/frame rates, real encoded audio and full final decode. Cancellation, insufficient-space checks, changed-source and racing-destination tests leave no published partial file or temporary parts. Simulated failures do not replace deferred physical disk-failure acceptance. Browser fixture checks do not replace an installed WebView2 listening/interaction check.
+
+## Still-image sources — 0.56.9
+
+Schema 3 has tagged video/photo source descriptors. Video-only v1/v2 documents upgrade on read. Photo holds use rational local presentation marks, allowing the same split/trim/reorder command history with independent duration per instance. They are not represented as fake source videos.
+
+JPEG/PNG/BMP/TIFF are decoded with the existing file/pixel/allocation limits and EXIF orientation, checked against saved geometry, composited onto black, and written as job-owned PNGs. Only one normalized still is retained at a time; disk estimates include a 256 MB allowance. The same H.264 normalization, cumulative frame allocation, PCM silence policy, validation and publication pipeline handles stills and videos. A wholly still timeline has no audio track. One source video keeps its source timing despite unused photo bin assets.
+
+Animated PNG and disguised unsupported formats are rejected before normalization. HEIC/HEIF, RAW, AVIF, WebP, GIF/animation and full color-managed HDR/wide-gamut still conversion remain outside this initial timeline support. Existing library viewing/photo export behavior is unchanged. Native fixtures verify mixed order/color, still interval silence, still-only frame counts, source hashes, alpha/orientation and legacy migration. Browser playback of the native 0.7-second mixed result includes seeking to the photo and editing its duration in the same inspector.

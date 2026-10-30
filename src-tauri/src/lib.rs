@@ -15,6 +15,7 @@ mod index;
 mod media_jobs;
 mod media_stream;
 mod safe_output;
+mod sequence_media;
 mod similar;
 mod user_data;
 mod video_edit_preview;

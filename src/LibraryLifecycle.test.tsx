@@ -66,6 +66,15 @@ it("opens a selected video through the shared workspace project route",async()=>
   await waitFor(()=>expect(invoke).toHaveBeenCalledWith("edit_workspace_video_project",{workspaceId:"library",action:{type:"open_source",path:`${A}\\photo-0.mp4`}}));
   expect(vi.mocked(invoke).mock.calls.some(([c])=>c==="create_video_project")).toBe(false);
 });
+it("creates one continuous project from a mixed photo and video selection",async()=>{
+  localStorage.setItem("openphoto.workspaces",JSON.stringify(workspace([A])));
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
+    if(command==="scan_indexed_with_changes"){const value=scan(A,2);value.scan.photos[1]={...value.scan.photos[1],path:`${A}\\clip.mp4`,name:"clip.mp4",extension:"mp4"};return value;}
+    if(command==="edit_workspace_video_project")return new Promise(()=>{});return fallback(command,args);
+  });
+  render(<App/>);await screen.findByText("alpha-0.jpg");fireEvent.click(screen.getByRole("button",{name:"Select matching"}));fireEvent.click(screen.getByRole("button",{name:"Create video from selection…"}));
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith("edit_workspace_video_project",{workspaceId:"library",action:{type:"create",paths:[`${A}\\photo-0.jpg`,`${A}\\clip.mp4`]}}));expect(vi.mocked(invoke).mock.calls.filter(([command])=>command==="edit_workspace_video_project")).toHaveLength(1);
+});
 it("resets both the viewport and virtual rows when sorting a scrolled library",async()=>{
   vi.mocked(invoke).mockImplementation((command,args)=>command==="scan_indexed_with_changes"?Promise.resolve(scan((args as {root:string}).root,60)):fallback(command,args));
   const {container}=render(<App/>);await screen.findByText("alpha-0.jpg");const grid=container.querySelector<HTMLElement>(".photo-grid")!;

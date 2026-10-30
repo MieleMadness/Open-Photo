@@ -5,14 +5,14 @@ Baseline: 0.56.5. This supersedes conflicting future direction in the older feed
 | Phase | Deliverable | Status |
 | --- | --- | --- |
 | A | Design-system audit and conventions | Documented in DESIGN_SYSTEM_AUDIT.md and DESIGN.md |
-| B | Hard-cut timeline: selection, reorder, trim, split, delete/ripple, playhead/zoom, durations, transactional undo/autosave | Implemented for video clips; installed GUI acceptance remains |
+| B | Hard-cut timeline: selection, reorder, trim, split, delete/ripple, playhead/zoom, durations, transactional undo/autosave | Implemented for photo/video clips; installed GUI acceptance remains |
 | C | One workspace-owned project model/editor for one or many assets; legacy migration/recovery/relink | Shared editor, workspace storage/migration/recovery implemented in 0.56.7 |
 | D | Assembled preview and validated combined MP4/H.264 export, then project-independent export presets | Continuous output/presets implemented in 0.56.8; installed GUI acceptance remains |
 | E | Ranked unified discovery with match reasons and media/timestamp identity | Planned |
 | F | Bounded local video frame sampling, deduplication, embeddings, matching timestamps | Planned |
 | G | Virtualized/lazy results, bounded thumbnail work, stale-work cancellation, scroll/memory checks | Planned |
 | H | Clustered map discovery, counts/empty states, safe phone-media GPS extraction | Planned |
-| I | Photos, text, local audio, simple tested transitions and social layouts after hard cuts stabilize | Gated on B–D |
+| I | Photos, text, local audio, simple tested transitions and social layouts after hard cuts stabilize | Photo clips implemented in 0.56.9 per current product request; text/music/transitions remain planned |
 | J | Import-your-own music first; provider-neutral source/license/attribution metadata | Planned |
 
 ## Architecture decisions
@@ -54,3 +54,15 @@ Continuous hard-cut preview/export and independent resolution presets are implem
 Short native fixtures cover mixed frame rates/shapes, order/trim, repeated assets, gain/mute/silence, delayed/multiple audio, preview/export agreement, landscape/portrait/square/4K, cancellation, no-space, changed-source and destination-race failures. No long-form footage is used. Photos, text/music/transitions remain in I, after E ranked discovery, F video indexing, G large-library work and H map improvements. Packaged GUI/hardware acceptance and the deferred physical-drive checks remain distinct from these automated checks.
 
 Validation before push: 111 frontend tests in 21 files; TypeScript and production build; native formatting, warnings-as-errors lint, and 131 Rust tests (6 explicit acceptance modes ignored). Existing build chunk-size warnings remain. Real native-produced H.264/AAC preview played and sought in Edge through the assembled stage, with one video element, source restoration/cancellation, light/dark and 1220×780 / 800×580 no-overflow checks. Rendered review also corrected sub-second timeline sizing; StrictMode regression coverage protects ref reattachment from decoder cleanup. The changed-UI detector returned no findings. Pushed GitHub Actions must be verified for the exact commit separately.
+
+## 0.56.9 — Mixed-media follow-up
+
+The owner's current request prioritizes combining photos and videos, so photo clips follow verified continuous hard-cut output before the remaining discovery work. This is the still-image part of I, not completion of its text/music/transition extensions. E–H remain the next discovery/performance/map phases.
+
+Schema 3 stores common asset identity plus a tagged video descriptor (actual probe metadata) or photo descriptor (oriented dimensions). Photo clip marks describe local presentation time on a microsecond clock; their interval length is the hold duration, independently editable per instance. Video marks retain actual source time bases. Split/reorder/undo/autosave use the same clip commands. v1/v2 parsing upgrades in memory; durable saves keep prior documents in revision history and original portable files remain unchanged. Source roots remain local verified bindings, never authority from an imported document.
+
+The renderer decodes one still at a time through the existing bounded EXIF-aware decoder, checks its recorded geometry, composites alpha on black and writes a private PNG for the same clip normalization path. A still needs no invented video or audio metadata. Continuous output supplies silence when appropriate, and still-only output has no audio. Temporary-space estimates include one normalized image. A one-video timeline keeps source timing even if an unused photo remains in its bin.
+
+JPEG, PNG, BMP and TIFF are the initial still formats. Animated/disguised sources and other formats require separate decoding/animation policies. The existing image decoder's color behavior is retained; full color-managed HDR/wide-gamut still conversion is not claimed. Further long-form work stays in 1.x.
+
+Validation before push: 115 frontend tests in 22 files, TypeScript and production build; native formatting, warnings-as-errors lint, and 136 Rust tests (6 explicit acceptance modes ignored). Existing bundle-size warnings remain. Native cases cover v1/v2 migration, photo duration/storage/batch rollback/relink, EXIF orientation/source preservation, alpha/APNG/disguised formats, mixed video/photo continuous preview/export and still-only output. Edge played and sought the native 0.7-second mixed result, confirmed the photo pixels, switched to its original image and edited duration; light/dark and minimum-window checks passed without overflow. Changed-UI detection returned no findings. GitHub Actions must be checked for the exact pushed commit.

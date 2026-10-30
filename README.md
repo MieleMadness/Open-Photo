@@ -1,4 +1,5 @@
-> Development update: **0.56.8** joins multiple videos into one continuous preview and MP4 export in the shared timeline editor. Select videos in the Library and choose **Create video from selection…**. Trim, split, reorder and adjust clips, then use **Preview project edits** or **Export project MP4…**. Workspace selection stays at the top left; there is no separate Video Projects tab. Photo clips will join this same editor in the later mixed-media extension.
+> Development update: **0.56.9** combines photos and videos in one shared editing project and exports the timeline as one continuous MP4. The workspace dropdown is at the top left, and there is no separate Video Projects tab. Select supported media in the Library, choose **Create video from selection…**, then trim, split, reorder and adjust clips. Photos have an editable duration. Originals remain unchanged.
+
 
 
 
@@ -25,7 +26,7 @@ Open-Photo uses one shared visual system across the photo library, settings, loc
 ### Browsing and editing
 
 - The **Media library** opens with thumbnails. Expand **Search and library tools** for duplicate review, organization filters, semantic search, text search, and AI indexing.
-- Select videos and choose **Create video from selection…** to place them in one ordered project. **Open video editor…** reopens saved projects. Projects accept videos across the current workspace’s folders, use original-source previews, and do not yet render the assembled sequence. **Previous saves and recovery** creates a new copy from a retained revision, keeping the current project. Photo clips will use this same timeline in the later mixed-media milestone.
+- Select supported photos and videos and choose **Create video from selection…** to place them in one continuous editing project. **Open video editor…** reopens saved projects. Sources may come from any registered workspace folder. Inspect an original or build **Preview project edits**, then export the assembled sequence as one MP4. **Previous saves and recovery** creates a new copy from a retained revision, keeping the current project.
 - Select media to reveal tagging actions. Folder management remains under **Folders**; **By date** browses capture months.
 - **Full-screen viewer** gives media the available window. When viewing a video, choose **Open video editor** to resume a workspace-owned project in the shared timeline. Trim, transform, audio, brightness/contrast, crop, canvas, and one-clip preview/export remain available there.
 - Workspace, collection, rule, and person naming use labeled forms with cancellation and validation. Invalid video numeric input remains visible and must be corrected before export.
@@ -556,14 +557,14 @@ Workspace activation now clears the prior library’s scan summary and invalidat
 
 Generated video exports and compatible previews now include regular H.264 keyframes so long recordings can seek without decoding from the beginning. Original source files remain unchanged.
 
-### One timeline for one or many videos — 0.56.8
+### One timeline for photos and videos — 0.56.9
 
-Open a video's **Edit** action, or select several videos in the Library and choose **Create video from selection…**. Both open the same editor. Add videos from any registered folder in the current workspace with **Add videos…**. Each workspace can keep several named editing projects; each project contains one assembled sequence, not separate edits per video. The workspace dropdown stays at the top left.
+Open a video's **Edit** action, or select photos and videos in the Library and choose **Create video from selection…**. Both open the same editor. Add media from any registered folder in the current workspace with **Add media…**. Each workspace can keep several named editing projects; each project contains one assembled sequence. The workspace dropdown stays at the top left.
 
 Select a timeline clip to trim, rotate, flip, crop, adjust brightness/contrast or change its original audio gain/mute. Split at the playhead, drag to reorder (or use Move earlier/later), delete with the gap closed, or append a source again. Undo/redo and revision-safe autosave retain these edits. Previous saves can be recovered as a new copy. Portable project copies reference originals; missing sources require verified relinking.
 
 **Preview project edits** builds one continuous video in the preview stage. Its playback and timeline playhead are linked. **Show original source** returns to source playback. Changing edits invalidates the compiled preview. **Export project MP4…** creates a new H.264 SDR MP4 with linked original audio; silent/muted intervals remain silent. Multi-track sources require explicit first-track acknowledgement for export. Existing files are never overwritten.
 
-One clip preserves source frame timing. Joined clips use 30 or 60 fps. Choose a source/project, landscape, portrait or square canvas and fit/fill, then an independent Project / up to 1080p / up to 4K resolution preset. Presets keep the project shape and do not enlarge a smaller canvas; enlarging a canvas cannot add source detail. HDR/wide-gamut conversion, photos, overlays, music and transitions are not yet available. See [project instructions](docs/VIDEO_PROJECTS.md) and [rendering architecture](docs/VIDEO_SEQUENCE_RENDERING.md).
+One clip preserves source frame timing. Joined clips use 30 or 60 fps. Choose a source/project, landscape, portrait or square canvas and fit/fill, then an independent Project / up to 1080p / up to 4K resolution preset. Presets keep the project shape and do not enlarge a smaller canvas; enlarging a canvas cannot add source detail. Photos start at 3 seconds; choose a photo clip and change **Photo duration (seconds)** (0.04–600 seconds). JPEG, PNG, BMP and TIFF are supported, including shared EXIF orientation handling; transparency is composited on black. HEIC/HEIF, RAW, AVIF, WebP, GIF/APNG and other animated sources are not enabled as timeline stills. HDR/wide-gamut conversion, overlays, music and transitions remain unavailable. See [project instructions](docs/VIDEO_PROJECTS.md) and [rendering architecture](docs/VIDEO_SEQUENCE_RENDERING.md).
 
 Development tests now use short media. Hour-scale stress checks remain available only when explicitly requested; further long-form work is deferred to 1.x. Physical drive-removal and actual disk-full checks remain on the pre-v1.0 release checklist.

@@ -1,6 +1,6 @@
 # Milestones and validation status
 
-## Current branch — 0.56.8
+## Current branch — 0.56.9
 
 The development branch contains a Windows Tauri photo library with workspaces, local indexing, previews, nondestructive photo-copy export, managed XMP keywords, maps, and opt-in local semantic/People/OCR features. Source-media originals remain read-only. CI success and installed-app acceptance are separate requirements.
 
@@ -30,6 +30,11 @@ Version 0.56.2 adds protected updater installation and a separate full-recording
 Physical source/destination drive removal, actual disk-full/quota/write failure, installed-package GUI playback, and whole-app performance measurements remain required before v1.0. The owner deferred physical drive-failure testing on 2026-10-29. Further long-form development/testing is deferred to 1.x; the successful 0.56.2 long-recording evidence is retained, and current development uses short clips.
 
 ## Phase 7 — Basic multi-video editing
+
+0.56.9 extends that same project/timeline to supported still photos, with per-instance duration, shared editing commands, mixed preview/export and source-safe relinking. Schema 3 explicitly distinguishes photo geometry from video metadata and reads older documents without overwriting them. This prioritizes the owner's current mixed-media workflow request; text, music and transitions remain later extensions. JPEG/PNG/BMP/TIFF are enabled; additional still formats/animation/color-managed HDR conversion need separate validation.
+
+Local validation: 115 frontend tests, TypeScript/build, native formatting/lint and 136 Rust tests passed (6 acceptance modes ignored). Short native-rendered mixed playback and photo duration controls passed Edge checks in light/dark and normal/minimum windows. Pushed CI and installed WebView2 GUI acceptance remain separate gates.
+
 
 0.56.8 adds continuous assembled preview/export, linked original audio and independent resolution presets to the shared timeline. One source decoder runs at a time. Output is validated and decoded before no-overwrite publication; originals are reverified. Short tests cover mixed clips, sound/silence/gain/offsets, repeat/trim/order, 4K and canvas shapes, preview agreement and failure safety. 111 frontend and 131 Rust tests passed (6 ignored acceptance modes), with formatting and warnings-as-errors native lint. Installed GUI acceptance remains open. See [rendering architecture](VIDEO_SEQUENCE_RENDERING.md).
 

@@ -6,7 +6,7 @@ import {validSequence,type SequenceProject} from "./videoSequence";
 
 function project():SequenceProject{
   const info={duration_seconds:2,codec:"h264",width:96,height:64,time_base:"1/90000",frame_rate:"30/1",nominal_frame_rate:"30/1",sample_aspect_ratio:"1:1",rotation_degrees:0,color_transfer:null,hdr:false,audio:[],warnings:[]};
-  return {schema_version:2,id:"p",title:"Short assembly",assets:["one","two"].map((id,i)=>({id,relative_path:`${id}.mp4`,sha256:String(i+1).repeat(64),bytes:100,info})),clips:["one","two"].map(id=>({id,asset_id:id,source_in:markTime(0,info.time_base),source_out:markTime(2,info.time_base),edits:defaultEdits()})),output:{width:1920,height:1080,fit:"fit"},frame_rate:30};
+  return {schema_version:3,id:"p",title:"Short assembly",assets:["one","two"].map((id,i)=>({id,relative_path:`${id}.mp4`,sha256:String(i+1).repeat(64),bytes:100,media:{kind:"video",info}})),clips:["one","two"].map(id=>({id,asset_id:id,source_in:markTime(0,info.time_base),source_out:markTime(2,info.time_base),edits:defaultEdits()})),output:{width:1920,height:1080,fit:"fit"},frame_rate:30};
 }
 it("splits at project time into adjacent source ticks while preserving edits and linked audio",()=>{
   const p=project();p.clips[1].edits.gain_percent=75;p.clips[1].edits.brightness=20;
@@ -50,4 +50,12 @@ it("rejects invalid edits atomically including tiny splits, source overflow and 
     {type:"append",assetId:"missing",newId:"x"},
   ] as const){expect(()=>editTimeline(p,action)).toThrow();expect(p).toEqual(before);}
   p.clips=[];p.title=" ";expect(validSequence(p)).not.toBe("");
+});
+it("gives photo instances independent durations and shares split, reorder, delete and undoable snapshots",()=>{
+  const p=project();p.assets.push({id:"still",relative_path:"still.png",sha256:"3".repeat(64),bytes:100,media:{kind:"photo",width:96,height:64}});
+  const appended=editTimeline(p,{type:"append",assetId:"still",newId:"held-photo"});expect(projectDuration(appended)).toBe(7);
+  const trimmed=editTimeline(appended,{type:"trim",clipId:"held-photo",start:0,end:.2}),split=editTimeline(trimmed,{type:"split",clipId:"held-photo",at:4.1,newId:"photo-right"});expect(projectDuration(split)).toBeCloseTo(4.2);expect(split.clips.at(-1)!.source_in.ticks).toBe("100000");
+  const moved=editTimeline(split,{type:"move",clipId:"photo-right",index:0}),removed=editTimeline(moved,{type:"delete",clipId:"held-photo"});expect(removed.clips[0].asset_id).toBe("still");expect(projectDuration(removed)).toBeCloseTo(4.1);expect(p.clips).toHaveLength(2);
+  expect(()=>editTimeline(appended,{type:"trim",clipId:"held-photo",start:0,end:601})).toThrow();
+  p.clips=[p.clips[0]];p.clips[0].source_out=markTime(.041,"1/90000");expect(projectDuration(p)).toBeCloseTo(.041);
 });

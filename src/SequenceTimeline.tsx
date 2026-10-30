@@ -1,3 +1,4 @@
+import {assetGeometry,videoInfo,hasAudio,assetDuration} from "./sequenceMedia";
 import {useId,useRef,useState} from "react";
 import {NumberField} from "./EditorFields";
 import {ClipEdits} from "./ClipEdits";
@@ -30,7 +31,7 @@ export function SequenceTimeline({session,disabled,assetId,onSelectAsset,selecte
       <div className="video-transport">
         <button className="secondary-button" disabled={!session.history.past.length} onClick={()=>history("undo")}>Undo timeline edit</button>
         <button className="secondary-button" disabled={!session.history.future.length} onClick={()=>history("redo")}>Redo timeline edit</button>
-        <button className="secondary-button" onClick={()=>command({type:"append",assetId,newId:crypto.randomUUID()})}>Append selected video</button>
+        <button className="secondary-button" onClick={()=>command({type:"append",assetId,newId:crypto.randomUUID()})}>Append selected media</button>
         <label>Timeline zoom<select value={zoom} onChange={e=>setZoom(Number(e.target.value))}><option value={1}>Fit timeline</option><option value={2}>2×</option><option value={4}>4×</option><option value={8}>8×</option></select></label>
       </div>
       <div className="timeline-scroll" tabIndex={0} aria-label="Scrollable timeline">
@@ -40,20 +41,20 @@ export function SequenceTimeline({session,disabled,assetId,onSelectAsset,selecte
             const source=project.assets.find(a=>a.id===item.clip.asset_id)!;
             return <li key={item.clip.id} style={{flexGrow:item.duration/duration}} onDragOver={e=>{if(dragging.current&&!disabled)e.preventDefault();}} onDrop={e=>{e.preventDefault();if(dragging.current&&!disabled)command({type:"move",clipId:dragging.current,index:i});dragging.current="";}}>
               <button type="button" draggable={!disabled} className="timeline-clip" aria-label={`Clip ${i+1}: ${source.relative_path.split("/").at(-1)}`} aria-pressed={selected===item.clip.id} onClick={()=>choose(item.clip.id)} onDragStart={e=>{dragging.current=item.clip.id;e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",item.clip.id);}} onDragEnd={()=>{dragging.current="";}}>
-                <strong>{i+1}. {source.relative_path.split("/").at(-1)}</strong><span>{clockTime(item.duration)}</span><small>{item.clip.edits.muted?"Audio muted":source.info.audio.length?"Linked original audio":"Silent source"}</small>
+                <strong>{i+1}. {source.relative_path.split("/").at(-1)}</strong><span>{clockTime(item.duration)}</span><small>{source.media.kind==="photo"?"Still photo":item.clip.edits.muted?"Audio muted":hasAudio(source)?"Linked original audio":"Silent source"}</small>
               </button>
             </li>;
           })}</ol>
           {!!duration&&<span className="timeline-playhead" aria-hidden="true" style={{left:`${playhead/duration*100}%`}}/>}
-          {!entries.length&&<p className="timeline-empty">The timeline is empty. Choose a video in the media bin and append it, or undo the deletion.</p>}
+          {!entries.length&&<p className="timeline-empty">The timeline is empty. Choose media in the media bin and append it, or undo the deletion.</p>}
         </div>
       </div>
       {clip&&asset&&entry&&<div className="timeline-inspector" key={clip.id}>
-        <p><strong>Selected clip {index+1}</strong> · Source duration {clockTime(asset.info.duration_seconds)} · Project position {clockTime(entry.start)}–{clockTime(entry.end)}</p>
-        <div className="timeline-trim-fields">
-          <NumberField label="Clip start in source (seconds)" value={markSeconds(clip.source_in)} min={0} max={sourceEndLimit(asset.info)} step="any" onCommit={start=>command({type:"trim",clipId:clip.id,start,end:markSeconds(clip.source_out)})}/>
-          <NumberField label="Clip end in source (seconds)" value={markSeconds(clip.source_out)} min={0} max={sourceEndLimit(asset.info)} step="any" onCommit={end=>command({type:"trim",clipId:clip.id,start:markSeconds(clip.source_in),end})}/>
-        </div>
+        <p><strong>Selected clip {index+1}</strong>{asset.media.kind==="video"?<> · Source duration {clockTime(assetDuration(asset))}</>:<> · Still photo</>} · Project position {clockTime(entry.start)}–{clockTime(entry.end)}</p>
+        <div className="timeline-trim-fields">{asset.media.kind==="photo"?<NumberField label="Photo duration (seconds)" value={markSeconds(clip.source_out)-markSeconds(clip.source_in)} min={0.04} max={600} step="any" onCommit={duration=>command({type:"trim",clipId:clip.id,start:0,end:duration})}/>:<>
+          <NumberField label="Clip start in source (seconds)" value={markSeconds(clip.source_in)} min={0} max={sourceEndLimit(videoInfo(asset)!)} step="any" onCommit={start=>command({type:"trim",clipId:clip.id,start,end:markSeconds(clip.source_out)})}/>
+          <NumberField label="Clip end in source (seconds)" value={markSeconds(clip.source_out)} min={0} max={sourceEndLimit(videoInfo(asset)!)} step="any" onCommit={end=>command({type:"trim",clipId:clip.id,start:markSeconds(clip.source_in),end})}/>
+        </>}</div>
         <div className="video-transport">
           <button className="secondary-button" disabled={index===0} onClick={()=>command({type:"move",clipId:clip.id,index:index-1})}>Move earlier</button>
           <button className="secondary-button" disabled={index===entries.length-1} onClick={()=>command({type:"move",clipId:clip.id,index:index+1})}>Move later</button>
@@ -61,7 +62,7 @@ export function SequenceTimeline({session,disabled,assetId,onSelectAsset,selecte
           <button className="secondary-button" onClick={()=>command({type:"delete",clipId:clip.id})}>Ripple delete clip</button>
           <button className="secondary-button" onClick={()=>command({type:"reset",clipId:clip.id})}>Reset selected clip</button>
         </div>
-        <ClipEdits edits={clip.edits} info={asset.info} onChange={mutate=>{const edits=structuredClone(clip.edits);mutate(edits);return command({type:"edits",clipId:clip.id,edits});}}/>
+        <ClipEdits edits={clip.edits} info={assetGeometry(asset)} photo={asset.media.kind==="photo"} onChange={mutate=>{const edits=structuredClone(clip.edits);mutate(edits);return command({type:"edits",clipId:clip.id,edits});}}/>
       </div>}
     </fieldset>
     {error&&<p role="alert" className="field-error">{error}</p>}
