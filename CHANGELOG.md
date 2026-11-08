@@ -1,3 +1,11 @@
+## 0.56.96 — full-selection cached audio waveforms (local, unreleased)
+
+- Replace the 120-second waveform limit with full selected-track measurement within the existing two-hour project budget. Preserve the 64-column measured envelope and project-time seeking; add retry feedback without blocking audio editing.
+- Stream mono PCM into fixed-size buffers, bound samples and decode time, and reuse native process containment/reaping. Native job IDs support cancellation before decode, while queued, on source changes, workspace changes and window/editor closure.
+- Cache only small checksummed peak records under `audio-waveforms-v1`, with atomic verified publication, exclusive cache ownership and a 128-record budget. Rebuild damaged records, invalidate by content/location/stream/range/engine, and keep working when caching is unavailable.
+- Pin original sources and recheck complete native project/workspace/root/path admission before cached/fresh delivery; reject stale revisions, revoked folders and changed sources. Include the disposable cache in explicit uninstall cleanup and its prepared retention fixture.
+- Keep the update local. Existing release gates and pre-V1 hands-on testing deferral remain unchanged.
+
 ## 0.56.95 — consolidated library, editor and vault candidate (unreleased)
 
 - Combine the library/XMP/title fixes from PR #122, local Phase J production checkpoint f95bed1 and independent vault PR #123 on development baseline 6f91e5e. Preserve both histories and all existing feature behavior.

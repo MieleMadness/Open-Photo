@@ -1,3 +1,7 @@
+## Local waveform checkpoint — 0.56.96
+
+The full selected-track waveform/cache implementation is now local on the consolidated parent. See [waveform scope and verification](WAVEFORM_CACHE.md). Older references to the 120-second limitation below describe historical checkpoints. Safe library cleanup remains a separate next feature. Publication and hands-on acceptance follow the workspace's local-first/pre-V1 policy.
+
 ## Consolidated development candidate — 0.56.95
 
 Library reliability/XMP safety, Phase J editor integration and the account-bound private vault now share one review branch. The merge preserves both native services, sidebar entry, recovery surfaces, styles and acceptance feature flags. Default release rendering/vault access remain gated.

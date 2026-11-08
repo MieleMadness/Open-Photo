@@ -73,7 +73,7 @@ foreach ($database in $databaseFiles) {
         [IO.File]::WriteAllText($file,$marker);$ownedFiles+=$file
     }
 }
-foreach ($directory in @('ai-models','previews-v1')) {
+foreach ($directory in @('ai-models','previews-v1','audio-waveforms-v1')) {
     $path=Join-Path $dataRoot $directory
     New-Item -ItemType Directory -Force -Path $path | Out-Null
     $file=Join-Path $path 'installer-acceptance.tmp';[IO.File]::WriteAllText($file,$marker);$ownedFiles+=$file

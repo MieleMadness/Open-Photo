@@ -8,12 +8,14 @@ mod ai_preprocess;
 mod ai_runtime;
 mod ai_text;
 mod ai_validation;
+mod audio_waveform;
 mod cache_disk;
 #[cfg(test)]
 mod crossfade_visual_compositor;
 mod sequence_frame_seek;
 mod source_version;
 mod vault;
+mod waveform_cache;
 // Crossfade frame-clock parity fixture only; no active renderer changes.
 #[cfg(test)]
 mod crossfade_audio_count;
@@ -1396,6 +1398,7 @@ pub fn run() {
         .manage(std::sync::Mutex::new(watch::WatchState::default()))
         .manage(media_jobs::ImageJobs::default())
         .manage(video_probe::InspectionJobs::default())
+        .manage(audio_waveform::WaveformJobs::default())
         .manage(video_preview::PreviewJobs::default())
         .manage(video_poster::PosterJobs::default())
         .manage(video_export::ExportJobs::default())
@@ -1453,7 +1456,9 @@ pub fn run() {
             video_workspace::transitions::workspace_transition_capabilities,
             video_workspace::transitions::write_transition_proposal_copy,
             video_workspace::transitions::recover_workspace_transition_project,
-            video_workspace::workspace_audio_waveform,
+            audio_waveform::start_audio_waveform,
+            audio_waveform::cancel_audio_waveform,
+            video_workspace::waveforms::workspace_audio_waveform,
             video_workspace::save_workspace_video_project,
             video_workspace::workspace_video_history,
             video_workspace::start_workspace_video_preview,
@@ -1516,6 +1521,7 @@ pub fn run() {
                 tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
             ) {
                 use tauri::{Emitter, Manager};
+                window.state::<audio_waveform::WaveformJobs>().cancel_all();
                 let state = window.state::<std::sync::Arc<vault::VaultState>>();
                 let notice = state.lock_notice();
                 let _ = window.emit("vault-locked", notice);

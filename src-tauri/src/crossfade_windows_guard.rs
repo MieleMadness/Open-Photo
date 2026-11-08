@@ -150,6 +150,26 @@ impl PinnedMedia {
         Ok(Self { handles })
     }
 
+    /// Recheck retained identities at consumption without rehashing immutable handles.
+    pub(crate) fn verify_paths(&self, paths: &[&Path]) -> Result<(), String> {
+        if paths.len() != self.handles.len() {
+            return Err("Pinned source count changed".into());
+        }
+        for (handle, path) in self.handles.iter().zip(paths) {
+            let current = OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(path)
+                .map_err(|e| e.to_string())?;
+            let expected = file_identity(handle)?;
+            let actual = file_identity(&current)?;
+            if expected != actual || actual.2 != 1 || actual.3 & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err("Pinned source path changed".into());
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn count(&self) -> usize {
         self.handles.len()
     }

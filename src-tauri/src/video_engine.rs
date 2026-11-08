@@ -251,7 +251,7 @@ pub(crate) fn run_progress_in(
     )
     .map(|_| ())
 }
-fn run_reader(
+pub(crate) fn run_reader(
     executable: &Path,
     args: &[&std::ffi::OsStr],
     timeout: Duration,

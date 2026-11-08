@@ -115,6 +115,8 @@ pub fn save_user_data(app: tauri::AppHandle, key: String, value: String) -> Resu
     );
     if lock {
         use tauri::{Emitter, Manager};
+        app.state::<crate::audio_waveform::WaveformJobs>()
+            .cancel_all();
         let notice = app
             .state::<std::sync::Arc<crate::vault::VaultState>>()
             .lock_notice();

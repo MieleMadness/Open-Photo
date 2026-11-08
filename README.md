@@ -1,3 +1,11 @@
+## Full selected-track waveforms — local 0.56.96
+
+The editor now measures the entire selected standalone imported audio track, up to the existing two-hour project limit, and caches verified peak data. Reopening an unchanged selection avoids decoding it again. Switching tracks or closing the editor cancels native work; missing or changed originals still require relinking. Waveform seeking covers the full selection and keeps the shared project playhead. Waveforms show source audio, before gain/fades/mixing.
+
+Measurement streams bounded PCM chunks into a 64-column envelope instead of retaining all decoded audio. The disposable cache is limited to 128 verified records, keyed to source content/location, stream, selection and bundled engine. Source bytes and workspace/project admission are verified even on cache hits. No original media is rewritten and no PCM/media file is cached.
+
+This increment is local only, with automated synthetic-fixture checks. No GitHub push, installer or hands-on/live testing is requested. See [implementation, limits and local evidence](docs/WAVEFORM_CACHE.md).
+
 ## Consolidated development candidate — 0.56.95
 
 Library reliability/XMP safety, Phase J editor integration and the account-bound private vault now share one review branch. The merge preserves both native services, sidebar entry, recovery surfaces, styles and acceptance feature flags. Default release rendering/vault access remain gated.

@@ -1,3 +1,7 @@
+## Local waveform implementation — 0.56.96
+
+Full selected-track cached waveforms are implemented on the consolidated 0.56.95 parent. The native/UI 120-second limit is removed within the existing two-hour project budget, with source pinning, admission rechecks, bounded streaming and native cancellation. See [local waveform evidence](WAVEFORM_CACHE.md). No push, installer or hands-on testing is part of this increment; manual acceptance remains deferred until closer to V1. Next separate feature: safe library Recycle Bin/undo design.
+
 ## Consolidated development candidate — 0.56.95
 
 Library reliability/XMP safety, Phase J editor integration and the account-bound private vault now share one review branch. The merge preserves both native services, sidebar entry, recovery surfaces, styles and acceptance feature flags. Default release rendering/vault access remain gated.

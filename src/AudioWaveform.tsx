@@ -17,32 +17,32 @@ type Props={
 
 /** Real, server-measured peaks. Never synthesize decorative waveform amplitudes. */
 export function AudioWaveform({workspaceId,projectId,assetId,revision,sourceIn,duration,ready,trackStart,playhead,onSeek}:Props){
-  const [peaks,setPeaks]=useState<number[]|null>(null);
-  const [error,setError]=useState("");
-  useEffect(()=>{
-    let cancelled=false;
-    setPeaks(null);
-    setError("");
-    if(!ready||revision<1||duration<0.04)return()=>{cancelled=true;};
-    void invoke<number[]>("workspace_audio_waveform",{
-      workspaceId,id:projectId,assetId,expectedRevision:revision,
-      sourceInSeconds:sourceIn,durationSeconds:duration
-    }).then(values=>{
-      if(cancelled)return;
-      // Fail closed on unexpected native measurement data rather than showing
-      // a misleading waveform or leaving the loading state indefinitely.
-      if(!Array.isArray(values)||values.length!==64||!values.every(value=>typeof value==="number"&&Number.isFinite(value)&&value>=0&&value<=100)){
-        setPeaks(null);
-        setError("Waveform unavailable — audio editing still works.");
-        return;
-      }
-      setPeaks(values);
-    }).catch(()=>{
-      if(!cancelled)setError("Waveform unavailable — audio editing still works.");
-    });
-    return()=>{cancelled=true;};
-  },[workspaceId,projectId,assetId,revision,sourceIn,duration,ready]);
+  const identity=JSON.stringify([workspaceId,projectId,assetId,revision,sourceIn,duration]);
+  const [result,setResult]=useState<{identity:string;peaks:number[]}|null>(null);
+  const [failure,setFailure]=useState<{identity:string;message:string}|null>(null);
+  const [attempt,setAttempt]=useState(0);
   const visibleSeconds=waveformWindow(duration);
+  const peaks=ready&&result?.identity===identity?result.peaks:null;
+  const error=failure?.identity===identity?failure.message:"";
+  useEffect(()=>{
+    let disposed=false,jobId:string|undefined;
+    setResult(null);setFailure(null);
+    const cancel=()=>{if(jobId)void invoke("cancel_audio_waveform",{jobId}).catch(()=>{});};
+    if(!ready||revision<1||visibleSeconds===0||!Number.isFinite(sourceIn)||sourceIn<0)return()=>{disposed=true;};
+    void (async()=>{
+      jobId=await invoke<string>("start_audio_waveform");
+      if(typeof jobId!=="string"||!jobId||jobId.length>128)throw Error("Invalid waveform job");
+      if(disposed){cancel();return;}
+      const values=await invoke<number[]>("workspace_audio_waveform",{
+        jobId,workspaceId,id:projectId,assetId,expectedRevision:revision,
+        sourceInSeconds:sourceIn,durationSeconds:duration
+      });
+      if(disposed)return;
+      if(!Array.isArray(values)||values.length!==64||!values.every(value=>typeof value==="number"&&Number.isFinite(value)&&value>=0&&value<=100))throw Error("Invalid waveform measurements");
+      setResult({identity,peaks:values});
+    })().catch(()=>{cancel();if(!disposed)setFailure({identity,message:"Waveform unavailable — audio editing still works."});});
+    return()=>{disposed=true;cancel();};
+  },[workspaceId,projectId,assetId,revision,sourceIn,duration,ready,visibleSeconds,identity,attempt]);
   return <div className="sequence-waveform-container" role="group" aria-label="Measured audio waveform">
     {peaks?<div className="sequence-waveform-seek">
       <div className="sequence-waveform" aria-hidden="true">{peaks.map((peak,index)=><span key={index} className="sequence-waveform-peak" style={{height:`${Math.max(2,Math.min(100,peak))}%`}}/>)}</div>
@@ -60,7 +60,8 @@ export function AudioWaveform({workspaceId,projectId,assetId,revision,sourceIn,d
           if(target!==null)onSeek(target);
         }}
       />
-    </div>:<p className="sequence-waveform-fallback" role="status">{!ready?"Relink this file to view its waveform.":error||"Measuring waveform…"}</p>}
-    {peaks&&<small>Drag or use arrow keys to seek; use End at playhead to trim.{duration>120?" First 120 seconds shown.":""}</small>}
+    </div>:<p className="sequence-waveform-fallback" role="status">{!ready?"Relink this file to view its waveform.":revision<1?"Save this project to measure audio.":visibleSeconds===0?"Select audio within the supported project length.":error||"Measuring full track…"}</p>}
+    {error&&ready&&<button type="button" className="secondary-button" onClick={()=>setAttempt(value=>value+1)}>Retry waveform</button>}
+    {peaks&&<small>Full selected track · Drag or use arrow keys to seek.</small>}
   </div>;
 }
