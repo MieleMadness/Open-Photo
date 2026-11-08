@@ -1,3 +1,9 @@
+## Read-only cleanup review foundation — local 0.56.97
+
+A native review service now checks selected library files against saved workspace membership and content fingerprints, with bounded reads and explicit changed/unavailable/unverified results. It reports Live-image and XMP candidates without altering them. This is groundwork for safe cleanup: no Recycle Bin action or undo UI is enabled, and originals remain read-only.
+
+See the [three-stage Recycle Bin and undo roadmap](docs/RECYCLE_BIN_ROADMAP.md). Local automated checks are separate from deferred pre-V1 Windows shell, installer and drive acceptance. No push or release is part of this increment.
+
 ## Full selected-track waveforms — local 0.56.96
 
 The editor now measures the entire selected standalone imported audio track, up to the existing two-hour project limit, and caches verified peak data. Reopening an unchanged selection avoids decoding it again. Switching tracks or closing the editor cancels native work; missing or changed originals still require relinking. Waveform seeking covers the full selection and keeps the shared project playhead. Waveforms show source audio, before gain/fades/mixing.

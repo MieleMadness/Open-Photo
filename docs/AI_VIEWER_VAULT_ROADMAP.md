@@ -1,3 +1,7 @@
+## Read-only cleanup review — local 0.56.97
+
+Safe cleanup now has a native advisory review foundation. No original files are moved or deleted. Complete impact inventory and review UI come next, followed by journaled recycle/restore under separate acceptance gates. See [scope and delivery stages](RECYCLE_BIN_ROADMAP.md).
+
 ## Local waveform checkpoint — 0.56.96
 
 The full selected-track waveform/cache implementation is now local on the consolidated parent. See [waveform scope and verification](WAVEFORM_CACHE.md). Older references to the 120-second limitation below describe historical checkpoints. Safe library cleanup remains a separate next feature. Publication and hands-on acceptance follow the workspace's local-first/pre-V1 policy.

@@ -1,3 +1,10 @@
+## 0.56.97 — read-only library cleanup review foundation (local, unreleased)
+
+- Add a native advisory review endpoint bound to saved workspace membership, exact index entries and selected source fingerprints. Existing databases open read-only; source and index records remain unchanged.
+- Detect changed originals including same-size/same-timestamp replacements, stale selections and unavailable files. Bound batches to 20 items and content reads to 256 MiB; report unverified items rather than claiming safety.
+- Inventory bounded Live-image identifier matches and both XMP filename conventions as candidates only; preserve sidecars and disclose incomplete impact inventory.
+- Document three delivery stages and strict future recycle/restore boundaries. No destructive endpoint, Recycle Bin integration or undo UI is enabled; keep work local and hands-on acceptance deferred.
+
 ## 0.56.96 — full-selection cached audio waveforms (local, unreleased)
 
 - Replace the 120-second waveform limit with full selected-track measurement within the existing two-hour project budget. Preserve the 64-column measured envelope and project-time seeking; add retry feedback without blocking audio editing.

@@ -66,6 +66,7 @@ mod media_stream;
 #[cfg(test)]
 mod preview_identity_tests;
 mod preview_source;
+mod recycle_review;
 mod safe_output;
 mod search;
 mod search_providers;
@@ -1510,6 +1511,7 @@ pub fn run() {
             index::scan_indexed_with_changes,
             index::update_indexed_path,
             index::library_health,
+            recycle_review::review_library_recycle,
             index::find_exact_duplicates,
             index::find_workspace_duplicates,
             watch::set_watched_folders,

@@ -1,0 +1,511 @@
+//! Read-only cleanup review. A report is advisory, never a file-operation grant.
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashSet,
+    fs,
+    path::{Component, Path},
+};
+
+const MAX_SELECTION: usize = 20;
+const HASH_BUDGET: u64 = 256 * 1024 * 1024;
+const MAX_COMPANIONS: usize = 100;
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    root: String,
+    path: String,
+    expected_source_version: String,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Status {
+    Current,
+    Changed,
+    Unavailable,
+    Unverified,
+}
+
+#[derive(Debug, Serialize)]
+struct Related {
+    path: String,
+    kind: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+struct Item {
+    root: String,
+    path: String,
+    status: Status,
+    notes: Vec<String>,
+    related: Vec<Related>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Review {
+    read_only: bool,
+    items: Vec<Item>,
+    limitations: Vec<&'static str>,
+}
+
+fn readonly(path: &Path) -> Result<Connection, String> {
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| format!("Saved library is unavailable: {e}"))
+}
+
+/// Reject link/reparse components rather than canonicalizing away their presence.
+fn ordinary(path: &Path, file: bool) -> Result<(), String> {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    {
+        return Err("An absolute ordinary library path is required".into());
+    }
+    for ancestor in path.ancestors() {
+        let meta = fs::symlink_metadata(ancestor).map_err(|e| e.to_string())?;
+        let linked = meta.file_type().is_symlink();
+        #[cfg(windows)]
+        let linked = {
+            use std::os::windows::fs::MetadataExt;
+            linked || meta.file_attributes() & 0x400 != 0
+        };
+        if linked || (ancestor != path && !meta.is_dir()) {
+            return Err("Linked library paths require separate review".into());
+        }
+        if ancestor == path
+            && if file {
+                !meta.is_file()
+            } else {
+                !meta.is_dir()
+            }
+        {
+            return Err("Library file or folder is unavailable".into());
+        }
+    }
+    Ok(())
+}
+
+fn inspect(db: &Connection, selected: &Selection, budget: &mut u64) -> Result<Item, String> {
+    let saved: Option<(u64, Option<String>, Option<String>)> = db
+        .query_row(
+            "SELECT bytes,source_version,live_asset_id FROM media WHERE root=?1 AND path=?2",
+            params![selected.root, selected.path],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| format!("Saved media snapshot needs repair: {e}"))?;
+    let (bytes, version, live) =
+        saved.ok_or("Selection is not in the saved library snapshot; Sync and select it again")?;
+    let mut item = Item {
+        root: selected.root.clone(),
+        path: selected.path.clone(),
+        status: Status::Unverified,
+        notes: vec![],
+        related: vec![],
+    };
+    if version.as_deref() != Some(&selected.expected_source_version)
+        || selected.expected_source_version.is_empty()
+    {
+        item.status = Status::Changed;
+        item.notes.push(
+            "Selection no longer matches the saved snapshot; Sync and select it again".into(),
+        );
+        return Ok(item);
+    }
+    let source = Path::new(&selected.path);
+    let admission = || -> Result<(), String> {
+        ordinary(Path::new(&selected.root), false)?;
+        ordinary(source, true)?;
+        crate::safe_media_path(&selected.root, &selected.path)?;
+        Ok(())
+    };
+    if let Err(e) = admission() {
+        item.status = Status::Unavailable;
+        item.notes.push(e);
+        return Ok(item);
+    }
+    let current = fs::metadata(source).map_err(|e| e.to_string())?;
+    if current.len() != bytes {
+        item.status = Status::Changed;
+        item.notes
+            .push("Original size changed; Sync before reviewing cleanup".into());
+    } else if bytes > *budget {
+        item.notes
+            .push("Content verification deferred: this review has a 256 MiB read budget".into());
+    } else {
+        let allowance = *budget;
+        *budget -= bytes;
+        match crate::source_version::read_limited(source, allowance) {
+            Ok(actual) if Some(actual.as_str()) == version.as_deref() => {
+                item.status = Status::Current
+            }
+            Ok(_) => {
+                item.status = Status::Changed;
+                item.notes.push(
+                    "Original content or timestamp changed; Sync before reviewing cleanup".into(),
+                );
+            }
+            Err(e) => {
+                *budget = 0;
+                item.status = Status::Unavailable;
+                item.notes.push(e);
+            }
+        }
+    }
+    if let Err(e) = admission() {
+        item.status = Status::Unavailable;
+        item.notes.push(e);
+    }
+    // Related files are reported, never auto-selected, read, renamed or removed.
+    if let Some(live) = live.filter(|id| !id.is_empty()) {
+        let mut statement = db.prepare("SELECT path FROM media WHERE root=?1 AND live_asset_id=?2 AND path!=?3 ORDER BY path LIMIT 101").map_err(|e| e.to_string())?;
+        let paths = statement
+            .query_map(params![selected.root, live, selected.path], |r| {
+                r.get::<_, String>(0)
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        if paths.len() > MAX_COMPANIONS {
+            item.notes
+                .push("Live-image companion list is incomplete; separate review required".into());
+        }
+        item.related
+            .extend(paths.into_iter().take(MAX_COMPANIONS).map(|path| Related {
+                path,
+                kind: "live_asset_id_match",
+            }));
+        item.notes.push(
+            "Live-image identifier matches are candidates, not proof of a complete pair".into(),
+        );
+    }
+    let mut sidecars = vec![source.with_extension("xmp"), source.with_extension("XMP")];
+    for suffix in [".xmp", ".XMP"] {
+        let mut name = source.as_os_str().to_owned();
+        name.push(suffix);
+        sidecars.push(name.into());
+    }
+    let mut seen = HashSet::new();
+    for path in sidecars {
+        match fs::symlink_metadata(&path) {
+            Ok(_) => {
+                // Canonical identity deduplicates case aliases; linked candidates remain warnings.
+                let regular = ordinary(&path, true).is_ok();
+                if !regular {
+                    item.notes.push("An XMP candidate is linked or not a regular file; separate review required".into());
+                }
+                let identity = if regular {
+                    fs::canonicalize(&path).unwrap_or_else(|_| path.clone())
+                } else {
+                    path.clone()
+                };
+                if seen.insert(identity) {
+                    item.related.push(Related {
+                        path: path.to_string_lossy().into_owned(),
+                        kind: "xmp_candidate",
+                    });
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(_) => item.notes.push(
+                "An XMP candidate could not be inspected; sidecar inventory is incomplete".into(),
+            ),
+        }
+    }
+    Ok(item)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct Fixture {
+        settings: Connection,
+        index: Connection,
+        root: std::path::PathBuf,
+        selection: Selection,
+    }
+    impl Fixture {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "openphoto-recycle-review-{}",
+                crate::video_project::id()
+            ));
+            fs::create_dir(&root).unwrap();
+            let path = root.join("photo.jpg");
+            fs::write(&path, b"synthetic original").unwrap();
+            let version = crate::source_version::read(&path).unwrap();
+            let settings = Connection::open_in_memory().unwrap();
+            settings
+                .execute_batch("CREATE TABLE user_data(key TEXT PRIMARY KEY,value TEXT);")
+                .unwrap();
+            settings
+                .execute(
+                    "INSERT INTO user_data VALUES('openphoto.workspaces',?1)",
+                    [
+                        serde_json::json!([{"id":"one","roots":[root.to_str().unwrap()]}])
+                            .to_string(),
+                    ],
+                )
+                .unwrap();
+            let index = Connection::open_in_memory().unwrap();
+            index.execute_batch("CREATE TABLE media(root TEXT,path TEXT,bytes INTEGER,source_version TEXT,live_asset_id TEXT,PRIMARY KEY(root,path));").unwrap();
+            let selection = Selection {
+                root: root.to_string_lossy().into_owned(),
+                path: path.to_string_lossy().into_owned(),
+                expected_source_version: version,
+            };
+            index
+                .execute(
+                    "INSERT INTO media VALUES(?1,?2,18,?3,NULL)",
+                    params![
+                        selection.root,
+                        selection.path,
+                        selection.expected_source_version
+                    ],
+                )
+                .unwrap();
+            Self {
+                settings,
+                index,
+                root,
+                selection,
+            }
+        }
+        fn review(&self) -> Review {
+            review(
+                &self.settings,
+                &self.index,
+                "one",
+                vec![self.selection.clone()],
+            )
+            .unwrap()
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.root).unwrap();
+        }
+    }
+
+    #[test]
+    fn review_is_advisory_and_preserves_original_and_snapshot() {
+        let f = Fixture::new();
+        let changes = f.index.total_changes();
+        let report = f.review();
+        assert!(report.read_only);
+        assert_eq!(report.items[0].status, Status::Current);
+        assert_eq!(f.index.total_changes(), changes);
+        assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
+        assert!(report.limitations.iter().any(|s| s.contains("not enabled")));
+    }
+    #[test]
+    fn stale_selection_missing_fingerprint_and_unindexed_paths_are_rejected() {
+        let f = Fixture::new();
+        let mut selection = f.selection.clone();
+        selection.expected_source_version = "old".into();
+        assert_eq!(
+            review(&f.settings, &f.index, "one", vec![selection])
+                .unwrap()
+                .items[0]
+                .status,
+            Status::Changed
+        );
+        f.index
+            .execute("UPDATE media SET source_version=NULL", [])
+            .unwrap();
+        assert_eq!(f.review().items[0].status, Status::Changed);
+        f.index.execute("DELETE FROM media", []).unwrap();
+        assert!(review(&f.settings, &f.index, "one", vec![f.selection.clone()]).is_err());
+    }
+    #[test]
+    fn same_size_same_timestamp_replacement_is_changed() {
+        let f = Fixture::new();
+        let path = Path::new(&f.selection.path);
+        let time = path.metadata().unwrap().modified().unwrap();
+        fs::write(path, b"different original").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(time))
+            .unwrap();
+        assert_eq!(f.review().items[0].status, Status::Changed);
+    }
+    #[test]
+    fn unavailable_original_does_not_remove_index_entry() {
+        let f = Fixture::new();
+        fs::remove_file(&f.selection.path).unwrap();
+        assert_eq!(f.review().items[0].status, Status::Unavailable);
+        assert_eq!(
+            f.index
+                .query_row("SELECT count(*) FROM media", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+    #[test]
+    fn workspace_membership_and_selection_bounds_are_enforced() {
+        let f = Fixture::new();
+        assert!(review(&f.settings, &f.index, "foreign", vec![f.selection.clone()]).is_err());
+        assert!(review(&f.settings, &f.index, "one", vec![]).is_err());
+        assert!(review(&f.settings, &f.index, "one", vec![f.selection.clone(); 21]).is_err());
+        assert!(review(&f.settings, &f.index, "one", vec![f.selection.clone(); 2]).is_err());
+        f.settings
+            .execute("UPDATE user_data SET value='[]'", [])
+            .unwrap();
+        assert!(review(&f.settings, &f.index, "one", vec![f.selection.clone()]).is_err());
+    }
+    #[test]
+    fn sidecars_and_live_candidates_are_reported_but_preserved() {
+        let f = Fixture::new();
+        fs::write(f.root.join("photo.xmp"), b"foreign sidecar").unwrap();
+        fs::write(f.root.join("photo.jpg.xmp"), b"owned or unknown").unwrap();
+        let companion = f.root.join("motion.mov").to_string_lossy().into_owned();
+        f.index
+            .execute("UPDATE media SET live_asset_id='pair'", [])
+            .unwrap();
+        f.index
+            .execute(
+                "INSERT INTO media VALUES(?1,?2,0,NULL,'pair')",
+                params![f.selection.root, companion],
+            )
+            .unwrap();
+        let report = f.review();
+        let related = &report.items[0].related;
+        assert_eq!(
+            related.iter().filter(|r| r.kind == "xmp_candidate").count(),
+            2
+        );
+        assert!(related.iter().any(|r| r.path == companion));
+        assert_eq!(
+            fs::read(f.root.join("photo.xmp")).unwrap(),
+            b"foreign sidecar"
+        );
+    }
+    #[test]
+    fn companion_inventory_is_bounded_and_marked_incomplete() {
+        let f = Fixture::new();
+        f.index
+            .execute("UPDATE media SET live_asset_id='pair'", [])
+            .unwrap();
+        for n in 0..102 {
+            f.index
+                .execute(
+                    "INSERT INTO media VALUES(?1,?2,0,NULL,'pair')",
+                    params![f.selection.root, format!("companion-{n}")],
+                )
+                .unwrap();
+        }
+        let report = f.review();
+        assert_eq!(report.items[0].related.len(), 100);
+        assert!(report.items[0]
+            .notes
+            .iter()
+            .any(|s| s.contains("incomplete")));
+    }
+    #[test]
+    fn read_budget_defers_verification_and_bounded_reader_refuses_large_sources() {
+        let f = Fixture::new();
+        let item = inspect(&f.index, &f.selection, &mut 0).unwrap();
+        assert_eq!(item.status, Status::Unverified);
+        assert!(crate::source_version::read_limited(Path::new(&f.selection.path), 17).is_err());
+        assert_eq!(
+            crate::source_version::read_limited(Path::new(&f.selection.path), 18).unwrap(),
+            f.selection.expected_source_version
+        );
+    }
+    #[test]
+    fn readonly_open_neither_creates_database_nor_allows_index_writes() {
+        let f = Fixture::new();
+        let path = f.root.join("review.sqlite");
+        assert!(readonly(&path).is_err());
+        assert!(!path.exists());
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE sample(value TEXT);")
+            .unwrap();
+        drop(db);
+        let db = readonly(&path).unwrap();
+        assert!(db.execute("INSERT INTO sample VALUES('no')", []).is_err());
+    }
+    #[test]
+    fn directory_replacement_and_parent_traversal_are_not_admitted() {
+        let f = Fixture::new();
+        assert!(ordinary(
+            &f.root
+                .join("..")
+                .join(f.root.file_name().unwrap())
+                .join("photo.jpg"),
+            true
+        )
+        .is_err());
+        fs::remove_file(&f.selection.path).unwrap();
+        fs::create_dir(&f.selection.path).unwrap();
+        assert_eq!(f.review().items[0].status, Status::Unavailable);
+    }
+}
+
+fn review(
+    settings: &Connection,
+    index: &Connection,
+    workspace: &str,
+    selection: Vec<Selection>,
+) -> Result<Review, String> {
+    if selection.is_empty() || selection.len() > MAX_SELECTION {
+        return Err("Review 1–20 selected library files at a time".into());
+    }
+    let roots = crate::user_data::workspace_roots_from(settings, workspace)?;
+    let mut seen = HashSet::new();
+    for item in &selection {
+        if !roots.contains(&item.root)
+            || item.root.len() > 4096
+            || item.path.len() > 4096
+            || item.path.contains('\0')
+            || item.expected_source_version.len() > 256
+        {
+            return Err("Selection is outside this workspace or invalid".into());
+        }
+        if !seen.insert((&item.root, &item.path)) {
+            return Err("Selection contains duplicate library entries".into());
+        }
+    }
+    let mut budget = HASH_BUDGET;
+    let items = selection
+        .iter()
+        .map(|s| inspect(index, s, &mut budget))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Review {read_only:true,items,limitations:vec![
+        "No files or index records were moved, deleted or changed",
+        "This report is not authorization to recycle; all checks must be repeated at execution",
+        "Project references, other workspaces, hard-link aliases and unindexed companions are not inventoried",
+        "XMP candidates are preserved; ownership is not inferred from names",
+        "Windows Recycle Bin execution and undo are not enabled",
+    ]})
+}
+
+#[tauri::command]
+pub async fn review_library_recycle(
+    workspace_id: String,
+    selection: Vec<Selection>,
+) -> Result<Review, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let directory = dirs::data_local_dir()
+            .ok_or("Local data directory unavailable")?
+            .join("Open-Photo");
+        // Open existing stores read-only: review cannot create, migrate or reconcile them.
+        let settings = readonly(&directory.join("user-data.sqlite"))?;
+        let index = readonly(&directory.join("media-index.sqlite"))?;
+        let before = crate::user_data::workspace_roots_from(&settings, &workspace_id)?;
+        let tx = index.unchecked_transaction().map_err(|e| e.to_string())?;
+        let result = review(&settings, &tx, &workspace_id, selection)?;
+        let fresh = readonly(&directory.join("user-data.sqlite"))?;
+        if before != crate::user_data::workspace_roots_from(&fresh, &workspace_id)? {
+            return Err("Workspace folders changed during review; retry".into());
+        }
+        Ok(result)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}

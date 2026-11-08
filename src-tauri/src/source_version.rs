@@ -5,8 +5,16 @@ use std::{fs::File, io::Read, path::Path, time::UNIX_EPOCH};
 
 /// Stream content with bounded scratch memory; timestamps alone are not identity.
 pub(crate) fn read(path: &Path) -> Result<String, String> {
+    read_limited(path, u64::MAX)
+}
+
+/// Review callers can bound source reads even if a file is replaced or grows.
+pub(crate) fn read_limited(path: &Path, limit: u64) -> Result<String, String> {
     let mut file = File::open(path).map_err(|e| e.to_string())?;
     let before = file.metadata().map_err(|e| e.to_string())?;
+    if before.len() > limit {
+        return Err("Source exceeds this review's read budget".into());
+    }
     let modified = before.modified().map_err(|e| e.to_string())?;
     let time = modified
         .duration_since(UNIX_EPOCH)
@@ -15,12 +23,16 @@ pub(crate) fn read(path: &Path) -> Result<String, String> {
     let mut buffer = vec![0_u8; 128 * 1024];
     let mut bytes = 0_u64;
     loop {
-        let count = file.read(&mut buffer).map_err(|e| e.to_string())?;
+        let capacity =
+            (buffer.len() as u64).min(limit.saturating_sub(bytes).saturating_add(1)) as usize;
+        let count = file
+            .read(&mut buffer[..capacity])
+            .map_err(|e| e.to_string())?;
         if count == 0 {
             break;
         }
         bytes += count as u64;
-        if bytes > before.len() {
+        if bytes > before.len() || bytes > limit {
             return Err("Source grew while reading; Sync the library and retry".into());
         }
         hash.update(&buffer[..count]);
