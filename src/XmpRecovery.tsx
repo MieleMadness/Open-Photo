@@ -1,5 +1,9 @@
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
+import {trackProjectWork} from "./projectSession";
+import {useEditorDraft} from "./editorDrafts";
+
+function recoveryRequest<T=unknown>(command:string,args:Record<string,unknown>){return trackProjectWork(()=>invoke<T>(command,args));}
 type Review={id:number;path:string;state:string;original:string|null;candidate:string;candidate_hash:string;original_hash:string|null;integrity_error?:string|null;backup_name?:string|null};
 type ReviewSummary=Pick<Review,"id"|"path"|"state"|"candidate_hash">;
 type ReviewPage={items:ReviewSummary[];next_before:number|null};
@@ -12,6 +16,8 @@ export function XmpRecovery({workspace,refresh,onChanged}:{workspace:string;refr
   const [rows,setRows]=useState<ReviewSummary[]>([]),[selected,setSelected]=useState<ReviewSummary|null>(null),[record,setRecord]=useState<Review|null>(null),[snapshot,setSnapshot]=useState<Snapshot|null>(null);
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[loading,setLoading]=useState(true),[revision,setRevision]=useState(0),[history,setHistory]=useState(false),[confirmed,setConfirmed]=useState(false),[message,setMessage]=useState("");
   const generation=useRef(0);
+  const setReviewPending=useEditorDraft();
+  useLayoutEffect(()=>{setReviewPending(selected!==null);},[selected,setReviewPending]);
   const heading=useRef<HTMLHeadingElement>(null),focusPage=useRef<string|null>(null);
   const scope=JSON.stringify([workspace,refresh,revision,history]);
   const [paging,setPaging]=useState<{scope:string;cursors:(number|null)[]}>({scope:"",cursors:[null]});
@@ -20,7 +26,7 @@ export function XmpRecovery({workspace,refresh,onChanged}:{workspace:string;refr
   useEffect(()=>{setMessage("");setHistory(false)},[workspace]);
   useEffect(()=>{
     const token=++generation.current;setRows([]);setNextBefore(null);setSelected(null);setRecord(null);setSnapshot(null);setConfirmed(false);setError("");setLoading(true);setBusy(false);
-    invoke<ReviewPage>("xmp_review_page",{workspace,history,before}).then(value=>{if(generation.current===token){setRows(value.items);setNextBefore(value.next_before)}}).catch(cause=>{if(generation.current===token)setError(String(cause))}).finally(()=>{if(generation.current===token)setLoading(false)});
+    recoveryRequest<ReviewPage>("xmp_review_page",{workspace,history,before}).then(value=>{if(generation.current===token){setRows(value.items);setNextBefore(value.next_before)}}).catch(cause=>{if(generation.current===token)setError(String(cause))}).finally(()=>{if(generation.current===token)setLoading(false)});
     return()=>{generation.current++};
   },[workspace,refresh,revision,history,before]);
   useEffect(()=>{if(!loading&&focusPage.current){if(focusPage.current===scope)heading.current?.focus();focusPage.current=null}},[loading,scope]);
@@ -31,11 +37,11 @@ export function XmpRecovery({workspace,refresh,onChanged}:{workspace:string;refr
   async function inspect(row:ReviewSummary){
     const token=++generation.current;setSelected(row);setRecord(null);setSnapshot(null);setConfirmed(false);setError("");setMessage("");setBusy(true);
     try{
-      const saved=await invoke<Review>("xmp_review_record",{workspace,id:row.id});
+      const saved=await recoveryRequest<Review>("xmp_review_record",{workspace,id:row.id});
       if(token!==generation.current)return;
       if(saved.id!==row.id||saved.path!==row.path||saved.candidate_hash!==row.candidate_hash)throw new Error("The proposal changed. Refresh saved changes before reviewing again.");
       setRecord(saved);setSelected(saved);
-      const value=await invoke<Snapshot>("xmp_review_snapshot",{workspace,id:row.id});
+      const value=await recoveryRequest<Snapshot>("xmp_review_snapshot",{workspace,id:row.id});
       if(token!==generation.current)return;
       if(value.candidate_hash!==saved.candidate_hash)throw new Error("The proposal changed. Refresh saved changes before reviewing again.");
       setSnapshot(value);setSelected({...saved,state:value.operation_state||saved.state});
@@ -46,21 +52,21 @@ export function XmpRecovery({workspace,refresh,onChanged}:{workspace:string;refr
   async function decide(row:ReviewSummary,decision:"kept_external"|"cancelled"){
     if(busy||(decision==="kept_external"&&!snapshot?.fingerprint))return;
     const token=generation.current;setBusy(true);setError("");
-    try{await invoke("xmp_review_decide",{workspace,id:row.id,decision,fingerprint:decision==="cancelled"?row.candidate_hash:snapshot!.fingerprint});if(token===generation.current){setMessage(decision==="cancelled"?"Proposal cancelled. All files and saved snapshots were kept.":"Current sidecar kept. Saved snapshots were retained.");setRevision(n=>n+1);if(decision==="kept_external")onChanged?.()}}
+    try{await recoveryRequest("xmp_review_decide",{workspace,id:row.id,decision,fingerprint:decision==="cancelled"?row.candidate_hash:snapshot!.fingerprint});if(token===generation.current){setMessage(decision==="cancelled"?"Proposal cancelled. All files and saved snapshots were kept.":"Current sidecar kept. Saved snapshots were retained.");setRevision(n=>n+1);if(decision==="kept_external")onChanged?.()}}
     catch(cause){if(token===generation.current){setError(String(cause));setSnapshot(null);setConfirmed(false)}}
     finally{if(token===generation.current)setBusy(false)}
   }
   async function apply(){
     if(!selected||!snapshot?.can_apply||!confirmed||busy)return;
     const token=generation.current;setBusy(true);setError("");
-    try{const value=await invoke<{state:string;backup_name:string|null}>("xmp_review_apply",{workspace,id:selected.id,fingerprint:snapshot.fingerprint,candidateHash:selected.candidate_hash});if(token===generation.current){setMessage(value.backup_name?"Reviewed changes applied. The previous sidecar was kept as a recovery original.":"Reviewed sidecar created. No existing file was overwritten.");setRevision(n=>n+1);onChanged?.()}}
+    try{const value=await recoveryRequest<{state:string;backup_name:string|null}>("xmp_review_apply",{workspace,id:selected.id,fingerprint:snapshot.fingerprint,candidateHash:selected.candidate_hash});if(token===generation.current){setMessage(value.backup_name?"Reviewed changes applied. The previous sidecar was kept as a recovery original.":"Reviewed sidecar created. No existing file was overwritten.");setRevision(n=>n+1);onChanged?.()}}
     catch(cause){if(token===generation.current){setError(String(cause));setSnapshot(null);setConfirmed(false)}}
     finally{if(token===generation.current)setBusy(false)}
   }
   async function restore(){
     if(!selected||!snapshot?.can_restore||!confirmed||busy)return;
     const token=generation.current;setBusy(true);setError("");
-    try{await invoke("xmp_review_restore",{workspace,id:selected.id,fingerprint:snapshot.fingerprint,candidateHash:selected.candidate_hash});if(token===generation.current){setMessage("Saved original restored. Both versions remain in saved history.");setRevision(n=>n+1);onChanged?.()}}
+    try{await recoveryRequest("xmp_review_restore",{workspace,id:selected.id,fingerprint:snapshot.fingerprint,candidateHash:selected.candidate_hash});if(token===generation.current){setMessage("Saved original restored. Both versions remain in saved history.");setRevision(n=>n+1);onChanged?.()}}
     catch(cause){if(token===generation.current){setError(String(cause));setSnapshot(null);setConfirmed(false)}}
     finally{if(token===generation.current)setBusy(false)}
   }

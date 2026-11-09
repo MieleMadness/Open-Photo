@@ -1,3 +1,9 @@
+## Cleanup observes XMP review/recovery work — local 0.56.110
+
+Open XMP proposal/recovery reviews now invalidate cleanup results and block checks. Page, saved-record and snapshot reads, plus apply/restore/keep/cancel requests, remain observed until their responses exit, including after navigation or unmount. Closing an idle review releases only its review-intent blocker; it does not decide, cancel or alter a proposal.
+
+Existing consent, candidate/fingerprint bindings and native file protections stay intact. Persisted proposals outside the open panel are not a complete inventory; recycling/undo remains disabled. See [scope and evidence](docs/LOCAL_CLEANUP_XMP_REVIEW_WORK_0_56_110.md).
+
 ## Cleanup observes retained Library tag input — local 0.56.109
 
 Nonempty Library tag input now blocks cleanup checks and invalidates old reports. The text is still kept for reuse, including after applying tags or hiding the selection toolbar. **Clear tag input** explicitly clears that buffer without writing, removing or changing metadata.

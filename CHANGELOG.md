@@ -1,3 +1,10 @@
+## 0.56.110 — XMP review intent and returned-operation observation (local, unreleased)
+
+- Observe XMP recovery page/record/snapshot reads and apply/restore/journal decisions through their returned promises, retaining pending work after unmount.
+- Register an open inspected review independently of pending requests; closing it releases only that intent. Failed applies remain blocked for explicit review/retry without automatic actions.
+- Reuse the cleanup epoch/cancellation guard so a review that opens and closes during a cleanup request still invalidates its late reply.
+- Preserve all existing consent, exact candidate/fingerprint bindings, workspace generation checks and native source/XMP protections. No new native commands, inventory formats, push, merge or release are included.
+
 ## 0.56.109 — inline tag intent and pending metadata batches (local, unreleased)
 
 - Observe retained nonempty Library tag input immediately, including whitespace/separator-only text. Keep the buffer and its blocker across selection-toolbar visibility changes until explicitly cleared or App unmount.

@@ -1,3 +1,9 @@
+## XMP review/recovery work observation — local 0.56.110
+
+Open XMP proposal/recovery reviews now invalidate cleanup results and block checks. Page, saved-record and snapshot reads, plus apply/restore/keep/cancel requests, remain observed until their responses exit, including after navigation or unmount. Closing an idle review releases only its review-intent blocker; it does not decide, cancel or alter a proposal.
+
+This is current-renderer observation, not persisted XMP journal inventory or cross-process serialization. Unopened proposals/recovery records, other metadata owners, historical paths, unselected aliases and companion ownership remain incomplete. Stage 2 stays incomplete and recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_XMP_REVIEW_WORK_0_56_110.md).
+
 ## Library inline tag intent and pending batches — local 0.56.109
 
 Retained nonempty Library tag input now participates in cleanup invalidation. Clear tag input releases only that buffer's blocker; a confirmed metadata batch remains observed until its response exits. Older completion cannot clear a newer selection, and existing workspace-generation checks retain ownership. Cleanup never applies, retries or discards metadata.

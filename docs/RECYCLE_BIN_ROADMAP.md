@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.109
+# Safe library cleanup — local 0.56.110
+
+## XMP review/recovery work observation — local 0.56.110
+
+Open XMP proposal/recovery reviews now invalidate cleanup results and block checks. Page, saved-record and snapshot reads, plus apply/restore/keep/cancel requests, remain observed until their responses exit, including after navigation or unmount. Closing an idle review releases only its review-intent blocker; it does not decide, cancel or alter a proposal.
+
+This is current-renderer observation, not persisted XMP journal inventory or cross-process serialization. Unopened proposals/recovery records, other metadata owners, historical paths, unselected aliases and companion ownership remain incomplete. Stage 2 stays incomplete and recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_XMP_REVIEW_WORK_0_56_110.md).
 
 ## Library inline tag intent and pending batches — local 0.56.109
 
@@ -75,6 +81,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.110 passed 572 frontend tests across 85 files (61 focused), TypeScript/build, 66 targeted native cleanup tests and Rust formatting. Native functional code is unchanged; no full native/lint/feature rerun was requested. Synthetic fixtures cover the actual XMP review consent/binding and pending apply after unmount, with no actual metadata writes. All 68 original mixed-worktree hashes remain unchanged; generated output uses F:. See [the XMP-work checkpoint](LOCAL_CLEANUP_XMP_REVIEW_WORK_0_56_110.md).
 
 0.56.109 passed 562 frontend tests across 84 files, TypeScript/build, 66 targeted native cleanup tests and Rust formatting. Native functional code is unchanged; no full native/lint/feature rerun was requested. Synthetic rendered checks cover the actual Library tag input/clear action and one mocked confirmed metadata batch, with no actual source/XMP writes or horizontal overflow. All 68 original mixed-worktree hashes remain unchanged; generated build/cache/temp output uses F:. See [the inline-tag checkpoint](LOCAL_CLEANUP_INLINE_TAG_INTENT_0_56_109.md).
 
