@@ -33,6 +33,27 @@ afterEach(async()=>{cleanup();await act(async()=>{});vi.resetAllMocks();vi.resto
 function openFolders(){fireEvent.click(screen.getByRole("button",{name:"Folders"}));}
 function createWorkspaceFromFolders(name:string){openFolders();fireEvent.change(screen.getByRole("combobox",{name:"Active workspace"}),{target:{value:"__new__"}});fireEvent.change(screen.getByLabelText("Workspace name"),{target:{value:name}});fireEvent.click(screen.getByRole("button",{name:"Create"}));}
 
+it("cleanup review sends each selected file's own root and fingerprint, without Sync or XMP writes",async()=>{
+ vi.mocked(invoke).mockImplementation(async(command,args)=>{
+  if(command==="saved_library"){const parent=(args as {root:string}).root;return {...scan(parent),photos:scan(parent).photos.map(photo=>({...photo,source_version:`source-v1:${parent}`}))};}
+  if(command==="review_library_recycle"){
+   const selected=(args as {selection:{root:string;path:string}[]}).selection;
+   return {read_only:true,items:selected.map(item=>({...item,status:"current",notes:[],related:[]})),limitations:[]};
+  }
+  return fallback(command,args);
+ });
+ render(<App/>);await screen.findByText("alpha-0.jpg");await screen.findByText("beta-0.jpg");
+ fireEvent.click(screen.getByRole("button",{name:"Select matching"}));
+ fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));
+ await screen.findByRole("list",{name:"Reviewed originals"});
+ expect(invoke).toHaveBeenCalledWith("review_library_recycle",{workspaceId:"library",selection:[
+  {root:A,path:A+"\\photo-0.jpg",expected_source_version:`source-v1:${A}`},
+  {root:B,path:B+"\\photo-0.jpg",expected_source_version:`source-v1:${B}`},
+ ]});
+ expect(vi.mocked(invoke).mock.calls.some(([command])=>command==="scan_indexed_with_changes"||command.includes("write_xmp"))).toBe(false);
+});
+
 it("changed source_version refreshes a same-size same-second thumbnail",async()=>{
  const photo={...scan(A).photos[0],path:A+"\\identity.jpg",name:"identity.jpg",source_version:"source-v1:old"};
  localStorage.setItem("openphoto.workspaces",JSON.stringify(workspace([A])));

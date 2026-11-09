@@ -12,6 +12,7 @@ import {AppSidebar} from "./AppSidebar";
 import {PageHeading} from "./PageHeading";
 import {MediaDetailsHeader} from "./MediaDetailsHeader";
 import {LocalAiSettings} from "./LocalAiSettings";
+import {LibraryCleanupReview} from "./LibraryCleanupReview";
 import {LibraryFilters} from "./LibraryFilters";
 import {BrowseView,useBrowseView} from "./BrowseView";
 import {LibraryFolders} from "./LibraryFolders";
@@ -687,6 +688,7 @@ export default function App() {
     } catch(e) { setTagMessage(String(e)); } finally {setApplying(false);}
   };
   const bytes = result?.photos.reduce((n, p) => n + p.bytes, 0) || 0;
+  const cleanupSelection=useMemo(()=>{const byPath=new Map(result?.photos.map(photo=>[photo.path,photo]));return selection.length<=20?selection.map(path=>{const photo=byPath.get(path);return {root:photo?.libraryRoot||root,path,expected_source_version:photo?.source_version||""};}):[];},[result,selection,root]);
   const selectedBytes=result?.photos.filter(photo=>selection.includes(photo.path)).reduce((n,photo)=>n+photo.bytes,0)||0;
   function clearLibraryFilters(){updateSearch("");setFolderFilter(null);setCollectionFilter("");setMediaType("all");setOrganizeFilter("all");setSmartFilter("");setSelectedSmartRule("");setTimelineMonth("");setMemoryYear(null);setSelectedTag("");}
   async function openSelectedVideoEditor(){
@@ -730,7 +732,7 @@ export default function App() {
 <form className="search-box library-search" role="search" aria-label="Workspace media search" onSubmit={event=>{event.preventDefault();discovery.submit();}}><Search size={17}/><input aria-label="Search library" placeholder="Names, tags, people or content…" maxLength={500} value={query} onChange={e=>updateSearch(e.target.value)} disabled={!result}/>{query&&<button className="icon-button" type="button" aria-label="Clear search" title="Clear search" onClick={()=>updateSearch("")}><X size={16}/></button>}<button className="secondary-button" disabled={!result||!query.trim()||!!discovery.parsed.error} type="submit">Search</button></form>
               <button className="secondary-button" disabled={!roots.length||busy} onClick={()=>void syncFolders(roots)}>{busy?"Syncing…":"Sync"}</button>
             </div>
-            {result && selection.length>0 && <div className="selection-toolbar"><span>{selection.length} selected · {formatBytes(selectedBytes)}</span><button className="secondary-button" disabled={editorBusy} onClick={()=>void openSequenceEditor()}>Create video from selection…</button><button className="secondary-button" onClick={()=>setSelection([])}>Clear selection</button><input aria-label="New XMP tags (comma separated)" placeholder="Tags separated by commas" value={tagText} onChange={e=>setTagText(e.target.value)}/><button className="primary-button" disabled={!selection.length || !tagText.trim() || applying} onClick={applyTags}>{applying?"Writing…":"Add / merge XMP tags"}</button></div>}
+            {result && selection.length>0 && <div className="selection-toolbar"><span>{selection.length} selected · {formatBytes(selectedBytes)}</span><button className="secondary-button" disabled={editorBusy} onClick={()=>void openSequenceEditor()}>Create video from selection…</button><LibraryCleanupReview workspaceId={activeWorkspace} scope={JSON.stringify([libraryTaskScope,cleanupSelection,selection.length])} snapshot={result} disabled={busy||applying||editorBusy} selection={cleanupSelection} selectionCount={selection.length}/><button className="secondary-button" onClick={()=>setSelection([])}>Clear selection</button><input aria-label="New XMP tags (comma separated)" placeholder="Tags separated by commas" value={tagText} onChange={e=>setTagText(e.target.value)}/><button className="primary-button" disabled={!selection.length || !tagText.trim() || applying} onClick={applyTags}>{applying?"Writing…":"Add / merge XMP tags"}</button></div>}
             {result && livePhotoPairs>0 && <p className="results-note">{livePhotoPairs} iPhone Live Photo pair{livePhotoPairs===1?"":"s"} found · {livePhotoPairing.metadataPairs} matched by Apple asset ID · {livePhotoPairing.fallbackPairs} matched by filename fallback. Original image and video files remain separate.</p>}
             {tagMessage&&<div><p role="status" className="results-note">{tagMessage}</p><button className="secondary-button" onClick={()=>setView("tags")}>Review saved XMP changes</button></div>}
             {error && <ErrorNotice title="The library could not finish this action" error={error}/>}

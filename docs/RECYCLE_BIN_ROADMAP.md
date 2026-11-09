@@ -1,4 +1,4 @@
-# Safe library cleanup — local 0.56.97
+# Safe library cleanup — local 0.56.98
 
 ## 1. Read-only review foundation (implemented locally)
 
@@ -10,11 +10,12 @@ Live-image identifier matches are bounded to 100 candidates per item and explici
 
 There is no execution endpoint, recycle token, delete button or undo promise in this increment. Reports can become stale and must never be used as a future execution grant. The existing original-media read-only behavior and UI safety copy remain accurate.
 
-## 2. Review UI and complete impact inventory (next)
+## 2. Review UI (implemented locally) and complete impact inventory (next)
 
-- Add an explicit selected-media cleanup action and review dialog using the existing compact design, keyboard/focus conventions and light/dark tokens. Distinguish “Remove folder from library” from “Move original files to Windows Recycle Bin.” Keep destructive execution unavailable until stage 3 is complete.
+- Implemented: **Review cleanup…** in the selected-media toolbar, followed by an explicit **Check selected files**. The native dialog shows exact selected-original counts, all four statuses and preserved related candidates, with refresh/retry and separate Sync guidance. Existing focus/keyboard boundaries and light/dark tokens are reused. Folder-reference removal and unavailable Windows Recycle Bin execution are distinguished. The UI always discloses incomplete inventory; matching a fingerprint never indicates safe removal.
 - Inventory current/saved project and recovery-history references, all workspaces/overlapping roots, physical hard-link aliases, Live-image pairing and known sidecar ownership. Fail closed for incomplete, unavailable, ambiguous or changed inventories. Show exact file counts and affected references; never infer safety from duplicate similarity or “Mark to keep.”
-- Bind review identity to the selection, workspace and snapshot; cancel superseded work and reject late reports. Offer explicit refresh/Sync rather than hiding changed files. Define large-file/deep-review cancellation before lifting the byte budget.
+- Implemented: invalidate the dialog on workspace/folder ownership, Sync generation, selection/fingerprint or snapshot changes; discard late replies after close/unmount. Reject malformed, duplicate, foreign or partial reports and wait for saved native workspace settings before checks. Selection lookup stays linear rather than doing one library scan per selected file.
+- Outstanding: cancel native reads, bound concurrent review jobs and define large-file/deep-review cancellation before lifting the byte budget. Closing the dialog invalidates the frontend reply but an already-running native read continues within its original budget. This increment does not claim completion of stage 2.
 
 ## 3. Windows Recycle Bin execution and recoverable undo (not implemented)
 
@@ -26,6 +27,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 
 ## Local validation
 
-The 10 focused review tests and full native suite passed (516 passed, 9 ignored). Clippy passed with warnings denied. TypeScript, the production build, combined `private-vault,phase-j-preview` compilation, Rust formatting, synchronized-version checks and original mixed-worktree preservation checks passed. The build retains the existing large-chunk advisory. No frontend behavior changed, so the frontend suite and rendered browser fixtures from the waveform checkpoint were not repeated.
+0.56.98 adds 15 frontend review cases plus an App-level cross-folder payload/safety regression; the full frontend suite passed 432 tests. The focused native cleanup suite passed 11 tests; the full native suite passed 517 with 9 opt-in/child modes ignored after rerunning Windows handle/link cases with normal local process access. TypeScript/build, formatting, warnings-denied Clippy and combined acceptance-feature compilation passed. Synthetic light/dark/minimum-window rendered fixtures passed with no horizontal overflow. Browser activation/Escape were dispatched events, not physical keyboard acceptance. See [the local checkpoint](LOCAL_ROADMAP_CHECKPOINT_0_56_98.md) for evidence and limitations.
+
+The earlier 0.56.97 foundation passed 10 focused review tests and the full native suite (516 passed, 9 ignored). Clippy passed with warnings denied. TypeScript, the production build, combined `private-vault,phase-j-preview` compilation, Rust formatting, synchronized-version checks and original mixed-worktree preservation checks passed. The build retains the existing large-chunk advisory. No frontend behavior changed in that foundation increment, so the frontend suite and rendered browser fixtures from the waveform checkpoint were not repeated then.
 
 No GitHub push, installer installation, live application testing, recycling or restoration is part of this local increment. The branch depends on waveform commit `1e64be8` / consolidated parent `ede53f1`; remote checks are required only at an authorized publication checkpoint.

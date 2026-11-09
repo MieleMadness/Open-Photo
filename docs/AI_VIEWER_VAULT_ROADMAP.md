@@ -1,3 +1,7 @@
+## Selected-original cleanup review — local 0.56.98
+
+The read-only foundation now has a Library selection review dialog with explicit checks, preserved related candidates, refresh/retry and stale-response protection. Missing fingerprints are unverified. Complete impact inventory and native read cancellation remain next; Windows recycle/restore stays unavailable. See [the consolidated local evidence and PR queue](LOCAL_ROADMAP_CHECKPOINT_0_56_98.md).
+
 ## Read-only cleanup review — local 0.56.97
 
 Safe cleanup now has a native advisory review foundation. No original files are moved or deleted. Complete impact inventory and review UI come next, followed by journaled recycle/restore under separate acceptance gates. See [scope and delivery stages](RECYCLE_BIN_ROADMAP.md).

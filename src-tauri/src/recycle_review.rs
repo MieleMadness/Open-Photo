@@ -106,9 +106,13 @@ fn inspect(db: &Connection, selected: &Selection, budget: &mut u64) -> Result<It
         notes: vec![],
         related: vec![],
     };
-    if version.as_deref() != Some(&selected.expected_source_version)
-        || selected.expected_source_version.is_empty()
-    {
+    if version.as_deref().is_none_or(str::is_empty) || selected.expected_source_version.is_empty() {
+        item.notes.push(
+            "Source fingerprint is missing; Sync and select the file again before review".into(),
+        );
+        return Ok(item);
+    }
+    if version.as_deref() != Some(&selected.expected_source_version) {
         item.status = Status::Changed;
         item.notes.push(
             "Selection no longer matches the saved snapshot; Sync and select it again".into(),
@@ -316,9 +320,21 @@ mod tests {
         f.index
             .execute("UPDATE media SET source_version=NULL", [])
             .unwrap();
-        assert_eq!(f.review().items[0].status, Status::Changed);
+        assert_eq!(f.review().items[0].status, Status::Unverified);
         f.index.execute("DELETE FROM media", []).unwrap();
         assert!(review(&f.settings, &f.index, "one", vec![f.selection.clone()]).is_err());
+    }
+    #[test]
+    fn missing_selection_fingerprint_is_unverified_without_reading_original() {
+        let f = Fixture::new();
+        let mut selected = f.selection.clone();
+        selected.expected_source_version.clear();
+        let mut budget = HASH_BUDGET;
+        let item = inspect(&f.index, &selected, &mut budget).unwrap();
+        assert_eq!(item.status, Status::Unverified);
+        assert_eq!(budget, HASH_BUDGET);
+        assert!(item.notes.iter().any(|note| note.contains("fingerprint")));
+        assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
     }
     #[test]
     fn same_size_same_timestamp_replacement_is_changed() {

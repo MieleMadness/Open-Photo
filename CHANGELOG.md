@@ -1,3 +1,10 @@
+## 0.56.98 — selected-file cleanup review (local, unreleased)
+
+- Add an explicit selected-originals review dialog with per-file snapshot status, preserved XMP/Live-image candidates, refresh/retry and clear Sync guidance. Retain native dialog focus, Escape dismissal and existing theme/spacing tokens.
+- Bind visible reports to workspace/folder ownership, Sync generation, selected paths/fingerprints and the library snapshot. Discard late replies after close or scope changes; reject malformed, duplicate, foreign and partial responses. Wait for saved workspace settings before native review.
+- Report missing source fingerprints as unverified without reading originals. Keep changed-source detection and read-only source/index/XMP guarantees intact.
+- Keep complete impact inventory, native read cancellation, Windows recycle/restore and all release acceptance gates outstanding. No push, baseline merge, installer or release is included.
+
 ## 0.56.97 — read-only library cleanup review foundation (local, unreleased)
 
 - Add a native advisory review endpoint bound to saved workspace membership, exact index entries and selected source fingerprints. Existing databases open read-only; source and index records remain unchanged.

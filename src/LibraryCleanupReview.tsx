@@ -1,0 +1,48 @@
+import {useLayoutEffect,useRef,useState} from "react";
+import {Modal,ErrorNotice} from "./Ui";
+import {useScopedTask} from "./useScopedTask";
+import {reviewCleanup,type CleanupReview,type CleanupSelection} from "./cleanupReview";
+
+const labels={current:"Matches saved snapshot",changed:"Changed — Sync and select again",unavailable:"Unavailable — check the original folder",unverified:"Not verified — separate review needed"};
+type Props={workspaceId:string;selection:CleanupSelection[];snapshot:unknown;scope:string;disabled?:boolean;selectionCount?:number};
+
+/** Scope includes native roots, Sync generation, selected paths and source fingerprints. */
+export function LibraryCleanupReview({workspaceId,selection,snapshot,scope,disabled,selectionCount=selection.length}:Props){
+  const [open,setOpen]=useState(false);
+  const previous=useRef({snapshot,scope});
+  const current=previous.current.snapshot===snapshot&&previous.current.scope===scope;
+  useLayoutEffect(()=>{
+    if(previous.current.snapshot!==snapshot||previous.current.scope!==scope){
+      previous.current={snapshot,scope};setOpen(false);
+    }
+  },[snapshot,scope]);
+  const tooMany=selectionCount>20;
+  return <>
+    <button className="secondary-button" disabled={disabled||tooMany||!selection.length} title={tooMany?"Select up to 20 files per review":"Check selected originals without changing files"} onClick={()=>setOpen(true)}>Review cleanup…</button>
+    {tooMany&&<span className="results-note">Cleanup review supports up to 20 files at a time.</span>}
+    {open&&current&&<CleanupDialog key={scope} workspaceId={workspaceId} selection={selection} onClose={()=>setOpen(false)}/>}
+  </>;
+}
+
+function CleanupDialog({workspaceId,selection,onClose}:{workspaceId:string;selection:CleanupSelection[];onClose:()=>void}){
+  const task=useScopedTask<CleanupReview>(JSON.stringify([workspaceId,selection]));
+  const names=selection.map(item=>item.path);
+  return <Modal label="Review library cleanup" className="task-dialog cleanup-review" onClose={onClose}>
+    <header><h2>Review library cleanup</h2><button data-initial-focus className="secondary-button" onClick={onClose}>Close</button></header>
+    <p>Check {selection.length} selected original file{selection.length===1?"":"s"} against the saved library snapshot. No files, XMP sidecars or library records will be changed.</p>
+    <p>Removing a folder from Library only removes its reference. Moving originals to Windows Recycle Bin is not enabled.</p>
+    <p className="cleanup-caution"><strong>Impact inventory is incomplete.</strong> Projects, other workspaces, hard-link aliases and unindexed companions have not been checked. A matching snapshot does not mean a file is safe to remove.</p>
+    <div className="feedback-actions"><button className="secondary-button" disabled={task.busy} onClick={()=>void task.run(()=>reviewCleanup(workspaceId,selection))}>{task.busy?"Checking files…":task.value?"Refresh review":"Check selected files"}</button><span role="status">{task.busy?"Reading originals within a 256 MiB budget…":task.value?"Read-only review complete. Files remain unchanged.":""}</span></div>
+    {task.error&&<ErrorNotice title="Cleanup review could not finish" error={task.error}><button className="secondary-button" onClick={()=>void task.run(()=>reviewCleanup(workspaceId,selection))}>Retry review</button></ErrorNotice>}
+    {!task.value&&<ul className="cleanup-files" aria-label="Selected originals">{names.map(path=><li key={path}>{path}</li>)}</ul>}
+    {task.value&&<>
+      <ol className="cleanup-files" aria-label="Reviewed originals">{task.value.items.map(item=><li key={JSON.stringify([item.root,item.path])}>
+        <strong>{item.path}</strong><p>{labels[item.status]}</p>
+        {item.notes.length>0&&<ul>{item.notes.map((note,i)=><li key={i}>{note}</li>)}</ul>}
+        {item.related.length>0&&<details><summary>{item.related.length} related candidate{item.related.length===1?"":"s"} — preserved, not selected</summary><ul>{item.related.map((related,i)=><li key={i}><span>{related.kind==="xmp_candidate"?"XMP candidate":"Live-image identifier match"}</span>: {related.path}</li>)}</ul></details>}
+      </li>)}</ol>
+      <details><summary>Review limits and source safety</summary><ul>{task.value.limitations.map((limit,i)=><li key={i}>{limit}</li>)}</ul></details>
+    </>}
+    <p className="results-note">If originals changed or are missing, close this review, check the folders, use Folders → Sync now, and select the files again. Refresh review only repeats these checks; it does not Sync the library.</p>
+  </Modal>;
+}

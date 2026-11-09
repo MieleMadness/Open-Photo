@@ -1,3 +1,9 @@
+## Selected-file cleanup review — local 0.56.98
+
+Select 1–20 files in Library, choose **Review cleanup…**, then **Check selected files**. Review each original's saved-snapshot status and any preserved XMP/Live-image candidates. **Refresh review** repeats the advisory check; use **Folders → Sync now** separately when the snapshot needs updating. Changing the workspace, source folders, selection or library snapshot closes the review and discards late results.
+
+The impact inventory is explicitly incomplete. Matching files are not declared safe to remove. Recycling, deleting and undo remain unavailable, and closing a review does not stop an already-running bounded native read. Original files, sidecars and library records stay unchanged. See the [local checkpoint and evidence](docs/LOCAL_ROADMAP_CHECKPOINT_0_56_98.md).
+
 ## Read-only cleanup review foundation — local 0.56.97
 
 A native review service now checks selected library files against saved workspace membership and content fingerprints, with bounded reads and explicit changed/unavailable/unverified results. It reports Live-image and XMP candidates without altering them. This is groundwork for safe cleanup: no Recycle Bin action or undo UI is enabled, and originals remain read-only.

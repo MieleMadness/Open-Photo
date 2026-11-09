@@ -1,3 +1,7 @@
+## Safe cleanup review interface — local 0.56.98
+
+Selected-original review, refresh/retry, exact response validation and workspace/folder/selection/snapshot ownership are implemented locally. Native missing fingerprints now report unverified without source reads. Complete impact inventory and native job cancellation remain incomplete in stage 2; no recycle/restore execution is exposed. See [local evidence, dependencies and next priorities](LOCAL_ROADMAP_CHECKPOINT_0_56_98.md). Hands-on acceptance remains deferred and release gates remain closed.
+
 ## Safe cleanup stage 1 — local 0.56.97
 
 The read-only native review foundation is implemented, without enabling file movement. Next: complete reference/companion impact inventory and build the review UI; then implement journaled Windows recycle/restore with explicit confirmation and no permanent-delete fallback. See [the three-stage roadmap](RECYCLE_BIN_ROADMAP.md). Preserve the local-first workflow and deferred pre-V1 shell/installer/drive acceptance.
