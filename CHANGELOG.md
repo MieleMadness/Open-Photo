@@ -1,3 +1,10 @@
+## 0.56.111 — read-only XMP journal path candidates (local, unreleased)
+
+- Inspect bounded saved XMP operation metadata in the existing settings snapshot, without initializing/migrating stores or selecting XML payloads.
+- Label pending, interrupted, completed and retained-decision source-path candidates, preserving removed-workspace ownership and saved operation IDs. Do not treat journal folder names or hashes as current access/ownership proof.
+- Share existing record/byte/candidate budgets, cancellation and fresh scanned-metadata fingerprints, including nonmatching rows. Missing journals remain explicit; unsupported/damaged metadata fails the report.
+- Validate/display the new reference kind without inventing project revisions or verified-content claims. Preserve media/XMP/index records, incomplete inventory and disabled recycle/undo. No push, merge or release is included.
+
 ## 0.56.110 — XMP review intent and returned-operation observation (local, unreleased)
 
 - Observe XMP recovery page/record/snapshot reads and apply/restore/journal decisions through their returned promises, retaining pending work after unmount.

@@ -5,7 +5,7 @@ import {reviewCleanup,type CleanupReview,type CleanupSelection} from "./cleanupR
 import {cleanupSavedState,sameCleanupState,subscribeCleanupState} from "./cleanupSavedState";
 
 const labels={current:"Matches saved snapshot",changed:"Changed — Sync and select again",unavailable:"Unavailable — check the original folder",unverified:"Not verified — separate review needed"};
-const referenceLabels={workspace_folder:"Workspace folder",collection:"Collection",project:"Saved project",project_history:"Earlier project save",legacy_project:"Folder-owned project",legacy_project_history:"Earlier folder-owned project save",legacy_sequence:"Folder-owned sequence",legacy_sequence_history:"Earlier folder-owned sequence save",workspace_history:"Earlier workspace folders",collection_history:"Earlier collection",transition_base:"Transition source snapshot",transition_draft:"Current transition draft",transition_revision:"Saved transition revision"};
+const referenceLabels={xmp_operation:"Saved XMP journal path",workspace_folder:"Workspace folder",collection:"Collection",project:"Saved project",project_history:"Earlier project save",legacy_project:"Folder-owned project",legacy_project_history:"Earlier folder-owned project save",legacy_sequence:"Folder-owned sequence",legacy_sequence_history:"Earlier folder-owned sequence save",workspace_history:"Earlier workspace folders",collection_history:"Earlier collection",transition_base:"Transition source snapshot",transition_draft:"Current transition draft",transition_revision:"Saved transition revision"};
 type Props={workspaceId:string;selection:CleanupSelection[];snapshot:unknown;scope:string;disabled?:boolean;selectionCount?:number};
 
 /** Scope includes native roots, Sync generation, selected paths and source fingerprints. */

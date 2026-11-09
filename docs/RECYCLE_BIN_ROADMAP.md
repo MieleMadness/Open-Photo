@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.110
+# Safe library cleanup — local 0.56.111
+
+## Saved XMP journal path candidates — local 0.56.111
+
+Cleanup now lists saved XMP journal path candidates for selected originals, including pending proposals, interrupted/completed operations and retained decisions in other or removed workspaces. These are lexical path references, not verified XML, physical identity or sidecar ownership.
+
+The scanner shares existing limits and two-pass metadata comparison; proposal XML integrity, staging/folder bindings and complete companion/reference coverage remain outside this increment. Stage 2 stays incomplete and recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_XMP_JOURNAL_PATHS_0_56_111.md).
 
 ## XMP review/recovery work observation — local 0.56.110
 
@@ -81,6 +87,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.111 passed 579 frontend tests across 85 files and 581 full native tests (9 opt-in/child modes ignored), TypeScript/build, warnings-denied Clippy, combined feature compilation and Rust formatting. Mocked light/dark/narrow fixtures display saved XMP journal paths without implying XML/ownership verification. All 68 original mixed-worktree hashes remain unchanged; generated output uses F:. See [the journal-path checkpoint](LOCAL_CLEANUP_XMP_JOURNAL_PATHS_0_56_111.md).
 
 0.56.110 passed 572 frontend tests across 85 files (61 focused), TypeScript/build, 66 targeted native cleanup tests and Rust formatting. Native functional code is unchanged; no full native/lint/feature rerun was requested. Synthetic fixtures cover the actual XMP review consent/binding and pending apply after unmount, with no actual metadata writes. All 68 original mixed-worktree hashes remain unchanged; generated output uses F:. See [the XMP-work checkpoint](LOCAL_CLEANUP_XMP_REVIEW_WORK_0_56_110.md).
 

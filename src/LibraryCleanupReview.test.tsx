@@ -25,6 +25,17 @@ afterEach(()=>{cleanup();vi.resetAllMocks();});
 function open(){fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));}
 function check(){fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));}
 
+it("shows saved XMP journal path candidates without implying XML or sidecar verification",async()=>{
+  const value=report();value.impact.items[0].references=[{kind:"xmp_operation",workspace_id:"removed",workspace_name:null,name:"Pending XMP proposal",id:"7",revision:null,history_id:null}];
+  value.impact.limitations.push("XMP journal path metadata is inspected; XML integrity and sidecar ownership are not checked");
+  nativeReview.mockResolvedValue(value);render(<LibraryCleanupReview {...props}/>);open();check();
+  await screen.findByText("Pending XMP proposal");expect(screen.getByText(/Saved XMP journal path:/)).toBeTruthy();expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();
+});
+it.each([{id:"0"},{id:"-1"},{id:"9007199254740992"},{id:"row"},{revision:2},{history_id:1}])("rejects malformed XMP journal identity/revision claims %j",async invalid=>{
+  const value=report();value.impact.items[0].references=[{kind:"xmp_operation",workspace_id:"one",workspace_name:null,name:"Saved XMP path",id:"7",revision:null,history_id:null,...invalid}];nativeReview.mockResolvedValue(value);
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/inventory is incomplete or invalid/);
+});
+
 const aliasEntry={root:"C:\\Photos",path:"C:\\Photos\\alias.jpg",expected_source_version:"source-v1:alias"};
 function aliasReport():CleanupReview{
   const value=report();value.items.push({...aliasEntry,status:"current",notes:[],related:[]});

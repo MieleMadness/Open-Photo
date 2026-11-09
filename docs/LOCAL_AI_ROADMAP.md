@@ -1,3 +1,9 @@
+## Saved XMP journal path candidates — local 0.56.111
+
+Cleanup now lists saved XMP journal path candidates for selected originals, including pending proposals, interrupted/completed operations and retained decisions in other or removed workspaces. These are lexical path references, not verified XML, physical identity or sidecar ownership.
+
+The scanner shares existing limits and two-pass metadata comparison; proposal XML integrity, staging/folder bindings and complete companion/reference coverage remain outside this increment. Stage 2 stays incomplete and recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_XMP_JOURNAL_PATHS_0_56_111.md).
+
 ## XMP review/recovery work observation — local 0.56.110
 
 Open XMP proposal/recovery reviews now invalidate cleanup results and block checks. Page, saved-record and snapshot reads, plus apply/restore/keep/cancel requests, remain observed until their responses exit, including after navigation or unmount. Closing an idle review releases only its review-intent blocker; it does not decide, cancel or alter a proposal.

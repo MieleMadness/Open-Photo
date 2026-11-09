@@ -13,6 +13,8 @@ const MAX_REFERENCES: usize = 256;
 mod legacy;
 #[path = "recycle_impact_transitions.rs"]
 mod transitions;
+#[path = "recycle_impact_xmp.rs"]
+mod xmp;
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Reference {
@@ -564,6 +566,7 @@ pub(crate) fn scan_with_content(
         .unchecked_transaction()
         .map_err(|_| "Saved settings snapshot is unavailable")?;
     scan.settings(&settings_tx)?;
+    scan.xmp_references(&settings_tx)?;
     if let Some(projects) = projects {
         let tx = projects
             .unchecked_transaction()
@@ -585,11 +588,11 @@ pub(crate) fn scan_with_content(
 mod tests {
     use super::*;
     use rusqlite::params;
-    const ROOT: &str = "C:\\Media";
-    fn selection() -> Vec<Selection> {
+    pub(super) const ROOT: &str = "C:\\Media";
+    pub(super) fn selection() -> Vec<Selection> {
         serde_json::from_value(serde_json::json!([{"root":ROOT,"path":format!("{ROOT}\\one.jpg"),"expected_source_version":"saved"}])).unwrap()
     }
-    fn settings() -> Connection {
+    pub(super) fn settings() -> Connection {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch("CREATE TABLE user_data(key TEXT PRIMARY KEY,value TEXT);")
             .unwrap();
