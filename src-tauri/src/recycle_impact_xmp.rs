@@ -5,11 +5,46 @@ impl Scan<'_> {
         if !self.table_present(db, "xmp_operations")? {
             return Ok(());
         }
-        self.note("Stored XMP snapshot hashes are checked; XML semantics, staging files, folder identities and sidecar ownership are not checked");
-        let size="length(CAST(workspace AS BLOB))+length(CAST(root AS BLOB))+length(CAST(path AS BLOB))+length(CAST(state AS BLOB))+length(CAST(candidate_hash AS BLOB))+coalesce(length(CAST(original_hash AS BLOB)),0)+coalesce(length(CAST(original AS BLOB)),0)+length(CAST(candidate AS BLOB))";
+        self.note("Stored XMP snapshot hashes are checked; XML semantics, recovery/staging files, live folder identities and sidecar ownership are not checked");
+        let columns = [
+            "identity",
+            "source_identity",
+            "root_identity",
+            "source_hash",
+            "decision_hash",
+            "backup_name",
+        ];
+        let mut present = Vec::new();
+        for column in columns {
+            let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('xmp_operations') WHERE name=?1)",[column],|row|row.get(0)).map_err(|_|"XMP binding schema is unavailable")?;
+            self.record(column.as_bytes())?;
+            self.record(if exists { b"present" } else { b"absent" })?;
+            if !exists {
+                self.note("Some recorded XMP recovery/binding fields are unavailable; those fields were not checked");
+            }
+            present.push(exists);
+        }
+        let mut size=String::from("length(CAST(workspace AS BLOB))+length(CAST(root AS BLOB))+length(CAST(path AS BLOB))+length(CAST(state AS BLOB))+length(CAST(candidate_hash AS BLOB))+coalesce(length(CAST(original_hash AS BLOB)),0)+coalesce(length(CAST(original AS BLOB)),0)+length(CAST(candidate AS BLOB))");
+        for (column, exists) in columns.iter().zip(&present) {
+            if *exists {
+                size.push_str(&format!("+coalesce(length(CAST({column} AS BLOB)),0)"));
+            }
+        }
         let bounded = |column: &str| format!("CASE WHEN {size}<=?1 THEN {column} END");
+        let extras = columns
+            .iter()
+            .zip(&present)
+            .map(|(name, exists)| {
+                if *exists {
+                    bounded(name)
+                } else {
+                    "NULL".into()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(",");
         let sql = format!(
-            "SELECT id,{size},{},{},{},{},{},{},{},{} FROM xmp_operations ORDER BY id LIMIT 1001",
+            "SELECT id,{size},{},{},{},{},{},{},{},{},{extras} FROM xmp_operations ORDER BY id LIMIT 1001",
             bounded("workspace"),
             bounded("root"),
             bounded("path"),
@@ -52,6 +87,37 @@ impl Scan<'_> {
             let original: Option<String> =
                 row.get(8).map_err(|_| "Invalid XMP original snapshot")?;
             let candidate: String = row.get(9).map_err(|_| "Invalid XMP candidate snapshot")?;
+            let mut bindings = Vec::new();
+            for index in 10..16 {
+                let value: Option<String> =
+                    row.get(index).map_err(|_| "Invalid recorded XMP binding")?;
+                bindings.push(value);
+            }
+            for (index, value) in bindings.iter().enumerate() {
+                if let Some(value) = value {
+                    if index == 3 || index == 4 {
+                        if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+                            return Err("Invalid recorded XMP source or decision hash".into());
+                        }
+                    } else {
+                        label(value, 256)?;
+                    }
+                }
+            }
+            if let Some(name) = &bindings[5] {
+                let prefix = format!(".openphoto-xmp-original-{id}-");
+                let pid = name
+                    .strip_prefix(&prefix)
+                    .and_then(|name| name.strip_suffix(".bak"))
+                    .ok_or("Unsafe recorded XMP recovery filename")?;
+                if pid.is_empty() || pid.len() > 20 || !pid.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err("Unsafe recorded XMP recovery filename".into());
+                }
+                if original.is_none() {
+                    return Err("Recorded XMP recovery original has no saved snapshot".into());
+                }
+                self.note("Recorded XMP recovery originals are referenced; their files, contents and ownership are not checked");
+            }
             let digest = |text: &str| format!("{:x}", Sha256::digest(text.as_bytes()));
             (self.check)()?;
             if digest(&candidate) != hash || original.as_deref().map(digest) != original_hash {
@@ -77,8 +143,17 @@ impl Scan<'_> {
                 _ => return Err("Unsupported XMP journal state".into()),
             };
             self.record(
-                &serde_json::to_vec(&(id, &workspace, &root, &path, &state, &hash, &original_hash))
-                    .map_err(|e| e.to_string())?,
+                &serde_json::to_vec(&(
+                    id,
+                    &workspace,
+                    &root,
+                    &path,
+                    &state,
+                    &hash,
+                    &original_hash,
+                    &bindings,
+                ))
+                .map_err(|e| e.to_string())?,
             )?;
             self.record(original.as_deref().unwrap_or("").as_bytes())?;
             self.record(candidate.as_bytes())?;
@@ -118,7 +193,7 @@ mod tests {
     }
     fn insert(db: &Connection, id: i64, path: &str, state: &str) {
         db.execute(
-            "INSERT INTO xmp_operations VALUES(?1,'removed',?2,?3,?4,?5,NULL,'<xmp/>',NULL)",
+            "INSERT INTO xmp_operations(id,workspace,root,path,state,candidate_hash,original,candidate,original_hash) VALUES(?1,'removed',?2,?3,?4,?5,NULL,'<xmp/>',NULL)",
             rusqlite::params![
                 id,
                 super::super::tests::ROOT,
@@ -343,5 +418,137 @@ mod tests {
         let changes = db.total_changes();
         assert!(scan(&db, None, &selection(), &|| Err("cancelled".into())).is_err());
         assert_eq!(db.total_changes(), changes);
+    }
+    fn modern() -> Connection {
+        let db = fixture();
+        for column in [
+            "identity",
+            "source_identity",
+            "root_identity",
+            "source_hash",
+            "decision_hash",
+            "backup_name",
+        ] {
+            db.execute_batch(&format!(
+                "ALTER TABLE xmp_operations ADD COLUMN {column} TEXT"
+            ))
+            .unwrap();
+        }
+        db
+    }
+    fn original(db: &Connection) {
+        db.execute(
+            "UPDATE xmp_operations SET original='retained',original_hash=?1",
+            [format!("{:x}", Sha256::digest(b"retained"))],
+        )
+        .unwrap();
+    }
+    #[test]
+    fn recorded_recovery_names_are_bounded_without_opening_files() {
+        let db = modern();
+        insert(&db, 7, &selection()[0].path, "applied");
+        original(&db);
+        db.execute("UPDATE xmp_operations SET backup_name='.openphoto-xmp-original-7-42.bak',source_identity='1:2:3',root_identity='1:2:4'",[]).unwrap();
+        let changes = db.total_changes();
+        let (report, _) = scan(&db, None, &selection(), &|| Ok(())).unwrap();
+        assert_eq!(db.total_changes(), changes);
+        assert!(report
+            .limitations
+            .iter()
+            .any(|note| note.contains("their files, contents and ownership are not checked")));
+    }
+    #[test]
+    fn unsafe_or_cross_operation_recovery_names_fail_even_without_path_matches() {
+        for name in [
+            "../saved.bak",
+            "C:\\outside.bak",
+            ".openphoto-xmp-original-8-42.bak",
+            ".openphoto-xmp-original-7-.bak",
+            ".openphoto-xmp-original-7-42:stream.bak",
+            ".openphoto-xmp-original-7-123456789012345678901.bak",
+        ] {
+            let db = modern();
+            insert(
+                &db,
+                7,
+                &format!("{}\\other.jpg", super::super::tests::ROOT),
+                "applied",
+            );
+            original(&db);
+            db.execute("UPDATE xmp_operations SET backup_name=?1", [name])
+                .unwrap();
+            assert!(scan(&db, None, &selection(), &|| Ok(())).is_err());
+        }
+    }
+    #[test]
+    fn recovery_reference_requires_a_retained_original_snapshot() {
+        let db = modern();
+        insert(&db, 7, &selection()[0].path, "applied");
+        db.execute(
+            "UPDATE xmp_operations SET backup_name='.openphoto-xmp-original-7-42.bak'",
+            [],
+        )
+        .unwrap();
+        assert!(scan(&db, None, &selection(), &|| Ok(())).is_err());
+    }
+    #[test]
+    fn every_recorded_binding_and_recovery_field_changes_the_fresh_fingerprint() {
+        for (column, value) in [
+            ("identity", "1:2:3"),
+            ("source_identity", "1:2:3"),
+            ("root_identity", "1:2:3"),
+            ("source_hash", &"a".repeat(64)),
+            ("decision_hash", &"b".repeat(64)),
+            ("backup_name", ".openphoto-xmp-original-7-42.bak"),
+        ] {
+            let db = modern();
+            insert(
+                &db,
+                7,
+                &format!("{}\\other.jpg", super::super::tests::ROOT),
+                "applied",
+            );
+            original(&db);
+            let (_, before) = scan(&db, None, &selection(), &|| Ok(())).unwrap();
+            db.execute(&format!("UPDATE xmp_operations SET {column}=?1"), [value])
+                .unwrap();
+            let (_, after) = scan(&db, None, &selection(), &|| Ok(())).unwrap();
+            assert_ne!(before, after);
+        }
+    }
+    #[test]
+    fn legacy_missing_fields_are_explicit_and_schema_changes_invalidate_snapshots() {
+        let db = fixture();
+        insert(&db, 7, &selection()[0].path, "prepared");
+        let (report, before) = scan(&db, None, &selection(), &|| Ok(())).unwrap();
+        assert!(
+            report
+                .limitations
+                .iter()
+                .any(|note| note
+                    .contains("Some recorded XMP recovery/binding fields are unavailable"))
+        );
+        db.execute_batch("ALTER TABLE xmp_operations ADD COLUMN source_hash TEXT")
+            .unwrap();
+        let (_, after) = scan(&db, None, &selection(), &|| Ok(())).unwrap();
+        assert_ne!(before, after);
+    }
+    #[test]
+    fn malformed_and_oversized_binding_values_fail_without_modification() {
+        for (column, value) in [
+            ("source_hash", "bad".into()),
+            ("decision_hash", "x".repeat(64)),
+            ("root_identity", "\n".into()),
+            ("source_identity", "x".repeat(257)),
+            ("identity", "x".repeat(MAX_ROW + 1)),
+        ] {
+            let db = modern();
+            insert(&db, 7, &selection()[0].path, "prepared");
+            db.execute(&format!("UPDATE xmp_operations SET {column}=?1"), [value])
+                .unwrap();
+            let changes = db.total_changes();
+            assert!(scan(&db, None, &selection(), &|| Ok(())).is_err());
+            assert_eq!(db.total_changes(), changes);
+        }
     }
 }

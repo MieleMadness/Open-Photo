@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.112
+# Safe library cleanup — local 0.56.113
+
+## Recorded XMP recovery/binding references — local 0.56.113
+
+Cleanup now includes recorded XMP recovery filenames, source/folder/sidecar identities and source/decision hashes in its bounded journal fingerprint. Unsafe or cross-operation recovery names and inconsistent recovery references fail the read-only review. Legacy missing fields remain explicitly unchecked rather than being migrated or invented.
+
+Actual recovery/staging file inspection, physical identities/ownership, the separate folder-binding table and complete companion coverage remain unresolved. Stage 2 stays incomplete and recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_XMP_BINDING_RECORDS_0_56_113.md).
 
 ## Stored XMP snapshot byte integrity — local 0.56.112
 
@@ -93,6 +99,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.113 passed 592 full native tests (9 opt-in/child modes ignored), 84 focused cleanup cases, 103 targeted frontend contract/recovery tests, TypeScript/build, warnings-denied Clippy, combined feature compilation and Rust formatting. Frontend production code is unchanged; no full frontend rerun was requested. Mocked rendered compatibility passed; all 68 original mixed-worktree hashes remain unchanged and generated output uses F:. See [the recorded-binding checkpoint](LOCAL_CLEANUP_XMP_BINDING_RECORDS_0_56_113.md).
 
 0.56.112 passed 586 full native tests (9 opt-in/child modes ignored), including 78 focused cleanup cases, 103 targeted frontend contract/recovery tests, TypeScript/build, warnings-denied Clippy, combined feature compilation and Rust formatting. Frontend production code is unchanged; no full frontend rerun was requested. Mocked light/dark/narrow compatibility checks passed. All 68 original mixed-worktree hashes remain unchanged; generated output uses F:. See [the stored-snapshot checkpoint](LOCAL_CLEANUP_XMP_SNAPSHOT_HASHES_0_56_112.md).
 

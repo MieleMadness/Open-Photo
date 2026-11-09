@@ -1,3 +1,9 @@
+## Recorded XMP recovery/binding references — local 0.56.113
+
+Cleanup now includes recorded XMP recovery filenames, source/folder/sidecar identities and source/decision hashes in its bounded journal fingerprint. Unsafe or cross-operation recovery names and inconsistent recovery references fail the read-only review. Legacy missing fields remain explicitly unchecked rather than being migrated or invented.
+
+Actual recovery/staging file inspection, physical identities/ownership, the separate folder-binding table and complete companion coverage remain unresolved. Stage 2 stays incomplete and recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_XMP_BINDING_RECORDS_0_56_113.md).
+
 ## Stored XMP snapshot byte integrity — local 0.56.112
 
 Cleanup now checks stored XMP original/proposal bytes against their saved SHA-256 hashes within the existing inventory budgets. Both matching and nonmatching journal rows are checked, and their bytes enter the fresh-snapshot comparison. Damaged, inconsistent or oversized records fail the advisory review without changing them.

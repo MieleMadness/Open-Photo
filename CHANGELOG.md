@@ -1,3 +1,10 @@
+## 0.56.113 — recorded XMP recovery/binding metadata (local, unreleased)
+
+- Inspect available identity/source/root/hash/decision/recovery-name fields without schema initialization or migration. Include column availability, values and bytes in shared bounds and both fresh snapshots, including nonmatching rows.
+- Require bounded nonempty identity text and SHA-256-shaped source/decision hashes. Validate recorded recovery filenames against the operation ID and existing numeric PID/suffix shape; require a retained original snapshot.
+- Keep legacy missing fields explicit and preserve all records on failure. Do not open recovery files, resolve identities, prove ownership, authorize restores or add write commands.
+- Add legacy/schema, unsafe-name, missing-original, changed-field and bounds fixtures. No push, merge or release is included.
+
 ## 0.56.112 — bounded stored XMP snapshot hash checks (local, unreleased)
 
 - Extend journal scanning to bounded original/candidate text and original hashes. Require exact candidate digest and original/hash optional-pair consistency without parsing or rewriting XML.
