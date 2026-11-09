@@ -1,3 +1,10 @@
+## 0.56.101 — legacy and settings-recovery candidates (local, unreleased)
+
+- Inventory folder-owned legacy single/sequence projects and earlier saves, including supported v1/v2/v3 documents. Preserve absent revision information and orphan-history limitations without migrating stores or inventing source folders.
+- Inspect earlier workspace and collection settings; retain archived names and separate earlier settings from current references. Keep historical collection workspace names unknown when they were not recorded together.
+- Use nullable workspace ownership for legacy candidates and reject fabricated ownership in the frontend. Include scanned legacy/settings history in the existing fresh-snapshot fingerprint comparison.
+- Share record, workspace, folder, path, byte and candidate limits across current and historical data. Preserve cancellation and source/XMP/index/store safety; transition drafts, unsaved state, physical aliases and companion ownership remain incomplete. No recycle, push, merge or release is enabled.
+
 ## 0.56.100 — saved-reference impact candidates (local, unreleased)
 
 - Add read-only saved workspace-folder, manual-collection, workspace-project and recovery-snapshot reference candidates to cleanup review. Include overlapping roots, other/removed workspaces and standalone audio bindings; display names and saved revisions.

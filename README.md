@@ -1,3 +1,9 @@
+## Legacy and earlier-settings references — local 0.56.101
+
+Cleanup review now also lists folder-owned legacy projects/sequences, their earlier saves, and earlier workspace-folder/collection settings. Legacy drafts keep their folder ownership rather than receiving an invented workspace. Earlier legacy saves use the parent's current saved folder as a candidate; missing parents and original historical locations remain unresolved.
+
+All checks stay read-only and explicitly incomplete. Current/history scans share the existing limits, cancellation and fresh-snapshot comparison. Transition proposals, unsaved state, physical aliases and proven companion/sidecar ownership remain outstanding; recycling/undo stays disabled. See [scope and local evidence](docs/LOCAL_CLEANUP_LEGACY_0_56_101.md).
+
 ## Saved-reference review — local 0.56.100
 
 Cleanup review now lists saved workspace-folder, manual-collection, project and earlier-save references for each selected original, including references in other or removed workspaces. Names and saved revisions help you inspect usage. A zero count does not establish that a file is unused.

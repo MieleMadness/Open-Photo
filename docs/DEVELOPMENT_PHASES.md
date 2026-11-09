@@ -1,3 +1,7 @@
+## Safe cleanup legacy/settings recovery — local 0.56.101
+
+Folder-owned single/multi legacy drafts and history, plus earlier workspace/collection settings, are now read-only inventory candidates on local parent `18566de`. Nullable legacy workspace ownership, unknown historical revisions and unresolved source locations remain explicit. The current/history scans share bounds and fresh-record comparison. This remains partial stage 2; no cleanup execution, publication or release is enabled. See [the local checkpoint](LOCAL_CLEANUP_LEGACY_0_56_101.md).
+
 ## Safe cleanup saved-reference candidates — local 0.56.100
 
 Saved workspace-folder, manual-collection, workspace-project and earlier-save candidates are implemented locally on `c9a81d2`. Native reads preserve existing stores and source media; scanned-record changes force refresh. This is partial stage 2, with legacy/transition drafts, unsaved state, physical aliases and proven companion/sidecar ownership still outstanding. No cleanup execution is exposed. See [scope, evidence and next priorities](LOCAL_CLEANUP_IMPACT_0_56_100.md). Local-first development and deferred pre-V1 acceptance remain in force.

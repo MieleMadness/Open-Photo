@@ -9,11 +9,13 @@ const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ROW: usize = 2 * 1024 * 1024;
 const MAX_DOCUMENTS: usize = 1000;
 const MAX_REFERENCES: usize = 256;
+#[path = "recycle_impact_legacy.rs"]
+mod legacy;
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Reference {
     kind: &'static str,
-    workspace_id: String,
+    workspace_id: Option<String>,
     workspace_name: Option<String>,
     name: String,
     id: String,
@@ -45,6 +47,9 @@ struct Scan<'a> {
     remaining: usize,
     references: usize,
     documents: usize,
+    roots: usize,
+    paths: usize,
+    workspaces: usize,
     names: BTreeMap<String, String>,
     stamp: Sha256,
     report: Impact,
@@ -123,6 +128,20 @@ fn within(path: &str, root: &str) -> bool {
             .strip_prefix(root)
             .is_some_and(|suffix| suffix.starts_with('/'))
 }
+fn decode_setting(raw: &str) -> Result<serde_json::Value, String> {
+    let mut value: serde_json::Value =
+        serde_json::from_str(raw).map_err(|_| "Saved reference settings need repair")?;
+    if value.get("schemaVersion").is_some() {
+        if value["schemaVersion"] != 1 {
+            return Err("Unsupported saved reference settings version".into());
+        }
+        value = value
+            .get("value")
+            .cloned()
+            .ok_or("Saved reference settings need repair")?;
+    }
+    Ok(value)
+}
 fn label(value: &str, max: usize) -> Result<(), String> {
     if value.is_empty() || value.len() > max || value.chars().any(char::is_control) {
         return Err("Saved reference identity or name needs repair".into());
@@ -174,13 +193,21 @@ impl Scan<'_> {
         let raw = self
             .setting(db, "openphoto.workspaces")?
             .ok_or("Saved workspace references are unavailable")?;
-        let workspaces: Vec<Workspace> =
-            serde_json::from_str(&raw).map_err(|_| "Saved workspace references need repair")?;
-        if workspaces.len() > 1000 {
+        self.workspace_value(&raw, None)?;
+        let raw = self
+            .setting(db, "openphoto.collections")?
+            .unwrap_or_else(|| "[]".into());
+        self.collection_value(&raw, None)?;
+        self.settings_history(db)
+    }
+    fn workspace_value(&mut self, raw: &str, history: Option<i64>) -> Result<(), String> {
+        let workspaces: Vec<Workspace> = serde_json::from_value(decode_setting(raw)?)
+            .map_err(|_| "Saved workspace references need repair")?;
+        self.workspaces += workspaces.len();
+        if self.workspaces > 1000 {
             return Err("Too many saved workspaces for this review".into());
         }
         let mut ids = HashSet::new();
-        let mut roots = 0;
         for workspace in &workspaces {
             (self.check)()?;
             label(&workspace.id, 120)?;
@@ -190,16 +217,18 @@ impl Scan<'_> {
             if !workspace.name.is_empty() {
                 label(&workspace.name, 1024)?;
             }
-            self.names
-                .insert(workspace.id.clone(), workspace.name.clone());
+            if history.is_none() {
+                self.names
+                    .insert(workspace.id.clone(), workspace.name.clone());
+            }
             let folders = if workspace.roots.is_empty() {
                 vec![workspace.root.clone()]
             } else {
                 workspace.roots.clone()
             };
             for root in folders.into_iter().filter(|root| !root.is_empty()) {
-                roots += 1;
-                if roots > 5000 {
+                self.roots += 1;
+                if self.roots > 5000 {
                     return Err("Too many saved folder references for this review".into());
                 }
                 let root_key = key(&root)?;
@@ -208,13 +237,14 @@ impl Scan<'_> {
                         self.add(
                             selected,
                             Reference {
-                                kind: "workspace_folder",
-                                workspace_id: workspace.id.clone(),
-                                workspace_name: self
-                                    .names
-                                    .get(&workspace.id)
-                                    .filter(|s| !s.is_empty())
-                                    .cloned(),
+                                kind: if history.is_some() {
+                                    "workspace_history"
+                                } else {
+                                    "workspace_folder"
+                                },
+                                workspace_id: Some(workspace.id.clone()),
+                                workspace_name: (!workspace.name.is_empty())
+                                    .then(|| workspace.name.clone()),
                                 name: if workspace.name.is_empty() {
                                     workspace.id.clone()
                                 } else {
@@ -222,31 +252,20 @@ impl Scan<'_> {
                                 },
                                 id: root.clone(),
                                 revision: None,
-                                history_id: None,
+                                history_id: history,
                             },
                         )?;
                     }
                 }
             }
         }
-        let raw = self
-            .setting(db, "openphoto.collections")?
-            .unwrap_or_else(|| "[]".into());
-        let mut value: serde_json::Value =
-            serde_json::from_str(&raw).map_err(|_| "Saved collection references need repair")?;
-        if value.get("schemaVersion").is_some() {
-            if value["schemaVersion"] != 1 {
-                return Err("Unsupported saved collection reference version".into());
-            }
-            value = value
-                .get("value")
-                .cloned()
-                .ok_or("Saved collection references need repair")?;
-        }
+        Ok(())
+    }
+    fn collection_value(&mut self, raw: &str, history: Option<i64>) -> Result<(), String> {
+        let value = decode_setting(raw)?;
         let collections: Vec<Collection> =
             serde_json::from_value(value).map_err(|_| "Saved collection references need repair")?;
         let mut ids = HashSet::new();
-        let mut paths = 0;
         for collection in collections {
             label(&collection.id, 120)?;
             label(&collection.workspace, 120)?;
@@ -257,8 +276,8 @@ impl Scan<'_> {
             let mut matched = HashSet::new();
             for path in collection.paths {
                 (self.check)()?;
-                paths += 1;
-                if paths > 50_000 {
+                self.paths += 1;
+                if self.paths > 50_000 {
                     return Err("Too many saved collection paths for this review".into());
                 }
                 let candidate = key(&path)?;
@@ -267,17 +286,24 @@ impl Scan<'_> {
                         self.add(
                             selected,
                             Reference {
-                                kind: "collection",
-                                workspace_id: collection.workspace.clone(),
-                                workspace_name: self
-                                    .names
-                                    .get(&collection.workspace)
-                                    .filter(|s| !s.is_empty())
-                                    .cloned(),
+                                kind: if history.is_some() {
+                                    "collection_history"
+                                } else {
+                                    "collection"
+                                },
+                                workspace_id: Some(collection.workspace.clone()),
+                                workspace_name: if history.is_some() {
+                                    None
+                                } else {
+                                    self.names
+                                        .get(&collection.workspace)
+                                        .filter(|s| !s.is_empty())
+                                        .cloned()
+                                },
                                 name: collection.name.clone(),
                                 id: collection.id.clone(),
                                 revision: None,
-                                history_id: None,
+                                history_id: history,
                             },
                         )?;
                     }
@@ -417,7 +443,7 @@ impl Scan<'_> {
                                 selected,
                                 Reference {
                                     kind,
-                                    workspace_id: workspace.clone(),
+                                    workspace_id: Some(workspace.clone()),
                                     workspace_name: self
                                         .names
                                         .get(&workspace)
@@ -448,9 +474,9 @@ pub(crate) fn scan(
     if selection.is_empty() || selection.len() > 20 {
         return Err("Review 1–20 selected library files".into());
     }
-    let mut scan=Scan{remaining:MAX_BYTES,references:0,documents:0,names:BTreeMap::new(),stamp:Sha256::new(),keys:selection.iter().map(|s|key(&s.path)).collect::<Result<_,_>>()?,check,report:Impact{complete:false,items:selection.iter().map(|s|Item{root:s.root.clone(),path:s.path.clone(),references:vec![]}).collect(),limitations:vec![
+    let mut scan=Scan{remaining:MAX_BYTES,references:0,documents:0,roots:0,paths:0,workspaces:0,names:BTreeMap::new(),stamp:Sha256::new(),keys:selection.iter().map(|s|key(&s.path)).collect::<Result<_,_>>()?,check,report:Impact{complete:false,items:selection.iter().map(|s|Item{root:s.root.clone(),path:s.path.clone(),references:vec![]}).collect(),limitations:vec![
         "Saved paths are lexical candidates; hard-link, symlink, short-name and non-ASCII case aliases are not resolved".into(),
-        "Unsaved editor changes, legacy drafts, transition proposal bases/revisions, settings recovery history and unindexed companions are not inventoried".into(),
+        "Unsaved editor changes, transition proposal bases/revisions and unindexed companions are not inventoried".into(),
         "These references do not prove a complete impact inventory or permission to remove originals".into(),
     ]}};
     let settings_tx = settings
@@ -462,6 +488,7 @@ pub(crate) fn scan(
             .unchecked_transaction()
             .map_err(|_| "Project reference snapshot is unavailable")?;
         scan.projects(&tx)?;
+        scan.legacy_projects(&tx)?;
     } else {
         scan.record(b"project store unavailable")?;
         scan.report.limitations.push("Project reference store is unavailable; projects and recovery snapshots were not checked".into());
@@ -532,7 +559,8 @@ mod tests {
         );
         assert!(refs
             .iter()
-            .any(|r| r.kind == "collection" && r.workspace_id == "removed-workspace"));
+            .any(|r| r.kind == "collection"
+                && r.workspace_id.as_deref() == Some("removed-workspace")));
         assert!(refs
             .iter()
             .any(|r| r.kind == "project" && r.revision == Some(2)));

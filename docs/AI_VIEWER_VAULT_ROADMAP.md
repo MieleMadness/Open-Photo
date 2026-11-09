@@ -1,3 +1,7 @@
+## Legacy and settings-recovery candidates — local 0.56.101
+
+Cleanup inventory now includes folder-owned legacy drafts/history and earlier workspace/collection settings, sharing cancellation, snapshot comparison and existing bounds. Historical locations and orphan sources remain unresolved when not recorded; no workspace ownership is invented. Transition proposals, unsaved state, physical aliases and companion/sidecar proof stay next. See [the local checkpoint](LOCAL_CLEANUP_LEGACY_0_56_101.md).
+
 ## Saved-reference candidates — local 0.56.100
 
 Cleanup review now shows saved workspace/collection/project/recovery candidates, with bounded cancellable reads and fresh scanned-record comparison. The report remains incomplete: legacy and transition drafts, unsaved edits, physical aliases and companion/sidecar ownership are next. No recycle/restore is enabled. See [the local checkpoint](LOCAL_CLEANUP_IMPACT_0_56_100.md).

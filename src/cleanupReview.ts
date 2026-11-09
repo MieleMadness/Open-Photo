@@ -6,7 +6,7 @@ export type CleanupItem = {
   root:string;path:string;status:"current"|"changed"|"unavailable"|"unverified";
   notes:string[];related:{path:string;kind:"xmp_candidate"|"live_asset_id_match"}[];
 };
-export type SavedReference={kind:"workspace_folder"|"collection"|"project"|"project_history";workspace_id:string;workspace_name:string|null;name:string;id:string;revision:number|null;history_id:number|null};
+export type SavedReference={kind:"workspace_folder"|"collection"|"project"|"project_history"|"legacy_project"|"legacy_project_history"|"legacy_sequence"|"legacy_sequence_history"|"workspace_history"|"collection_history";workspace_id:string|null;workspace_name:string|null;name:string;id:string;revision:number|null;history_id:number|null};
 export type CleanupImpact={complete:false;items:{root:string;path:string;references:SavedReference[]}[];limitations:string[]};
 export type CleanupReview = {read_only:true;items:CleanupItem[];limitations:string[];impact:CleanupImpact};
 const statuses = new Set(["current","changed","unavailable","unverified"]);
@@ -18,7 +18,7 @@ function validImpact(impact:CleanupImpact,selection:CleanupSelection[]){
   let count=0;
   return impact.items.every(item=>item&&expected.delete(JSON.stringify([item.root,item.path]))&&Array.isArray(item.references)&&item.references.every(ref=>{
     count++;
-    return count<=256&&ref&&["workspace_folder","collection","project","project_history"].includes(ref.kind)&&typeof ref.workspace_id==="string"&&!!ref.workspace_id&&typeof ref.id==="string"&&!!ref.id&&typeof ref.name==="string"&&!!ref.name&&(ref.workspace_name===null||typeof ref.workspace_name==="string")&&positive(ref.revision)&&positive(ref.history_id)&&(ref.kind==="project_history"?ref.history_id!==null:ref.history_id===null);
+    return count<=256&&ref&&["workspace_folder","collection","project","project_history","legacy_project","legacy_project_history","legacy_sequence","legacy_sequence_history","workspace_history","collection_history"].includes(ref.kind)&&(ref.kind.startsWith("legacy_")?ref.workspace_id===null&&ref.workspace_name===null:typeof ref.workspace_id==="string"&&!!ref.workspace_id)&&typeof ref.id==="string"&&!!ref.id&&typeof ref.name==="string"&&!!ref.name&&(ref.workspace_name===null||typeof ref.workspace_name==="string")&&positive(ref.revision)&&positive(ref.history_id)&&(ref.kind.endsWith("_history")?ref.history_id!==null:ref.history_id===null);
   }));
 }
 

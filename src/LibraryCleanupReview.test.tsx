@@ -46,6 +46,33 @@ it("keeps zero saved-reference candidates explicitly incomplete",async()=>{
   await screen.findByText("0 saved reference candidates — incomplete inventory");
   expect(screen.getByText("Physical aliases are unchecked")).toBeTruthy();
 });
+it("distinguishes folder-owned legacy drafts and archived settings without inventing workspaces",async()=>{
+  const value=report();
+  value.impact.items[0].references=[
+    {kind:"legacy_project",workspace_id:null,workspace_name:null,name:"Old one-source edit",id:"legacy",revision:3,history_id:null},
+    {kind:"legacy_project_history",workspace_id:null,workspace_name:null,name:"Earlier one-source edit",id:"legacy",revision:null,history_id:8},
+    {kind:"legacy_sequence",workspace_id:null,workspace_name:null,name:"Old sequence",id:"sequence",revision:2,history_id:null},
+    {kind:"legacy_sequence_history",workspace_id:null,workspace_name:null,name:"Earlier sequence",id:"sequence",revision:1,history_id:9},
+    {kind:"workspace_history",workspace_id:"old",workspace_name:"Archived name",name:"Archived name",id:"C:\\Photos",revision:null,history_id:4},
+    {kind:"collection_history",workspace_id:"old",workspace_name:null,name:"Earlier album",id:"album",revision:null,history_id:5},
+  ];
+  nativeReview.mockResolvedValue(value);render(<LibraryCleanupReview {...props}/>);open();check();
+  await screen.findByText("6 saved reference candidates — incomplete inventory");
+  expect(screen.getByText("Old one-source edit")).toBeTruthy();expect(screen.getByText("Archived name")).toBeTruthy();
+  expect(screen.getAllByText(/current folder candidate/)).toHaveLength(2);
+  expect(screen.getByText(/Workspace name not recorded for this save/)).toBeTruthy();
+  expect(screen.queryByText(/Unavailable or unnamed workspace/)).toBeNull();
+});
+it.each([
+  {kind:"legacy_project",workspace_id:"invented",workspace_name:null,name:"Legacy",id:"legacy",revision:1,history_id:null},
+  {kind:"legacy_sequence_history",workspace_id:null,workspace_name:null,name:"Legacy",id:"legacy",revision:null,history_id:null},
+  {kind:"workspace_history",workspace_id:"one",workspace_name:null,name:"Workspace",id:"C:\\Photos",revision:null,history_id:0},
+  {kind:"collection",workspace_id:null,workspace_name:null,name:"Album",id:"album",revision:null,history_id:null},
+])("rejects fabricated legacy ownership and invalid recovery identities",async(reference)=>{
+  const value=report();
+  nativeReview.mockResolvedValue({...value,impact:{...value.impact,items:[{...selection[0],references:[reference]}]}});
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/inventory/);
+});
 it.each([
   undefined,
   {...report().impact,complete:true},
