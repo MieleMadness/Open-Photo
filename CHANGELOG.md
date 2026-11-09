@@ -1,3 +1,10 @@
+## 0.56.106 — selected physical-alias groups (local, unreleased)
+
+- Retain verified read-only source handles across the selected batch, recheck ordinary/native-owned paths, identity and link count, and group entries sharing the observed physical file. Bound groups to the existing 20 selected entries; keep equal-content copies distinct.
+- Show other selected aliases with their library folders and direct users to each path's own saved-reference candidates. Preserve per-path counts and never automatically expand selection or copy reference claims between paths.
+- Validate mandatory alias groups as disjoint sets of at least two current selected entries; reject missing, malformed, foreign, overlapping, duplicate or noncurrent claims.
+- Preserve budgets, cancellation, original media/XMP/index records and incomplete-inventory disclosure. No unselected alias search, persisted identity, execution receipt, push, merge or release is included.
+
 ## 0.56.105 — cleanup source continuity and hard-link warnings (local, unreleased)
 
 - Bracket cleanup's existing bounded content read with handle-based physical identity and link-count checks. Reject changed identities or link counts, including equal-content/equal-timestamp path swaps during the read.

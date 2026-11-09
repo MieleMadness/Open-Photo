@@ -1,3 +1,9 @@
+## Selected physical-alias groups — local 0.56.106
+
+Read-only cleanup now groups current selected entries sharing observed physical identity while retaining their verified handles together and rechecking paths/link counts. The dialog shows other selected paths and library folders; saved-reference counts remain per path. Frontend validation rejects foreign, overlapping, duplicate or noncurrent groups.
+
+This maps aliases only within the existing 20-file selection. Unselected aliases/reference coverage, historical locations, companion ownership and unobserved state remain outstanding. Stage 2 stays incomplete; recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_SELECTED_ALIASES_0_56_106.md).
+
 ## Cleanup source continuity and hard-link warnings — local 0.56.105
 
 Cleanup compares held-handle and freshly opened path identities around its existing bounded hash read, including link counts. Equal-content path replacements during the read and changes to observed hard links cannot publish a stable result. Current originals with multiple links show unresolved-alias warnings. Identity failure prevents verification rather than falling back to timestamps.

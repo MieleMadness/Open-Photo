@@ -9,10 +9,22 @@ export type CleanupItem = {
 };
 export type SavedReference={kind:"workspace_folder"|"collection"|"project"|"project_history"|"legacy_project"|"legacy_project_history"|"legacy_sequence"|"legacy_sequence_history"|"workspace_history"|"collection_history"|"transition_base"|"transition_draft"|"transition_revision";workspace_id:string|null;workspace_name:string|null;name:string;id:string;revision:number|null;history_id:number|null;source_snapshot?:string|null};
 export type CleanupImpact={complete:false;items:{root:string;path:string;references:SavedReference[]}[];limitations:string[]};
-export type CleanupReview = {read_only:true;items:CleanupItem[];limitations:string[];impact:CleanupImpact};
+export type CleanupAliasPath = {root:string;path:string};
+export type CleanupReview = {read_only:true;selected_aliases:CleanupAliasPath[][];items:CleanupItem[];limitations:string[];impact:CleanupImpact};
 const statuses = new Set(["current","changed","unavailable","unverified"]);
 const strings = (value:unknown):value is string[] => Array.isArray(value)&&value.every(v=>typeof v==="string");
 const positive=(value:unknown)=>value===null||(typeof value==="number"&&Number.isSafeInteger(value)&&value>0);
+function validAliases(report:CleanupReview){
+  if(!Array.isArray(report.selected_aliases)||report.selected_aliases.length>10)return false;
+  const current=new Set(report.items.filter(item=>item.status==="current").map(item=>JSON.stringify([item.root,item.path])));
+  const seen=new Set<string>();
+  return report.selected_aliases.every(group=>Array.isArray(group)&&group.length>=2&&group.length<=20&&group.every(item=>{
+    if(!item||typeof item.root!=="string"||typeof item.path!=="string")return false;
+    const key=JSON.stringify([item.root,item.path]);
+    if(!current.has(key)||seen.has(key))return false;
+    seen.add(key);return true;
+  }));
+}
 function validImpact(impact:CleanupImpact,selection:CleanupSelection[],sources:CleanupItem[]){
   if(!impact||impact.complete!==false||!strings(impact.limitations)||!Array.isArray(impact.items)||impact.items.length!==selection.length)return false;
   const expected=new Set(selection.map(item=>JSON.stringify([item.root,item.path])));
@@ -62,6 +74,7 @@ export async function reviewCleanup(workspaceId:string,selection:CleanupSelectio
         throw new Error("The review no longer matches this selection. Refresh the review.");
       }
     }
+    if(!validAliases(report))throw new Error("The selected alias report is incomplete or invalid. Refresh the review.");
     if(!validImpact(report.impact,selection,report.items))throw new Error("The saved reference inventory is incomplete or invalid. Refresh the review.");
     return report;
   }finally{

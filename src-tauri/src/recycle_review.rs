@@ -44,8 +44,15 @@ struct Item {
 }
 
 #[derive(Debug, Serialize)]
+struct AliasPath {
+    root: String,
+    path: String,
+}
+
+#[derive(Debug, Serialize)]
 pub struct Review {
     read_only: bool,
+    selected_aliases: Vec<Vec<AliasPath>>,
     impact: crate::recycle_impact::Impact,
     items: Vec<Item>,
     limitations: Vec<&'static str>,
@@ -94,12 +101,22 @@ fn inspect(db: &Connection, selected: &Selection, budget: &mut u64) -> Result<It
     inspect_checked(db, selected, budget, &|| Ok(()))
 }
 
+#[cfg(test)]
 fn inspect_checked(
     db: &Connection,
     selected: &Selection,
     budget: &mut u64,
     check: &dyn Fn() -> Result<(), String>,
 ) -> Result<Item, String> {
+    inspect_observed_checked(db, selected, budget, check).map(|(item, _)| item)
+}
+
+fn inspect_observed_checked(
+    db: &Connection,
+    selected: &Selection,
+    budget: &mut u64,
+    check: &dyn Fn() -> Result<(), String>,
+) -> Result<(Item, Option<crate::recycle_source::Observation>), String> {
     check()?;
     let saved: Option<(u64, Option<String>, Option<String>)> = db
         .query_row(
@@ -118,18 +135,19 @@ fn inspect_checked(
         notes: vec![],
         related: vec![],
     };
+    let mut observed = None;
     if version.as_deref().is_none_or(str::is_empty) || selected.expected_source_version.is_empty() {
         item.notes.push(
             "Source fingerprint is missing; Sync and select the file again before review".into(),
         );
-        return Ok(item);
+        return Ok((item, observed));
     }
     if version.as_deref() != Some(&selected.expected_source_version) {
         item.status = Status::Changed;
         item.notes.push(
             "Selection no longer matches the saved snapshot; Sync and select it again".into(),
         );
-        return Ok(item);
+        return Ok((item, observed));
     }
     let source = Path::new(&selected.path);
     let admission = || -> Result<(), String> {
@@ -141,7 +159,7 @@ fn inspect_checked(
     if let Err(e) = admission() {
         item.status = Status::Unavailable;
         item.notes.push(e);
-        return Ok(item);
+        return Ok((item, observed));
     }
     let current = fs::metadata(source).map_err(|e| e.to_string())?;
     if current.len() != bytes {
@@ -162,6 +180,7 @@ fn inspect_checked(
                 if actual.links > 1 {
                     item.notes.push("Original has multiple hard links; alias locations and their references remain unchecked".into());
                 }
+                observed = Some(actual);
             }
             Ok(_) => {
                 item.status = Status::Changed;
@@ -179,6 +198,7 @@ fn inspect_checked(
     if let Err(e) = admission() {
         item.status = Status::Unavailable;
         item.notes.push(e);
+        observed = None;
     }
     check()?;
     // Related files are reported, never auto-selected, read, renamed or removed.
@@ -238,7 +258,7 @@ fn inspect_checked(
             ),
         }
     }
-    Ok(item)
+    Ok((item, observed))
 }
 
 #[cfg(test)]
@@ -447,6 +467,136 @@ mod tests {
             .iter()
             .all(|related| related.path != alias.to_string_lossy()));
     }
+    fn alias_selection(f: &Fixture, name: &str, linked: bool) -> Selection {
+        let path = f.root.join(name);
+        if linked {
+            fs::hard_link(&f.selection.path, &path).unwrap();
+        } else {
+            fs::copy(&f.selection.path, &path).unwrap();
+        }
+        let version = crate::source_version::read(&path).unwrap();
+        let selection = Selection {
+            root: f.selection.root.clone(),
+            path: path.to_string_lossy().into_owned(),
+            expected_source_version: version,
+        };
+        f.index
+            .execute(
+                "INSERT INTO media VALUES(?1,?2,18,?3,NULL)",
+                params![
+                    selection.root,
+                    selection.path,
+                    selection.expected_source_version
+                ],
+            )
+            .unwrap();
+        selection
+    }
+    #[test]
+    fn selected_hard_links_group_without_equal_content_copies_or_unselected_aliases() {
+        let f = Fixture::new();
+        let alias = alias_selection(&f, "alias.jpg", true);
+        let copy = alias_selection(&f, "copy.jpg", false);
+        let outside = alias_selection(&f, "unselected.jpg", true);
+        let report = review(
+            &f.settings,
+            &f.index,
+            "one",
+            vec![f.selection.clone(), copy, alias.clone()],
+        )
+        .unwrap();
+        assert_eq!(report.selected_aliases.len(), 1);
+        let members = &report.selected_aliases[0];
+        assert_eq!(members.len(), 2);
+        assert_eq!(members[0].path, f.selection.path);
+        assert_eq!(members[1].path, alias.path);
+        assert!(members.iter().all(|member| member.path != outside.path));
+        assert_eq!(report.items.len(), 3);
+        assert!(report
+            .items
+            .iter()
+            .all(|item| item.status == Status::Current));
+        assert_eq!(fs::read(&outside.path).unwrap(), b"synthetic original");
+    }
+    #[test]
+    fn noncurrent_selected_aliases_cannot_enter_a_group() {
+        let f = Fixture::new();
+        let mut alias = alias_selection(&f, "alias.jpg", true);
+        alias.expected_source_version = "stale".into();
+        let report = review(
+            &f.settings,
+            &f.index,
+            "one",
+            vec![f.selection.clone(), alias.clone()],
+        )
+        .unwrap();
+        assert!(report.selected_aliases.is_empty());
+        assert_eq!(report.items[1].status, Status::Changed);
+        alias.expected_source_version = f.selection.expected_source_version.clone();
+        f.index
+            .execute(
+                "UPDATE media SET source_version=NULL WHERE path=?1",
+                [&alias.path],
+            )
+            .unwrap();
+        let report = review(
+            &f.settings,
+            &f.index,
+            "one",
+            vec![f.selection.clone(), alias],
+        )
+        .unwrap();
+        assert!(report.selected_aliases.is_empty());
+        assert_eq!(report.items[1].status, Status::Unverified);
+    }
+    #[test]
+    fn selected_alias_groups_respect_the_full_twenty_item_bound() {
+        let f = Fixture::new();
+        let mut selected = vec![f.selection.clone()];
+        for number in 1..20 {
+            selected.push(alias_selection(&f, &format!("alias-{number}.jpg"), true));
+        }
+        let changes = f.index.total_changes();
+        let report = review(&f.settings, &f.index, "one", selected.clone()).unwrap();
+        assert_eq!(report.selected_aliases.len(), 1);
+        assert_eq!(report.selected_aliases[0].len(), 20);
+        assert_eq!(f.index.total_changes(), changes);
+        selected.push(alias_selection(&f, "too-many.jpg", true));
+        assert!(review(&f.settings, &f.index, "one", selected).is_err());
+    }
+    #[test]
+    fn selected_aliases_preserve_cross_root_entry_ownership() {
+        let f = Fixture::new();
+        let nested = f.root.join("nested");
+        fs::create_dir(&nested).unwrap();
+        let mut alias = alias_selection(&f, "nested/alias.jpg", true);
+        let old_root = alias.root.clone();
+        alias.root = nested.to_string_lossy().into_owned();
+        f.index
+            .execute(
+                "UPDATE media SET root=?1 WHERE root=?2 AND path=?3",
+                params![alias.root, old_root, alias.path],
+            )
+            .unwrap();
+        f.settings
+            .execute(
+                "UPDATE user_data SET value=?1 WHERE key='openphoto.workspaces'",
+                [
+                    serde_json::json!([{"id":"one","roots":[f.selection.root,alias.root]}])
+                        .to_string(),
+                ],
+            )
+            .unwrap();
+        let report = review(
+            &f.settings,
+            &f.index,
+            "one",
+            vec![f.selection.clone(), alias.clone()],
+        )
+        .unwrap();
+        assert_eq!(report.selected_aliases[0][0].root, f.selection.root);
+        assert_eq!(report.selected_aliases[0][1].root, alias.root);
+    }
     #[test]
     fn workspace_membership_and_selection_bounds_are_enforced() {
         let f = Fixture::new();
@@ -585,13 +735,49 @@ fn review_checked(
         }
     }
     let mut budget = HASH_BUDGET;
-    let items = selection
+    let inspected = selection
         .iter()
-        .map(|s| inspect_checked(index, s, &mut budget, check))
+        .map(|s| inspect_observed_checked(index, s, &mut budget, check))
         .collect::<Result<Vec<_>, _>>()?;
+    // Keep every verified original handle alive together: IDs cannot be compared
+    // safely across independently released observations when files may disappear.
+    let mut groups: Vec<Vec<usize>> = vec![];
+    for (position, (_, observed)) in inspected.iter().enumerate() {
+        check()?;
+        let Some(observed) = observed else { continue };
+        ordinary(Path::new(&selection[position].root), false)?;
+        ordinary(Path::new(&selection[position].path), true)?;
+        crate::safe_media_path(&selection[position].root, &selection[position].path)?;
+        observed.recheck(Path::new(&selection[position].path))?;
+        if let Some(group) = groups.iter_mut().find(|group| {
+            inspected[group[0]]
+                .1
+                .as_ref()
+                .is_some_and(|other| observed.same_file(other))
+        }) {
+            group.push(position);
+        } else {
+            groups.push(vec![position]);
+        }
+    }
+    let selected_aliases = groups
+        .into_iter()
+        .filter(|group| group.len() > 1)
+        .map(|group| {
+            group
+                .into_iter()
+                .map(|position| AliasPath {
+                    root: selection[position].root.clone(),
+                    path: selection[position].path.clone(),
+                })
+                .collect()
+        })
+        .collect();
+    let items = inspected.into_iter().map(|(item, _)| item).collect();
     check()?;
     Ok(Review {
         read_only: true,
+        selected_aliases,
         impact: crate::recycle_impact::Impact::default(),
         items,
         limitations: vec![
@@ -599,6 +785,7 @@ fn review_checked(
             "This report is not authorization to recycle; all checks must be repeated at execution",
             "Saved-path reference candidates are advisory; see the incomplete impact inventory",
             "XMP candidates are preserved; ownership is not inferred from names",
+            "Alias groups cover current verified selected paths only; other aliases and their references remain unchecked",
             "Windows Recycle Bin execution and undo are not enabled",
         ],
     })

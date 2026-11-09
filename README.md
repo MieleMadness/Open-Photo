@@ -1,3 +1,9 @@
+## Selected alias groups in cleanup — local 0.56.106
+
+Cleanup now identifies selected entries observed to refer to the same physical file. Each result lists the other selected paths and library folders, with guidance to review saved-reference candidates under every path. Equal-content copies are not grouped, and saved candidates stay under their recorded paths.
+
+Only current, verified selected entries can join a group. The 20-file limit remains; no other alias locations are searched or selected. Physical identity is a transient observation, inventory stays incomplete and recycling/undo remains disabled. See [scope and evidence](docs/LOCAL_CLEANUP_SELECTED_ALIASES_0_56_106.md).
+
 ## Cleanup source identity checks — local 0.56.105
 
 Cleanup now compares the physical identity of the opened original with a newly opened path after its bounded content read. Replacing a path with an identical-size, identical-timestamp copy during that read cannot pass as stable. Current content with multiple hard links carries an explicit warning that alias locations and their references remain unchecked.

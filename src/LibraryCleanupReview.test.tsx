@@ -9,7 +9,7 @@ import {reviewCleanup,type CleanupReview} from "./cleanupReview";
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
 vi.mock("./userData",()=>({flushSettings:vi.fn(async()=>{}),settingsSaveVersion:()=>"stable",subscribeSettingChanges:()=>()=>{}}));
 const selection=[{root:"C:\\Photos",path:"C:\\Photos\\one.jpg",expected_source_version:"source-v1:one"}];
-const report=():CleanupReview=>({read_only:true,impact:{complete:false,items:selection.map(item=>({...item,references:[]})),limitations:["Physical aliases are unchecked"]},items:[{...selection[0],status:"current",notes:[],related:[{path:"C:\\Photos\\one.xmp",kind:"xmp_candidate"},{path:"C:\\Photos\\one.mov",kind:"live_asset_id_match"}]}],limitations:["Windows Recycle Bin execution and undo are not enabled"]});
+const report=():CleanupReview=>({read_only:true,selected_aliases:[],impact:{complete:false,items:selection.map(item=>({...item,references:[]})),limitations:["Physical aliases are unchecked"]},items:[{...selection[0],status:"current",notes:[],related:[{path:"C:\\Photos\\one.xmp",kind:"xmp_candidate"},{path:"C:\\Photos\\one.mov",kind:"live_asset_id_match"}]}],limitations:["Windows Recycle Bin execution and undo are not enabled"]});
 const props={workspaceId:"one",selection,snapshot:{},scope:"one"};
 const nativeReview=vi.fn();
 beforeEach(()=>{
@@ -24,6 +24,39 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();vi.resetAllMocks();});
 function open(){fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));}
 function check(){fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));}
+
+const aliasEntry={root:"C:\\Photos",path:"C:\\Photos\\alias.jpg",expected_source_version:"source-v1:alias"};
+function aliasReport():CleanupReview{
+  const value=report();value.items.push({...aliasEntry,status:"current",notes:[],related:[]});
+  value.impact.items.push({...aliasEntry,references:[{kind:"collection",workspace_id:"one",workspace_name:"Library",id:"album",name:"Album using alias path",revision:null,history_id:null}]});
+  value.selected_aliases=[[selection[0],aliasEntry]];return value;
+}
+it("shows the other selected alias and retains per-path saved candidates without extending selection",async()=>{
+  nativeReview.mockResolvedValue(aliasReport());const selected=[...selection,aliasEntry];
+  render(<LibraryCleanupReview {...props} selection={selected}/>);open();check();
+  await screen.findAllByText("Same file observed in other selected entries:");
+  expect(screen.getAllByText("Review the saved candidates under each selected path. Other aliases and their references remain unchecked.")).toHaveLength(2);
+  expect(screen.getByText("Album using alias path")).toBeTruthy();
+  expect(screen.getByText("0 saved reference candidates — incomplete inventory")).toBeTruthy();
+  expect(screen.getByText("1 saved reference candidates — incomplete inventory")).toBeTruthy();
+  expect(nativeReview).toHaveBeenCalledWith("review_library_recycle",expect.objectContaining({selection:selected}));
+});
+it.each([
+  undefined,null,{},[[]],[[selection[0]]],[[selection[0],selection[0]]],
+  [[selection[0],{...aliasEntry,path:"C:\\Photos\\foreign.jpg"}]],
+  [[selection[0],{...aliasEntry,root:"C:\\Other"}]],
+  [[selection[0],aliasEntry],[selection[0],aliasEntry]],
+  [[selection[0],{path:aliasEntry.path}]],[[selection[0],null]],
+  [Array.from({length:21},()=>aliasEntry)],
+  Array.from({length:11},()=>[selection[0],aliasEntry]),
+])("rejects missing, foreign, overlapping or malformed alias groups: %j",async groups=>{
+  const value=aliasReport();Object.assign(value,{selected_aliases:groups});nativeReview.mockResolvedValue(value);
+  await expect(reviewCleanup("one",[...selection,aliasEntry])).rejects.toThrow(/selected alias report/);
+});
+it.each(["changed","unavailable","unverified"] as const)("rejects selected alias claims for %s originals",async status=>{
+  const value=aliasReport();value.items[1].status=status;nativeReview.mockResolvedValue(value);
+  await expect(reviewCleanup("one",[...selection,aliasEntry])).rejects.toThrow(/selected alias report/);
+});
 
 it("shows unresolved hard-link warnings without expanding the selection or allowing removal",async()=>{
   const value=report();value.items[0].notes=["Original has multiple hard links; alias locations and their references remain unchecked"];

@@ -10,6 +10,20 @@ struct Identity {
 pub(crate) struct Observation {
     pub(crate) version: String,
     pub(crate) links: u64,
+    identity: Identity,
+    held: File,
+}
+impl Observation {
+    pub(crate) fn same_file(&self, other: &Self) -> bool {
+        self.identity.volume == other.identity.volume && self.identity.file == other.identity.file
+    }
+    pub(crate) fn recheck(&self, path: &Path) -> Result<(), String> {
+        let current = File::open(path).map_err(|e| e.to_string())?;
+        if identity(&self.held)? != self.identity || identity(&current)? != self.identity {
+            return Err("Selected source identity changed during review; check again".into());
+        }
+        Ok(())
+    }
 }
 
 #[cfg(windows)]
@@ -107,6 +121,8 @@ pub(crate) fn read(
     Ok(Observation {
         version,
         links: before.links,
+        identity: before,
+        held: file,
     })
 }
 
@@ -145,6 +161,32 @@ mod tests {
         );
         assert_eq!(result.links, 1);
         assert_eq!(fs::read(&f.path).unwrap(), b"synthetic source");
+    }
+    #[test]
+    fn retained_observations_recheck_identity_after_other_selected_reads() {
+        let f = Fixture::new();
+        let first = read(&f.path, 100, || Ok(())).unwrap();
+        let copy = f.root.join("copy.jpg");
+        fs::copy(&f.path, &copy).unwrap();
+        let second = read(&copy, 100, || Ok(())).unwrap();
+        assert!(!first.same_file(&second));
+        assert!(first.recheck(&f.path).is_ok());
+        fs::rename(&f.path, f.root.join("held.jpg")).unwrap();
+        fs::rename(&copy, &f.path).unwrap();
+        assert!(first.recheck(&f.path).is_err());
+    }
+    #[test]
+    fn retained_hard_link_observations_share_identity_and_detect_later_link_changes() {
+        let f = Fixture::new();
+        let alias = f.root.join("alias.jpg");
+        fs::hard_link(&f.path, &alias).unwrap();
+        let first = read(&f.path, 100, || Ok(())).unwrap();
+        let second = read(&alias, 100, || Ok(())).unwrap();
+        assert!(first.same_file(&second));
+        assert!(first.recheck(&f.path).is_ok());
+        fs::hard_link(&f.path, f.root.join("later.jpg")).unwrap();
+        assert!(first.recheck(&f.path).is_err());
+        assert!(second.recheck(&alias).is_err());
     }
     #[test]
     fn equal_content_copies_have_distinct_identity_but_hard_links_share_it() {

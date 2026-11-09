@@ -13,7 +13,7 @@ import {NumberField} from "./EditorFields";
 
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
 const selection=[{root:"C:\\Pictures",path:"C:\\Pictures\\one.jpg",expected_source_version:"source-v1:fixture"}];
-const report=():CleanupReview=>({read_only:true,items:selection.map(item=>({...item,status:"current",notes:[],related:[]})),impact:{complete:false,items:selection.map(item=>({...item,references:[]})),limitations:["Other processes and raw field drafts remain unchecked"]},limitations:["Read-only advisory"]});
+const report=():CleanupReview=>({read_only:true,selected_aliases:[],items:selection.map(item=>({...item,status:"current",notes:[],related:[]})),impact:{complete:false,items:selection.map(item=>({...item,references:[]})),limitations:["Other processes and raw field drafts remain unchecked"]},limitations:["Read-only advisory"]});
 let cleanupTasks:(()=>void)[]=[];
 let owners:{discard:()=>void;release:()=>void}[]=[];
 function deferred<T>(fallback:T){

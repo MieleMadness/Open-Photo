@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.105
+# Safe library cleanup — local 0.56.106
+
+## Selected physical-alias groups — local 0.56.106
+
+Read-only cleanup now groups current selected entries sharing observed physical identity while retaining their verified handles together and rechecking paths/link counts. The dialog shows other selected paths and library folders; saved-reference counts remain per path. Frontend validation rejects foreign, overlapping, duplicate or noncurrent groups.
+
+This maps aliases only within the existing 20-file selection. Unselected aliases/reference coverage, historical locations, companion ownership and unobserved state remain outstanding. Stage 2 stays incomplete; recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_SELECTED_ALIASES_0_56_106.md).
 
 ## Cleanup source continuity and hard-link warnings — local 0.56.105
 
@@ -51,6 +57,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.106 passed 520 frontend tests across 81 files (90 focused), 66 targeted native cleanup tests and 574 full native tests (9 opt-in/child modes ignored), plus TypeScript/build, warnings-denied Clippy, combined feature compilation and Rust formatting. Synthetic light/dark/narrow alias/per-path-reference and cancellation/state fixtures passed; all 68 original mixed-worktree hashes remain unchanged. Groups cover selected current entries only; alias inventory remains incomplete. See [the selected-alias checkpoint](LOCAL_CLEANUP_SELECTED_ALIASES_0_56_106.md).
 
 0.56.105 passed 503 frontend tests across 81 files, 60 focused native cleanup tests and 568 full native tests (9 opt-in/child modes ignored), plus TypeScript/build, warnings-denied Clippy and combined feature compilation. Synthetic light/dark/narrow warning/cancellation/state fixtures passed; all 68 original mixed-worktree hashes remain unchanged. Physical observations remain advisory and alias inventory incomplete. See [the source-identity checkpoint](LOCAL_CLEANUP_SOURCE_IDENTITY_0_56_105.md).
 
