@@ -4,6 +4,7 @@ import {SequenceTitles} from "./SequenceTitles";
 import {type SequenceProject,type SequenceSession,validSequence} from "./videoSequence";
 import {defaultEdits} from "./videoProject";
 import {validTitleText} from "./titleText";
+import {editorDraftState} from "./editorDrafts";
 
 afterEach(cleanup);
 function project(text="Your title"):SequenceProject{return {
@@ -53,8 +54,20 @@ it("keeps an IME composition active when Enter selects a candidate",()=>{
   fireEvent.keyDown(input,{key:"Enter",isComposing:true});
   expect(document.activeElement).toBe(input);
   expect(commit).not.toHaveBeenCalled();
+  expect(editorDraftState().pending).toBe(true);
   fireEvent.keyDown(input,{key:"Enter"});
   expect(commit).toHaveBeenCalledOnce();
+  expect(editorDraftState().pending).toBe(false);
+});
+it("preserves text drafts across unrelated rerenders and replaces them only on an external text change",()=>{
+  const commit=vi.fn();const saved=project();
+  const view=(value:SequenceProject)=><SequenceTitles session={{history:{present:value},commit} as unknown as SequenceSession} disabled={false} playhead={0}/>;
+  const {rerender}=render(view(saved));const input=screen.getByRole("textbox",{name:"Title text"}) as HTMLInputElement;
+  fireEvent.change(input,{target:{value:""}});fireEvent.blur(input);
+  rerender(view({...saved,titles:[{...saved.titles![0],x_percent:90}]}));
+  expect(input.value).toBe("");expect(editorDraftState().pending).toBe(true);
+  rerender(view({...saved,titles:[{...saved.titles![0],text:"Recovered text"}]}));
+  expect(input.value).toBe("Recovered text");expect(editorDraftState().pending).toBe(false);expect(commit).not.toHaveBeenCalled();
 });
 it("preserves an invalid draft with accessible feedback until corrected or canceled",()=>{
   const {input,commit}=editor();

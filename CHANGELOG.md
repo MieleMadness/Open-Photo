@@ -1,3 +1,11 @@
+## 0.56.107 — preserve audio/title drafts and observe cleanup impact (local, unreleased)
+
+- Use shared draft-preserving numeric fields for six audio controls and title start/end. Commit valid values on blur/Enter; retain empty, out-of-range, fade-budget and strict title-order errors with accessible feedback.
+- Preserve native-valid fractional timing without centisecond rounding or a new minimum title duration. Accept integer audio gain percentages from 0–200, including values between earlier five-point spinner steps.
+- Observe title text immediately while typing; retain invalid/IME drafts, clear on successful commit/restoration/Escape or actual external text replacement, and preserve drafts across unrelated rerenders.
+- Keep visible labels and accessible control names. Existing project save/error guards take over after a successful edit; cleanup never flushes/retries/discards drafts. No source-media/XMP changes or cleanup execution are enabled.
+- Continue local verification with generated Rust/build/browser temporary output on F:. No publication, merge or release is included.
+
 ## 0.56.106 — selected physical-alias groups (local, unreleased)
 
 - Retain verified read-only source handles across the selected batch, recheck ordinary/native-owned paths, identity and link count, and group entries sharing the observed physical file. Bound groups to the existing 20 selected entries; keep equal-content copies distinct.

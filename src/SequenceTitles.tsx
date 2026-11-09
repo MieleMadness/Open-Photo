@@ -1,4 +1,6 @@
-import {useEffect,useId,useRef,useState} from "react";
+import {useId,useLayoutEffect,useRef,useState} from "react";
+import {NumberField} from "./EditorFields";
+import {useEditorDraft} from "./editorDrafts";
 import {validTitleText} from "./titleText";
 import {type SequenceSession,type TitleOverlay} from "./videoSequence";
 import {projectDuration} from "./timelineCommands";
@@ -6,14 +8,17 @@ import {projectDuration} from "./timelineCommands";
 /** Edit locally until blur so temporarily blank text does not invalidate a saved project. */
 function TitleTextInput({title,onCommit}:{title:TitleOverlay;onCommit:(text:string)=>void}){
   const [draft,setDraft]=useState(title.text);
+  const [previous,setPrevious]=useState({id:title.id,text:title.text});
+  const setPending=useEditorDraft();
   const cancelled=useRef(false);
   const errorId=useId(),invalid=!validTitleText(draft);
-  useEffect(()=>setDraft(title.text),[title.id,title.text]);
+  if(previous.id!==title.id||previous.text!==title.text){setPrevious({id:title.id,text:title.text});setDraft(title.text);}
+  useLayoutEffect(()=>{setPending(false);},[title.id,title.text,setPending]);
   function finish(){
     if(cancelled.current){cancelled.current=false;return;}
-    if(validTitleText(draft))onCommit(draft);
+    if(validTitleText(draft)){onCommit(draft);setPending(false);}else setPending(true);
   }
-  return <><input aria-label="Title text" value={draft} maxLength={200} required aria-invalid={invalid||undefined} aria-describedby={invalid?errorId:undefined} onFocus={()=>{cancelled.current=false;}} onChange={event=>setDraft(event.target.value)} onBlur={finish} onKeyDown={event=>{if(event.nativeEvent.isComposing)return;if(event.key==="Enter"){event.preventDefault();event.currentTarget.blur();}if(event.key==="Escape"){event.preventDefault();cancelled.current=true;setDraft(title.text);event.currentTarget.blur();}}}/>{invalid&&<span id={errorId} role="status">Use 1–100 characters without control characters. Press Escape to cancel.</span>}</>;
+  return <><input aria-label="Title text" value={draft} maxLength={200} required aria-invalid={invalid||undefined} aria-describedby={invalid?errorId:undefined} onFocus={()=>{cancelled.current=false;}} onChange={event=>{setPending(event.target.value!==title.text);setDraft(event.target.value);}} onBlur={finish} onKeyDown={event=>{if(event.nativeEvent.isComposing)return;if(event.key==="Enter"){event.preventDefault();event.currentTarget.blur();}if(event.key==="Escape"){event.preventDefault();cancelled.current=true;setDraft(title.text);setPending(false);event.currentTarget.blur();}}}/>{invalid&&<span id={errorId} role="status">Use 1–100 characters without control characters. Press Escape to cancel.</span>}</>;
 }
 
 /** Simple, always-visible controls; timeline title range is measured in project seconds. */
@@ -36,8 +41,8 @@ export function SequenceTitles({session,disabled,playhead}:{session:SequenceSess
       }}>Add title</button>
       {titles.map(title=><div key={title.id} className="sequence-title-fields">
         <label>Title text<TitleTextInput title={title} onCommit={text=>update(title.id,{text})}/></label>
-        <label>Start (seconds)<input aria-label="Title start" type="number" min={0} max={Math.max(0,title.end_seconds-.01)} step=".01" value={title.start_seconds} onChange={event=>{const value=Number(event.target.value);if(Number.isFinite(value)&&value>=0&&value<title.end_seconds)update(title.id,{start_seconds:value});}}/></label>
-        <label>End (seconds)<input aria-label="Title end" type="number" min={title.start_seconds+.01} max={duration} step=".01" value={title.end_seconds} onChange={event=>{const value=Number(event.target.value);if(Number.isFinite(value)&&value>title.start_seconds&&value<=duration)update(title.id,{end_seconds:value});}}/></label>
+        <NumberField label="Start (seconds)" ariaLabel="Title start" min={0} max={title.end_seconds} step="any" value={title.start_seconds} onCommit={value=>{if(value>=title.end_seconds)return "Start must be before the title end.";update(title.id,{start_seconds:value});}}/>
+        <NumberField label="End (seconds)" ariaLabel="Title end" min={title.start_seconds} max={duration} step="any" value={title.end_seconds} onCommit={value=>{if(value<=title.start_seconds)return "End must be after the title start.";update(title.id,{end_seconds:value});}}/>
         <label>Horizontal placement<select aria-label="Title horizontal position" value={title.x_percent} onChange={event=>update(title.id,{x_percent:Number(event.target.value)})}><option value={10}>Left</option><option value={50}>Center</option><option value={90}>Right</option></select></label>
         <label>Vertical placement<select aria-label="Title vertical position" value={title.y_percent} onChange={event=>update(title.id,{y_percent:Number(event.target.value)})}><option value={10}>Top</option><option value={50}>Middle</option><option value={90}>Bottom</option></select></label>
         <button className="secondary-button" type="button" aria-label="Remove title" onClick={()=>commit(titles.filter(item=>item.id!==title.id))}>Remove title</button>

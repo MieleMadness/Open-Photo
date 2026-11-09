@@ -1,4 +1,5 @@
 import {useState} from "react";
+import {NumberField} from "./EditorFields";
 import {type SequenceSession,type AudioTrack} from "./videoSequence";
 import {projectDuration} from "./timelineCommands";
 import {AudioWaveform} from "./AudioWaveform";
@@ -65,17 +66,17 @@ export function SequenceAudio({session,disabled,playhead,onImport,onRelink,sourc
             onSeek={onSeek}
             ready={!!sourceStatuses.find(item=>item.asset_id===track.asset_id)?.path}
           />}
-          <label>Start (seconds)<input aria-label="Audio start" type="number" min={0} max={Math.max(0,duration-track.duration_seconds)} step=".01" value={track.start_seconds} onChange={event=>{const n=Number(event.target.value);if(Number.isFinite(n)&&n>=0&&n+track.duration_seconds<=duration)update(track.id,{start_seconds:n});}}/></label>
-          <label>Source offset (seconds)<input aria-label="Audio source offset" type="number" min={0} max={Math.max(0,(asset?.duration||0)-track.duration_seconds)} step=".01" value={track.source_in_seconds} onChange={event=>{const n=Number(event.target.value);if(Number.isFinite(n)&&n>=0&&!!asset&&n+track.duration_seconds<=asset.duration)update(track.id,{source_in_seconds:n});}}/></label>
-          <label>Duration (seconds)<input aria-label="Audio duration" type="number" min=".04" max={Math.min(duration-track.start_seconds,(asset?.duration||0)-track.source_in_seconds)} step=".01" value={track.duration_seconds} onChange={event=>{const n=Number(event.target.value);if(Number.isFinite(n)&&n>=.04&&n<=duration-track.start_seconds&&!!asset&&track.source_in_seconds+n<=asset.duration&&n>=track.fade_in_seconds+track.fade_out_seconds)update(track.id,{duration_seconds:n});}}/></label>
+          <NumberField label="Start (seconds)" ariaLabel="Audio start" min={0} max={Math.max(0,duration-track.duration_seconds)} step="any" value={track.start_seconds} onCommit={value=>update(track.id,{start_seconds:value})}/>
+          <NumberField label="Source offset (seconds)" ariaLabel="Audio source offset" min={0} max={Math.max(0,(asset?.duration||0)-track.duration_seconds)} step="any" value={track.source_in_seconds} onCommit={value=>{if(!asset)return "Choose an available audio source first.";update(track.id,{source_in_seconds:value});}}/>
+          <NumberField label="Duration (seconds)" ariaLabel="Audio duration" min={Math.max(.04,track.fade_in_seconds+track.fade_out_seconds)} max={Math.min(duration-track.start_seconds,(asset?.duration||0)-track.source_in_seconds)} step="any" value={track.duration_seconds} onCommit={value=>{if(!asset)return "Choose an available audio source first.";update(track.id,{duration_seconds:value});}}/>
           <div className="sequence-audio-playhead-actions" role="group" aria-label="Audio track playhead actions">
             <button className="secondary-button" type="button" disabled={!placeAudioAtPlayhead(track,playhead,duration)} onClick={()=>{const next=placeAudioAtPlayhead(track,playhead,duration);if(next)update(track.id,next);}}>Move to playhead</button>
             <button className="secondary-button" type="button" disabled={!asset||!trimAudioEndAtPlayhead(track,playhead,asset.duration,duration)} onClick={()=>{const next=asset&&trimAudioEndAtPlayhead(track,playhead,asset.duration,duration);if(next)update(track.id,next);}}>End at playhead</button>
             <button className="secondary-button" type="button" onClick={()=>onSeek(Math.max(0,track.start_seconds+track.duration_seconds-0.05))}>Preview end</button>
           </div>
-          <label>Volume (%)<input aria-label="Audio volume" type="number" min={0} max={200} step={5} value={track.gain_percent} onChange={event=>{const n=Number(event.target.value);if(Number.isInteger(n)&&n>=0&&n<=200)update(track.id,{gain_percent:n});}}/></label>
-          <label>Fade in (seconds)<input aria-label="Audio fade in" type="number" min={0} max={track.duration_seconds-track.fade_out_seconds} step=".01" value={track.fade_in_seconds} onChange={event=>{const n=Number(event.target.value);if(Number.isFinite(n)&&n>=0&&n+track.fade_out_seconds<=track.duration_seconds)update(track.id,{fade_in_seconds:n});}}/></label>
-          <label>Fade out (seconds)<input aria-label="Audio fade out" type="number" min={0} max={track.duration_seconds-track.fade_in_seconds} step=".01" value={track.fade_out_seconds} onChange={event=>{const n=Number(event.target.value);if(Number.isFinite(n)&&n>=0&&n+track.fade_in_seconds<=track.duration_seconds)update(track.id,{fade_out_seconds:n});}}/></label>
+          <NumberField label="Volume (%)" ariaLabel="Audio volume" min={0} max={200} value={track.gain_percent} onCommit={value=>update(track.id,{gain_percent:value})}/>
+          <NumberField label="Fade in (seconds)" ariaLabel="Audio fade in" min={0} max={track.duration_seconds-track.fade_out_seconds} step="any" value={track.fade_in_seconds} onCommit={value=>update(track.id,{fade_in_seconds:value})}/>
+          <NumberField label="Fade out (seconds)" ariaLabel="Audio fade out" min={0} max={track.duration_seconds-track.fade_in_seconds} step="any" value={track.fade_out_seconds} onCommit={value=>update(track.id,{fade_out_seconds:value})}/>
           <button type="button" className="secondary-button" onClick={()=>commit(tracks.filter(item=>item.id!==track.id))}>Remove audio track</button>
         </div>;
       })}

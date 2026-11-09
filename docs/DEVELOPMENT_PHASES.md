@@ -1,3 +1,9 @@
+## Audio/title editor draft coverage — local 0.56.107
+
+Audio numeric controls, title timing and title text now participate in current-renderer cleanup invalidation. Empty/invalid numeric values remain visible with feedback instead of being ignored or saved as zero. Valid edits commit on blur/Enter; title Escape/external replacement and component unmount release their own observation tokens. Other unfinished fields remain blocked independently.
+
+This expands registered editor coverage only. Organizational/cross-window state, historical locations/earlier content, unselected physical aliases and companion ownership remain outstanding. Stage 2 stays incomplete and recycling/undo stays disabled. See [scope and evidence](LOCAL_EDITOR_TRACK_DRAFTS_0_56_107.md).
+
 ## Selected physical-alias groups — local 0.56.106
 
 Read-only cleanup now groups current selected entries sharing observed physical identity while retaining their verified handles together and rechecking paths/link counts. The dialog shows other selected paths and library folders; saved-reference counts remain per path. Frontend validation rejects foreign, overlapping, duplicate or noncurrent groups.

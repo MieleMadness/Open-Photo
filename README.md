@@ -1,3 +1,9 @@
+## Preserve unfinished audio and title edits — local 0.56.107
+
+Audio timing, volume and fades, plus title timing, now preserve unfinished numeric input until blur/Enter. Blank or invalid values show feedback without silently saving zero or reverting to an older value. Valid timing retains fractional precision. Title text also participates in the current-window cleanup guard, including invalid text and IME input.
+
+These drafts invalidate cleanup reports and block checks until resolved or unmounted. Cleanup never saves or discards them. Other organizational/cross-window state and complete impact inventory remain unresolved; recycling/undo stays disabled. See [scope and local evidence](docs/LOCAL_EDITOR_TRACK_DRAFTS_0_56_107.md).
+
 ## Selected alias groups in cleanup — local 0.56.106
 
 Cleanup now identifies selected entries observed to refer to the same physical file. Each result lists the other selected paths and library folders, with guidance to review saved-reference candidates under every path. Equal-content copies are not grouped, and saved candidates stay under their recorded paths.

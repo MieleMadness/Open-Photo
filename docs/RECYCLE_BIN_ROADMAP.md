@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.106
+# Safe library cleanup — local 0.56.107
+
+## Audio/title editor draft coverage — local 0.56.107
+
+Audio numeric controls, title timing and title text now participate in current-renderer cleanup invalidation. Empty/invalid numeric values remain visible with feedback instead of being ignored or saved as zero. Valid edits commit on blur/Enter; title Escape/external replacement and component unmount release their own observation tokens. Other unfinished fields remain blocked independently.
+
+This expands registered editor coverage only. Organizational/cross-window state, historical locations/earlier content, unselected physical aliases and companion ownership remain outstanding. Stage 2 stays incomplete and recycling/undo stays disabled. See [scope and evidence](LOCAL_EDITOR_TRACK_DRAFTS_0_56_107.md).
 
 ## Selected physical-alias groups — local 0.56.106
 
@@ -57,6 +63,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.107 passed 541 frontend tests across 82 files, TypeScript/build, 66 targeted native cleanup tests and Rust formatting. Native functional code is unchanged, so no full native/lint/feature rerun was requested. Synthetic light/dark/narrow checks cover actual blank audio/title drafts, independent blockers and explicit refresh. All 68 original mixed-worktree hashes remain unchanged, and generated build/cache/temp output uses F:. See [the track-draft checkpoint](LOCAL_EDITOR_TRACK_DRAFTS_0_56_107.md).
 
 0.56.106 passed 520 frontend tests across 81 files (90 focused), 66 targeted native cleanup tests and 574 full native tests (9 opt-in/child modes ignored), plus TypeScript/build, warnings-denied Clippy, combined feature compilation and Rust formatting. Synthetic light/dark/narrow alias/per-path-reference and cancellation/state fixtures passed; all 68 original mixed-worktree hashes remain unchanged. Groups cover selected current entries only; alias inventory remains incomplete. See [the selected-alias checkpoint](LOCAL_CLEANUP_SELECTED_ALIASES_0_56_106.md).
 
