@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.111
+# Safe library cleanup — local 0.56.112
+
+## Stored XMP snapshot byte integrity — local 0.56.112
+
+Cleanup now checks stored XMP original/proposal bytes against their saved SHA-256 hashes within the existing inventory budgets. Both matching and nonmatching journal rows are checked, and their bytes enter the fresh-snapshot comparison. Damaged, inconsistent or oversized records fail the advisory review without changing them.
+
+XML semantics/authenticity, folder identities, staging/recovery file ownership and complete alias/historical coverage remain unresolved. Stage 2 stays incomplete; recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_XMP_SNAPSHOT_HASHES_0_56_112.md).
 
 ## Saved XMP journal path candidates — local 0.56.111
 
@@ -87,6 +93,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.112 passed 586 full native tests (9 opt-in/child modes ignored), including 78 focused cleanup cases, 103 targeted frontend contract/recovery tests, TypeScript/build, warnings-denied Clippy, combined feature compilation and Rust formatting. Frontend production code is unchanged; no full frontend rerun was requested. Mocked light/dark/narrow compatibility checks passed. All 68 original mixed-worktree hashes remain unchanged; generated output uses F:. See [the stored-snapshot checkpoint](LOCAL_CLEANUP_XMP_SNAPSHOT_HASHES_0_56_112.md).
 
 0.56.111 passed 579 frontend tests across 85 files and 581 full native tests (9 opt-in/child modes ignored), TypeScript/build, warnings-denied Clippy, combined feature compilation and Rust formatting. Mocked light/dark/narrow fixtures display saved XMP journal paths without implying XML/ownership verification. All 68 original mixed-worktree hashes remain unchanged; generated output uses F:. See [the journal-path checkpoint](LOCAL_CLEANUP_XMP_JOURNAL_PATHS_0_56_111.md).
 

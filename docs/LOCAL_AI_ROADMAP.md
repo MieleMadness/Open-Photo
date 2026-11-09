@@ -1,3 +1,9 @@
+## Stored XMP snapshot byte integrity — local 0.56.112
+
+Cleanup now checks stored XMP original/proposal bytes against their saved SHA-256 hashes within the existing inventory budgets. Both matching and nonmatching journal rows are checked, and their bytes enter the fresh-snapshot comparison. Damaged, inconsistent or oversized records fail the advisory review without changing them.
+
+XML semantics/authenticity, folder identities, staging/recovery file ownership and complete alias/historical coverage remain unresolved. Stage 2 stays incomplete; recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_XMP_SNAPSHOT_HASHES_0_56_112.md).
+
 ## Saved XMP journal path candidates — local 0.56.111
 
 Cleanup now lists saved XMP journal path candidates for selected originals, including pending proposals, interrupted/completed operations and retained decisions in other or removed workspaces. These are lexical path references, not verified XML, physical identity or sidecar ownership.

@@ -1,3 +1,10 @@
+## 0.56.112 — bounded stored XMP snapshot hash checks (local, unreleased)
+
+- Extend journal scanning to bounded original/candidate text and original hashes. Require exact candidate digest and original/hash optional-pair consistency without parsing or rewriting XML.
+- Charge snapshot bytes against the shared row/scan budgets and include them in both fresh inventory fingerprints, including nonmatching rows. Keep missing/unsupported/damaged stores explicit and preserve all records on failure.
+- Retain foreign or malformed original XML when its saved byte hash agrees; never label hash consistency as XML validity, authenticity, access or ownership.
+- Add tamper, optional-pair, changed-payload and size-budget fixtures. No new native write commands, cleanup execution, push, merge or release are included.
+
 ## 0.56.111 — read-only XMP journal path candidates (local, unreleased)
 
 - Inspect bounded saved XMP operation metadata in the existing settings snapshot, without initializing/migrating stores or selecting XML payloads.
