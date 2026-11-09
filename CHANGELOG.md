@@ -1,3 +1,10 @@
+## 0.56.115 — recorded XMP source-hash candidates (local, unreleased)
+
+- Compare retained journal source hashes with currently verified originals across saved paths and workspaces, including removed workspace records and retained decisions. Keep hash and path evidence separate.
+- Label copied-content ambiguity and missing-hash/unverified-source gaps explicitly. Preserve the shared 256-candidate budget, metadata bounds, fresh-snapshot fingerprint and cancellation.
+- Reject source-hash claims for changed, unavailable or unverified originals and invalid operation/revision/history/snapshot fields in the renderer.
+- No extra filesystem inspection, metadata writes, cleanup execution, push or merge.
+
 ## 0.56.114 — recorded XMP folder coverage (local, unreleased)
 
 - Scan bounded xmp_folder_bindings metadata independently of operation rows. Preserve removed-workspace ownership, exact saved roots and case-alias records without claiming physical identity.

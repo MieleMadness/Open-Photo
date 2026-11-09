@@ -25,6 +25,17 @@ afterEach(()=>{cleanup();vi.resetAllMocks();});
 function open(){fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));}
 function check(){fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));}
 
+it("shows XMP source-hash candidates with copied-content and incomplete-inventory wording",async()=>{
+  const value=report();value.impact.items[0].references=[{kind:"xmp_source_hash",workspace_id:"removed",workspace_name:null,name:"Retained XMP decision",id:"7",revision:null,history_id:null}];nativeReview.mockResolvedValue(value);
+  render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText("Retained XMP decision");expect(screen.getByText(/Saved XMP source hash:/)).toBeTruthy();expect(screen.getByText(/content hash match; copied content may match/)).toBeTruthy();expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();
+});
+it.each(["changed","unavailable","unverified"] as const)("rejects XMP source-hash claims for %s originals",async status=>{
+  const value=report();value.items[0].status=status;value.impact.items[0].references=[{kind:"xmp_source_hash",workspace_id:"one",workspace_name:null,name:"Pending XMP proposal",id:"7",revision:null,history_id:null}];nativeReview.mockResolvedValue(value);await expect(reviewCleanup("one",selection)).rejects.toThrow(/inventory is incomplete or invalid/);
+});
+it.each([{id:"0"},{id:"9007199254740992"},{id:"row"},{revision:1},{history_id:7},{source_snapshot:"a".repeat(64)}])("rejects malformed XMP source-hash evidence %j",async invalid=>{
+  const value=report();value.impact.items[0].references=[{kind:"xmp_source_hash",workspace_id:"one",workspace_name:null,name:"Pending XMP proposal",id:"7",revision:null,history_id:null,...invalid}];nativeReview.mockResolvedValue(value);await expect(reviewCleanup("one",selection)).rejects.toThrow(/inventory is incomplete or invalid/);
+});
+
 it("shows recorded XMP folder coverage with its saved root and incomplete-use warning",async()=>{
   const value=report();value.impact.items[0].references=[{kind:"xmp_folder_binding",workspace_id:"removed",workspace_name:null,name:"Recorded XMP folder binding",id:"C:\\Photos",revision:null,history_id:null}];
   value.impact.limitations.push("Recorded XMP folder bindings describe saved folder coverage, not media use, verified physical identity or current access");nativeReview.mockResolvedValue(value);

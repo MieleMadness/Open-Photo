@@ -1,0 +1,27 @@
+# Local recorded XMP source-hash candidates — 0.56.115
+
+Branch `feature/cleanup-xmp-source-hashes-0.56.115` stacks on `299f55f6ca5d24c949b16f0c4c98005f0d942e70`. Existing source worktrees and the local dependency stack remain preserved.
+
+## Scope and meaning
+
+The XMP journal stores the complete source SHA-256 obtained through its retained source handle when preparing metadata. Cleanup already validates and fingerprints that recorded field; it now compares it with the source digest supplied only after the selected original passes the native current-content check. Comparisons are case-insensitive hex. Matching operations produce a separate xmp_source_hash candidate, independently of saved path spelling or selected folder. Pending, interrupted, completed and retained decisions all remain relevant. Current saved workspace names are used when available; removed workspace ownership remains explicit.
+
+The renderer calls this Saved XMP source hash and states that copied content may match. Operation IDs remain native-safe positive integers; no revision, history or transition source-snapshot claim is accepted. Changed, unavailable and unverified originals cannot carry this evidence. Matching path and matching hash are separate evidence records, not distinct physical-file or actual-use counts.
+
+## Limits and preservation
+
+Journal source byte lengths are not stored, so this is a digest-only relationship candidate. It does not establish physical identity, original location, current access, historical source bytes, media use or sidecar ownership. Missing legacy columns, null source hashes and unverified selected content are explicitly unchecked. A missing or different digest cannot establish that an original was unused or unrelated to an earlier version.
+
+No additional media/XMP/recovery file is opened, no folder is traversed, and native XMP apply/restore authorization is unchanged. Existing row/byte/document limits and the shared 256-candidate cap remain in effect. Selected-item loops check cancellation; all journal rows, including nonmatches, still enter the fresh fingerprint. Errors return no partial success or record repair.
+
+Recovery/staging integrity and ownership, live physical relationships, other state/process owners, unselected aliases and unresolved historical paths remain outstanding. Inventory stays incomplete; no execution receipt, recycling, undo or destructive endpoint is enabled. Hands-on installed/physical-input/drive acceptance remains deferred pre-V1.
+
+## Verification
+
+594 frontend tests across 85 files and 604 full native tests passed (9 opt-in/child modes ignored), including 96 focused cleanup cases. This increment adds 10 frontend cases and 6 native cases. TypeScript and production build passed; Vite retains its existing large-chunk advisory. Warnings-denied Clippy and Rust formatting also passed. The initial combined-feature attempt failed when F: disconnected (os error 433). After the user selected D:, combined private-vault/phase-j-preview compilation passed from a fresh offline target there (1m 34s). The production frontend build and focused browser-cache/layout check also passed on D:. The original failed log remains as evidence; the failure is resolved by the selected replacement location. Native fixtures cover all retained operation states at other saved paths, separate path/hash evidence, missing/legacy/unverified hashes, independently verified copies, shared candidate limits and nonmatching hash freshness. Frontend fixtures cover display/copy warnings, current-source admission and malformed operation/revision/history/snapshot claims.
+
+Synthetic light/dark/800×580 browser checks passed without horizontal overflow, including the new hash/copy warning and existing alias, cancellation, editor/form/tag and pending-XMP-work guards. Commands were mocked and events dispatched; there were no actual media/XMP writes or physical-input acceptance. All 68 original mixed-worktree hashes match; versions are synchronized and the old C: generated directories remain absent. Detailed logs use audit-output/xmp-source-hashes-* and browser results are in design-verification/xmp-source-hashes-results.json.
+
+New build/cache/temp output uses D:/ChatGPT Files/Open Photo Generated Files/2026-11-09. The active native environment and reusable browser scripts use D:. Initial frontend/native/lint verification completed before F: disconnected; prior F: generated files remain untouched and unavailable, not copied to D:. The fresh D: target, frontend-build-0.56.115 and browser cache are available. See audit-output/GENERATED_FILES_LOCATION.md and the additional xmp-source-hashes-features-d.log / xmp-source-hashes-build-d.log evidence. No push, PR, remote run, merge or release is part of this increment. Last remote inspection at 0.56.104 found intentionally unmerged draft PRs [#122](https://github.com/MieleMadness/Open-Photo/pull/122) (7b9fa55), [#123](https://github.com/MieleMadness/Open-Photo/pull/123) (c4b1860) and [#124](https://github.com/MieleMadness/Open-Photo/pull/124) (ede53f1), with successful runs #1437, #1439 and fast #1440 on those older heads; these do not validate this local stack. Requested design guidance was consulted and existing reference styling reused. The master-system PDF remains unavailable in current workspace/attachments and has not been consulted.
+
+Next: bounded recovery/staging integrity and ownership, live source/folder relationships, remaining owners and historical/alias coverage. Keep destructive execution gated.

@@ -6,6 +6,10 @@ impl Scan<'_> {
             return Ok(());
         }
         self.note("Stored XMP snapshot hashes are checked; XML semantics, recovery/staging files, live folder identities and sidecar ownership are not checked");
+        self.note("Recorded XMP source hashes are compared only for currently verified originals; matches may be copied content and do not prove physical identity, original location or sidecar ownership");
+        if self.content.iter().any(Option::is_none) {
+            self.note("Some originals lack current verified content; their XMP source-hash references were not checked");
+        }
         let columns = [
             "identity",
             "source_identity",
@@ -104,6 +108,9 @@ impl Scan<'_> {
                     }
                 }
             }
+            if bindings[3].is_none() {
+                self.note("Some retained XMP operations have no recorded source hash; their source-content relationships cannot be checked");
+            }
             if let Some(name) = &bindings[5] {
                 let prefix = format!(".openphoto-xmp-original-{id}-");
                 let pid = name
@@ -158,11 +165,35 @@ impl Scan<'_> {
             self.record(original.as_deref().unwrap_or("").as_bytes())?;
             self.record(candidate.as_bytes())?;
             for selected in 0..self.keys.len() {
+                (self.check)()?;
                 if self.keys[selected] == path_key {
                     self.add(
                         selected,
                         Reference {
                             kind: "xmp_operation",
+                            workspace_id: Some(workspace.clone()),
+                            workspace_name: self
+                                .names
+                                .get(&workspace)
+                                .filter(|name| !name.is_empty())
+                                .cloned(),
+                            name: name.into(),
+                            id: id.to_string(),
+                            revision: None,
+                            history_id: None,
+                            source_snapshot: None,
+                        },
+                    )?;
+                }
+                if self.content[selected].as_ref().is_some_and(|current| {
+                    bindings[3]
+                        .as_ref()
+                        .is_some_and(|hash| hash.eq_ignore_ascii_case(&current.sha256))
+                }) {
+                    self.add(
+                        selected,
+                        Reference {
+                            kind: "xmp_source_hash",
                             workspace_id: Some(workspace.clone()),
                             workspace_name: self
                                 .names
@@ -435,6 +466,194 @@ mod tests {
             .unwrap();
         }
         db
+    }
+    fn xmp_refs(report: &Impact, item: usize) -> Vec<&Reference> {
+        report.items[item]
+            .references
+            .iter()
+            .filter(|r| r.kind.starts_with("xmp_"))
+            .collect()
+    }
+    fn source_hash(db: &Connection, value: &str) {
+        db.execute("UPDATE xmp_operations SET source_hash=?1", [value])
+            .unwrap();
+    }
+    fn verified(hash: &str) -> Vec<Option<ContentIdentity>> {
+        vec![Some(ContentIdentity {
+            bytes: 42,
+            sha256: hash.into(),
+        })]
+    }
+    #[test]
+    fn recorded_source_hashes_find_retained_operations_at_other_paths() {
+        let db = modern();
+        let selected = selection();
+        for (index, state) in [
+            "prepared",
+            "review_required",
+            "applying",
+            "backed_up",
+            "restoring",
+            "published",
+            "applied",
+            "restored",
+            "cancelled",
+            "kept_external",
+        ]
+        .iter()
+        .enumerate()
+        {
+            insert(
+                &db,
+                (index + 1) as i64,
+                &format!("{}\\elsewhere.jpg", super::super::tests::ROOT),
+                state,
+            );
+        }
+        source_hash(&db, &"A".repeat(64));
+        let changes = db.total_changes();
+        let (report, _) =
+            scan_with_content(&db, None, &selected, &verified(&"a".repeat(64)), &|| Ok(()))
+                .unwrap();
+        assert_eq!(xmp_refs(&report, 0).len(), 10);
+        assert!(xmp_refs(&report, 0)
+            .iter()
+            .all(|reference| reference.kind == "xmp_source_hash"
+                && reference.workspace_id.as_deref() == Some("removed")
+                && reference.workspace_name.is_none()
+                && reference.revision.is_none()
+                && reference.history_id.is_none()
+                && reference.source_snapshot.is_none()));
+        assert!(!report.complete);
+        assert!(report
+            .limitations
+            .iter()
+            .any(|note| note.contains("may be copied content")));
+        assert_eq!(db.total_changes(), changes);
+    }
+    #[test]
+    fn path_and_source_hash_evidence_remain_separate_candidates() {
+        let db = modern();
+        insert(&db, 7, &selection()[0].path, "prepared");
+        source_hash(&db, &"a".repeat(64));
+        let (report, _) =
+            scan_with_content(&db, None, &selection(), &verified(&"a".repeat(64)), &|| {
+                Ok(())
+            })
+            .unwrap();
+        let kinds: Vec<_> = xmp_refs(&report, 0)
+            .iter()
+            .map(|reference| reference.kind)
+            .collect();
+        assert_eq!(kinds, ["xmp_operation", "xmp_source_hash"]);
+        let (report, _) =
+            scan_with_content(&db, None, &selection(), &verified(&"b".repeat(64)), &|| {
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(xmp_refs(&report, 0).len(), 1);
+        assert_eq!(xmp_refs(&report, 0)[0].kind, "xmp_operation");
+    }
+    #[test]
+    fn unverified_missing_and_legacy_hashes_never_produce_content_candidates() {
+        let db = modern();
+        insert(&db, 7, &selection()[0].path, "prepared");
+        source_hash(&db, &"a".repeat(64));
+        let (report, _) = scan(&db, None, &selection(), &|| Ok(())).unwrap();
+        assert!(report
+            .limitations
+            .iter()
+            .any(|note| note.contains("their XMP source-hash references were not checked")));
+        assert_eq!(xmp_refs(&report, 0).len(), 1);
+        db.execute("UPDATE xmp_operations SET source_hash=NULL", [])
+            .unwrap();
+        let (report, _) =
+            scan_with_content(&db, None, &selection(), &verified(&"a".repeat(64)), &|| {
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(xmp_refs(&report, 0).len(), 1);
+        let legacy = fixture();
+        insert(&legacy, 7, &selection()[0].path, "prepared");
+        let (report, _) = scan_with_content(
+            &legacy,
+            None,
+            &selection(),
+            &verified(&"a".repeat(64)),
+            &|| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(xmp_refs(&report, 0).len(), 1);
+    }
+    #[test]
+    fn matching_hashes_apply_to_each_verified_copy_without_claiming_aliases() {
+        let db = modern();
+        insert(&db, 7, &selection()[0].path, "applied");
+        source_hash(&db, &"a".repeat(64));
+        let mut selected = selection();
+        let mut copy = selected[0].clone();
+        copy.path = format!("{}\\copy.jpg", super::super::tests::ROOT);
+        selected.push(copy.clone());
+        copy.path = format!("{}\\unverified.jpg", super::super::tests::ROOT);
+        selected.push(copy);
+        let mut content = verified(&"a".repeat(64));
+        content.extend([
+            Some(ContentIdentity {
+                bytes: 99,
+                sha256: "a".repeat(64),
+            }),
+            None,
+        ]);
+        let (report, _) = scan_with_content(&db, None, &selected, &content, &|| Ok(())).unwrap();
+        assert_eq!(xmp_refs(&report, 0).len(), 2);
+        assert_eq!(xmp_refs(&report, 1).len(), 1);
+        assert_eq!(xmp_refs(&report, 1)[0].kind, "xmp_source_hash");
+        assert!(xmp_refs(&report, 2).is_empty());
+    }
+    #[test]
+    fn source_hash_matches_share_the_existing_candidate_limit() {
+        let db = modern();
+        for id in 1..=257 {
+            insert(
+                &db,
+                id,
+                &format!("{}\\elsewhere.jpg", super::super::tests::ROOT),
+                "applied",
+            );
+        }
+        source_hash(&db, &"a".repeat(64));
+        let changes = db.total_changes();
+        assert!(
+            scan_with_content(&db, None, &selection(), &verified(&"a".repeat(64)), &|| Ok(
+                ()
+            ))
+            .unwrap_err()
+            .contains("256 candidates")
+        );
+        assert_eq!(db.total_changes(), changes);
+    }
+    #[test]
+    fn source_hash_changes_invalidate_the_scan_even_when_neither_value_matches() {
+        let db = modern();
+        insert(
+            &db,
+            7,
+            &format!("{}\\elsewhere.jpg", super::super::tests::ROOT),
+            "applied",
+        );
+        source_hash(&db, &"a".repeat(64));
+        let (_, before) =
+            scan_with_content(&db, None, &selection(), &verified(&"c".repeat(64)), &|| {
+                Ok(())
+            })
+            .unwrap();
+        source_hash(&db, &"b".repeat(64));
+        let (_, after) =
+            scan_with_content(&db, None, &selection(), &verified(&"c".repeat(64)), &|| {
+                Ok(())
+            })
+            .unwrap();
+        assert_ne!(before, after);
     }
     fn original(db: &Connection) {
         db.execute(

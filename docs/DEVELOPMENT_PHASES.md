@@ -1,3 +1,9 @@
+## Recorded XMP source-hash candidates — local 0.56.115
+
+Cleanup now compares recorded XMP source hashes with currently verified originals, independently of saved paths. A matching digest adds a separate candidate for pending, interrupted, completed or retained operations, including records owned by removed workspaces. Copies can match; this does not prove physical identity, original location or sidecar ownership.
+
+The journal does not retain source byte length, so this is a digest-only candidate rather than a byte-count/content identity check. Recovery/staging ownership, live identities, changed earlier contents and historical paths remain unresolved. Stage 2 stays incomplete and recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_XMP_SOURCE_HASHES_0_56_115.md).
+
 ## Recorded XMP folder coverage — local 0.56.114
 
 Cleanup now inspects the separate saved XMP folder-binding table, shows matching recorded roots with their workspace ownership, and includes all binding records in fresh-snapshot comparisons. Recorded coverage is a candidate, not proof that a selected file is used, a folder still exists or access is authorized.

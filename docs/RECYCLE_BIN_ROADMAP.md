@@ -1,3 +1,11 @@
+# Safe library cleanup — local 0.56.115
+
+## Recorded XMP source-hash candidates — local 0.56.115
+
+Cleanup now compares recorded XMP source hashes with currently verified originals, independently of saved paths. A matching digest adds a separate candidate for pending, interrupted, completed or retained operations, including records owned by removed workspaces. Copies can match; this does not prove physical identity, original location or sidecar ownership.
+
+The journal does not retain source byte length, so this is a digest-only candidate rather than a byte-count/content identity check. Recovery/staging ownership, live identities, changed earlier contents and historical paths remain unresolved. Stage 2 stays incomplete and recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_XMP_SOURCE_HASHES_0_56_115.md).
+
 # Safe library cleanup — local 0.56.114
 
 ## Recorded XMP folder coverage — local 0.56.114
@@ -105,6 +113,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.115 passed 594 frontend tests across 85 files, 604 full native tests (9 ignored), 96 focused cleanup cases, TypeScript/build, Clippy and formatting. Mocked light/dark/narrow checks and all 68 preservation hashes passed. The initial feature check lost F: (os error 433); the user selected D: and the fresh offline combined-feature check passed there, along with a rebuilt frontend and focused browser-cache/layout check. Future generated output uses D:, with no large target recreated on C:. See [the source-hash checkpoint](LOCAL_CLEANUP_XMP_SOURCE_HASHES_0_56_115.md).
 
 0.56.114 passed 584 frontend tests across 85 files, 598 full native tests (9 opt-in/child modes ignored), 90 focused cleanup cases, TypeScript/build, warnings-denied Clippy, combined feature compilation and Rust formatting. Mocked light/dark/narrow reference and compatibility checks passed. All 68 original mixed-worktree hashes remain unchanged; generated output uses F:. See [the folder-coverage checkpoint](LOCAL_CLEANUP_XMP_FOLDER_BINDINGS_0_56_114.md).
 
