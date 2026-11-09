@@ -1,3 +1,9 @@
+## Cleanup review observes editor drafts — local 0.56.104
+
+Unfinished shared numeric editor fields and audio trim drags now block cleanup checks in the current window. Starting a draft invalidates an earlier report, even if the draft is later restored or cancelled. Hidden inspector fields retain their blockers; successful field commits, external value changes, gesture cancellation and component unmount release their own blockers without saving or discarding other work.
+
+This extends the existing saved-state guard and keeps incomplete-inventory warnings. Other field types, windows/processes, historical locations, physical aliases and companion ownership remain unresolved. Recycling/undo stays disabled. See [the local checkpoint](docs/LOCAL_CLEANUP_EDITOR_DRAFTS_0_56_104.md).
+
 ## Cleanup review saved-state guard — local 0.56.103
 
 Cleanup review now waits for already queued workspace/collection settings and blocks while observed project saves or editor operations are pending or failed. Changes to relevant saved work hide an old report and require an explicit fresh check. Cleanup never retries, flushes or discards project edits.

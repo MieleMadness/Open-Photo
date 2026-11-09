@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState,type PointerEvent} from "react";
 import type {AudioTrack} from "./videoSequence";
 import {trimAudioEdge,type AudioTrimEdge} from "./audioTrim";
+import {useEditorDraft} from "./editorDrafts";
 
 type Props={track:AudioTrack;trackNumber:number;sourceDuration:number;projectDuration:number;disabled:boolean;onCommit:(next:AudioTrack)=>void};
 type Gesture={pointerId:number;x:number;pixelsPerSecond:number;edge:AudioTrimEdge;track:AudioTrack;node:HTMLButtonElement};
@@ -9,11 +10,12 @@ const format=(seconds:number)=>seconds.toFixed(2)+" seconds";
 /** Draft audio edge changes stay local until release. Only a completed gesture makes one project-history entry. */
 export function AudioTrimHandles({track,trackNumber,sourceDuration,projectDuration,disabled,onCommit}:Props){
   const [draft,setDraft]=useState<AudioTrack|null>(null);
+  const setPending=useEditorDraft();
   const gesture=useRef<Gesture|null>(null);
   const latest=useRef({track,sourceDuration,projectDuration,disabled});
   latest.current={track,sourceDuration,projectDuration,disabled};
   function cancel(){
-    const current=gesture.current;gesture.current=null;setDraft(null);
+    const current=gesture.current;gesture.current=null;setDraft(null);setPending(false);
     if(current?.node.hasPointerCapture?.(current.pointerId))current.node.releasePointerCapture(current.pointerId);
   }
   useEffect(()=>{cancel();},[track,sourceDuration,projectDuration,disabled]);
@@ -35,6 +37,7 @@ export function AudioTrimHandles({track,trackNumber,sourceDuration,projectDurati
     event.preventDefault();event.stopPropagation();
     event.currentTarget.focus();
     gesture.current={pointerId:event.pointerId,x:event.clientX,pixelsPerSecond:scale,edge,track,node:event.currentTarget};
+    setPending(true);
     event.currentTarget.setPointerCapture?.(event.pointerId);
     setDraft(track);
   }

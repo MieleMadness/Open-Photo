@@ -2,8 +2,9 @@ import {cleanup,createEvent,fireEvent,render,screen} from "@testing-library/reac
 import {afterEach,expect,it,vi} from "vitest";
 import type {AudioTrack} from "./videoSequence";
 import {AudioTrimHandles} from "./AudioTrimHandles";
+import {editorDraftState} from "./editorDrafts";
 
-afterEach(cleanup);
+afterEach(()=>{cleanup();expect(editorDraftState().pending).toBe(false);});
 const track:AudioTrack={id:"sound",asset_id:"song",start_seconds:5,source_in_seconds:2,duration_seconds:6,gain_percent:80,fade_in_seconds:1,fade_out_seconds:2};
 function pointer(node:HTMLElement,type:"pointerDown"|"pointerMove"|"pointerUp"|"pointerCancel",x:number){
   const event=createEvent[type](node);
@@ -22,13 +23,26 @@ it("drafts on pointer move and saves one edit on pointer release",()=>{
   const start=screen.getByRole("slider",{name:"Trim start of audio track 2"});
   pointer(start,"pointerDown",100);
   pointer(start,"pointerMove",200);
+  expect(editorDraftState().pending).toBe(true);
   expect(commit).not.toHaveBeenCalled();
   expect(start.getAttribute("aria-valuenow")).toBe("6");
   expect((document.querySelector(".sequence-audio-bar") as HTMLElement).style.left).toBe("40%");
   expect((document.querySelector(".sequence-audio-bar") as HTMLElement).style.width).toBe(`${5/15*100}%`);
   pointer(start,"pointerUp",200);
+  expect(editorDraftState().pending).toBe(false);
   expect(commit).toHaveBeenCalledExactlyOnceWith({...track,start_seconds:6,source_in_seconds:3,duration_seconds:5});
   expect(screen.queryByRole("status")).toBeNull();
+});
+it.each(["escape","pointer","capture","blur","unmount","disabled","source"])("releases the gesture blocker on %s cancellation without committing",kind=>{
+  const {commit,unmount,rerender}=setup();const end=screen.getByRole("slider",{name:"Trim end of audio track 2"});
+  pointer(end,"pointerDown",100);pointer(end,"pointerMove",150);expect(editorDraftState().pending).toBe(true);
+  if(kind==="escape")fireEvent.keyDown(end,{key:"Escape"});
+  if(kind==="pointer")pointer(end,"pointerCancel",150);
+  if(kind==="capture")fireEvent.lostPointerCapture(end);
+  if(kind==="blur")fireEvent.blur(window);
+  if(kind==="unmount")unmount();
+  if(kind==="disabled"||kind==="source")rerender(<div className="sequence-audio-lane"><AudioTrimHandles track={kind==="source"?{...track}:track} trackNumber={2} sourceDuration={20} projectDuration={15} disabled={kind==="disabled"} onCommit={commit}/></div>);
+  expect(editorDraftState().pending).toBe(false);expect(commit).not.toHaveBeenCalled();
 });
 it("cancels Escape and pointer cancellation without persisting changes",()=>{
   const {commit}=setup();

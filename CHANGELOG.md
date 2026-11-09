@@ -1,3 +1,10 @@
+## 0.56.104 — observe unfinished editor fields and trim gestures (local, unreleased)
+
+- Register shared NumberField drafts immediately on typing; retain invalid or rejected values across blur and hidden inspector panels. Clear observation after successful commit, restoration, external value replacement or unmount without adding saves.
+- Observe audio trim gestures until release/cancellation, including Escape, capture loss, window blur, changed source/disabled state and unmount. Preserve one history entry per completed gesture.
+- Include draft epochs in cleanup stability checks and cancellation. A draft that starts and ends during a review still makes that reply stale; clearing a blocker never automatically rechecks.
+- Preserve original media/XMP and existing save/close behavior. Coverage is current-window and component-scoped, not a complete draft inventory or native execution authorization. No publication, merge or release is included.
+
 ## 0.56.103 — cleanup saved-state guard (local, unreleased)
 
 - Wait for already queued workspace and collection settings; a failed relevant setting save blocks native review without retrying it.

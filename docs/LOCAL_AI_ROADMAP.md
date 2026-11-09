@@ -1,3 +1,9 @@
+## Cleanup observes numeric drafts and trim gestures — local 0.56.104
+
+Shared numeric editor fields and audio trim gestures now participate in current-window cleanup invalidation. Unfinished/invalid fields remain blocked while hidden; restoring, committing, replacing or unmounting a field releases its own token. Gesture cancellation/commit releases its token without changing trim history semantics. A draft epoch survives resolution so late reports cannot become current again; explicit refresh is required.
+
+Other field types and windows/processes, historical locations, physical aliases and companion ownership remain unresolved. Stage 2 stays incomplete; no recycling/undo is enabled. See [scope and evidence](LOCAL_CLEANUP_EDITOR_DRAFTS_0_56_104.md).
+
 ## Cleanup saved-state guard — local 0.56.103
 
 Current-window workspace/collection save intent and registered project/editor work now invalidate cleanup reports. Relevant settings failures and pending/failed project work block checks; in-flight work stays observed after discard/release until its response exits. Cleanup waits only for existing settings writes and never flushes/retries/discards projects. A fresh review requires an explicit check.

@@ -9,6 +9,7 @@ import {loadTransitionDraft,type TransitionState} from "./workspaceTransitions";
 import {reviewCleanup,type CleanupReview} from "./cleanupReview";
 import {LibraryCleanupReview} from "./LibraryCleanupReview";
 import {cleanupSavedState} from "./cleanupSavedState";
+import {NumberField} from "./EditorFields";
 
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
 const selection=[{root:"C:\\Pictures",path:"C:\\Pictures\\one.jpg",expected_source_version:"source-v1:fixture"}];
@@ -168,4 +169,27 @@ it("shows a pending-work blocker in the dialog and re-enables checks only after 
   await act(async()=>{saved.resolve(2);await owner.flush();});
   expect((screen.getByRole("button",{name:"Check selected files"}) as HTMLButtonElement).disabled).toBe(false);
   expect(count("review_library_recycle")).toBe(0);check();await screen.findByText("Matches saved snapshot");
+});
+it("blocks review for an unfinished numeric draft without committing it",async()=>{
+  const commit=vi.fn();render(<NumberField label="Clip duration" value={2} min={1} max={10} onCommit={commit}/>);
+  fireEvent.change(screen.getByRole("spinbutton"),{target:{value:"99"}});fireEvent.blur(screen.getByRole("spinbutton"));
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/Finish editor work/);
+  expect(count("start_library_recycle_review")).toBe(0);expect(commit).not.toHaveBeenCalled();
+});
+it("rejects a late report even after a newly typed draft is restored",async()=>{
+  const reply=deferred(report()),normal=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="review_library_recycle"?reply.promise:normal(command,args));
+  render(<NumberField label="Clip duration" value={2} min={1} max={10} onCommit={vi.fn()}/>);
+  const work=reviewCleanup("one",selection);const rejected=expect(work).rejects.toThrow(/Saved work changed/);await act(async()=>{});
+  fireEvent.change(screen.getByRole("spinbutton"),{target:{value:"3"}});fireEvent.change(screen.getByRole("spinbutton"),{target:{value:"2"}});
+  expect(cleanupSavedState().pending).toBe(false);expect(count("cancel_library_recycle_review")).toBe(1);
+  reply.resolve(report());await rejected;
+});
+it("hides a finished report on draft intent and requires a fresh check after draft unmount",async()=>{
+  const snapshot={};function View({field}:{field:boolean}){return <>{field&&<div hidden><NumberField label="Clip duration" value={2} min={1} max={10} onCommit={vi.fn()}/></div>}<LibraryCleanupReview workspaceId="one" selection={selection} snapshot={snapshot} scope="one"/></>;}
+  const view=render(<View field/>);open();check();await screen.findByText("Matches saved snapshot");
+  fireEvent.change(screen.getByLabelText("Clip duration"),{target:{value:"3"}});
+  expect(screen.queryByText("Matches saved snapshot")).toBeNull();expect((screen.getByRole("button",{name:"Check selected files"}) as HTMLButtonElement).disabled).toBe(true);
+  view.rerender(<View field={false}/>);expect((screen.getByRole("button",{name:"Check selected files"}) as HTMLButtonElement).disabled).toBe(false);
+  expect(count("review_library_recycle")).toBe(1);check();await screen.findByText("Matches saved snapshot");expect(count("review_library_recycle")).toBe(2);
 });
