@@ -34,6 +34,8 @@ import {workspaceProject,type LoadedSequence} from "./videoSequence";
 import {VideoExportPanel} from "./VideoExportPanel";
 import {ProjectSaveGuard} from "./ProjectSaveGuard";
 import {Modal,TaskForm,ErrorNotice,NoticeTarget,NoticeSurface,NoticeHostSetter} from "./Ui";
+import {useEditorDraft} from "./editorDrafts";
+import {trackProjectWork} from "./projectSession";
 import { IPhoneMotion } from "./IPhoneMedia";
 import {UpdateSettingsCard,UpdateToast,useAppUpdater} from "./appUpdater";
 import { Play, Images, FolderOpen, Users, Tags, Settings2, Search, Monitor, ShieldCheck, ImageOff, HardDrive, ChevronRight, X, LayoutGrid, List, ZoomIn, ZoomOut, ArrowUpDown, MapPin, CalendarDays, Heart, Clapperboard, Library } from "lucide-react";
@@ -209,6 +211,9 @@ export default function App() {
   const [tileSize, setTileSize] = useState(180);
   const [selection, setSelection] = useState<string[]>([]);
   const [tagText, setTagText] = useState("");
+  const setTagPending=useEditorDraft(),tagWriting=useRef(false);
+  useLayoutEffect(()=>{setTagPending(tagText.length>0);},[tagText,setTagPending]);
+  function updateTagText(value:string){setTagPending(value.length>0);setTagText(value);}
   const [applying, setApplying] = useState(false);
   const [tagMessage, setTagMessage] = useState("");
   const [scrollTop, setScrollTop] = useState(0);
@@ -668,24 +673,26 @@ export default function App() {
   },[selected,visible]);
   const toggleSelection = (path: string) => setSelection(old => old.includes(path) ? old.filter(p => p !== path) : [...old, path]);
   const applyTags = async () => {
-    if (!root || !selection.length || !tagText.trim()) return;
+    if (tagWriting.current || !root || !selection.length || !tagText.trim()) return;
     const tags = [...new Set(tagText.split(",").map(x=>x.trim()).filter(Boolean))];
     if (!tags.length) return;
     if (!window.confirm(`Add ${tags.join(", ")} to ${selection.length} selected items? Open-Photo creates new sidecars and saves proposed merges for review without replacing existing sidecars. Foreign/unknown XMP files will be skipped, and originals are never modified.`)) return;
-    setApplying(true); setTagMessage("");
+    tagWriting.current=true;setApplying(true); setTagMessage("");
+    const generation=syncGeneration.current;
     try {
-      const generation=syncGeneration.current;
-      const photosByPath=new Map(result?.photos.map(photo=>[photo.path,photo]));
-      const selectedPaths=selection.map(path=>({path,libraryRoot:photosByPath.get(path)?.libraryRoot||root}));
-      const {values:outcomes,errors:batchErrors}=await readMetadataBatches(selectedPaths,root,1000,async(parent,paths)=>[
-        await invoke<{created:number;updated:number;skipped:number;review:number;errors:string[]}>("bulk_create_tags",{workspace:activeWorkspace,root:parent,paths,tags})
-      ]);
-      if(generation!==syncGeneration.current)return;
-      const r={created:outcomes.reduce((n,x)=>n+x.created,0),updated:outcomes.reduce((n,x)=>n+x.updated,0),review:outcomes.reduce((n,x)=>n+(x.review||0),0),skipped:outcomes.reduce((n,x)=>n+x.skipped,0),errors:[...batchErrors,...outcomes.flatMap(x=>x.errors)]};
-      setTagMessage(`Created ${r.created} sidecars; updated ${r.updated}; saved for review ${r.review}; skipped ${r.skipped}. ${r.errors.length ? r.errors.slice(0,3).join("; ") : ""}`);
-      if(r.created+r.updated+r.review>0)setTagRefreshKey(value=>value+1);
-      if(!r.errors.length)setSelection([]);
-    } catch(e) { setTagMessage(String(e)); } finally {setApplying(false);}
+      await trackProjectWork(async()=>{
+        const photosByPath=new Map(result?.photos.map(photo=>[photo.path,photo]));
+        const selectedPaths=selection.map(path=>({path,libraryRoot:photosByPath.get(path)?.libraryRoot||root}));
+        const {values:outcomes,errors:batchErrors}=await readMetadataBatches(selectedPaths,root,1000,async(parent,paths)=>[
+          await invoke<{created:number;updated:number;skipped:number;review:number;errors:string[]}>("bulk_create_tags",{workspace:activeWorkspace,root:parent,paths,tags})
+        ]);
+        if(generation!==syncGeneration.current)return;
+        const r={created:outcomes.reduce((n,x)=>n+x.created,0),updated:outcomes.reduce((n,x)=>n+x.updated,0),review:outcomes.reduce((n,x)=>n+(x.review||0),0),skipped:outcomes.reduce((n,x)=>n+x.skipped,0),errors:[...batchErrors,...outcomes.flatMap(x=>x.errors)]};
+        setTagMessage(`Created ${r.created} sidecars; updated ${r.updated}; saved for review ${r.review}; skipped ${r.skipped}. ${r.errors.length ? r.errors.slice(0,3).join("; ") : ""}`);
+        if(r.created+r.updated+r.review>0)setTagRefreshKey(value=>value+1);
+        if(!r.errors.length){const submitted=new Set(selectedPaths.map(item=>item.path));setSelection(current=>current.length===submitted.size&&current.every(path=>submitted.has(path))?[]:current);}
+        });
+    } catch(e) { if(generation===syncGeneration.current)setTagMessage(String(e)); } finally {tagWriting.current=false;setApplying(false);}
   };
   const bytes = result?.photos.reduce((n, p) => n + p.bytes, 0) || 0;
   const cleanupSelection=useMemo(()=>{const byPath=new Map(result?.photos.map(photo=>[photo.path,photo]));return selection.length<=20?selection.map(path=>{const photo=byPath.get(path);return {root:photo?.libraryRoot||root,path,expected_source_version:photo?.source_version||""};}):[];},[result,selection,root]);
@@ -732,7 +739,7 @@ export default function App() {
 <form className="search-box library-search" role="search" aria-label="Workspace media search" onSubmit={event=>{event.preventDefault();discovery.submit();}}><Search size={17}/><input aria-label="Search library" placeholder="Names, tags, people or content…" maxLength={500} value={query} onChange={e=>updateSearch(e.target.value)} disabled={!result}/>{query&&<button className="icon-button" type="button" aria-label="Clear search" title="Clear search" onClick={()=>updateSearch("")}><X size={16}/></button>}<button className="secondary-button" disabled={!result||!query.trim()||!!discovery.parsed.error} type="submit">Search</button></form>
               <button className="secondary-button" disabled={!roots.length||busy} onClick={()=>void syncFolders(roots)}>{busy?"Syncing…":"Sync"}</button>
             </div>
-            {result && selection.length>0 && <div className="selection-toolbar"><span>{selection.length} selected · {formatBytes(selectedBytes)}</span><button className="secondary-button" disabled={editorBusy} onClick={()=>void openSequenceEditor()}>Create video from selection…</button><LibraryCleanupReview workspaceId={activeWorkspace} scope={JSON.stringify([libraryTaskScope,cleanupSelection,selection.length])} snapshot={result} disabled={busy||applying||editorBusy} selection={cleanupSelection} selectionCount={selection.length}/><button className="secondary-button" onClick={()=>setSelection([])}>Clear selection</button><input aria-label="New XMP tags (comma separated)" placeholder="Tags separated by commas" value={tagText} onChange={e=>setTagText(e.target.value)}/><button className="primary-button" disabled={!selection.length || !tagText.trim() || applying} onClick={applyTags}>{applying?"Writing…":"Add / merge XMP tags"}</button></div>}
+            {result && selection.length>0 && <div className="selection-toolbar"><span>{selection.length} selected · {formatBytes(selectedBytes)}</span><button className="secondary-button" disabled={editorBusy} onClick={()=>void openSequenceEditor()}>Create video from selection…</button><LibraryCleanupReview workspaceId={activeWorkspace} scope={JSON.stringify([libraryTaskScope,cleanupSelection,selection.length])} snapshot={result} disabled={busy||applying||editorBusy} selection={cleanupSelection} selectionCount={selection.length}/><button className="secondary-button" onClick={()=>setSelection([])}>Clear selection</button><input aria-label="New XMP tags (comma separated)" placeholder="Tags separated by commas" value={tagText} onChange={e=>updateTagText(e.target.value)}/>{tagText.length>0&&<button type="button" className="secondary-button" title="Tag input is kept for reuse. Clear it before checking cleanup." onClick={()=>updateTagText("")}>Clear tag input</button>}<button className="primary-button" disabled={!selection.length || !tagText.trim() || applying} onClick={applyTags}>{applying?"Writing…":"Add / merge XMP tags"}</button></div>}
             {result && livePhotoPairs>0 && <p className="results-note">{livePhotoPairs} iPhone Live Photo pair{livePhotoPairs===1?"":"s"} found · {livePhotoPairing.metadataPairs} matched by Apple asset ID · {livePhotoPairing.fallbackPairs} matched by filename fallback. Original image and video files remain separate.</p>}
             {tagMessage&&<div><p role="status" className="results-note">{tagMessage}</p><button className="secondary-button" onClick={()=>setView("tags")}>Review saved XMP changes</button></div>}
             {error && <ErrorNotice title="The library could not finish this action" error={error}/>}

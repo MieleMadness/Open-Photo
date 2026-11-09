@@ -1,3 +1,9 @@
+## Cleanup observes retained Library tag input — local 0.56.109
+
+Nonempty Library tag input now blocks cleanup checks and invalidates old reports. The text is still kept for reuse, including after applying tags or hiding the selection toolbar. **Clear tag input** explicitly clears that buffer without writing, removing or changing metadata.
+
+A confirmed Add / merge XMP tags batch stays observed until its response exits, even if the input is cleared or the App unmounts. It keeps its captured tags and paths. Finishing an older batch preserves a newer selection or workspace. Cleanup never applies tags and inventory remains incomplete; recycling/undo stays disabled. See [scope and evidence](docs/LOCAL_CLEANUP_INLINE_TAG_INTENT_0_56_109.md).
+
 ## Cleanup observes open organizational forms — local 0.56.108
 
 Open workspace, collection and naming forms now invalidate cleanup reports and block new checks, including before typing. Failed submissions remain available for explicit retry. A submission still running after an external form close remains observed until its response exits, and late responses cannot close or update a replacement form.

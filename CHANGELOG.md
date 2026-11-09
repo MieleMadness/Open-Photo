@@ -1,3 +1,11 @@
+## 0.56.109 — inline tag intent and pending metadata batches (local, unreleased)
+
+- Observe retained nonempty Library tag input immediately, including whitespace/separator-only text. Keep the buffer and its blocker across selection-toolbar visibility changes until explicitly cleared or App unmount.
+- Add Clear tag input as a local-only action. Do not auto-clear reusable text, apply tags, undo metadata or acknowledge native XMP proposals.
+- Observe confirmed Add / merge tag batches through completion after text clearing or App unmount. Prevent duplicate starts and preserve captured tags/paths, the existing confirmation, native validation and sidecar safety.
+- Clear selection after successful completion only when it still matches the submitted batch. Preserve newer selections/input and suppress results/errors from superseded workspace generations.
+- Add App-level regressions and mocked rendered checks. No native functional changes, cleanup execution, push, merge or release are included.
+
 ## 0.56.108 — observe organizational form intent and pending submissions (local, unreleased)
 
 - Register each open TaskForm as unfinished intent from mount through unmount, including pristine or prefilled workspace, collection, rule and naming forms. Keep independent field/form tokens intact.

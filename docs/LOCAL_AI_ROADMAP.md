@@ -1,3 +1,9 @@
+## Library inline tag intent and pending batches — local 0.56.109
+
+Retained nonempty Library tag input now participates in cleanup invalidation. Clear tag input releases only that buffer's blocker; a confirmed metadata batch remains observed until its response exits. Older completion cannot clear a newer selection, and existing workspace-generation checks retain ownership. Cleanup never applies, retries or discards metadata.
+
+This covers the Library Add / merge workflow only. Other metadata/state owners, persisted XMP review/recovery records, historical locations, unselected aliases and companion ownership remain incomplete. Stage 2 is not complete; recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_INLINE_TAG_INTENT_0_56_109.md).
+
 ## Organizational form intent and submission guard — local 0.56.108
 
 Open TaskForms now participate in current-renderer cleanup invalidation, even before input changes. Each form retains its own unfinished-intent token; returned asynchronous submission work remains observed after external unmount until completion. Late callbacks do not affect replacement forms. Failed forms retain values for explicit retry, and cleanup requires a fresh explicit check after resolution.

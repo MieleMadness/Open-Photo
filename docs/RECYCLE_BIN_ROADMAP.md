@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.108
+# Safe library cleanup — local 0.56.109
+
+## Library inline tag intent and pending batches — local 0.56.109
+
+Retained nonempty Library tag input now participates in cleanup invalidation. Clear tag input releases only that buffer's blocker; a confirmed metadata batch remains observed until its response exits. Older completion cannot clear a newer selection, and existing workspace-generation checks retain ownership. Cleanup never applies, retries or discards metadata.
+
+This covers the Library Add / merge workflow only. Other metadata/state owners, persisted XMP review/recovery records, historical locations, unselected aliases and companion ownership remain incomplete. Stage 2 is not complete; recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_INLINE_TAG_INTENT_0_56_109.md).
 
 ## Organizational form intent and submission guard — local 0.56.108
 
@@ -69,6 +75,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.109 passed 562 frontend tests across 84 files, TypeScript/build, 66 targeted native cleanup tests and Rust formatting. Native functional code is unchanged; no full native/lint/feature rerun was requested. Synthetic rendered checks cover the actual Library tag input/clear action and one mocked confirmed metadata batch, with no actual source/XMP writes or horizontal overflow. All 68 original mixed-worktree hashes remain unchanged; generated build/cache/temp output uses F:. See [the inline-tag checkpoint](LOCAL_CLEANUP_INLINE_TAG_INTENT_0_56_109.md).
 
 0.56.108 passed 552 frontend tests across 83 files (120 focused), TypeScript/build, 66 targeted native cleanup tests and Rust formatting. No native functional code changed, so no full native/lint/feature rerun was requested. Synthetic light/dark/narrow fixtures cover actual pristine forms, pending submissions after external unmount, stale-result invalidation and explicit refresh. All 68 original mixed-worktree hashes remain unchanged; generated build/cache/temp output uses F:. See [the organizational-form checkpoint](LOCAL_CLEANUP_ORGANIZATIONAL_FORMS_0_56_108.md).
 
