@@ -1,3 +1,9 @@
+## Cleanup saved-state guard — local 0.56.103
+
+Current-window workspace/collection save intent and registered project/editor work now invalidate cleanup reports. Relevant settings failures and pending/failed project work block checks; in-flight work stays observed after discard/release until its response exits. Cleanup waits only for existing settings writes and never flushes/retries/discards projects. A fresh review requires an explicit check.
+
+Unregistered field drafts, other windows/processes, historical locations/changed earlier content, physical aliases and companion ownership remain outstanding. Stage 2 remains incomplete; recycling and undo stay disabled. See [scope and evidence](LOCAL_CLEANUP_SAVED_STATE_0_56_103.md).
+
 # Local AI search, duplicate detection and GPU acceleration
 
 ## User goals

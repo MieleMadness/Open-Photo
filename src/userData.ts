@@ -8,6 +8,11 @@ let values=new Map<string,string>();
 const browserFallback=new Set<string>();
 const bootstrapKeys=new Set(["openphoto.theme","openphoto.accent"]);
 const failures=new Map<string,string>();
+const settingVersions=new Map<string,number>();
+const settingListeners=new Set<(key:string)=>void>();
+export function settingsSaveVersion(keys:readonly string[]){return JSON.stringify(keys.map(key=>[key,settingVersions.get(key)||0]));}
+export function subscribeSettingChanges(listener:(key:string)=>void){settingListeners.add(listener);return()=>{settingListeners.delete(listener);};}
+function settingChanged(key:string){settingVersions.set(key,(settingVersions.get(key)||0)+1);settingListeners.forEach(listener=>{try{listener(key);}catch{/* Read-only observers cannot interrupt a settings write. */}});}
 export function setSettingsClosing(value:boolean){settingsClosing=value;}
 
 /** SQLite owns desktop persistence; this snapshot owns the live renderer view. */
@@ -46,6 +51,7 @@ export async function hydrateSettings(){
 export function saveSetting(key:string,value:string){
   if(settingsClosing)throw Error("The app is closing; keep it open before changing settings.");
   values.set(key,value);
+  settingChanged(key);
   if(!desktop||!hydrated||(bootstrapKeys.has(key)&&value.length<=256)){
     try{localStorage.setItem(key,value);browserFallback.delete(key);if(!desktop)failures.delete(key);}
     catch(error){
@@ -72,7 +78,7 @@ export async function retrySettings(){
 }
 
 /** Wait for saved ownership/folder settings before native project commands read them. */
-export async function flushSettings(keys?:string[]){
+export async function flushSettings(keys?:readonly string[]){
   await pending.catch(()=>{});
   const errors=[...failures].filter(([key])=>!keys||keys.includes(key)).map(([,error])=>error);
   if(errors.length)throw Error(errors.join("; "));

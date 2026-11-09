@@ -1,3 +1,9 @@
+## Cleanup review saved-state guard — local 0.56.103
+
+Cleanup review now waits for already queued workspace/collection settings and blocks while observed project saves or editor operations are pending or failed. Changes to relevant saved work hide an old report and require an explicit fresh check. Cleanup never retries, flushes or discards project edits.
+
+This covers registered work in the current window, including operations still running after an editor session is released or discarded. Unregistered field drafts, other windows/processes, historical source locations, physical aliases and companion ownership remain unresolved. Inventory stays incomplete and recycling/undo stays disabled. See [scope and local evidence](docs/LOCAL_CLEANUP_SAVED_STATE_0_56_103.md).
+
 ## Transition-draft content candidates — local 0.56.102
 
 Cleanup review now checks stored transition source snapshots, current-draft pointers and saved revisions. Candidates require the selected original to pass the native content check and match saved byte count/SHA-256. They are labeled as content matches with original folders unrecorded; a matching copy is not proof of the same physical file or current access.

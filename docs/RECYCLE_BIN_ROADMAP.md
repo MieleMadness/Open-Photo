@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.102
+# Safe library cleanup — local 0.56.103
+
+## Cleanup saved-state guard — local 0.56.103
+
+Current-window workspace/collection save intent and registered project/editor work now invalidate cleanup reports. Relevant settings failures and pending/failed project work block checks; in-flight work stays observed after discard/release until its response exits. Cleanup waits only for existing settings writes and never flushes/retries/discards projects. A fresh review requires an explicit check.
+
+Unregistered field drafts, other windows/processes, historical locations/changed earlier content, physical aliases and companion ownership remain outstanding. Stage 2 remains incomplete; recycling and undo stay disabled. See [scope and evidence](LOCAL_CLEANUP_SAVED_STATE_0_56_103.md).
 
 ## 1. Read-only review foundation (implemented locally)
 
@@ -33,6 +39,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.103 passed 481 frontend tests across 80 files (95 focused), 51 targeted native cleanup tests, TypeScript/build, warnings-denied Clippy, combined feature compilation and Rust formatting. Mocked-browser saved-state/cancellation checks passed in light/dark/narrow layouts; all 68 original mixed-worktree hashes remain unchanged. No full native rerun or remote CI was requested for this frontend increment. See [the saved-state checkpoint](LOCAL_CLEANUP_SAVED_STATE_0_56_103.md).
 
 0.56.102 passed 464 frontend tests across 79 files (52 focused review/App cases) and 559 native tests (9 opt-in/child modes ignored), including 10 transition-inventory cases and native verified-content admission coverage. The admission case was rechecked after a test-only lint simplification. TypeScript/build, warnings-denied Clippy, formatting and combined feature compilation passed. Synthetic light/dark/narrow expanded-content and close/cancel/reopen checks passed without horizontal overflow; prior mixed-worktree hashes were preserved. See [the transition-content checkpoint](LOCAL_CLEANUP_TRANSITIONS_0_56_102.md).
 

@@ -1,5 +1,6 @@
 /** Native-owned transition proposals; the existing project session owns saves and identity. */
 import {invoke} from "@tauri-apps/api/core";
+import {trackProjectWork} from "./projectSession";
 import {flushSettings} from "./userData";
 import {type SequenceSession,type LoadedSequence} from "./videoSequence";
 import {type CrossfadeBoundary} from "./crossfadeClock";
@@ -48,6 +49,7 @@ function owner(session:SequenceSession){
   return {workspace:session.workspaceId,id:session.history.present.id};
 }
 async function request(session:SequenceSession,action:Action):Promise<TransitionState>{
+  return trackProjectWork(async()=>{
   const {workspace,id}=owner(session);
   await flushSettings(["openphoto.workspaces"]);
   await session.flush();
@@ -58,6 +60,7 @@ async function request(session:SequenceSession,action:Action):Promise<Transition
   checkState(result,workspace,id);
   if(result.project.revision!==revision)throw Error("The saved project changed elsewhere. Reload the project before editing transitions.");
   return result;
+  });
 }
 function expected(session:SequenceSession,state:TransitionState){
   const {workspace,id}=owner(session);checkState(state,workspace,id);
@@ -97,8 +100,10 @@ export function exportTransitionHistory(session:SequenceSession,state:Transition
   return request(session,{type:"export_history",...expected(session,state),history_revision:historyRevision});
 }
 export async function recoverTransitionProject(session:SequenceSession,state:TransitionState,historyRevision:number){
+  return trackProjectWork(async()=>{
   const expectedState=expected(session,state),workspace=owner(session).workspace;
   await flushSettings(["openphoto.workspaces"]);
   await session.flush();
   return invoke<LoadedSequence>("recover_workspace_transition_project",{request:{workspace_id:workspace,...expectedState},historyRevision});
+  });
 }

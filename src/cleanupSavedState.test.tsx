@@ -1,0 +1,171 @@
+import {act,cleanup,fireEvent,render,screen} from "@testing-library/react";
+import {afterEach,beforeEach,expect,it,vi} from "vitest";
+vi.hoisted(()=>{(window as unknown as Record<string,unknown>).__TAURI_INTERNALS__={};});
+import {invoke} from "@tauri-apps/api/core";
+import {flushSettings,readSetting,saveSetting,subscribeSettingChanges} from "./userData";
+import {DurableProjectSession,hasUnsavedProjects,projectSaveState,trackProjectWork,subscribeProjectSaves} from "./projectSession";
+import {workspaceProject,workspaceProjects,type SequenceSession} from "./videoSequence";
+import {loadTransitionDraft,type TransitionState} from "./workspaceTransitions";
+import {reviewCleanup,type CleanupReview} from "./cleanupReview";
+import {LibraryCleanupReview} from "./LibraryCleanupReview";
+import {cleanupSavedState} from "./cleanupSavedState";
+
+vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
+const selection=[{root:"C:\\Pictures",path:"C:\\Pictures\\one.jpg",expected_source_version:"source-v1:fixture"}];
+const report=():CleanupReview=>({read_only:true,items:selection.map(item=>({...item,status:"current",notes:[],related:[]})),impact:{complete:false,items:selection.map(item=>({...item,references:[]})),limitations:["Other processes and raw field drafts remain unchecked"]},limitations:["Read-only advisory"]});
+let cleanupTasks:(()=>void)[]=[];
+let owners:{discard:()=>void;release:()=>void}[]=[];
+function deferred<T>(fallback:T){
+  let resolve!:(value:T)=>void,reject!:(error:unknown)=>void;
+  const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no;});
+  cleanupTasks.push(()=>resolve(fallback));return {promise,resolve,reject};
+}
+function session(driver:(value:{title:string},revision:number)=>Promise<number>){
+  const owner=new DurableProjectSession("C:\\Other workspace",{project:{title:"Saved"},revision:1},driver,()=>"");owners.push(owner);return owner;
+}
+function count(command:string){return vi.mocked(invoke).mock.calls.filter(([name])=>name===command).length;}
+function open(){fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));}
+function check(){fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));}
+beforeEach(async()=>{
+  cleanupTasks=[];owners=[];localStorage.clear();vi.mocked(invoke).mockReset();let id=0;
+  vi.mocked(invoke).mockImplementation(async(command)=>{
+    if(command==="start_library_recycle_review")return `state-job-${++id}`;
+    if(command==="review_library_recycle")return report();
+    if(command==="save_user_data"||command==="cancel_library_recycle_review")return;
+    return [];
+  });
+  saveSetting("openphoto.workspaces",'[{"id":"one","name":"Library","root":"C:/Pictures"}]');
+  saveSetting("openphoto.collections","[]");await flushSettings();vi.mocked(invoke).mockClear();
+});
+afterEach(async()=>{
+  cleanup();owners.forEach(owner=>{owner.discard();owner.release();});
+  cleanupTasks.forEach(finish=>finish());await act(async()=>{});await flushSettings().catch(()=>{});
+});
+
+it("refuses a failed collection save before reserving native work and preserves the unsaved value",async()=>{
+  const normal=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
+    if(command==="save_user_data"&&(args as {key:string}).key==="openphoto.collections")throw Error("Collection storage unavailable");
+    return normal(command,args);
+  });
+  const value='[{"id":"album","workspaceId":"one","name":"Unsaved album","paths":[]}]';
+  saveSetting("openphoto.collections",value);
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/Collection storage unavailable/);
+  expect(readSetting("openphoto.collections")).toBe(value);
+  expect(count("save_user_data")).toBe(1);expect(count("start_library_recycle_review")).toBe(0);
+});
+it("waits for already queued collection writes without re-saving them",async()=>{
+  const saved=deferred<void>(undefined),normal=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="save_user_data"?saved.promise:normal(command,args));
+  saveSetting("openphoto.collections","[]");const pending=reviewCleanup("one",selection);
+  await act(async()=>{});expect(count("start_library_recycle_review")).toBe(0);
+  saved.resolve();await expect(pending).resolves.toMatchObject({read_only:true});
+  expect(count("save_user_data")).toBe(1);expect(count("review_library_recycle")).toBe(1);
+});
+it("cancels a report when collection intent changes even if the write finishes before delivery",async()=>{
+  const reply=deferred(report()),normal=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="review_library_recycle"?reply.promise:normal(command,args));
+  const pending=reviewCleanup("one",selection);await act(async()=>{});
+  saveSetting("openphoto.collections",'[{"id":"new","workspaceId":"one","name":"New","paths":[]}]');await flushSettings();
+  expect(invoke).toHaveBeenCalledWith("cancel_library_recycle_review",{jobId:"state-job-1"});
+  reply.resolve(report());await expect(pending).rejects.toThrow(/Saved work changed/);
+});
+it("ignores unrelated appearance settings when checking saved-reference stability",async()=>{
+  const reply=deferred(report()),normal=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="review_library_recycle"?reply.promise:normal(command,args));
+  const pending=reviewCleanup("one",selection);await act(async()=>{});
+  saveSetting("openphoto.theme","dark");await flushSettings();
+  expect(count("cancel_library_recycle_review")).toBe(0);
+  reply.resolve(report());await expect(pending).resolves.toMatchObject({read_only:true});
+});
+it("cancels a late reservation when relevant settings change before the reservation arrives",async()=>{
+  const reservation=deferred("late-state-job"),normal=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="start_library_recycle_review"?reservation.promise:normal(command,args));
+  const pending=reviewCleanup("one",selection);await act(async()=>{});
+  saveSetting("openphoto.collections","[]");await flushSettings();reservation.resolve("late-state-job");
+  await expect(pending).rejects.toThrow(/Saved work changed/);
+  expect(count("review_library_recycle")).toBe(0);expect(invoke).toHaveBeenCalledWith("cancel_library_recycle_review",{jobId:"late-state-job"});
+});
+it("rechecks saved-state stability after the final native acknowledgement",async()=>{
+  const acknowledgement=deferred<void>(undefined),normal=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="cancel_library_recycle_review"?acknowledgement.promise:normal(command,args));
+  const pending=reviewCleanup("one",selection);await act(async()=>{});
+  saveSetting("openphoto.collections","[]");await flushSettings();acknowledgement.resolve();
+  await expect(pending).rejects.toThrow(/Saved work changed/);
+});
+it("blocks pending model saves without flushing, retrying or discarding the project",async()=>{
+  const saved=deferred(2),driver=vi.fn(()=>saved.promise),owner=session(driver);
+  owner.commit({title:"Pending edit"});
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/Finish editor work/);
+  expect(driver).toHaveBeenCalledTimes(1);expect(owner.history.present.title).toBe("Pending edit");
+  expect(count("start_library_recycle_review")).toBe(0);
+  saved.resolve(2);await owner.flush();await act(async()=>{});
+  await expect(reviewCleanup("one",selection)).resolves.toMatchObject({read_only:true});
+});
+it("retains failed saves after the editor session is released, without automatic retry",async()=>{
+  const driver=vi.fn(async()=>{throw Error("Project disk unavailable")}),owner=session(driver);
+  owner.commit({title:"Retained edit"});await expect(owner.flush()).rejects.toThrow(/disk unavailable/);owner.release();
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/resolve project saves/);
+  expect(driver).toHaveBeenCalledTimes(1);expect(owner.history.present.title).toBe("Retained edit");expect(count("start_library_recycle_review")).toBe(0);
+});
+it("keeps an in-flight native save observable after discard removes the session from the old save guard",async()=>{
+  const saved=deferred(2),owner=session(()=>saved.promise);owner.commit({title:"In-flight"});owner.discard();owner.release();
+  expect(hasUnsavedProjects()).toBe(false);expect(projectSaveState().pending).toBe(true);
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/Finish editor work/);
+  saved.resolve(2);await owner.flush();await act(async()=>{});expect(projectSaveState().pending).toBe(false);
+});
+it("rejects project changes that save completely before a pending native report returns",async()=>{
+  const owner=session(async()=>2),reply=deferred(report()),normal=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="review_library_recycle"?reply.promise:normal(command,args));
+  const pending=reviewCleanup("one",selection);await act(async()=>{});
+  owner.commit({title:"Newer saved edit"});await owner.flush();await act(async()=>{});
+  expect(projectSaveState().pending).toBe(false);reply.resolve(report());
+  await expect(pending).rejects.toThrow(/Saved work changed/);
+  expect(invoke).toHaveBeenCalledWith("cancel_library_recycle_review",{jobId:"state-job-1"});
+});
+it.each(["project","listing"])("tracks pending workspace %s operations before their native response",async(kind)=>{
+  const reply=deferred<unknown>({projects:[],warnings:[]}),normal=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="edit_workspace_video_project"||command==="workspace_video_projects"?reply.promise:normal(command,args));
+  const work=kind==="project"?workspaceProject("one",{type:"load",id:"edit"}):workspaceProjects("one");
+  expect(projectSaveState().pending).toBe(true);
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/Finish editor work/);
+  reply.resolve({projects:[],warnings:[]});await work;expect(projectSaveState().pending).toBe(false);
+});
+it("tracks transition requests outside a queued model save",async()=>{
+  const state:TransitionState={project:{revision:1,hash:"a".repeat(64)},revision:0,record:null,stale:false,history:[],timing:null,seek:null,portable:null};
+  const reply=deferred(state),normal=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="edit_workspace_video_transitions"?reply.promise:normal(command,args));
+  const source={workspaceId:"one",revision:1,history:{present:{id:"edit"}},flush:async()=>{}} as unknown as SequenceSession;
+  const work=loadTransitionDraft(source);expect(projectSaveState().pending).toBe(true);
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/Finish editor work/);
+  reply.resolve(state);await work;expect(projectSaveState().pending).toBe(false);
+});
+it("releases observed work after errors and advances its stability version",async()=>{
+  const before=cleanupSavedState();await expect(trackProjectWork(async()=>{throw Error("Synthetic failure");})).rejects.toThrow(/Synthetic failure/);
+  const after=cleanupSavedState();expect(after.pending).toBe(false);expect(after.projects).toBeGreaterThan(before.projects);
+});
+it("keeps save work intact even if a read-only observer fails",async()=>{
+  const stopSettings=subscribeSettingChanges(()=>{throw Error("Synthetic observer failure");});
+  const stopProjects=subscribeProjectSaves(()=>{throw Error("Synthetic observer failure");});
+  try{
+    saveSetting("openphoto.collections","[]");await flushSettings();
+    expect(count("save_user_data")).toBe(1);
+    await expect(trackProjectWork(async()=>"completed")).resolves.toBe("completed");
+    expect(projectSaveState().pending).toBe(false);
+  }finally{stopSettings();stopProjects();}
+});
+it("hides a completed report after relevant settings change and requires an explicit fresh check",async()=>{
+  render(<LibraryCleanupReview workspaceId="one" selection={selection} snapshot={{}} scope="one"/>);open();check();await screen.findByText("Matches saved snapshot");
+  await act(async()=>{saveSetting("openphoto.collections","[]");await flushSettings();});
+  expect(screen.queryByText("Matches saved snapshot")).toBeNull();expect(screen.getByText("Saved work changed. Check again to refresh this review.")).toBeTruthy();
+  expect(count("review_library_recycle")).toBe(1);check();await screen.findByText("Matches saved snapshot");expect(count("review_library_recycle")).toBe(2);
+});
+it("shows a pending-work blocker in the dialog and re-enables checks only after that work exits",async()=>{
+  const saved=deferred(2),owner=session(()=>saved.promise);owner.commit({title:"Saving"});
+  render(<LibraryCleanupReview workspaceId="one" selection={selection} snapshot={{}} scope="one"/>);open();
+  expect((screen.getByRole("button",{name:"Check selected files"}) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText(/Return to Edits before checking cleanup/)).toBeTruthy();expect(count("start_library_recycle_review")).toBe(0);
+  await act(async()=>{saved.resolve(2);await owner.flush();});
+  expect((screen.getByRole("button",{name:"Check selected files"}) as HTMLButtonElement).disabled).toBe(false);
+  expect(count("review_library_recycle")).toBe(0);check();await screen.findByText("Matches saved snapshot");
+});

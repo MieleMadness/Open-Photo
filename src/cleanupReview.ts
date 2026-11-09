@@ -1,5 +1,6 @@
 import {invoke} from "@tauri-apps/api/core";
 import {flushSettings} from "./userData";
+import {cleanupSavedState,cleanupSettingKeys,sameCleanupState,subscribeCleanupState} from "./cleanupSavedState";
 
 export type CleanupSelection = {root:string;path:string;expected_source_version:string};
 export type CleanupItem = {
@@ -28,17 +29,24 @@ export async function reviewCleanup(workspaceId:string,selection:CleanupSelectio
   const identity = (item:CleanupSelection|CleanupItem)=>JSON.stringify([item.root,item.path]);
   const expected = new Set(selection.map(identity));
   if(expected.size!==selection.length)throw new Error("Select each library file only once.");
+  const saved=cleanupSavedState();
   let jobId:string|null=null;
   let cancellation:Promise<unknown>|null=null;
-  const check=()=>{if(signal?.aborted)throw new Error("Cleanup review cancelled.");};
+  const check=()=>{
+    if(signal?.aborted)throw new Error("Cleanup review cancelled.");
+    const current=cleanupSavedState();
+    if(current.pending)throw new Error("Finish editor work and resolve project saves in Edits before reviewing cleanup.");
+    if(!sameCleanupState(saved,current))throw new Error("Saved work changed. Check the cleanup review again.");
+  };
   const cancel=()=>{
     if(jobId&&!cancellation)cancellation=invoke("cancel_library_recycle_review",{jobId}).catch(()=>{});
     return cancellation;
   };
+  const stop=subscribeCleanupState(()=>{if(!sameCleanupState(saved,cleanupSavedState()))void cancel();});
   signal?.addEventListener("abort",cancel,{once:true});
   try{
     check();
-    await flushSettings(["openphoto.workspaces"]);
+    await flushSettings(cleanupSettingKeys);
     check();
     const reservation=await invoke<unknown>("start_library_recycle_review");
     if(typeof reservation!=="string"||!reservation||reservation.length>128)throw new Error("Cleanup review worker is unavailable. Retry the review.");
@@ -57,6 +65,7 @@ export async function reviewCleanup(workspaceId:string,selection:CleanupSelectio
     if(!validImpact(report.impact,selection,report.items))throw new Error("The saved reference inventory is incomplete or invalid. Refresh the review.");
     return report;
   }finally{
+    stop();
     signal?.removeEventListener("abort",cancel);
     // Also release a reservation if IPC failed before the native worker claimed it.
     // Cancellation is best effort; native admission keeps a finishing worker exclusive.

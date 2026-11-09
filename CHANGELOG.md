@@ -1,3 +1,10 @@
+## 0.56.103 — cleanup saved-state guard (local, unreleased)
+
+- Wait for already queued workspace and collection settings; a failed relevant setting save blocks native review without retrying it.
+- Observe project autosaves and workspace/transition operations, retaining pending work until its response exits even after session release/discard. Block checks during pending/failed registered work without changing editor save policy.
+- Cancel or reject reviews when relevant state changes during settings waits, reservation, report delivery or final cancellation acknowledgement. Hide completed reports on change; require explicit refresh. Appearance changes do not invalidate reports.
+- Preserve original media/XMP and incomplete-inventory disclosure. Current-window observation is not native execution authorization or complete unsaved-draft coverage. No push, merge or release is included.
+
 ## 0.56.102 — transition-draft content candidates (local, unreleased)
 
 - Inspect immutable transition source documents, current-draft pointers and saved revisions without borrowing current project bindings or inventing historical folders.

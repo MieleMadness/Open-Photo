@@ -1,5 +1,5 @@
 import {validateCutTransitions,type CutTransition} from "./cutTransitions";
-import {DurableProjectSession} from "./projectSession";
+import {DurableProjectSession,trackProjectWork} from "./projectSession";
 import {defaultEdits,validProject,validEdits,type VideoProject} from "./videoProject";
 import {markSeconds,markTime} from "./videoTime";
 import {invoke} from "@tauri-apps/api/core";
@@ -67,5 +67,5 @@ export type WorkspaceProjectAction=
   |{type:"remove_asset";id:string;asset_id:string;expected_revision:number}
   |{type:"relink";id:string;asset_id:string;path:string;expected_revision:number}
   |{type:"recover";id:string;history_id:number;expected_revision:number};
-export async function workspaceProject(workspaceId:string,action:WorkspaceProjectAction){await flushSettings(["openphoto.workspaces"]);return invoke<LoadedSequence>("edit_workspace_video_project",{workspaceId,action});}
-export async function workspaceProjects(workspaceId:string){await flushSettings(["openphoto.workspaces"]);return invoke<{projects:{id:string;title:string}[];warnings:string[]}>("workspace_video_projects",{workspaceId});}
+export function workspaceProject(workspaceId:string,action:WorkspaceProjectAction){return trackProjectWork(async()=>{await flushSettings(["openphoto.workspaces"]);return invoke<LoadedSequence>("edit_workspace_video_project",{workspaceId,action});});}
+export function workspaceProjects(workspaceId:string){return trackProjectWork(async()=>{await flushSettings(["openphoto.workspaces"]);return invoke<{projects:{id:string;title:string}[];warnings:string[]}>("workspace_video_projects",{workspaceId});});}

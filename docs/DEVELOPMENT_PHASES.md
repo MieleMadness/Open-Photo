@@ -1,3 +1,9 @@
+## Cleanup saved-state guard — local 0.56.103
+
+Current-window workspace/collection save intent and registered project/editor work now invalidate cleanup reports. Relevant settings failures and pending/failed project work block checks; in-flight work stays observed after discard/release until its response exits. Cleanup waits only for existing settings writes and never flushes/retries/discards projects. A fresh review requires an explicit check.
+
+Unregistered field drafts, other windows/processes, historical locations/changed earlier content, physical aliases and companion ownership remain outstanding. Stage 2 remains incomplete; recycling and undo stay disabled. See [scope and evidence](LOCAL_CLEANUP_SAVED_STATE_0_56_103.md).
+
 ## Safe cleanup transition-content inspection — local 0.56.102
 
 Read-only transition base/head/revision inspection and verified-content candidates are implemented on local parent `f72e924`. No historical source folder, physical identity or current authorization is inferred from the immutable documents. This remains partial stage 2; changed earlier content, unresolved locations, unsaved state, aliases and companion/sidecar ownership remain outstanding. No destructive endpoint, publication or release is enabled. See [the local checkpoint](LOCAL_CLEANUP_TRANSITIONS_0_56_102.md).

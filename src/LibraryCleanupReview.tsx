@@ -2,6 +2,7 @@ import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {Modal,ErrorNotice} from "./Ui";
 import {useScopedTask} from "./useScopedTask";
 import {reviewCleanup,type CleanupReview,type CleanupSelection} from "./cleanupReview";
+import {cleanupSavedState,sameCleanupState,subscribeCleanupState} from "./cleanupSavedState";
 
 const labels={current:"Matches saved snapshot",changed:"Changed — Sync and select again",unavailable:"Unavailable — check the original folder",unverified:"Not verified — separate review needed"};
 const referenceLabels={workspace_folder:"Workspace folder",collection:"Collection",project:"Saved project",project_history:"Earlier project save",legacy_project:"Folder-owned project",legacy_project_history:"Earlier folder-owned project save",legacy_sequence:"Folder-owned sequence",legacy_sequence_history:"Earlier folder-owned sequence save",workspace_history:"Earlier workspace folders",collection_history:"Earlier collection",transition_base:"Transition source snapshot",transition_draft:"Current transition draft",transition_revision:"Saved transition revision"};
@@ -28,9 +29,21 @@ export function LibraryCleanupReview({workspaceId,selection,snapshot,scope,disab
 function CleanupDialog({workspaceId,selection,onClose}:{workspaceId:string;selection:CleanupSelection[];onClose:()=>void}){
   const task=useScopedTask<CleanupReview>(JSON.stringify([workspaceId,selection]));
   const controller=useRef<AbortController|null>(null);
+  const observed=useRef(cleanupSavedState()),reset=useRef(task.reset);reset.current=task.reset;
+  const [changed,setChanged]=useState(false),[pending,setPending]=useState(observed.current.pending);
+  useEffect(()=>{
+    const update=()=>{
+      const next=cleanupSavedState();setPending(next.pending);
+      if(!sameCleanupState(observed.current,next)){
+        observed.current=next;controller.current?.abort();reset.current();setChanged(true);
+      }
+    };
+    const stop=subscribeCleanupState(update);update();return stop;
+  },[]);
   useEffect(()=>()=>controller.current?.abort(),[]);
   function run(){
     controller.current?.abort();
+    setChanged(false);
     const request=new AbortController();controller.current=request;
     void task.run(()=>reviewCleanup(workspaceId,selection,request.signal));
   }
@@ -40,8 +53,8 @@ function CleanupDialog({workspaceId,selection,onClose}:{workspaceId:string;selec
     <p>Check {selection.length} selected original file{selection.length===1?"":"s"} against the saved library snapshot. No files, XMP sidecars or library records will be changed.</p>
     <p>Removing a folder from Library only removes its reference. Moving originals to Windows Recycle Bin is not enabled.</p>
     <p className="cleanup-caution"><strong>Impact inventory is incomplete.</strong> Saved reference candidates can help you review usage, but unsaved changes, unresolved historical folders, physical aliases and unindexed companions remain unchecked. A matching snapshot does not mean a file is safe to remove.</p>
-    <div className="feedback-actions"><button className="secondary-button" disabled={task.busy} onClick={run}>{task.busy?"Checking files…":task.value?"Refresh review":"Check selected files"}</button><span role="status">{task.busy?"Reading originals within a 256 MiB budget. Close to cancel…":task.value?"Read-only review complete. Files remain unchanged.":""}</span></div>
-    {task.error&&<ErrorNotice title="Cleanup review could not finish" error={task.error}><button className="secondary-button" onClick={run}>Retry review</button></ErrorNotice>}
+    <div className="feedback-actions"><button className="secondary-button" disabled={task.busy||pending} onClick={run}>{task.busy?"Checking files…":task.value?"Refresh review":"Check selected files"}</button><span role="status">{pending?"Editor work is running or project saves need attention. Return to Edits before checking cleanup.":changed?"Saved work changed. Check again to refresh this review.":task.busy?"Checking saved work and originals. Close to cancel…":task.value?"Read-only review complete. Files remain unchanged.":""}</span></div>
+    {task.error&&<ErrorNotice title="Cleanup review could not finish" error={task.error}><button className="secondary-button" disabled={pending} onClick={run}>Retry review</button></ErrorNotice>}
     {!task.value&&<ul className="cleanup-files" aria-label="Selected originals">{names.map(path=><li key={path}>{path}</li>)}</ul>}
     {task.value&&<>
       <ol className="cleanup-files" aria-label="Reviewed originals">{task.value.items.map(item=><li key={JSON.stringify([item.root,item.path])}>

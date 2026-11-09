@@ -7,7 +7,7 @@ import {LibraryCleanupReview} from "./LibraryCleanupReview";
 import {reviewCleanup,type CleanupReview} from "./cleanupReview";
 
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
-vi.mock("./userData",()=>({flushSettings:vi.fn(async()=>{})}));
+vi.mock("./userData",()=>({flushSettings:vi.fn(async()=>{}),settingsSaveVersion:()=>"stable",subscribeSettingChanges:()=>()=>{}}));
 const selection=[{root:"C:\\Photos",path:"C:\\Photos\\one.jpg",expected_source_version:"source-v1:one"}];
 const report=():CleanupReview=>({read_only:true,impact:{complete:false,items:selection.map(item=>({...item,references:[]})),limitations:["Physical aliases are unchecked"]},items:[{...selection[0],status:"current",notes:[],related:[{path:"C:\\Photos\\one.xmp",kind:"xmp_candidate"},{path:"C:\\Photos\\one.mov",kind:"live_asset_id_match"}]}],limitations:["Windows Recycle Bin execution and undo are not enabled"]});
 const props={workspaceId:"one",selection,snapshot:{},scope:"one"};
