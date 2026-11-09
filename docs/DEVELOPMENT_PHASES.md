@@ -1,3 +1,9 @@
+## Cleanup source continuity and hard-link warnings — local 0.56.105
+
+Cleanup compares held-handle and freshly opened path identities around its existing bounded hash read, including link counts. Equal-content path replacements during the read and changes to observed hard links cannot publish a stable result. Current originals with multiple links show unresolved-alias warnings. Identity failure prevents verification rather than falling back to timestamps.
+
+These are transient observations only: aliases are not located or mapped to references, no identity is persisted, and a replacement before/after the observation remains outside its continuity claim. Historical locations, physical alias inventory, companion ownership and unobserved state remain outstanding. Stage 2 stays incomplete and recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_SOURCE_IDENTITY_0_56_105.md).
+
 ## Cleanup observes numeric drafts and trim gestures — local 0.56.104
 
 Shared numeric editor fields and audio trim gestures now participate in current-window cleanup invalidation. Unfinished/invalid fields remain blocked while hidden; restoring, committing, replacing or unmounting a field releases its own token. Gesture cancellation/commit releases its token without changing trim history semantics. A draft epoch survives resolution so late reports cannot become current again; explicit refresh is required.

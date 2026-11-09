@@ -21,6 +21,18 @@ pub(crate) fn read_limited_cancellable(
 ) -> Result<String, String> {
     check()?;
     let mut file = File::open(path).map_err(|e| e.to_string())?;
+    read_file_limited_cancellable(path, &mut file, limit, check)
+}
+
+/// The caller supplies a freshly opened read-only handle at offset zero.
+/// Cleanup uses this to bracket the same content read with physical-identity checks.
+pub(crate) fn read_file_limited_cancellable(
+    path: &Path,
+    file: &mut File,
+    limit: u64,
+    mut check: impl FnMut() -> Result<(), String>,
+) -> Result<String, String> {
+    check()?;
     let before = file.metadata().map_err(|e| e.to_string())?;
     if before.len() > limit {
         return Err("Source exceeds this review's read budget".into());

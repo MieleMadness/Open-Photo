@@ -154,11 +154,14 @@ fn inspect_checked(
     } else {
         let allowance = *budget;
         *budget -= bytes;
-        let content = crate::source_version::read_limited_cancellable(source, allowance, check);
+        let content = crate::recycle_source::read(source, allowance, check);
         check()?;
         match content {
-            Ok(actual) if Some(actual.as_str()) == version.as_deref() => {
-                item.status = Status::Current
+            Ok(actual) if Some(actual.version.as_str()) == version.as_deref() => {
+                item.status = Status::Current;
+                if actual.links > 1 {
+                    item.notes.push("Original has multiple hard links; alias locations and their references remain unchecked".into());
+                }
             }
             Ok(_) => {
                 item.status = Status::Changed;
@@ -419,6 +422,30 @@ mod tests {
                 .unwrap(),
             1
         );
+    }
+    #[test]
+    fn hard_linked_original_is_current_content_with_explicit_unresolved_aliases() {
+        let f = Fixture::new();
+        let alias = f.root.join("unindexed-alias.jpg");
+        fs::hard_link(&f.selection.path, &alias).unwrap();
+        let changes = f.index.total_changes();
+        let result = f.review();
+        assert_eq!(result.items[0].status, Status::Current);
+        assert!(result.items[0]
+            .notes
+            .iter()
+            .any(|note| note.contains("multiple hard links")));
+        assert_eq!(
+            serde_json::to_value(&result.impact).unwrap()["complete"],
+            false
+        );
+        assert_eq!(f.index.total_changes(), changes);
+        assert_eq!(fs::read(&alias).unwrap(), b"synthetic original");
+        assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
+        assert!(result.items[0]
+            .related
+            .iter()
+            .all(|related| related.path != alias.to_string_lossy()));
     }
     #[test]
     fn workspace_membership_and_selection_bounds_are_enforced() {

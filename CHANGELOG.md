@@ -1,3 +1,10 @@
+## 0.56.105 — cleanup source continuity and hard-link warnings (local, unreleased)
+
+- Bracket cleanup's existing bounded content read with handle-based physical identity and link-count checks. Reject changed identities or link counts, including equal-content/equal-timestamp path swaps during the read.
+- On Windows, compare the volume serial and 128-bit file ID and inspect standard link/delete/directory information. Unsupported, zero/unresolved or delete-pending identities fail verification. Preserve source-v1 format and existing source verification for other consumers.
+- Warn when a current verified original has multiple hard links, without discovering/selecting alias paths or claiming complete usage inventory. Keep cancellation, read-only handles, source budgets and original/XMP/index safety.
+- Add disposable source/alias/race tests and a frontend warning contract regression. No schema migration, recycle receipt, push, merge or release is included.
+
 ## 0.56.104 — observe unfinished editor fields and trim gestures (local, unreleased)
 
 - Register shared NumberField drafts immediately on typing; retain invalid or rejected values across blur and hidden inspector panels. Clear observation after successful commit, restoration, external value replacement or unmount without adding saves.

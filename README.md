@@ -1,3 +1,9 @@
+## Cleanup source identity checks — local 0.56.105
+
+Cleanup now compares the physical identity of the opened original with a newly opened path after its bounded content read. Replacing a path with an identical-size, identical-timestamp copy during that read cannot pass as stable. Current content with multiple hard links carries an explicit warning that alias locations and their references remain unchecked.
+
+This is a transient observation, not a lock or complete alias inventory. Unsupported or unresolved identity information prevents verification. Existing read budgets and original-media/XMP preservation remain; recycling/undo stays disabled. See [scope and local evidence](docs/LOCAL_CLEANUP_SOURCE_IDENTITY_0_56_105.md).
+
 ## Cleanup review observes editor drafts — local 0.56.104
 
 Unfinished shared numeric editor fields and audio trim drags now block cleanup checks in the current window. Starting a draft invalidates an earlier report, even if the draft is later restored or cancelled. Hidden inspector fields retain their blockers; successful field commits, external value changes, gesture cancellation and component unmount release their own blockers without saving or discarding other work.

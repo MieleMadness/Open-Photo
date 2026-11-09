@@ -25,6 +25,16 @@ afterEach(()=>{cleanup();vi.resetAllMocks();});
 function open(){fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));}
 function check(){fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));}
 
+it("shows unresolved hard-link warnings without expanding the selection or allowing removal",async()=>{
+  const value=report();value.items[0].notes=["Original has multiple hard links; alias locations and their references remain unchecked"];
+  nativeReview.mockResolvedValue(value);render(<LibraryCleanupReview {...props}/>);open();check();
+  await screen.findByText(value.items[0].notes[0]);
+  expect(screen.getByText("Matches saved snapshot")).toBeTruthy();
+  expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();
+  expect(screen.queryByRole("button",{name:/recycle|delete|undo/i})).toBeNull();
+  expect(nativeReview).toHaveBeenCalledWith("review_library_recycle",expect.objectContaining({selection}));
+});
+
 it("shows named workspace, collection, project and recovery candidates without declaring safe removal",async()=>{
   const value=report();
   value.impact.items[0].references=[

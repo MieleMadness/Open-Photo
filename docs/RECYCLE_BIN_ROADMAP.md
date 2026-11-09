@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.104
+# Safe library cleanup — local 0.56.105
+
+## Cleanup source continuity and hard-link warnings — local 0.56.105
+
+Cleanup compares held-handle and freshly opened path identities around its existing bounded hash read, including link counts. Equal-content path replacements during the read and changes to observed hard links cannot publish a stable result. Current originals with multiple links show unresolved-alias warnings. Identity failure prevents verification rather than falling back to timestamps.
+
+These are transient observations only: aliases are not located or mapped to references, no identity is persisted, and a replacement before/after the observation remains outside its continuity claim. Historical locations, physical alias inventory, companion ownership and unobserved state remain outstanding. Stage 2 stays incomplete and recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_SOURCE_IDENTITY_0_56_105.md).
 
 ## Cleanup observes numeric drafts and trim gestures — local 0.56.104
 
@@ -45,6 +51,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.105 passed 503 frontend tests across 81 files, 60 focused native cleanup tests and 568 full native tests (9 opt-in/child modes ignored), plus TypeScript/build, warnings-denied Clippy and combined feature compilation. Synthetic light/dark/narrow warning/cancellation/state fixtures passed; all 68 original mixed-worktree hashes remain unchanged. Physical observations remain advisory and alias inventory incomplete. See [the source-identity checkpoint](LOCAL_CLEANUP_SOURCE_IDENTITY_0_56_105.md).
 
 0.56.104 passed 502 frontend tests across 81 files (103 focused; 21 new), TypeScript/build, 51 targeted native cleanup tests and Rust formatting. Synthetic light/dark/narrow checks confirmed actual invalid-field blocking, stale-result removal and explicit refresh; all 68 original mixed-worktree hashes remain unchanged. Native functional code is unchanged and no full native/lint/feature rerun or remote CI was requested. See [the editor-draft checkpoint](LOCAL_CLEANUP_EDITOR_DRAFTS_0_56_104.md).
 
