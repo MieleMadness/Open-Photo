@@ -1,3 +1,7 @@
+## Safe cleanup transition-content inspection — local 0.56.102
+
+Read-only transition base/head/revision inspection and verified-content candidates are implemented on local parent `f72e924`. No historical source folder, physical identity or current authorization is inferred from the immutable documents. This remains partial stage 2; changed earlier content, unresolved locations, unsaved state, aliases and companion/sidecar ownership remain outstanding. No destructive endpoint, publication or release is enabled. See [the local checkpoint](LOCAL_CLEANUP_TRANSITIONS_0_56_102.md).
+
 ## Safe cleanup legacy/settings recovery — local 0.56.101
 
 Folder-owned single/multi legacy drafts and history, plus earlier workspace/collection settings, are now read-only inventory candidates on local parent `18566de`. Nullable legacy workspace ownership, unknown historical revisions and unresolved source locations remain explicit. The current/history scans share bounds and fresh-record comparison. This remains partial stage 2; no cleanup execution, publication or release is enabled. See [the local checkpoint](LOCAL_CLEANUP_LEGACY_0_56_101.md).

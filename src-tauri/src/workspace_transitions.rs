@@ -124,7 +124,7 @@ pub enum Action {
         rebase: bool,
     },
 }
-fn store_schema_present(tx: &Connection) -> Result<bool, String> {
+pub(crate) fn store_schema_present(tx: &Connection) -> Result<bool, String> {
     // Inspect every existing object before making any schema changes. Unknown
     // schemas and future records are preserved, never rebuilt or normalized.
     let mut existing = 0;
@@ -177,7 +177,7 @@ fn project_receipt(
         },
     ))
 }
-fn decode_record(
+pub(crate) fn decode_record(
     raw: &str,
     workspace: &str,
     id: &str,
@@ -264,7 +264,7 @@ fn timing(
             .collect::<Vec<_>>(),
     )
 }
-fn proposal_timing(
+pub(crate) fn proposal_timing(
     project: &Sequence,
     edges: &[Edge],
 ) -> Result<Option<crate::crossfade_layer_clock::Plan>, String> {
@@ -789,3 +789,8 @@ pub async fn edit_workspace_video_transitions(
 #[cfg(test)]
 #[path = "workspace_transitions_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+pub(crate) fn initialize_inventory_fixture(db: &Connection) -> Result<(), String> {
+    initialize_store_in(db)
+}

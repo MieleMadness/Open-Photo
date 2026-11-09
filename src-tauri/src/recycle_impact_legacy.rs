@@ -2,37 +2,6 @@
 use super::*;
 
 impl Scan<'_> {
-    fn table_present(&mut self, db: &Connection, name: &str) -> Result<bool, String> {
-        (self.check)()?;
-        self.record(name.as_bytes())?;
-        let exists: bool = db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
-                [name],
-                |r| r.get(0),
-            )
-            .map_err(|_| "Saved reference schema is unavailable")?;
-        self.record(if exists { b"present" } else { b"absent" })?;
-        if !exists {
-            self.note(&format!(
-                "{name} is unavailable; that saved-reference format was not checked"
-            ));
-        }
-        Ok(exists)
-    }
-    fn note(&mut self, note: &str) {
-        if !self.report.limitations.iter().any(|value| value == note) {
-            self.report.limitations.push(note.into());
-        }
-    }
-    fn entry(&mut self) -> Result<(), String> {
-        (self.check)()?;
-        self.documents += 1;
-        if self.documents > MAX_DOCUMENTS {
-            return Err("Saved reference inventory exceeds 1000 saved records".into());
-        }
-        Ok(())
-    }
     pub(super) fn settings_history(&mut self, db: &Connection) -> Result<(), String> {
         if !self.table_present(db, "user_data_history")? {
             return Ok(());
@@ -226,6 +195,7 @@ impl Scan<'_> {
                                 id: id.clone(),
                                 revision,
                                 history_id,
+                                source_snapshot: None,
                             },
                         )?;
                     }

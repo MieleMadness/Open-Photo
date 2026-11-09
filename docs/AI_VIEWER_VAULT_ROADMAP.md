@@ -1,3 +1,7 @@
+## Transition content candidates — local 0.56.102
+
+Transition source snapshots, draft heads and saved revisions now have bounded read-only integrity inspection and verified-content candidates. Historical folders and physical identity remain unresolved; current project bindings are not reused as old authorizations. Source status, cancellation, shared limits and release gates remain enforced. See [the local checkpoint](LOCAL_CLEANUP_TRANSITIONS_0_56_102.md).
+
 ## Legacy and settings-recovery candidates — local 0.56.101
 
 Cleanup inventory now includes folder-owned legacy drafts/history and earlier workspace/collection settings, sharing cancellation, snapshot comparison and existing bounds. Historical locations and orphan sources remain unresolved when not recorded; no workspace ownership is invented. Transition proposals, unsaved state, physical aliases and companion/sidecar proof stay next. See [the local checkpoint](LOCAL_CLEANUP_LEGACY_0_56_101.md).

@@ -1,3 +1,9 @@
+## Transition-draft content candidates — local 0.56.102
+
+Cleanup review now checks stored transition source snapshots, current-draft pointers and saved revisions. Candidates require the selected original to pass the native content check and match saved byte count/SHA-256. They are labeled as content matches with original folders unrecorded; a matching copy is not proof of the same physical file or current access.
+
+Stored schema, snapshot hashes, record identities and transition timing are validated read-only. Missing/damaged references fail the review; unresolved current pointers and unavailable original fingerprints remain explicit. Historical locations, changed earlier file versions, unsaved state, physical aliases and companion ownership still prevent complete inventory. Recycling/undo remains disabled. See [the local checkpoint](docs/LOCAL_CLEANUP_TRANSITIONS_0_56_102.md).
+
 ## Legacy and earlier-settings references — local 0.56.101
 
 Cleanup review now also lists folder-owned legacy projects/sequences, their earlier saves, and earlier workspace-folder/collection settings. Legacy drafts keep their folder ownership rather than receiving an invented workspace. Earlier legacy saves use the parent's current saved folder as a candidate; missing parents and original historical locations remain unresolved.

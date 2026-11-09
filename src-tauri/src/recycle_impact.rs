@@ -11,6 +11,8 @@ const MAX_DOCUMENTS: usize = 1000;
 const MAX_REFERENCES: usize = 256;
 #[path = "recycle_impact_legacy.rs"]
 mod legacy;
+#[path = "recycle_impact_transitions.rs"]
+mod transitions;
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Reference {
@@ -21,6 +23,7 @@ pub(crate) struct Reference {
     id: String,
     revision: Option<u64>,
     history_id: Option<i64>,
+    source_snapshot: Option<String>,
 }
 #[derive(Debug, Serialize)]
 pub(crate) struct Item {
@@ -43,6 +46,29 @@ impl Default for Impact {
         }
     }
 }
+#[derive(Clone, Debug)]
+pub(crate) struct ContentIdentity {
+    pub(crate) bytes: u64,
+    pub(crate) sha256: String,
+}
+impl ContentIdentity {
+    pub(crate) fn verified_version(value: &str) -> Option<Self> {
+        let fields = value.split(':').collect::<Vec<_>>();
+        if fields.len() != 5
+            || fields[0] != "source-v1"
+            || fields[2].parse::<u64>().is_err()
+            || fields[3].parse::<u32>().ok()? >= 1_000_000_000
+            || fields[4].len() != 64
+            || !fields[4].bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        Some(Self {
+            bytes: fields[1].parse().ok()?,
+            sha256: fields[4].to_ascii_lowercase(),
+        })
+    }
+}
 struct Scan<'a> {
     remaining: usize,
     references: usize,
@@ -54,6 +80,7 @@ struct Scan<'a> {
     stamp: Sha256,
     report: Impact,
     keys: Vec<String>,
+    content: Vec<Option<ContentIdentity>>,
     check: &'a dyn Fn() -> Result<(), String>,
 }
 #[derive(Deserialize)]
@@ -149,6 +176,38 @@ fn label(value: &str, max: usize) -> Result<(), String> {
     Ok(())
 }
 impl Scan<'_> {
+    fn table_present(&mut self, db: &Connection, name: &str) -> Result<bool, String> {
+        (self.check)()?;
+        self.record(name.as_bytes())?;
+        let exists: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
+                [name],
+                |r| r.get(0),
+            )
+            .map_err(|_| "Saved reference schema is unavailable")?;
+        self.record(if exists { b"present" } else { b"absent" })?;
+        if !exists {
+            self.note(&format!(
+                "{name} is unavailable; that saved-reference format was not checked"
+            ));
+        }
+        Ok(exists)
+    }
+    fn note(&mut self, note: &str) {
+        if !self.report.limitations.iter().any(|value| value == note) {
+            self.report.limitations.push(note.into());
+        }
+    }
+    fn entry(&mut self) -> Result<(), String> {
+        (self.check)()?;
+        self.documents += 1;
+        if self.documents > MAX_DOCUMENTS {
+            return Err("Saved reference inventory exceeds 1000 saved records".into());
+        }
+        Ok(())
+    }
+
     fn record(&mut self, value: &[u8]) -> Result<(), String> {
         (self.check)()?;
         self.remaining = self
@@ -253,6 +312,7 @@ impl Scan<'_> {
                                 id: root.clone(),
                                 revision: None,
                                 history_id: history,
+                                source_snapshot: None,
                             },
                         )?;
                     }
@@ -304,6 +364,7 @@ impl Scan<'_> {
                                 id: collection.id.clone(),
                                 revision: None,
                                 history_id: history,
+                                source_snapshot: None,
                             },
                         )?;
                     }
@@ -453,6 +514,7 @@ impl Scan<'_> {
                                     id: id.clone(),
                                     revision,
                                     history_id,
+                                    source_snapshot: None,
                                 },
                             )?;
                         }
@@ -464,19 +526,38 @@ impl Scan<'_> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn scan(
     settings: &Connection,
     projects: Option<&Connection>,
     selection: &[Selection],
     check: &dyn Fn() -> Result<(), String>,
 ) -> Result<(Impact, String), String> {
+    scan_with_content(
+        settings,
+        projects,
+        selection,
+        &vec![None; selection.len()],
+        check,
+    )
+}
+pub(crate) fn scan_with_content(
+    settings: &Connection,
+    projects: Option<&Connection>,
+    selection: &[Selection],
+    content: &[Option<ContentIdentity>],
+    check: &dyn Fn() -> Result<(), String>,
+) -> Result<(Impact, String), String> {
+    if content.len() != selection.len() {
+        return Err("Verified content identities do not match this selection".into());
+    }
     check()?;
     if selection.is_empty() || selection.len() > 20 {
         return Err("Review 1–20 selected library files".into());
     }
-    let mut scan=Scan{remaining:MAX_BYTES,references:0,documents:0,roots:0,paths:0,workspaces:0,names:BTreeMap::new(),stamp:Sha256::new(),keys:selection.iter().map(|s|key(&s.path)).collect::<Result<_,_>>()?,check,report:Impact{complete:false,items:selection.iter().map(|s|Item{root:s.root.clone(),path:s.path.clone(),references:vec![]}).collect(),limitations:vec![
+    let mut scan=Scan{remaining:MAX_BYTES,references:0,documents:0,roots:0,paths:0,workspaces:0,names:BTreeMap::new(),stamp:Sha256::new(),content:content.to_vec(),keys:selection.iter().map(|s|key(&s.path)).collect::<Result<_,_>>()?,check,report:Impact{complete:false,items:selection.iter().map(|s|Item{root:s.root.clone(),path:s.path.clone(),references:vec![]}).collect(),limitations:vec![
         "Saved paths are lexical candidates; hard-link, symlink, short-name and non-ASCII case aliases are not resolved".into(),
-        "Unsaved editor changes, transition proposal bases/revisions and unindexed companions are not inventoried".into(),
+        "Unsaved editor/organizational changes and unindexed companions are not inventoried".into(),
         "These references do not prove a complete impact inventory or permission to remove originals".into(),
     ]}};
     let settings_tx = settings
@@ -489,6 +570,7 @@ pub(crate) fn scan(
             .map_err(|_| "Project reference snapshot is unavailable")?;
         scan.projects(&tx)?;
         scan.legacy_projects(&tx)?;
+        scan.transition_references(&tx)?;
     } else {
         scan.record(b"project store unavailable")?;
         scan.report.limitations.push("Project reference store is unavailable; projects and recovery snapshots were not checked".into());

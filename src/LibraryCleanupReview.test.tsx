@@ -46,6 +46,36 @@ it("keeps zero saved-reference candidates explicitly incomplete",async()=>{
   await screen.findByText("0 saved reference candidates — incomplete inventory");
   expect(screen.getByText("Physical aliases are unchecked")).toBeTruthy();
 });
+it("shows transition snapshot/current/saved revisions as content matches with unresolved folders",async()=>{
+  const value=report();const hash="a".repeat(64);
+  value.impact.items[0].references=[
+    {kind:"transition_base",workspace_id:"old",workspace_name:null,name:"Retained source",id:"edit",revision:null,history_id:null,source_snapshot:hash},
+    {kind:"transition_draft",workspace_id:"old",workspace_name:null,name:"Current saved draft",id:"edit",revision:3,history_id:null,source_snapshot:hash},
+    {kind:"transition_revision",workspace_id:"old",workspace_name:null,name:"Retained draft revision",id:"edit",revision:1,history_id:null,source_snapshot:hash},
+  ];
+  nativeReview.mockResolvedValue(value);render(<LibraryCleanupReview {...props}/>);open();check();
+  await screen.findByText("3 saved reference candidates — incomplete inventory");
+  expect(screen.getAllByText(/verified content match; original folder unrecorded/)).toHaveLength(3);
+  expect(screen.getByText("Retained draft revision")).toBeTruthy();expect(screen.getByText(/revision 3/)).toBeTruthy();
+  expect(screen.queryByRole("button",{name:/delete|recycle|undo/i})).toBeNull();
+});
+it.each([
+  {kind:"transition_base",revision:null,history_id:null,source_snapshot:undefined},
+  {kind:"transition_base",revision:null,history_id:null,source_snapshot:"short"},
+  {kind:"transition_base",revision:1,history_id:null,source_snapshot:"a".repeat(64)},
+  {kind:"transition_draft",revision:null,history_id:null,source_snapshot:"a".repeat(64)},
+  {kind:"transition_revision",revision:1,history_id:7,source_snapshot:"a".repeat(64)},
+  {kind:"collection",revision:null,history_id:null,source_snapshot:"a".repeat(64)},
+])("rejects malformed transition snapshot identities and misleading content claims",async(fields)=>{
+  const value=report();
+  nativeReview.mockResolvedValue({...value,impact:{...value.impact,items:[{...selection[0],references:[{workspace_id:"old",workspace_name:null,name:"Draft",id:"edit",...fields}]}]}});
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/inventory/);
+});
+it.each(["changed","unavailable","unverified"] as const)("rejects a transition content match for a %s original",async(status)=>{
+  const value=report();value.items[0].status=status;
+  value.impact.items[0].references=[{kind:"transition_base",workspace_id:"old",workspace_name:null,name:"Source",id:"edit",revision:null,history_id:null,source_snapshot:"a".repeat(64)}];
+  nativeReview.mockResolvedValue(value);await expect(reviewCleanup("one",selection)).rejects.toThrow(/inventory/);
+});
 it("distinguishes folder-owned legacy drafts and archived settings without inventing workspaces",async()=>{
   const value=report();
   value.impact.items[0].references=[

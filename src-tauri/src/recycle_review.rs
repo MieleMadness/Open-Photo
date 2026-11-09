@@ -337,6 +337,22 @@ mod tests {
         assert!(f.review().read_only);
     }
     #[test]
+    fn transition_content_identity_requires_a_current_native_source_result() {
+        let f = Fixture::new();
+        let report = f.review();
+        assert!(verified_content(std::slice::from_ref(&f.selection), &report)[0].is_some());
+        let mut selected = f.selection.clone();
+        selected.expected_source_version = format!("source-v1:18:1:2:{}", "0".repeat(64));
+        let report = review(&f.settings, &f.index, "one", vec![selected.clone()]).unwrap();
+        assert_eq!(report.items[0].status, Status::Changed);
+        assert!(verified_content(&[selected], &report)[0].is_none());
+        for status in [Status::Changed, Status::Unavailable, Status::Unverified] {
+            let mut report = f.review();
+            report.items[0].status = status;
+            assert!(verified_content(std::slice::from_ref(&f.selection), &report)[0].is_none());
+        }
+    }
+    #[test]
     fn review_is_advisory_and_preserves_original_and_snapshot() {
         let f = Fixture::new();
         let changes = f.index.total_changes();
@@ -561,6 +577,27 @@ fn review_checked(
     })
 }
 
+fn verified_content(
+    selection: &[Selection],
+    review: &Review,
+) -> Vec<Option<crate::recycle_impact::ContentIdentity>> {
+    selection
+        .iter()
+        .zip(&review.items)
+        .map(|(selected, item)| {
+            if item.status != Status::Current
+                || selected.root != item.root
+                || selected.path != item.path
+            {
+                return None;
+            }
+            crate::recycle_impact::ContentIdentity::verified_version(
+                &selected.expected_source_version,
+            )
+        })
+        .collect()
+}
+
 #[tauri::command]
 pub async fn review_library_recycle(
     jobs: tauri::State<'_, crate::recycle_review_jobs::ReviewJobs>,
@@ -584,20 +621,27 @@ pub async fn review_library_recycle(
         let mut result = review_checked(&settings, &tx, &workspace_id, selection.clone(), &|| {
             lease.check()
         })?;
+        let content = verified_content(&selection, &result);
         let projects = readonly(&directory.join("video-projects.sqlite")).ok();
-        let (impact, stamp) =
-            crate::recycle_impact::scan(&settings, projects.as_ref(), &selection, &|| {
-                lease.check()
-            })?;
+        let (impact, stamp) = crate::recycle_impact::scan_with_content(
+            &settings,
+            projects.as_ref(),
+            &selection,
+            &content,
+            &|| lease.check(),
+        )?;
         let fresh = readonly(&directory.join("user-data.sqlite"))?;
         if before != crate::user_data::workspace_roots_from(&fresh, &workspace_id)? {
             return Err("Workspace folders changed during review; retry".into());
         }
         let fresh_projects = readonly(&directory.join("video-projects.sqlite")).ok();
-        let (_, fresh_stamp) =
-            crate::recycle_impact::scan(&fresh, fresh_projects.as_ref(), &selection, &|| {
-                lease.check()
-            })?;
+        let (_, fresh_stamp) = crate::recycle_impact::scan_with_content(
+            &fresh,
+            fresh_projects.as_ref(),
+            &selection,
+            &content,
+            &|| lease.check(),
+        )?;
         if stamp != fresh_stamp {
             return Err("Saved reference inventory changed during review; refresh it".into());
         }

@@ -1,3 +1,10 @@
+## 0.56.102 — transition-draft content candidates (local, unreleased)
+
+- Inspect immutable transition source documents, current-draft pointers and saved revisions without borrowing current project bindings or inventing historical folders.
+- Match only originals with a current native-verified content identity against saved asset/audio byte counts and SHA-256. Label content matches and missing historical locations explicitly; retain incomplete inventory and zero-count warnings.
+- Reuse native read-only schema, record and timing validators; verify immutable source hashes and referenced base/head identities. Include all scanned rows in fresh-snapshot comparison and shared metadata/candidate limits.
+- Reject malformed snapshot IDs, revision claims and content matches for changed/unavailable/unverified originals in the frontend. Preserve source/XMP/store safety, cancellation and release gates. No recycle, push, merge or release is enabled.
+
 ## 0.56.101 — legacy and settings-recovery candidates (local, unreleased)
 
 - Inventory folder-owned legacy single/sequence projects and earlier saves, including supported v1/v2/v3 documents. Preserve absent revision information and orphan-history limitations without migrating stores or inventing source folders.
