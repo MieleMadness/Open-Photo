@@ -14,8 +14,8 @@ const MAX_COMPANIONS: usize = 100;
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
-    root: String,
-    path: String,
+    pub(crate) root: String,
+    pub(crate) path: String,
     expected_source_version: String,
 }
 
@@ -46,6 +46,7 @@ struct Item {
 #[derive(Debug, Serialize)]
 pub struct Review {
     read_only: bool,
+    impact: crate::recycle_impact::Impact,
     items: Vec<Item>,
     limitations: Vec<&'static str>,
 }
@@ -546,13 +547,18 @@ fn review_checked(
         .map(|s| inspect_checked(index, s, &mut budget, check))
         .collect::<Result<Vec<_>, _>>()?;
     check()?;
-    Ok(Review {read_only:true,items,limitations:vec![
-        "No files or index records were moved, deleted or changed",
-        "This report is not authorization to recycle; all checks must be repeated at execution",
-        "Project references, other workspaces, hard-link aliases and unindexed companions are not inventoried",
-        "XMP candidates are preserved; ownership is not inferred from names",
-        "Windows Recycle Bin execution and undo are not enabled",
-    ]})
+    Ok(Review {
+        read_only: true,
+        impact: crate::recycle_impact::Impact::default(),
+        items,
+        limitations: vec![
+            "No files or index records were moved, deleted or changed",
+            "This report is not authorization to recycle; all checks must be repeated at execution",
+            "Saved-path reference candidates are advisory; see the incomplete impact inventory",
+            "XMP candidates are preserved; ownership is not inferred from names",
+            "Windows Recycle Bin execution and undo are not enabled",
+        ],
+    })
 }
 
 #[tauri::command]
@@ -575,11 +581,27 @@ pub async fn review_library_recycle(
         let index = readonly(&directory.join("media-index.sqlite"))?;
         let before = crate::user_data::workspace_roots_from(&settings, &workspace_id)?;
         let tx = index.unchecked_transaction().map_err(|e| e.to_string())?;
-        let result = review_checked(&settings, &tx, &workspace_id, selection, &|| lease.check())?;
+        let mut result = review_checked(&settings, &tx, &workspace_id, selection.clone(), &|| {
+            lease.check()
+        })?;
+        let projects = readonly(&directory.join("video-projects.sqlite")).ok();
+        let (impact, stamp) =
+            crate::recycle_impact::scan(&settings, projects.as_ref(), &selection, &|| {
+                lease.check()
+            })?;
         let fresh = readonly(&directory.join("user-data.sqlite"))?;
         if before != crate::user_data::workspace_roots_from(&fresh, &workspace_id)? {
             return Err("Workspace folders changed during review; retry".into());
         }
+        let fresh_projects = readonly(&directory.join("video-projects.sqlite")).ok();
+        let (_, fresh_stamp) =
+            crate::recycle_impact::scan(&fresh, fresh_projects.as_ref(), &selection, &|| {
+                lease.check()
+            })?;
+        if stamp != fresh_stamp {
+            return Err("Saved reference inventory changed during review; refresh it".into());
+        }
+        result.impact = impact;
         lease.check()?;
         Ok(result)
     })

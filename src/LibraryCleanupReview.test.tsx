@@ -9,7 +9,7 @@ import {reviewCleanup,type CleanupReview} from "./cleanupReview";
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
 vi.mock("./userData",()=>({flushSettings:vi.fn(async()=>{})}));
 const selection=[{root:"C:\\Photos",path:"C:\\Photos\\one.jpg",expected_source_version:"source-v1:one"}];
-const report=():CleanupReview=>({read_only:true,items:[{...selection[0],status:"current",notes:[],related:[{path:"C:\\Photos\\one.xmp",kind:"xmp_candidate"},{path:"C:\\Photos\\one.mov",kind:"live_asset_id_match"}]}],limitations:["Windows Recycle Bin execution and undo are not enabled"]});
+const report=():CleanupReview=>({read_only:true,impact:{complete:false,items:selection.map(item=>({...item,references:[]})),limitations:["Physical aliases are unchecked"]},items:[{...selection[0],status:"current",notes:[],related:[{path:"C:\\Photos\\one.xmp",kind:"xmp_candidate"},{path:"C:\\Photos\\one.mov",kind:"live_asset_id_match"}]}],limitations:["Windows Recycle Bin execution and undo are not enabled"]});
 const props={workspaceId:"one",selection,snapshot:{},scope:"one"};
 const nativeReview=vi.fn();
 beforeEach(()=>{
@@ -24,6 +24,44 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();vi.resetAllMocks();});
 function open(){fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));}
 function check(){fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));}
+
+it("shows named workspace, collection, project and recovery candidates without declaring safe removal",async()=>{
+  const value=report();
+  value.impact.items[0].references=[
+    {kind:"workspace_folder",name:"Family library",workspace_id:"family",workspace_name:"Family library",id:"C:\\Photos",revision:null,history_id:null},
+    {kind:"collection",name:"Weekend album",workspace_id:"family",workspace_name:"Family library",id:"album",revision:null,history_id:null},
+    {kind:"project",name:"Holiday edit",workspace_id:"other",workspace_name:"Other workspace",id:"edit",revision:4,history_id:null},
+    {kind:"project_history",name:"Earlier edit",workspace_id:"removed",workspace_name:null,id:"edit",revision:2,history_id:7},
+  ];
+  nativeReview.mockResolvedValue(value);render(<LibraryCleanupReview {...props}/>);open();check();
+  await screen.findByText("4 saved reference candidates — incomplete inventory");
+  expect(screen.getByText("Weekend album")).toBeTruthy();expect(screen.getByText("Holiday edit")).toBeTruthy();
+  expect(screen.getByText(/revision 4/)).toBeTruthy();expect(screen.getByText(/Earlier project save:/)).toBeTruthy();
+  expect(screen.getByText(/Unavailable or unnamed workspace/)).toBeTruthy();
+  expect(screen.getByText(/zero count does not establish/)).toBeTruthy();
+  expect(screen.queryByRole("button",{name:/delete|recycle|undo/i})).toBeNull();
+});
+it("keeps zero saved-reference candidates explicitly incomplete",async()=>{
+  nativeReview.mockResolvedValue(report());render(<LibraryCleanupReview {...props}/>);open();check();
+  await screen.findByText("0 saved reference candidates — incomplete inventory");
+  expect(screen.getByText("Physical aliases are unchecked")).toBeTruthy();
+});
+it.each([
+  undefined,
+  {...report().impact,complete:true},
+  {...report().impact,items:[]},
+  {...report().impact,items:[{...selection[0],path:"C:\\Foreign\\one.jpg",references:[]}]},
+  {...report().impact,items:[{...selection[0],references:[{kind:"safe_to_delete"}]}]},
+  {...report().impact,items:[{...selection[0],references:[{kind:"project_history",workspace_id:"one",workspace_name:null,name:"Edit",id:"edit",revision:1,history_id:-1}]}]},
+  {...report().impact,items:[{...selection[0],references:Array.from({length:257},()=>({kind:"collection",workspace_id:"one",workspace_name:null,name:"Album",id:"album",revision:null,history_id:null}))}]},
+])("rejects missing, foreign, malformed or supposedly complete impact inventories",async(impact)=>{
+  nativeReview.mockResolvedValue({...report(),impact});await expect(reviewCleanup("one",selection)).rejects.toThrow(/inventory/);
+});
+it("rejects duplicated impact items even when original-source results are valid",async()=>{
+  const second={...selection[0],path:"C:\\Photos\\two.jpg"};
+  const value=report();value.items.push({...value.items[0],path:second.path});value.impact.items.push(value.impact.items[0]);
+  nativeReview.mockResolvedValue(value);await expect(reviewCleanup("one",[...selection,second])).rejects.toThrow(/inventory/);
+});
 
 it("requires an explicit read-only check and keeps XMP/Live candidates separate from selected originals",async()=>{
   nativeReview.mockResolvedValue(report());

@@ -66,6 +66,7 @@ mod media_stream;
 #[cfg(test)]
 mod preview_identity_tests;
 mod preview_source;
+mod recycle_impact;
 mod recycle_review;
 mod recycle_review_jobs;
 mod safe_output;

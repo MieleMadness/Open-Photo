@@ -1,3 +1,10 @@
+## 0.56.100 — saved-reference impact candidates (local, unreleased)
+
+- Add read-only saved workspace-folder, manual-collection, workspace-project and recovery-snapshot reference candidates to cleanup review. Include overlapping roots, other/removed workspaces and standalone audio bindings; display names and saved revisions.
+- Read existing stores without creating or migrating them. Bound settings/documents and candidate counts, preserve cancellation and single-worker ownership, and compare fresh snapshots of all scanned records before delivery.
+- Reject changed, damaged, ambiguous, unsupported or oversized inventories. Mark unavailable stores, missing tables and unbound sources explicitly; validate exact item identity and incomplete-inventory status in the frontend.
+- Preserve original media, XMP and index records. Keep physical aliases, legacy/transition drafts, settings history, unsaved changes and unindexed companions outstanding; never infer safe removal from zero matches. No recycling, undo, push, merge or release is enabled.
+
 ## 0.56.99 — cancellable, single-worker cleanup review (local, unreleased)
 
 - Closing or invalidating a review now requests native cancellation, including while workspace settings or a native reservation are still pending. Aborted requests cannot publish a late success.

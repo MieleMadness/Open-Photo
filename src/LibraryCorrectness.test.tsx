@@ -39,7 +39,7 @@ it("cleanup review sends each selected file's own root and fingerprint, without 
   if(command==="saved_library"){const parent=(args as {root:string}).root;return {...scan(parent),photos:scan(parent).photos.map(photo=>({...photo,source_version:`source-v1:${parent}`}))};}
   if(command==="review_library_recycle"){
    const selected=(args as {selection:{root:string;path:string}[]}).selection;
-   return {read_only:true,items:selected.map(item=>({...item,status:"current",notes:[],related:[]})),limitations:[]};
+   return {read_only:true,impact:{complete:false,items:selected.map(item=>({...item,references:[]})),limitations:["Incomplete"]},items:selected.map(item=>({...item,status:"current",notes:[],related:[]})),limitations:[]};
   }
   return fallback(command,args);
  });

@@ -1,3 +1,7 @@
+## Safe cleanup saved-reference candidates — local 0.56.100
+
+Saved workspace-folder, manual-collection, workspace-project and earlier-save candidates are implemented locally on `c9a81d2`. Native reads preserve existing stores and source media; scanned-record changes force refresh. This is partial stage 2, with legacy/transition drafts, unsaved state, physical aliases and proven companion/sidecar ownership still outstanding. No cleanup execution is exposed. See [scope, evidence and next priorities](LOCAL_CLEANUP_IMPACT_0_56_100.md). Local-first development and deferred pre-V1 acceptance remain in force.
+
 ## Safe cleanup worker cancellation — local 0.56.99
 
 Native cleanup cancellation and single-worker admission are implemented on local parent `8d3e691`. Pending requests, errors and window shutdown retain correct ownership; a cancelled worker keeps its slot until it exits. Physical-drive blocking remains a deferred acceptance concern, and the byte budget is unchanged. Complete read-only impact inventory remains the next stage-2 task. See [the local cancellation checkpoint](LOCAL_CLEANUP_CANCELLATION_0_56_99.md). No publication, baseline merge, installer or release is part of this increment.

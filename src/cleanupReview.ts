@@ -6,9 +6,21 @@ export type CleanupItem = {
   root:string;path:string;status:"current"|"changed"|"unavailable"|"unverified";
   notes:string[];related:{path:string;kind:"xmp_candidate"|"live_asset_id_match"}[];
 };
-export type CleanupReview = {read_only:true;items:CleanupItem[];limitations:string[]};
+export type SavedReference={kind:"workspace_folder"|"collection"|"project"|"project_history";workspace_id:string;workspace_name:string|null;name:string;id:string;revision:number|null;history_id:number|null};
+export type CleanupImpact={complete:false;items:{root:string;path:string;references:SavedReference[]}[];limitations:string[]};
+export type CleanupReview = {read_only:true;items:CleanupItem[];limitations:string[];impact:CleanupImpact};
 const statuses = new Set(["current","changed","unavailable","unverified"]);
 const strings = (value:unknown):value is string[] => Array.isArray(value)&&value.every(v=>typeof v==="string");
+const positive=(value:unknown)=>value===null||(typeof value==="number"&&Number.isSafeInteger(value)&&value>0);
+function validImpact(impact:CleanupImpact,selection:CleanupSelection[]){
+  if(!impact||impact.complete!==false||!strings(impact.limitations)||!Array.isArray(impact.items)||impact.items.length!==selection.length)return false;
+  const expected=new Set(selection.map(item=>JSON.stringify([item.root,item.path])));
+  let count=0;
+  return impact.items.every(item=>item&&expected.delete(JSON.stringify([item.root,item.path]))&&Array.isArray(item.references)&&item.references.every(ref=>{
+    count++;
+    return count<=256&&ref&&["workspace_folder","collection","project","project_history"].includes(ref.kind)&&typeof ref.workspace_id==="string"&&!!ref.workspace_id&&typeof ref.id==="string"&&!!ref.id&&typeof ref.name==="string"&&!!ref.name&&(ref.workspace_name===null||typeof ref.workspace_name==="string")&&positive(ref.revision)&&positive(ref.history_id)&&(ref.kind==="project_history"?ref.history_id!==null:ref.history_id===null);
+  }));
+}
 
 /** Reject mismatched/partial responses rather than displaying them against another selection. */
 export async function reviewCleanup(workspaceId:string,selection:CleanupSelection[],signal?:AbortSignal):Promise<CleanupReview>{
@@ -42,6 +54,7 @@ export async function reviewCleanup(workspaceId:string,selection:CleanupSelectio
         throw new Error("The review no longer matches this selection. Refresh the review.");
       }
     }
+    if(!validImpact(report.impact,selection))throw new Error("The saved reference inventory is incomplete or invalid. Refresh the review.");
     return report;
   }finally{
     signal?.removeEventListener("abort",cancel);

@@ -1,3 +1,9 @@
+## Saved-reference review — local 0.56.100
+
+Cleanup review now lists saved workspace-folder, manual-collection, project and earlier-save references for each selected original, including references in other or removed workspaces. Names and saved revisions help you inspect usage. A zero count does not establish that a file is unused.
+
+This is still an incomplete, read-only inventory. Older drafts, transition proposals, unsaved edits, physical aliases and unindexed companions remain unchecked. Recycling/undo stays disabled. Saved-data changes during review require refresh; damaged or oversized inventories produce a useful failure instead of a partial success. See [scope, limits and local evidence](docs/LOCAL_CLEANUP_IMPACT_0_56_100.md).
+
 ## Cancellable cleanup checks — local 0.56.99
 
 Closing a cleanup review, changing its workspace/selection or refreshing its library snapshot now requests cancellation of the native check. Only one cleanup worker can run at a time; a new check offers retry while an old one finishes. Cancellation takes effect between reads and cannot interrupt a drive call already in progress. Originals, sidecars and library records stay unchanged.
