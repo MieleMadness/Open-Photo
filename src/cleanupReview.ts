@@ -47,7 +47,7 @@ export async function reviewCleanup(workspaceId:string,selection:CleanupSelectio
   const check=()=>{
     if(signal?.aborted)throw new Error("Cleanup review cancelled.");
     const current=cleanupSavedState();
-    if(current.pending)throw new Error("Finish editor work and resolve project saves in Edits before reviewing cleanup.");
+    if(current.pending)throw new Error("Finish unsaved fields and resolve pending saves before reviewing cleanup.");
     if(!sameCleanupState(saved,current))throw new Error("Saved work changed. Check the cleanup review again.");
   };
   const cancel=()=>{

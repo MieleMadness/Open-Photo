@@ -1,3 +1,9 @@
+## Cleanup observes open organizational forms — local 0.56.108
+
+Open workspace, collection and naming forms now invalidate cleanup reports and block new checks, including before typing. Failed submissions remain available for explicit retry. A submission still running after an external form close remains observed until its response exits, and late responses cannot close or update a replacement form.
+
+Cleanup guidance now covers unfinished forms/fields and pending saves generally. This is current-window observation, not a complete organizational/reference inventory. Inline metadata drafts and other windows/processes remain outside coverage; recycling/undo stays disabled. See [scope and evidence](docs/LOCAL_CLEANUP_ORGANIZATIONAL_FORMS_0_56_108.md).
+
 ## Preserve unfinished audio and title edits — local 0.56.107
 
 Audio timing, volume and fades, plus title timing, now preserve unfinished numeric input until blur/Enter. Blank or invalid values show feedback without silently saving zero or reverting to an older value. Valid timing retains fractional precision. Title text also participates in the current-window cleanup guard, including invalid text and IME input.

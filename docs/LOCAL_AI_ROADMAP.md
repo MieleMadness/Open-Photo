@@ -1,3 +1,9 @@
+## Organizational form intent and submission guard — local 0.56.108
+
+Open TaskForms now participate in current-renderer cleanup invalidation, even before input changes. Each form retains its own unfinished-intent token; returned asynchronous submission work remains observed after external unmount until completion. Late callbacks do not affect replacement forms. Failed forms retain values for explicit retry, and cleanup requires a fresh explicit check after resolution.
+
+This does not inventory every organizational setting, inline metadata field, detached callback or other window/process. Historical locations, unselected physical aliases and companion ownership remain outstanding. Stage 2 stays incomplete; recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_ORGANIZATIONAL_FORMS_0_56_108.md).
+
 ## Audio/title editor draft coverage — local 0.56.107
 
 Audio numeric controls, title timing and title text now participate in current-renderer cleanup invalidation. Empty/invalid numeric values remain visible with feedback instead of being ignored or saved as zero. Valid edits commit on blur/Enter; title Escape/external replacement and component unmount release their own observation tokens. Other unfinished fields remain blocked independently.

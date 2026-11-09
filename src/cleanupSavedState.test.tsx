@@ -97,7 +97,7 @@ it("rechecks saved-state stability after the final native acknowledgement",async
 it("blocks pending model saves without flushing, retrying or discarding the project",async()=>{
   const saved=deferred(2),driver=vi.fn(()=>saved.promise),owner=session(driver);
   owner.commit({title:"Pending edit"});
-  await expect(reviewCleanup("one",selection)).rejects.toThrow(/Finish editor work/);
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/Finish unsaved fields/);
   expect(driver).toHaveBeenCalledTimes(1);expect(owner.history.present.title).toBe("Pending edit");
   expect(count("start_library_recycle_review")).toBe(0);
   saved.resolve(2);await owner.flush();await act(async()=>{});
@@ -106,13 +106,13 @@ it("blocks pending model saves without flushing, retrying or discarding the proj
 it("retains failed saves after the editor session is released, without automatic retry",async()=>{
   const driver=vi.fn(async()=>{throw Error("Project disk unavailable")}),owner=session(driver);
   owner.commit({title:"Retained edit"});await expect(owner.flush()).rejects.toThrow(/disk unavailable/);owner.release();
-  await expect(reviewCleanup("one",selection)).rejects.toThrow(/resolve project saves/);
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/resolve pending saves/);
   expect(driver).toHaveBeenCalledTimes(1);expect(owner.history.present.title).toBe("Retained edit");expect(count("start_library_recycle_review")).toBe(0);
 });
 it("keeps an in-flight native save observable after discard removes the session from the old save guard",async()=>{
   const saved=deferred(2),owner=session(()=>saved.promise);owner.commit({title:"In-flight"});owner.discard();owner.release();
   expect(hasUnsavedProjects()).toBe(false);expect(projectSaveState().pending).toBe(true);
-  await expect(reviewCleanup("one",selection)).rejects.toThrow(/Finish editor work/);
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/Finish unsaved fields/);
   saved.resolve(2);await owner.flush();await act(async()=>{});expect(projectSaveState().pending).toBe(false);
 });
 it("rejects project changes that save completely before a pending native report returns",async()=>{
@@ -129,7 +129,7 @@ it.each(["project","listing"])("tracks pending workspace %s operations before th
   vi.mocked(invoke).mockImplementation(async(command,args)=>command==="edit_workspace_video_project"||command==="workspace_video_projects"?reply.promise:normal(command,args));
   const work=kind==="project"?workspaceProject("one",{type:"load",id:"edit"}):workspaceProjects("one");
   expect(projectSaveState().pending).toBe(true);
-  await expect(reviewCleanup("one",selection)).rejects.toThrow(/Finish editor work/);
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/Finish unsaved fields/);
   reply.resolve({projects:[],warnings:[]});await work;expect(projectSaveState().pending).toBe(false);
 });
 it("tracks transition requests outside a queued model save",async()=>{
@@ -138,7 +138,7 @@ it("tracks transition requests outside a queued model save",async()=>{
   vi.mocked(invoke).mockImplementation(async(command,args)=>command==="edit_workspace_video_transitions"?reply.promise:normal(command,args));
   const source={workspaceId:"one",revision:1,history:{present:{id:"edit"}},flush:async()=>{}} as unknown as SequenceSession;
   const work=loadTransitionDraft(source);expect(projectSaveState().pending).toBe(true);
-  await expect(reviewCleanup("one",selection)).rejects.toThrow(/Finish editor work/);
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/Finish unsaved fields/);
   reply.resolve(state);await work;expect(projectSaveState().pending).toBe(false);
 });
 it("releases observed work after errors and advances its stability version",async()=>{
@@ -165,7 +165,7 @@ it("shows a pending-work blocker in the dialog and re-enables checks only after 
   const saved=deferred(2),owner=session(()=>saved.promise);owner.commit({title:"Saving"});
   render(<LibraryCleanupReview workspaceId="one" selection={selection} snapshot={{}} scope="one"/>);open();
   expect((screen.getByRole("button",{name:"Check selected files"}) as HTMLButtonElement).disabled).toBe(true);
-  expect(screen.getByText(/Return to Edits before checking cleanup/)).toBeTruthy();expect(count("start_library_recycle_review")).toBe(0);
+  expect(screen.getByText(/Finish or close unsaved forms and fields/)).toBeTruthy();expect(count("start_library_recycle_review")).toBe(0);
   await act(async()=>{saved.resolve(2);await owner.flush();});
   expect((screen.getByRole("button",{name:"Check selected files"}) as HTMLButtonElement).disabled).toBe(false);
   expect(count("review_library_recycle")).toBe(0);check();await screen.findByText("Matches saved snapshot");
@@ -173,7 +173,7 @@ it("shows a pending-work blocker in the dialog and re-enables checks only after 
 it("blocks review for an unfinished numeric draft without committing it",async()=>{
   const commit=vi.fn();render(<NumberField label="Clip duration" value={2} min={1} max={10} onCommit={commit}/>);
   fireEvent.change(screen.getByRole("spinbutton"),{target:{value:"99"}});fireEvent.blur(screen.getByRole("spinbutton"));
-  await expect(reviewCleanup("one",selection)).rejects.toThrow(/Finish editor work/);
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/Finish unsaved fields/);
   expect(count("start_library_recycle_review")).toBe(0);expect(commit).not.toHaveBeenCalled();
 });
 it("rejects a late report even after a newly typed draft is restored",async()=>{

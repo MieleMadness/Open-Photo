@@ -1,5 +1,7 @@
 import {createContext,useContext,useId,useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {createPortal} from "react-dom";
+import {useEditorDraft} from "./editorDrafts";
+import {trackProjectWork} from "./projectSession";
 
 const focusable='button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex="0"],summary';
 
@@ -51,6 +53,9 @@ type Field={name:string;label:string;value?:string;type?:"text"|"number";min?:nu
 export function TaskForm({title,fields,onClose,onSubmit,submitLabel="Save"}:{title:string;fields:Field[];onClose:()=>void;onSubmit:(values:Record<string,string>)=>void|Promise<void>;submitLabel?:string}){
   const [values,setValues]=useState(()=>Object.fromEntries(fields.map(f=>[f.name,f.value||""])));
   const [error,setError]=useState(""),[busy,setBusy]=useState(false);const working=useRef(false),id=useId();
+  const setPending=useEditorDraft(),active=useRef(true);
+  // An open organizational form represents unfinished intent, even before typing.
+  useLayoutEffect(()=>{active.current=true;setPending(true);return()=>{active.current=false;};},[setPending]);
   return <Modal label={title} className="task-dialog" onClose={()=>{if(!working.current)onClose();}}><h2>{title}</h2><form aria-busy={busy} onSubmit={async event=>{
     event.preventDefault();
     if(working.current)return;
@@ -58,7 +63,7 @@ export function TaskForm({title,fields,onClose,onSubmit,submitLabel="Save"}:{tit
     const missing=fields.find(field=>field.required!==false&&!clean[field.name]);
     if(missing){setError(`Enter ${missing.label.toLowerCase()} before saving.`);document.getElementById(`${id}-${missing.name}`)?.focus();return;}
     working.current=true;setBusy(true);setError("");
-    try{await onSubmit(clean);onClose();}catch(cause){setError(String(cause));}finally{working.current=false;setBusy(false);}
+    try{await trackProjectWork(()=>Promise.resolve(onSubmit(clean)));if(active.current)onClose();}catch(cause){if(active.current)setError(String(cause));}finally{working.current=false;if(active.current)setBusy(false);}
   }}><fieldset className="form-fields" disabled={busy}>{fields.map((field,index)=><label key={field.name} htmlFor={`${id}-${field.name}`}>{field.label}{field.options?
     <select id={`${id}-${field.name}`} value={values[field.name]} onChange={event=>setValues({...values,[field.name]:event.target.value})}>{field.options.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:
     <input id={`${id}-${field.name}`} data-initial-focus={index===0?"":undefined} type={field.type||"text"} required={field.required!==false} min={field.min} max={field.max} step={field.type==="number"?(field.step??1):undefined} maxLength={field.type!=="number"?200:undefined} aria-invalid={error&&!values[field.name].trim()?true:undefined} aria-describedby={error?`${id}-error`:undefined} value={values[field.name]} onChange={event=>{setValues({...values,[field.name]:event.target.value});setError("");}}/>}</label>)}</fieldset>

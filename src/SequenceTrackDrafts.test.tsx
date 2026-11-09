@@ -35,7 +35,7 @@ it.each(["Audio start","Audio source offset","Audio duration","Audio volume","Au
   fireEvent.change(input,{target:{value:""}});fireEvent.blur(input);
   expect((input as HTMLInputElement).value).toBe("");expect(input.getAttribute("aria-invalid")).toBe("true");
   expect(commit).not.toHaveBeenCalled();expect(editorDraftState().pending).toBe(true);
-  await expect(reviewCleanup("one",selected)).rejects.toThrow(/Finish editor work/);expect(invoke).not.toHaveBeenCalled();
+  await expect(reviewCleanup("one",selected)).rejects.toThrow(/Finish unsaved fields/);expect(invoke).not.toHaveBeenCalled();
 });
 it.each([
   ["Audio start","9"],["Audio source offset","8"],["Audio duration","1"],
@@ -64,7 +64,7 @@ it("allows native-valid title timing below a centisecond without rounding",()=>{
 it("keeps unfinished title text blocked through blur and releases on Escape",async()=>{
   const {commit}=setup("titles");const input=screen.getByRole("textbox",{name:"Title text"});
   fireEvent.change(input,{target:{value:""}});fireEvent.blur(input);
-  await expect(reviewCleanup("one",selected)).rejects.toThrow(/Finish editor work/);expect(commit).not.toHaveBeenCalled();
+  await expect(reviewCleanup("one",selected)).rejects.toThrow(/Finish unsaved fields/);expect(commit).not.toHaveBeenCalled();
   fireEvent.focus(input);fireEvent.keyDown(input,{key:"Escape"});expect((input as HTMLInputElement).value).toBe("Saved title");expect(editorDraftState().pending).toBe(false);
   await expect(reviewCleanup("one",selected)).resolves.toMatchObject({read_only:true});
 });

@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.107
+# Safe library cleanup — local 0.56.108
+
+## Organizational form intent and submission guard — local 0.56.108
+
+Open TaskForms now participate in current-renderer cleanup invalidation, even before input changes. Each form retains its own unfinished-intent token; returned asynchronous submission work remains observed after external unmount until completion. Late callbacks do not affect replacement forms. Failed forms retain values for explicit retry, and cleanup requires a fresh explicit check after resolution.
+
+This does not inventory every organizational setting, inline metadata field, detached callback or other window/process. Historical locations, unselected physical aliases and companion ownership remain outstanding. Stage 2 stays incomplete; recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_ORGANIZATIONAL_FORMS_0_56_108.md).
 
 ## Audio/title editor draft coverage — local 0.56.107
 
@@ -63,6 +69,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.108 passed 552 frontend tests across 83 files (120 focused), TypeScript/build, 66 targeted native cleanup tests and Rust formatting. No native functional code changed, so no full native/lint/feature rerun was requested. Synthetic light/dark/narrow fixtures cover actual pristine forms, pending submissions after external unmount, stale-result invalidation and explicit refresh. All 68 original mixed-worktree hashes remain unchanged; generated build/cache/temp output uses F:. See [the organizational-form checkpoint](LOCAL_CLEANUP_ORGANIZATIONAL_FORMS_0_56_108.md).
 
 0.56.107 passed 541 frontend tests across 82 files, TypeScript/build, 66 targeted native cleanup tests and Rust formatting. Native functional code is unchanged, so no full native/lint/feature rerun was requested. Synthetic light/dark/narrow checks cover actual blank audio/title drafts, independent blockers and explicit refresh. All 68 original mixed-worktree hashes remain unchanged, and generated build/cache/temp output uses F:. See [the track-draft checkpoint](LOCAL_EDITOR_TRACK_DRAFTS_0_56_107.md).
 

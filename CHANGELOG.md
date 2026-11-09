@@ -1,3 +1,10 @@
+## 0.56.108 — observe organizational form intent and pending submissions (local, unreleased)
+
+- Register each open TaskForm as unfinished intent from mount through unmount, including pristine or prefilled workspace, collection, rule and naming forms. Keep independent field/form tokens intact.
+- Observe the returned submission promise through completion even after external unmount. Preserve explicit retry and existing close restrictions while working; suppress stale close/error/busy updates after unmount.
+- Invalidate old cleanup reports on form lifecycle changes and require explicit refresh. Use guidance that covers forms, fields and pending saves instead of directing all users to Edits.
+- Preserve form values, validation, cleaned submissions and existing save policy. Do not add persistence, retries, cancellation or complete-inventory claims. No media/XMP changes, push, merge or release are included.
+
 ## 0.56.107 — preserve audio/title drafts and observe cleanup impact (local, unreleased)
 
 - Use shared draft-preserving numeric fields for six audio controls and title start/end. Commit valid values on blur/Enter; retain empty, out-of-range, fade-budget and strict title-order errors with accessible feedback.
