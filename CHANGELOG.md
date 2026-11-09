@@ -1,3 +1,10 @@
+## 0.56.114 — recorded XMP folder coverage (local, unreleased)
+
+- Scan bounded xmp_folder_bindings metadata independently of operation rows. Preserve removed-workspace ownership, exact saved roots and case-alias records without claiming physical identity.
+- Include all rows, including nonmatching roots, in the shared record/byte/candidate limits and fresh snapshot fingerprint. Reject malformed, duplicate exact keys, partial schemas and exceeded bounds without writing or migration.
+- Show saved XMP folder coverage and recorded root paths, with no invented revisions or access grants; validate the new reference contract in the frontend.
+- Preserve native authorization, original media/XMP/index/journal records and incomplete inventory. No cleanup execution, push, merge or release is included.
+
 ## 0.56.113 — recorded XMP recovery/binding metadata (local, unreleased)
 
 - Inspect available identity/source/root/hash/decision/recovery-name fields without schema initialization or migration. Include column availability, values and bytes in shared bounds and both fresh snapshots, including nonmatching rows.

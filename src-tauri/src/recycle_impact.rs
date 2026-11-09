@@ -15,6 +15,8 @@ mod legacy;
 mod transitions;
 #[path = "recycle_impact_xmp.rs"]
 mod xmp;
+#[path = "recycle_impact_xmp_folders.rs"]
+mod xmp_folders;
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Reference {
@@ -566,6 +568,7 @@ pub(crate) fn scan_with_content(
         .unchecked_transaction()
         .map_err(|_| "Saved settings snapshot is unavailable")?;
     scan.settings(&settings_tx)?;
+    scan.xmp_folder_references(&settings_tx)?;
     scan.xmp_references(&settings_tx)?;
     if let Some(projects) = projects {
         let tx = projects

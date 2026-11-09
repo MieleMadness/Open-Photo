@@ -1,3 +1,9 @@
+## Recorded XMP folder coverage — local 0.56.114
+
+Cleanup now inspects the separate saved XMP folder-binding table, shows matching recorded roots with their workspace ownership, and includes all binding records in fresh-snapshot comparisons. Recorded coverage is a candidate, not proof that a selected file is used, a folder still exists or access is authorized.
+
+The scan stays read-only and shares existing inventory bounds. Missing tables remain explicit; damaged or oversized records fail without repair. No folder is opened or searched. Inventory remains incomplete and recycling/undo stays disabled. See [scope and evidence](docs/LOCAL_CLEANUP_XMP_FOLDER_BINDINGS_0_56_114.md).
+
 ## Recorded XMP recovery and binding references — local 0.56.113
 
 Cleanup now includes recorded XMP recovery filenames, source/folder/sidecar identities and source/decision hashes in its bounded journal fingerprint. Unsafe or cross-operation recovery names and inconsistent recovery references fail the read-only review. Legacy missing fields remain explicitly unchecked rather than being migrated or invented.

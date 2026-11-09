@@ -25,6 +25,15 @@ afterEach(()=>{cleanup();vi.resetAllMocks();});
 function open(){fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));}
 function check(){fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));}
 
+it("shows recorded XMP folder coverage with its saved root and incomplete-use warning",async()=>{
+  const value=report();value.impact.items[0].references=[{kind:"xmp_folder_binding",workspace_id:"removed",workspace_name:null,name:"Recorded XMP folder binding",id:"C:\\Photos",revision:null,history_id:null}];
+  value.impact.limitations.push("Recorded XMP folder bindings describe saved folder coverage, not media use, verified physical identity or current access");nativeReview.mockResolvedValue(value);
+  render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText("Recorded XMP folder binding");expect(screen.getByText(/Saved XMP folder coverage:/)).toBeTruthy();expect(screen.getByText("C:\\Photos",{exact:true})).toBeTruthy();expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();
+});
+it.each([{revision:1},{history_id:7},{source_snapshot:"a".repeat(64)},{id:"x".repeat(4097)}])("rejects invalid recorded folder-binding claims %j",async invalid=>{
+  const value=report();value.impact.items[0].references=[{kind:"xmp_folder_binding",workspace_id:"one",workspace_name:null,name:"Recorded XMP folder binding",id:"C:\\Photos",revision:null,history_id:null,...invalid}];nativeReview.mockResolvedValue(value);await expect(reviewCleanup("one",selection)).rejects.toThrow(/inventory is incomplete or invalid/);
+});
+
 it("shows saved XMP journal path candidates without implying XML or sidecar verification",async()=>{
   const value=report();value.impact.items[0].references=[{kind:"xmp_operation",workspace_id:"removed",workspace_name:null,name:"Pending XMP proposal",id:"7",revision:null,history_id:null}];
   value.impact.limitations.push("XMP journal path metadata is inspected; XML integrity and sidecar ownership are not checked");
