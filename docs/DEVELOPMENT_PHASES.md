@@ -1,3 +1,7 @@
+## Safe cleanup worker cancellation — local 0.56.99
+
+Native cleanup cancellation and single-worker admission are implemented on local parent `8d3e691`. Pending requests, errors and window shutdown retain correct ownership; a cancelled worker keeps its slot until it exits. Physical-drive blocking remains a deferred acceptance concern, and the byte budget is unchanged. Complete read-only impact inventory remains the next stage-2 task. See [the local cancellation checkpoint](LOCAL_CLEANUP_CANCELLATION_0_56_99.md). No publication, baseline merge, installer or release is part of this increment.
+
 ## Safe cleanup review interface — local 0.56.98
 
 Selected-original review, refresh/retry, exact response validation and workspace/folder/selection/snapshot ownership are implemented locally. Native missing fingerprints now report unverified without source reads. Complete impact inventory and native job cancellation remain incomplete in stage 2; no recycle/restore execution is exposed. See [local evidence, dependencies and next priorities](LOCAL_ROADMAP_CHECKPOINT_0_56_98.md). Hands-on acceptance remains deferred and release gates remain closed.

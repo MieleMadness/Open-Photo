@@ -1,8 +1,14 @@
+## Cancellable cleanup checks — local 0.56.99
+
+Closing a cleanup review, changing its workspace/selection or refreshing its library snapshot now requests cancellation of the native check. Only one cleanup worker can run at a time; a new check offers retry while an old one finishes. Cancellation takes effect between reads and cannot interrupt a drive call already in progress. Originals, sidecars and library records stay unchanged.
+
+The 20-file/256 MiB review limits remain. Complete impact inventory and Windows recycle/restore are still unavailable. See [the local cancellation checkpoint](docs/LOCAL_CLEANUP_CANCELLATION_0_56_99.md).
+
 ## Selected-file cleanup review — local 0.56.98
 
 Select 1–20 files in Library, choose **Review cleanup…**, then **Check selected files**. Review each original's saved-snapshot status and any preserved XMP/Live-image candidates. **Refresh review** repeats the advisory check; use **Folders → Sync now** separately when the snapshot needs updating. Changing the workspace, source folders, selection or library snapshot closes the review and discards late results.
 
-The impact inventory is explicitly incomplete. Matching files are not declared safe to remove. Recycling, deleting and undo remain unavailable, and closing a review does not stop an already-running bounded native read. Original files, sidecars and library records stay unchanged. See the [local checkpoint and evidence](docs/LOCAL_ROADMAP_CHECKPOINT_0_56_98.md).
+The impact inventory is explicitly incomplete. Matching files are not declared safe to remove. Recycling, deleting and undo remain unavailable. The initial 0.56.98 implementation discarded closed reviews' replies; 0.56.99 adds native cancellation as described above. Original files, sidecars and library records stay unchanged. See the [initial local checkpoint and evidence](docs/LOCAL_ROADMAP_CHECKPOINT_0_56_98.md).
 
 ## Read-only cleanup review foundation — local 0.56.97
 

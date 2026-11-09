@@ -1,3 +1,10 @@
+## 0.56.99 — cancellable, single-worker cleanup review (local, unreleased)
+
+- Closing or invalidating a review now requests native cancellation, including while workspace settings or a native reservation are still pending. Aborted requests cannot publish a late success.
+- Admit one cleanup job at a time before enqueueing native work. Expire abandoned reservations after 30 seconds, reject duplicate/stale claims, and retain the worker slot until a cancelled read actually exits.
+- Check cancellation between bounded fingerprint-read chunks, selected originals, related-file checks and final delivery. Cancel on native window close/destruction; release ownership after errors or worker unwinding.
+- Preserve fingerprints, read budgets, read-only databases and source/XMP safety. Cancellation is cooperative and cannot interrupt a blocked Windows drive call. Complete impact inventory and recycle/restore remain separate work; no push or release is included.
+
 ## 0.56.98 — selected-file cleanup review (local, unreleased)
 
 - Add an explicit selected-originals review dialog with per-file snapshot status, preserved XMP/Live-image candidates, refresh/retry and clear Sync guidance. Retain native dialog focus, Escape dismissal and existing theme/spacing tokens.

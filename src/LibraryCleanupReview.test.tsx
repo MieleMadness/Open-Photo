@@ -1,7 +1,8 @@
 import {StrictMode} from "react";
 import {act,cleanup,fireEvent,render,screen,within} from "@testing-library/react";
-import {afterEach,expect,it,vi} from "vitest";
+import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {invoke} from "@tauri-apps/api/core";
+import {flushSettings} from "./userData";
 import {LibraryCleanupReview} from "./LibraryCleanupReview";
 import {reviewCleanup,type CleanupReview} from "./cleanupReview";
 
@@ -10,47 +11,59 @@ vi.mock("./userData",()=>({flushSettings:vi.fn(async()=>{})}));
 const selection=[{root:"C:\\Photos",path:"C:\\Photos\\one.jpg",expected_source_version:"source-v1:one"}];
 const report=():CleanupReview=>({read_only:true,items:[{...selection[0],status:"current",notes:[],related:[{path:"C:\\Photos\\one.xmp",kind:"xmp_candidate"},{path:"C:\\Photos\\one.mov",kind:"live_asset_id_match"}]}],limitations:["Windows Recycle Bin execution and undo are not enabled"]});
 const props={workspaceId:"one",selection,snapshot:{},scope:"one"};
+const nativeReview=vi.fn();
+beforeEach(()=>{
+  let next=0;
+  vi.mocked(flushSettings).mockResolvedValue();
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
+    if(command==="start_library_recycle_review")return 'review-'+(++next);
+    if(command==="cancel_library_recycle_review")return;
+    return nativeReview(command,args);
+  });
+});
 afterEach(()=>{cleanup();vi.resetAllMocks();});
 function open(){fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));}
 function check(){fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));}
 
 it("requires an explicit read-only check and keeps XMP/Live candidates separate from selected originals",async()=>{
-  vi.mocked(invoke).mockResolvedValue(report());
+  nativeReview.mockResolvedValue(report());
   render(<StrictMode><LibraryCleanupReview {...props}/></StrictMode>);open();
   expect(invoke).not.toHaveBeenCalled();
   expect(within(screen.getByRole("list",{name:"Selected originals"})).getAllByRole("listitem")).toHaveLength(1);
   check();await screen.findByText("Matches saved snapshot");
-  expect(invoke).toHaveBeenCalledExactlyOnceWith("review_library_recycle",{workspaceId:"one",selection});
+  expect(nativeReview).toHaveBeenCalledExactlyOnceWith("review_library_recycle",{workspaceId:"one",selection,jobId:"review-1"});
   expect(screen.getByText("2 related candidates — preserved, not selected")).toBeTruthy();
   expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();
   expect(screen.queryByRole("button",{name:/recycle|delete|undo/i})).toBeNull();
 });
 it("refresh clears the previous report and a failed refresh provides an explicit retry",async()=>{
-  vi.mocked(invoke).mockResolvedValueOnce(report()).mockRejectedValueOnce("Folder is offline").mockResolvedValueOnce(report());
+  nativeReview.mockResolvedValueOnce(report()).mockRejectedValueOnce("Folder is offline").mockResolvedValueOnce(report());
   render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText("Matches saved snapshot");
   fireEvent.click(screen.getByRole("button",{name:"Refresh review"}));
   await screen.findByRole("alert");expect(screen.queryByText("Matches saved snapshot")).toBeNull();
   fireEvent.click(screen.getByRole("button",{name:"Retry review"}));await screen.findByText("Matches saved snapshot");
-  expect(invoke).toHaveBeenCalledTimes(3);
+  expect(nativeReview).toHaveBeenCalledTimes(3);
 });
 it.each(["scope","snapshot"])("discards pending reports after %s changes",async(field)=>{
   let finish!:(value:CleanupReview)=>void;
-  vi.mocked(invoke).mockImplementation(()=>new Promise(resolve=>{finish=resolve}));
+  nativeReview.mockImplementation(()=>new Promise(resolve=>{finish=resolve}));
   const app=render(<LibraryCleanupReview {...props}/>);open();check();
   await act(async()=>{});
   app.rerender(<LibraryCleanupReview {...props} {...(field==="scope"?{scope:"new-workspace-or-selection"}:{snapshot:{}})}/>);
   expect(screen.queryByRole("dialog")).toBeNull();
+  expect(invoke).toHaveBeenCalledWith("cancel_library_recycle_review",{jobId:"review-1"});
   await act(async()=>finish(report()));
   open();expect(screen.queryByText("Matches saved snapshot")).toBeNull();
   expect(screen.getByRole("button",{name:"Check selected files"})).toBeTruthy();
 });
 it("closing while checking restores focus and a late reply cannot populate a reopened review",async()=>{
   let finish!:(value:CleanupReview)=>void;
-  vi.mocked(invoke).mockImplementation(()=>new Promise(resolve=>{finish=resolve}));
+  nativeReview.mockImplementation(()=>new Promise(resolve=>{finish=resolve}));
   render(<LibraryCleanupReview {...props}/>);
   const trigger=screen.getByRole("button",{name:"Review cleanup…"});trigger.focus();open();check();
   await act(async()=>{});
   fireEvent.keyDown(screen.getByRole("dialog"),{key:"Escape"});expect(document.activeElement).toBe(trigger);
+  expect(invoke).toHaveBeenCalledWith("cancel_library_recycle_review",{jobId:"review-1"});
   open();await act(async()=>finish(report()));
   expect(screen.queryByText("Matches saved snapshot")).toBeNull();
 });
@@ -60,7 +73,7 @@ it("bounds the selection before issuing native work",()=>{
   expect(screen.getByText(/supports up to 20/)).toBeTruthy();expect(invoke).not.toHaveBeenCalled();
 });
 it.each(["changed","unavailable","unverified"] as const)("distinguishes the %s result without suggesting removal",async(status)=>{
-  const value=report();value.items[0].status=status;vi.mocked(invoke).mockResolvedValue(value);
+  const value=report();value.items[0].status=status;nativeReview.mockResolvedValue(value);
   render(<LibraryCleanupReview {...props}/>);open();check();
   await screen.findByRole("list",{name:"Reviewed originals"});expect(screen.queryByText("Matches saved snapshot")).toBeNull();
 });
@@ -71,13 +84,83 @@ it.each([
   {...report(),items:[{...report().items[0],status:"safe_to_delete"}]},
   {...report(),items:[{...report().items[0],related:[{path:"x",kind:"verified_owner"}]}]},
 ])("rejects malformed or mismatched native reports",async(value)=>{
-  vi.mocked(invoke).mockResolvedValue(value);await expect(reviewCleanup("one",selection)).rejects.toThrow(/review/i);
+  nativeReview.mockResolvedValue(value);await expect(reviewCleanup("one",selection)).rejects.toThrow(/review/i);
 });
 it("rejects duplicate responses and duplicate requests",async()=>{
   const second={...selection[0],path:"C:\\Photos\\two.jpg"};
-  vi.mocked(invoke).mockResolvedValue({...report(),items:[report().items[0],report().items[0]]});
+  nativeReview.mockResolvedValue({...report(),items:[report().items[0],report().items[0]]});
   await expect(reviewCleanup("one",[...selection,second])).rejects.toThrow(/selection/);
   vi.mocked(invoke).mockClear();
   await expect(reviewCleanup("one",[...selection,...selection])).rejects.toThrow(/only once/);
   expect(invoke).not.toHaveBeenCalled();
+});
+
+it("cancellation while settings are saving never reserves or starts a native read",async()=>{
+  let finish!:()=>void;
+  vi.mocked(flushSettings).mockImplementation(()=>new Promise(resolve=>{finish=resolve}));
+  const controller=new AbortController();
+  const pending=reviewCleanup("one",selection,controller.signal);
+  controller.abort();finish();
+  await expect(pending).rejects.toThrow(/cancelled/);
+  expect(invoke).not.toHaveBeenCalled();
+});
+it("a reservation received after close is cancelled without starting native review",async()=>{
+  let finish!:(value:string)=>void;
+  vi.mocked(invoke).mockImplementation(async(command)=>command==="start_library_recycle_review"?new Promise<string>(resolve=>{finish=resolve}):undefined);
+  const controller=new AbortController();
+  const pending=reviewCleanup("one",selection,controller.signal);
+  await act(async()=>{});
+  controller.abort();finish("late-reservation");
+  await expect(pending).rejects.toThrow(/cancelled/);
+  expect(invoke).toHaveBeenCalledWith("cancel_library_recycle_review",{jobId:"late-reservation"});
+  expect(nativeReview).not.toHaveBeenCalled();
+  expect(vi.mocked(invoke).mock.calls.some(([command])=>command==="review_library_recycle")).toBe(false);
+});
+it("an in-flight aborted read cannot return success even if its native reply wins the cancellation race",async()=>{
+  let finish!:(value:CleanupReview)=>void;
+  nativeReview.mockImplementation(()=>new Promise(resolve=>{finish=resolve}));
+  const controller=new AbortController();
+  const pending=reviewCleanup("one",selection,controller.signal);
+  await act(async()=>{});
+  controller.abort();finish(report());
+  await expect(pending).rejects.toThrow(/cancelled/);
+  expect(vi.mocked(invoke).mock.calls.filter(([command])=>command==="cancel_library_recycle_review")).toHaveLength(1);
+});
+it("a busy native worker is reported for retry without queueing a report request",async()=>{
+  vi.mocked(invoke).mockRejectedValueOnce("Another cleanup review is finishing");
+  render(<LibraryCleanupReview {...props}/>);open();check();
+  await screen.findByRole("alert");
+  expect(screen.getByRole("button",{name:"Retry review"})).toBeTruthy();
+  expect(nativeReview).not.toHaveBeenCalled();
+});
+it("failed review IPC releases the native reservation",async()=>{
+  nativeReview.mockRejectedValue("Synthetic transport error");
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/transport/);
+  expect(invoke).toHaveBeenCalledWith("cancel_library_recycle_review",{jobId:"review-1"});
+});
+it("cancellation during the final native acknowledgement also rejects the completed report",async()=>{
+  let finish!:()=>void;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
+    if(command==="start_library_recycle_review")return "review-1";
+    if(command==="cancel_library_recycle_review")return new Promise<void>(resolve=>{finish=resolve});
+    return nativeReview(command,args);
+  });
+  nativeReview.mockResolvedValue(report());
+  const controller=new AbortController();
+  const pending=reviewCleanup("one",selection,controller.signal);
+  await act(async()=>{});controller.abort();finish();
+  await expect(pending).rejects.toThrow(/cancelled/);
+});
+it("a failed cancellation transport cannot turn an aborted reply into success",async()=>{
+  let finish!:(value:CleanupReview)=>void;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
+    if(command==="start_library_recycle_review")return "review-1";
+    if(command==="cancel_library_recycle_review")throw Error("Synthetic cancellation transport failure");
+    return nativeReview(command,args);
+  });
+  nativeReview.mockImplementation(()=>new Promise(resolve=>{finish=resolve}));
+  const controller=new AbortController();
+  const pending=reviewCleanup("one",selection,controller.signal);
+  await act(async()=>{});controller.abort();finish(report());
+  await expect(pending).rejects.toThrow(/cancelled/);
 });

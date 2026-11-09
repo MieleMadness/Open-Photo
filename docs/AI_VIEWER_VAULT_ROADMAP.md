@@ -1,3 +1,7 @@
+## Cleanup cancellation and worker bounds — local 0.56.99
+
+The selected-original review now cancels native work on close or stale ownership and admits only one worker, retaining its slot until cancellation finishes. Pending settings/reservation replies cannot start obsolete source reads. Read budgets and original/XMP safety remain intact. Complete impact inventory stays next; recycle/restore is unavailable. See [the local checkpoint](LOCAL_CLEANUP_CANCELLATION_0_56_99.md).
+
 ## Selected-original cleanup review — local 0.56.98
 
 The read-only foundation now has a Library selection review dialog with explicit checks, preserved related candidates, refresh/retry and stale-response protection. Missing fingerprints are unverified. Complete impact inventory and native read cancellation remain next; Windows recycle/restore stays unavailable. See [the consolidated local evidence and PR queue](LOCAL_ROADMAP_CHECKPOINT_0_56_98.md).

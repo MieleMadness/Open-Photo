@@ -88,7 +88,18 @@ fn ordinary(path: &Path, file: bool) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
 fn inspect(db: &Connection, selected: &Selection, budget: &mut u64) -> Result<Item, String> {
+    inspect_checked(db, selected, budget, &|| Ok(()))
+}
+
+fn inspect_checked(
+    db: &Connection,
+    selected: &Selection,
+    budget: &mut u64,
+    check: &dyn Fn() -> Result<(), String>,
+) -> Result<Item, String> {
+    check()?;
     let saved: Option<(u64, Option<String>, Option<String>)> = db
         .query_row(
             "SELECT bytes,source_version,live_asset_id FROM media WHERE root=?1 AND path=?2",
@@ -142,7 +153,9 @@ fn inspect(db: &Connection, selected: &Selection, budget: &mut u64) -> Result<It
     } else {
         let allowance = *budget;
         *budget -= bytes;
-        match crate::source_version::read_limited(source, allowance) {
+        let content = crate::source_version::read_limited_cancellable(source, allowance, check);
+        check()?;
+        match content {
             Ok(actual) if Some(actual.as_str()) == version.as_deref() => {
                 item.status = Status::Current
             }
@@ -163,6 +176,7 @@ fn inspect(db: &Connection, selected: &Selection, budget: &mut u64) -> Result<It
         item.status = Status::Unavailable;
         item.notes.push(e);
     }
+    check()?;
     // Related files are reported, never auto-selected, read, renamed or removed.
     if let Some(live) = live.filter(|id| !id.is_empty()) {
         let mut statement = db.prepare("SELECT path FROM media WHERE root=?1 AND live_asset_id=?2 AND path!=?3 ORDER BY path LIMIT 101").map_err(|e| e.to_string())?;
@@ -194,6 +208,7 @@ fn inspect(db: &Connection, selected: &Selection, budget: &mut u64) -> Result<It
     }
     let mut seen = HashSet::new();
     for path in sidecars {
+        check()?;
         match fs::symlink_metadata(&path) {
             Ok(_) => {
                 // Canonical identity deduplicates case aliases; linked candidates remain warnings.
@@ -294,6 +309,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn cancelled_review_returns_no_partial_report_and_preserves_source_and_index() {
+        use std::cell::Cell;
+        let f = Fixture::new();
+        let changes = f.index.total_changes();
+        let checkpoints = Cell::new(0);
+        let error = review_checked(
+            &f.settings,
+            &f.index,
+            "one",
+            vec![f.selection.clone()],
+            &|| {
+                checkpoints.set(checkpoints.get() + 1);
+                if checkpoints.get() >= 5 {
+                    Err("synthetic cancellation".into())
+                } else {
+                    Ok(())
+                }
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error, "synthetic cancellation");
+        assert_eq!(f.index.total_changes(), changes);
+        assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
+        assert!(f.review().read_only);
+    }
     #[test]
     fn review_is_advisory_and_preserves_original_and_snapshot() {
         let f = Fixture::new();
@@ -463,12 +504,24 @@ mod tests {
     }
 }
 
+#[cfg(test)]
 fn review(
     settings: &Connection,
     index: &Connection,
     workspace: &str,
     selection: Vec<Selection>,
 ) -> Result<Review, String> {
+    review_checked(settings, index, workspace, selection, &|| Ok(()))
+}
+
+fn review_checked(
+    settings: &Connection,
+    index: &Connection,
+    workspace: &str,
+    selection: Vec<Selection>,
+    check: &dyn Fn() -> Result<(), String>,
+) -> Result<Review, String> {
+    check()?;
     if selection.is_empty() || selection.len() > MAX_SELECTION {
         return Err("Review 1–20 selected library files at a time".into());
     }
@@ -490,8 +543,9 @@ fn review(
     let mut budget = HASH_BUDGET;
     let items = selection
         .iter()
-        .map(|s| inspect(index, s, &mut budget))
+        .map(|s| inspect_checked(index, s, &mut budget, check))
         .collect::<Result<Vec<_>, _>>()?;
+    check()?;
     Ok(Review {read_only:true,items,limitations:vec![
         "No files or index records were moved, deleted or changed",
         "This report is not authorization to recycle; all checks must be repeated at execution",
@@ -503,10 +557,16 @@ fn review(
 
 #[tauri::command]
 pub async fn review_library_recycle(
+    jobs: tauri::State<'_, crate::recycle_review_jobs::ReviewJobs>,
+    job_id: String,
     workspace_id: String,
     selection: Vec<Selection>,
 ) -> Result<Review, String> {
+    // Reserve the only worker before enqueueing; cancelled workers keep their slot
+    // until the blocking closure exits, including across slow OS reads.
+    let lease = jobs.claim(&job_id)?;
     tauri::async_runtime::spawn_blocking(move || {
+        lease.check()?;
         let directory = dirs::data_local_dir()
             .ok_or("Local data directory unavailable")?
             .join("Open-Photo");
@@ -515,11 +575,12 @@ pub async fn review_library_recycle(
         let index = readonly(&directory.join("media-index.sqlite"))?;
         let before = crate::user_data::workspace_roots_from(&settings, &workspace_id)?;
         let tx = index.unchecked_transaction().map_err(|e| e.to_string())?;
-        let result = review(&settings, &tx, &workspace_id, selection)?;
+        let result = review_checked(&settings, &tx, &workspace_id, selection, &|| lease.check())?;
         let fresh = readonly(&directory.join("user-data.sqlite"))?;
         if before != crate::user_data::workspace_roots_from(&fresh, &workspace_id)? {
             return Err("Workspace folders changed during review; retry".into());
         }
+        lease.check()?;
         Ok(result)
     })
     .await

@@ -67,6 +67,7 @@ mod media_stream;
 mod preview_identity_tests;
 mod preview_source;
 mod recycle_review;
+mod recycle_review_jobs;
 mod safe_output;
 mod search;
 mod search_providers;
@@ -1400,6 +1401,7 @@ pub fn run() {
         .manage(media_jobs::ImageJobs::default())
         .manage(video_probe::InspectionJobs::default())
         .manage(audio_waveform::WaveformJobs::default())
+        .manage(recycle_review_jobs::ReviewJobs::default())
         .manage(video_preview::PreviewJobs::default())
         .manage(video_poster::PosterJobs::default())
         .manage(video_export::ExportJobs::default())
@@ -1512,6 +1514,8 @@ pub fn run() {
             index::update_indexed_path,
             index::library_health,
             recycle_review::review_library_recycle,
+            recycle_review_jobs::start_library_recycle_review,
+            recycle_review_jobs::cancel_library_recycle_review,
             index::find_exact_duplicates,
             index::find_workspace_duplicates,
             watch::set_watched_folders,
@@ -1524,6 +1528,9 @@ pub fn run() {
             ) {
                 use tauri::{Emitter, Manager};
                 window.state::<audio_waveform::WaveformJobs>().cancel_all();
+                window
+                    .state::<recycle_review_jobs::ReviewJobs>()
+                    .cancel_all();
                 let state = window.state::<std::sync::Arc<vault::VaultState>>();
                 let notice = state.lock_notice();
                 let _ = window.emit("vault-locked", notice);

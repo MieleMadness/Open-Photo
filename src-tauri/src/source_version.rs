@@ -10,6 +10,16 @@ pub(crate) fn read(path: &Path) -> Result<String, String> {
 
 /// Review callers can bound source reads even if a file is replaced or grows.
 pub(crate) fn read_limited(path: &Path, limit: u64) -> Result<String, String> {
+    read_limited_cancellable(path, limit, || Ok(()))
+}
+
+/// Cooperative cancellation brackets each bounded read; it cannot interrupt an OS call.
+pub(crate) fn read_limited_cancellable(
+    path: &Path,
+    limit: u64,
+    mut check: impl FnMut() -> Result<(), String>,
+) -> Result<String, String> {
+    check()?;
     let mut file = File::open(path).map_err(|e| e.to_string())?;
     let before = file.metadata().map_err(|e| e.to_string())?;
     if before.len() > limit {
@@ -23,11 +33,13 @@ pub(crate) fn read_limited(path: &Path, limit: u64) -> Result<String, String> {
     let mut buffer = vec![0_u8; 128 * 1024];
     let mut bytes = 0_u64;
     loop {
+        check()?;
         let capacity =
             (buffer.len() as u64).min(limit.saturating_sub(bytes).saturating_add(1)) as usize;
         let count = file
             .read(&mut buffer[..capacity])
             .map_err(|e| e.to_string())?;
+        check()?;
         if count == 0 {
             break;
         }
@@ -39,6 +51,7 @@ pub(crate) fn read_limited(path: &Path, limit: u64) -> Result<String, String> {
     }
     let after = file.metadata().map_err(|e| e.to_string())?;
     let current = path.metadata().map_err(|e| e.to_string())?;
+    check()?;
     if bytes != before.len()
         || after.len() != before.len()
         || after.modified().map_err(|e| e.to_string())? != modified
@@ -121,6 +134,43 @@ pub(crate) fn add_media_column(db: &Connection) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancellation_before_open_does_not_touch_an_unavailable_source() {
+        let error = read_limited_cancellable(Path::new("missing-synthetic-source"), 10, || {
+            Err("synthetic cancellation".into())
+        })
+        .unwrap_err();
+        assert_eq!(error, "synthetic cancellation");
+    }
+    #[test]
+    fn cancellation_between_chunks_stops_hashing_and_preserves_original() {
+        let path = std::env::temp_dir().join(format!(
+            "openphoto-cancel-version-{}",
+            crate::video_project::id()
+        ));
+        let bytes = vec![7_u8; 512 * 1024];
+        std::fs::write(&path, &bytes).unwrap();
+        let expected = read(&path).unwrap();
+        let mut checkpoints = 0;
+        let error = read_limited_cancellable(&path, bytes.len() as u64, || {
+            checkpoints += 1;
+            if checkpoints == 4 {
+                Err("synthetic cancellation".into())
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap_err();
+        assert_eq!(error, "synthetic cancellation");
+        assert_eq!(checkpoints, 4);
+        assert_eq!(
+            read_limited_cancellable(&path, bytes.len() as u64, || Ok(())).unwrap(),
+            expected
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert!(read_limited_cancellable(&path, 1, || Ok(())).is_err());
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn preserved_timestamps_and_same_length_replacements_change_identity() {
         let path =

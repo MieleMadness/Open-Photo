@@ -19,6 +19,7 @@ const models=["semantic","semantic_text","semantic_tokenizer","faces","face_embe
 async function fallback(command:string,args:unknown){
   if(command==="saved_library")return scan((args as {root:string}).root);
   if(command==="scan_indexed_with_changes")return {scan:scan((args as {root:string}).root),changes:{added:1,updated:0,unchanged:0,removed:0,incomplete:false}};
+  if(command==="start_library_recycle_review")return "review-app";
   if(command==="preview_image")return "data:image/png;base64,preview";
   if(command==="ai_model_status")return models;
   if(command==="ai_runtime_status")return {directml_compiled:true,directml_available:false,cpu_fallback:true,automatic_policy:"CPU fallback"};
@@ -47,7 +48,7 @@ it("cleanup review sends each selected file's own root and fingerprint, without 
  fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));
  fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));
  await screen.findByRole("list",{name:"Reviewed originals"});
- expect(invoke).toHaveBeenCalledWith("review_library_recycle",{workspaceId:"library",selection:[
+ expect(invoke).toHaveBeenCalledWith("review_library_recycle",{workspaceId:"library",jobId:"review-app",selection:[
   {root:A,path:A+"\\photo-0.jpg",expected_source_version:`source-v1:${A}`},
   {root:B,path:B+"\\photo-0.jpg",expected_source_version:`source-v1:${B}`},
  ]});

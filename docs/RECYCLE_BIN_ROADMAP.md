@@ -1,8 +1,10 @@
-# Safe library cleanup — local 0.56.98
+# Safe library cleanup — local 0.56.99
 
 ## 1. Read-only review foundation (implemented locally)
 
 `review_library_recycle` accepts a saved workspace ID and 1–20 selected `(root, path, expected_source_version)` entries. Native saved workspace membership and exact index rows admit candidates. Existing settings and index databases open read-only; review never creates/migrates stores, reconciles the index, or changes source files. A read transaction keeps index rows consistent throughout the review; saved workspace roots are reopened and compared before delivery.
+
+As of 0.56.99, callers first obtain a native job ID with `start_library_recycle_review`, then submit it with the review. This is single-use worker ownership, never a recycle receipt or file-access grant. Exactly one reservation/worker is admitted before blocking work is enqueued; additional requests fail for explicit retry instead of accumulating. Unclaimed reservations expire after 30 seconds. Cancellation keeps a claimed slot occupied until its worker exits, preventing overlapping source reads even when a drive call is slow.
 
 Each result distinguishes `current`, `changed`, `unavailable` and `unverified`. Current means the indexed content/timestamp fingerprint matched during this advisory read, not permission to move the file. Missing fingerprints, stale selections and same-size/same-timestamp content replacements cannot pass as current. Ordinary path components, supported media and vault exclusion are checked before/after reading. Content reads share a 256 MiB budget (plus one EOF probe byte); larger selections remain unverified. Failed reads exhaust the remaining budget conservatively. This bounds bytes, not physical-drive response time; slow/offline-drive acceptance remains deferred.
 
@@ -15,7 +17,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Implemented: **Review cleanup…** in the selected-media toolbar, followed by an explicit **Check selected files**. The native dialog shows exact selected-original counts, all four statuses and preserved related candidates, with refresh/retry and separate Sync guidance. Existing focus/keyboard boundaries and light/dark tokens are reused. Folder-reference removal and unavailable Windows Recycle Bin execution are distinguished. The UI always discloses incomplete inventory; matching a fingerprint never indicates safe removal.
 - Inventory current/saved project and recovery-history references, all workspaces/overlapping roots, physical hard-link aliases, Live-image pairing and known sidecar ownership. Fail closed for incomplete, unavailable, ambiguous or changed inventories. Show exact file counts and affected references; never infer safety from duplicate similarity or “Mark to keep.”
 - Implemented: invalidate the dialog on workspace/folder ownership, Sync generation, selection/fingerprint or snapshot changes; discard late replies after close/unmount. Reject malformed, duplicate, foreign or partial reports and wait for saved native workspace settings before checks. Selection lookup stays linear rather than doing one library scan per selected file.
-- Outstanding: cancel native reads, bound concurrent review jobs and define large-file/deep-review cancellation before lifting the byte budget. Closing the dialog invalidates the frontend reply but an already-running native read continues within its original budget. This increment does not claim completion of stage 2.
+- Implemented in 0.56.99: cancel on dialog close/unmount or scope changes, before/after pending settings and reservation replies, between bounded fingerprint-read chunks, originals/related checks and final delivery. Native window close/destruction cancels the current job. Errors and unwinding release worker ownership; stale IDs cannot claim or cancel newer jobs. Cancellation is cooperative: a currently blocked OS call must return before the worker can stop, and a new job remains blocked until then.
+- Outstanding: complete impact inventory and define larger-file/deep-review scheduling before lifting the byte budget. Existing 20-item/256 MiB limits remain. Stage 2 is not complete, and there is no destructive execution path.
 
 ## 3. Windows Recycle Bin execution and recoverable undo (not implemented)
 
@@ -26,6 +29,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.99 passed 439 frontend tests across 79 files and 528 native tests (9 opt-in/child modes ignored). The 27 focused frontend cases include reservation/cancellation races and transport failures; native job/source/review cases cover bounded admission, expiry, cancel/claim races and source preservation. TypeScript/build, warnings-denied Clippy, Rust formatting and combined acceptance-feature compilation passed. Synthetic light/dark/narrow rendered checks verified close/cancel, late-result rejection and a new request's independent ownership. See [the cancellation checkpoint](LOCAL_CLEANUP_CANCELLATION_0_56_99.md).
 
 0.56.98 adds 15 frontend review cases plus an App-level cross-folder payload/safety regression; the full frontend suite passed 432 tests. The focused native cleanup suite passed 11 tests; the full native suite passed 517 with 9 opt-in/child modes ignored after rerunning Windows handle/link cases with normal local process access. TypeScript/build, formatting, warnings-denied Clippy and combined acceptance-feature compilation passed. Synthetic light/dark/minimum-window rendered fixtures passed with no horizontal overflow. Browser activation/Escape were dispatched events, not physical keyboard acceptance. See [the local checkpoint](LOCAL_ROADMAP_CHECKPOINT_0_56_98.md) for evidence and limitations.
 
