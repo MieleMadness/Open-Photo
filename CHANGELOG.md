@@ -1,3 +1,10 @@
+## 0.56.116 — retained source observations and XMP identity evidence (local, unreleased)
+
+- Keep verified selected-source handles alive through both saved-reference passes. Recheck ordinary selected paths, observed identities and link counts before returning the advisory report; release handles on errors and cancellation.
+- Compare the native writer’s recorded Windows identity format through those handles and require a matching source digest for new XMP identity candidates. Missing identities remain unchecked; opaque identity values stay native-only.
+- Distinguish path, hash and identity-plus-hash evidence without claiming historical ID continuity, current access or sidecar ownership. Keep shared bounds and reject invalid/noncurrent claims in the renderer.
+- Preserve source/XMP/index/journal data and disabled recycling/undo. Generated output stays on D:; no push, merge or release.
+
 ## 0.56.115 — recorded XMP source-hash candidates (local, unreleased)
 
 - Compare retained journal source hashes with currently verified originals across saved paths and workspaces, including removed workspace records and retained decisions. Keep hash and path evidence separate.

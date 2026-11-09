@@ -696,6 +696,7 @@ mod tests {
         fs::create_dir(&f.selection.path).unwrap();
         assert_eq!(f.review().items[0].status, Status::Unavailable);
     }
+    include!("recycle_review_observation_tests.rs");
 }
 
 #[cfg(test)]
@@ -708,6 +709,7 @@ fn review(
     review_checked(settings, index, workspace, selection, &|| Ok(()))
 }
 
+#[cfg(test)]
 fn review_checked(
     settings: &Connection,
     index: &Connection,
@@ -715,6 +717,69 @@ fn review_checked(
     selection: Vec<Selection>,
     check: &dyn Fn() -> Result<(), String>,
 ) -> Result<Review, String> {
+    Ok(review_observed_checked(settings, index, workspace, selection, check)?.report)
+}
+
+struct ObservedReview {
+    report: Review,
+    observations: Vec<Option<crate::recycle_source::Observation>>,
+}
+impl ObservedReview {
+    fn content(
+        &self,
+        selection: &[Selection],
+    ) -> Result<Vec<Option<crate::recycle_impact::ContentIdentity>>, String> {
+        if selection.len() != self.observations.len() || selection.len() != self.report.items.len()
+        {
+            return Err("Held source observations do not match this review".into());
+        }
+        let mut content = verified_content(selection, &self.report);
+        for (content, observation) in content.iter_mut().zip(&self.observations) {
+            if let Some(content) = content {
+                content.recorded_xmp_identity = observation
+                    .as_ref()
+                    .ok_or("Current source has no held observation")?
+                    .recorded_xmp_identity();
+            }
+        }
+        Ok(content)
+    }
+    fn recheck(
+        &self,
+        selection: &[Selection],
+        check: &dyn Fn() -> Result<(), String>,
+    ) -> Result<(), String> {
+        if selection.len() != self.observations.len() || selection.len() != self.report.items.len()
+        {
+            return Err("Held source observations do not match this review".into());
+        }
+        for ((selected, observed), item) in selection
+            .iter()
+            .zip(&self.observations)
+            .zip(&self.report.items)
+        {
+            check()?;
+            if selected.root != item.root || selected.path != item.path {
+                return Err("Held source observations do not match this review".into());
+            }
+            if let Some(observed) = observed {
+                ordinary(Path::new(&selected.root), false)?;
+                ordinary(Path::new(&selected.path), true)?;
+                crate::safe_media_path(&selected.root, &selected.path)?;
+                observed.recheck(Path::new(&selected.path))?;
+            }
+        }
+        check()
+    }
+}
+
+fn review_observed_checked(
+    settings: &Connection,
+    index: &Connection,
+    workspace: &str,
+    selection: Vec<Selection>,
+    check: &dyn Fn() -> Result<(), String>,
+) -> Result<ObservedReview, String> {
     check()?;
     if selection.is_empty() || selection.len() > MAX_SELECTION {
         return Err("Review 1–20 selected library files at a time".into());
@@ -773,9 +838,9 @@ fn review_checked(
                 .collect()
         })
         .collect();
-    let items = inspected.into_iter().map(|(item, _)| item).collect();
+    let (items, observations) = inspected.into_iter().unzip();
     check()?;
-    Ok(Review {
+    Ok(ObservedReview { observations, report: Review {
         read_only: true,
         selected_aliases,
         impact: crate::recycle_impact::Impact::default(),
@@ -788,7 +853,7 @@ fn review_checked(
             "Alias groups cover current verified selected paths only; other aliases and their references remain unchecked",
             "Windows Recycle Bin execution and undo are not enabled",
         ],
-    })
+    }})
 }
 
 fn verified_content(
@@ -832,10 +897,11 @@ pub async fn review_library_recycle(
         let index = readonly(&directory.join("media-index.sqlite"))?;
         let before = crate::user_data::workspace_roots_from(&settings, &workspace_id)?;
         let tx = index.unchecked_transaction().map_err(|e| e.to_string())?;
-        let mut result = review_checked(&settings, &tx, &workspace_id, selection.clone(), &|| {
-            lease.check()
-        })?;
-        let content = verified_content(&selection, &result);
+        let mut observed =
+            review_observed_checked(&settings, &tx, &workspace_id, selection.clone(), &|| {
+                lease.check()
+            })?;
+        let content = observed.content(&selection)?;
         let projects = readonly(&directory.join("video-projects.sqlite")).ok();
         let (impact, stamp) = crate::recycle_impact::scan_with_content(
             &settings,
@@ -859,9 +925,10 @@ pub async fn review_library_recycle(
         if stamp != fresh_stamp {
             return Err("Saved reference inventory changed during review; refresh it".into());
         }
-        result.impact = impact;
+        observed.recheck(&selection, &|| lease.check())?;
+        observed.report.impact = impact;
         lease.check()?;
-        Ok(result)
+        Ok(observed.report)
     })
     .await
     .map_err(|e| e.to_string())?

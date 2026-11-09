@@ -322,7 +322,7 @@ impl Guard {
     }
 }
 #[cfg(windows)]
-fn identity(file: &fs::File) -> Result<String, String> {
+pub(crate) fn identity(file: &fs::File) -> Result<String, String> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,

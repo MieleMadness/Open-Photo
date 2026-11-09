@@ -25,6 +25,17 @@ afterEach(()=>{cleanup();vi.resetAllMocks();});
 function open(){fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));}
 function check(){fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));}
 
+it("shows recorded XMP identity and hash evidence without claiming historical continuity",async()=>{
+  const value=report();value.impact.items[0].references=[{kind:"xmp_source_identity",workspace_id:"removed",workspace_name:null,name:"Retained XMP decision",id:"7",revision:null,history_id:null}];nativeReview.mockResolvedValue(value);
+  render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText("Retained XMP decision");expect(screen.getByText(/Saved XMP identity and hash:/)).toBeTruthy();expect(screen.getByText(/recorded values match; historical identity unproven/)).toBeTruthy();expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();
+});
+it.each(["changed","unavailable","unverified"] as const)("rejects recorded XMP identity evidence for %s originals",async status=>{
+  const value=report();value.items[0].status=status;value.impact.items[0].references=[{kind:"xmp_source_identity",workspace_id:"one",workspace_name:null,name:"Pending XMP proposal",id:"7",revision:null,history_id:null}];nativeReview.mockResolvedValue(value);await expect(reviewCleanup("one",selection)).rejects.toThrow(/inventory is incomplete or invalid/);
+});
+it.each([{id:"0"},{id:"9007199254740992"},{id:"row"},{revision:1},{history_id:7},{source_snapshot:"a".repeat(64)}])("rejects malformed XMP identity evidence %j",async invalid=>{
+  const value=report();value.impact.items[0].references=[{kind:"xmp_source_identity",workspace_id:"one",workspace_name:null,name:"Pending XMP proposal",id:"7",revision:null,history_id:null,...invalid}];nativeReview.mockResolvedValue(value);await expect(reviewCleanup("one",selection)).rejects.toThrow(/inventory is incomplete or invalid/);
+});
+
 it("shows XMP source-hash candidates with copied-content and incomplete-inventory wording",async()=>{
   const value=report();value.impact.items[0].references=[{kind:"xmp_source_hash",workspace_id:"removed",workspace_name:null,name:"Retained XMP decision",id:"7",revision:null,history_id:null}];nativeReview.mockResolvedValue(value);
   render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText("Retained XMP decision");expect(screen.getByText(/Saved XMP source hash:/)).toBeTruthy();expect(screen.getByText(/content hash match; copied content may match/)).toBeTruthy();expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();

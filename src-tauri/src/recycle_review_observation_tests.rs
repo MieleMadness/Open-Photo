@@ -1,0 +1,214 @@
+// Included inside the disposable-fixture test module; never touches user media.
+fn held_review(f: &Fixture) -> ObservedReview {
+    review_observed_checked(
+        &f.settings,
+        &f.index,
+        "one",
+        vec![f.selection.clone()],
+        &|| Ok(()),
+    )
+    .unwrap()
+}
+fn inventory_pass(f: &Fixture, held: &ObservedReview) {
+    crate::recycle_impact::scan_with_content(
+        &f.settings,
+        None,
+        std::slice::from_ref(&f.selection),
+        &held.content(std::slice::from_ref(&f.selection)).unwrap(),
+        &|| Ok(()),
+    )
+    .unwrap();
+}
+#[test]
+fn held_sources_survive_both_inventory_passes_without_database_or_media_writes() {
+    let f = Fixture::new();
+    let before = (f.settings.total_changes(), f.index.total_changes());
+    let held = held_review(&f);
+    inventory_pass(&f, &held);
+    inventory_pass(&f, &held);
+    held.recheck(std::slice::from_ref(&f.selection), &|| Ok(()))
+        .unwrap();
+    assert_eq!(
+        before,
+        (f.settings.total_changes(), f.index.total_changes())
+    );
+    assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
+}
+#[test]
+fn replacement_after_inventory_fails_even_when_bytes_and_timestamp_match() {
+    let f = Fixture::new();
+    let held = held_review(&f);
+    inventory_pass(&f, &held);
+    let original = f.root.join("retained.jpg");
+    let replacement = f.root.join("replacement.jpg");
+    let time = fs::metadata(&f.selection.path).unwrap().modified().unwrap();
+    fs::copy(&f.selection.path, &replacement).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&replacement)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(time))
+        .unwrap();
+    fs::rename(&f.selection.path, &original).unwrap();
+    fs::rename(&replacement, &f.selection.path).unwrap();
+    assert_eq!(
+        crate::source_version::read(Path::new(&f.selection.path)).unwrap(),
+        f.selection.expected_source_version
+    );
+    inventory_pass(&f, &held);
+    assert!(held
+        .recheck(std::slice::from_ref(&f.selection), &|| Ok(()))
+        .unwrap_err()
+        .contains("identity"));
+    assert_eq!(fs::read(original).unwrap(), b"synthetic original");
+    assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
+}
+#[test]
+fn changed_link_counts_after_inventory_invalidate_held_sources() {
+    for remove in [false, true] {
+        let f = Fixture::new();
+        let alias = f.root.join("alias.jpg");
+        if remove {
+            fs::hard_link(&f.selection.path, &alias).unwrap();
+        }
+        let held = held_review(&f);
+        inventory_pass(&f, &held);
+        if remove {
+            fs::remove_file(&alias).unwrap();
+        } else {
+            fs::hard_link(&f.selection.path, &alias).unwrap();
+        }
+        assert!(held
+            .recheck(std::slice::from_ref(&f.selection), &|| Ok(()))
+            .is_err());
+        assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
+    }
+}
+#[test]
+fn final_recheck_rejects_missing_paths_foreign_scope_and_cancellation() {
+    let f = Fixture::new();
+    let held = held_review(&f);
+    assert!(held.recheck(&[], &|| Ok(())).is_err());
+    let mut foreign = f.selection.clone();
+    foreign.path = f.root.join("foreign.jpg").to_string_lossy().into_owned();
+    assert!(held
+        .recheck(&[foreign], &|| Ok(()))
+        .unwrap_err()
+        .contains("do not match"));
+    assert_eq!(
+        held.recheck(std::slice::from_ref(&f.selection), &|| Err(
+            "synthetic cancellation".into()
+        ))
+        .unwrap_err(),
+        "synthetic cancellation"
+    );
+    fs::rename(&f.selection.path, f.root.join("retained.jpg")).unwrap();
+    assert!(held
+        .recheck(std::slice::from_ref(&f.selection), &|| Ok(()))
+        .is_err());
+}
+#[test]
+fn identity_admission_requires_a_current_result_and_its_retained_observation() {
+    let f = Fixture::new();
+    let mut held = held_review(&f);
+    let content = held.content(std::slice::from_ref(&f.selection)).unwrap();
+    #[cfg(windows)]
+    assert!(content[0].as_ref().unwrap().recorded_xmp_identity.is_some());
+    #[cfg(not(windows))]
+    assert!(content[0].as_ref().unwrap().recorded_xmp_identity.is_none());
+    assert!(held.content(&[]).is_err());
+    for status in [Status::Changed, Status::Unavailable, Status::Unverified] {
+        held.report.items[0].status = status;
+        assert!(held.content(std::slice::from_ref(&f.selection)).unwrap()[0].is_none());
+    }
+    held.report.items[0].status = Status::Current;
+    held.observations[0] = None;
+    assert!(held.content(std::slice::from_ref(&f.selection)).is_err());
+}
+#[cfg(windows)]
+#[test]
+fn inventory_errors_and_cancellation_release_retained_handles() {
+    use std::os::windows::fs::OpenOptionsExt;
+    for cancel in [false, true] {
+        let f = Fixture::new();
+        let result: Result<(), String> = (|| {
+            let held = held_review(&f);
+            assert!(fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&f.selection.path)
+                .is_err());
+            if cancel {
+                held.recheck(std::slice::from_ref(&f.selection), &|| {
+                    Err("synthetic cancellation".into())
+                })?;
+            }
+            f.settings
+                .execute(
+                    "UPDATE user_data SET value='damaged' WHERE key='openphoto.workspaces'",
+                    [],
+                )
+                .unwrap();
+            crate::recycle_impact::scan_with_content(
+                &f.settings,
+                None,
+                std::slice::from_ref(&f.selection),
+                &held.content(std::slice::from_ref(&f.selection))?,
+                &|| Ok(()),
+            )?;
+            Ok(())
+        })();
+        assert!(result.is_err());
+        assert!(fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&f.selection.path)
+            .is_ok());
+        assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
+    }
+}
+#[cfg(windows)]
+#[test]
+fn native_identity_and_hash_candidates_distinguish_selected_copies_from_hard_links() {
+    use sha2::{Digest, Sha256};
+    for hard_link in [false, true] {
+        let f = Fixture::new();
+        let alias = alias_selection(&f, "other.jpg", hard_link);
+        let selected = vec![f.selection.clone(), alias];
+        let held =
+            review_observed_checked(&f.settings, &f.index, "one", selected.clone(), &|| Ok(()))
+                .unwrap();
+        let content = held.content(&selected).unwrap();
+        let identity = content[0]
+            .as_ref()
+            .unwrap()
+            .recorded_xmp_identity
+            .as_ref()
+            .unwrap();
+        f.settings.execute_batch("CREATE TABLE xmp_operations(id INTEGER PRIMARY KEY,workspace TEXT,root TEXT,path TEXT,state TEXT,candidate_hash TEXT,original TEXT,candidate TEXT,original_hash TEXT,source_identity TEXT,source_hash TEXT)").unwrap();
+        f.settings.execute("INSERT INTO xmp_operations VALUES(7,'removed',?1,?2,'applied',?3,NULL,'<xmp/>',NULL,?4,?5)",params![f.selection.root, f.root.join("older.jpg").to_string_lossy(),format!("{:x}",Sha256::digest(b"<xmp/>")),identity,content[0].as_ref().unwrap().sha256]).unwrap();
+        let before = (f.settings.total_changes(), f.index.total_changes());
+        let (impact, _) = crate::recycle_impact::scan_with_content(
+            &f.settings,
+            None,
+            &selected,
+            &content,
+            &|| Ok(()),
+        )
+        .unwrap();
+        let impact = serde_json::to_value(impact).unwrap();
+        let first = impact["items"][0]["references"].as_array().unwrap();
+        let second = impact["items"][1]["references"].as_array().unwrap();
+        assert!(first.iter().any(|r| r["kind"] == "xmp_source_identity"));
+        assert!(second.iter().any(|r| r["kind"] == "xmp_source_hash"));
+        assert_eq!(
+            second.iter().any(|r| r["kind"] == "xmp_source_identity"),
+            hard_link
+        );
+        held.recheck(&selected, &|| Ok(())).unwrap();
+        assert_eq!(
+            before,
+            (f.settings.total_changes(), f.index.total_changes())
+        );
+    }
+}

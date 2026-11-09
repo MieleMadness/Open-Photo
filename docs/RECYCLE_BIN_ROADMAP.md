@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.115
+# Safe library cleanup — local 0.56.116
+
+## Retained source observations and XMP identity evidence — local 0.56.116
+
+Cleanup now retains verified selected-source handles through both saved-reference passes and rechecks their paths and link counts before returning results. Recorded XMP identity-and-hash matches appear as separate candidates, alongside path and hash evidence. Equal-content copies do not receive identity evidence unless their recorded values also match; historical ID reuse remains explicitly unresolved.
+
+This is transient source observation and stored-record comparison, not historical identity continuity, folder authorization, sidecar ownership or recovery/staging verification. Stage 2 remains incomplete; recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_XMP_SOURCE_IDENTITIES_0_56_116.md).
 
 ## Recorded XMP source-hash candidates — local 0.56.115
 
@@ -113,6 +119,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.116 passed 604 frontend tests across 85 files, 614 full native tests (9 opt-in/child modes ignored), 127 focused frontend and 106 focused cleanup native cases, TypeScript/build, warnings-denied Clippy, combined-feature compilation and Rust formatting. Synthetic light/dark/narrow identity/history caveat and existing safety guards passed. All 68 original hashes match; generated output uses D:. See [the retained-observation and identity checkpoint](LOCAL_CLEANUP_XMP_SOURCE_IDENTITIES_0_56_116.md).
 
 0.56.115 passed 594 frontend tests across 85 files, 604 full native tests (9 ignored), 96 focused cleanup cases, TypeScript/build, Clippy and formatting. Mocked light/dark/narrow checks and all 68 preservation hashes passed. The initial feature check lost F: (os error 433); the user selected D: and the fresh offline combined-feature check passed there, along with a rebuilt frontend and focused browser-cache/layout check. Future generated output uses D:, with no large target recreated on C:. See [the source-hash checkpoint](LOCAL_CLEANUP_XMP_SOURCE_HASHES_0_56_115.md).
 

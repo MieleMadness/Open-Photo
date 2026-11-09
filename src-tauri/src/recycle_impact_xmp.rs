@@ -7,6 +7,15 @@ impl Scan<'_> {
         }
         self.note("Stored XMP snapshot hashes are checked; XML semantics, recovery/staging files, live folder identities and sidecar ownership are not checked");
         self.note("Recorded XMP source hashes are compared only for currently verified originals; matches may be copied content and do not prove physical identity, original location or sidecar ownership");
+        self.note("Recorded XMP identity-and-hash matches use retained current source handles; historical IDs may be reused and do not prove past physical continuity, current access or sidecar ownership");
+        if self
+            .content
+            .iter()
+            .flatten()
+            .any(|source| source.recorded_xmp_identity.is_none())
+        {
+            self.note("Some current originals lack a comparable Windows source identity; their recorded XMP identity relationships were not checked");
+        }
         if self.content.iter().any(Option::is_none) {
             self.note("Some originals lack current verified content; their XMP source-hash references were not checked");
         }
@@ -111,6 +120,9 @@ impl Scan<'_> {
             if bindings[3].is_none() {
                 self.note("Some retained XMP operations have no recorded source hash; their source-content relationships cannot be checked");
             }
+            if bindings[1].is_none() {
+                self.note("Some retained XMP operations have no recorded source identity; their identity relationships cannot be checked");
+            }
             if let Some(name) = &bindings[5] {
                 let prefix = format!(".openphoto-xmp-original-{id}-");
                 let pid = name
@@ -190,6 +202,12 @@ impl Scan<'_> {
                         .as_ref()
                         .is_some_and(|hash| hash.eq_ignore_ascii_case(&current.sha256))
                 }) {
+                    let identity_matches = self.content[selected].as_ref().is_some_and(|current| {
+                        bindings[1]
+                            .as_ref()
+                            .zip(current.recorded_xmp_identity.as_ref())
+                            .is_some_and(|(recorded, observed)| recorded == observed)
+                    });
                     self.add(
                         selected,
                         Reference {
@@ -207,6 +225,25 @@ impl Scan<'_> {
                             source_snapshot: None,
                         },
                     )?;
+                    if identity_matches {
+                        self.add(
+                            selected,
+                            Reference {
+                                kind: "xmp_source_identity",
+                                workspace_id: Some(workspace.clone()),
+                                workspace_name: self
+                                    .names
+                                    .get(&workspace)
+                                    .filter(|name| !name.is_empty())
+                                    .cloned(),
+                                name: name.into(),
+                                id: id.to_string(),
+                                revision: None,
+                                history_id: None,
+                                source_snapshot: None,
+                            },
+                        )?;
+                    }
                 }
             }
         }
@@ -478,8 +515,162 @@ mod tests {
         db.execute("UPDATE xmp_operations SET source_hash=?1", [value])
             .unwrap();
     }
+    fn identity_content(hash: &str, identity: Option<&str>) -> Vec<Option<ContentIdentity>> {
+        let mut content = verified(hash);
+        content[0].as_mut().unwrap().recorded_xmp_identity = identity.map(str::to_string);
+        content
+    }
+    #[test]
+    fn identity_candidates_require_both_recorded_values_and_current_observations() {
+        let db = modern();
+        insert(
+            &db,
+            7,
+            &format!("{}\\older.jpg", super::super::tests::ROOT),
+            "applied",
+        );
+        source_hash(&db, &"A".repeat(64));
+        db.execute("UPDATE xmp_operations SET source_identity='1:2:3'", [])
+            .unwrap();
+        let changes = db.total_changes();
+        for (hash, identity, matched) in [
+            (&"a".repeat(64), Some("1:2:3"), true),
+            (&"b".repeat(64), Some("1:2:3"), false),
+            (&"a".repeat(64), Some("1:2:4"), false),
+            (&"a".repeat(64), None, false),
+        ] {
+            let (report, _) = scan_with_content(
+                &db,
+                None,
+                &selection(),
+                &identity_content(hash, identity),
+                &|| Ok(()),
+            )
+            .unwrap();
+            assert_eq!(
+                xmp_refs(&report, 0)
+                    .iter()
+                    .any(|r| r.kind == "xmp_source_identity"),
+                matched
+            );
+            if identity.is_none() {
+                assert!(report
+                    .limitations
+                    .iter()
+                    .any(|note| note.contains("lack a comparable Windows source identity")));
+            }
+        }
+        let (report, _) = scan(&db, None, &selection(), &|| Ok(())).unwrap();
+        assert!(xmp_refs(&report, 0).is_empty());
+        assert_eq!(db.total_changes(), changes);
+        db.execute("UPDATE xmp_operations SET source_identity=NULL", [])
+            .unwrap();
+        let (report, _) = scan_with_content(
+            &db,
+            None,
+            &selection(),
+            &identity_content(&"a".repeat(64), Some("1:2:3")),
+            &|| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(xmp_refs(&report, 0).len(), 1);
+        assert!(report
+            .limitations
+            .iter()
+            .any(|note| note.contains("no recorded source identity")));
+    }
+    #[test]
+    fn all_retained_states_can_have_separate_identity_and_hash_evidence() {
+        let db = modern();
+        for (index, state) in [
+            "prepared",
+            "review_required",
+            "applying",
+            "backed_up",
+            "restoring",
+            "published",
+            "applied",
+            "restored",
+            "cancelled",
+            "kept_external",
+        ]
+        .iter()
+        .enumerate()
+        {
+            insert(
+                &db,
+                (index + 1) as i64,
+                &format!("{}\\older.jpg", super::super::tests::ROOT),
+                state,
+            );
+        }
+        source_hash(&db, &"a".repeat(64));
+        db.execute("UPDATE xmp_operations SET source_identity='1:2:3'", [])
+            .unwrap();
+        let (report, _) = scan_with_content(
+            &db,
+            None,
+            &selection(),
+            &identity_content(&"a".repeat(64), Some("1:2:3")),
+            &|| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(xmp_refs(&report, 0).len(), 20);
+        let identities: Vec<_> = xmp_refs(&report, 0)
+            .into_iter()
+            .filter(|r| r.kind == "xmp_source_identity")
+            .collect();
+        assert_eq!(identities.len(), 10);
+        assert!(identities
+            .iter()
+            .all(|r| r.workspace_id.as_deref() == Some("removed")
+                && r.workspace_name.is_none()
+                && r.revision.is_none()
+                && r.history_id.is_none()
+                && r.source_snapshot.is_none()));
+        assert!(report
+            .limitations
+            .iter()
+            .any(|note| note.contains("historical IDs may be reused")));
+        assert!(!report.complete);
+    }
+    #[test]
+    fn identity_evidence_shares_the_global_candidate_limit_without_partial_success() {
+        let db = modern();
+        for id in 1..=127 {
+            insert(
+                &db,
+                id,
+                &format!("{}\\older.jpg", super::super::tests::ROOT),
+                "applied",
+            );
+        }
+        source_hash(&db, &"a".repeat(64));
+        db.execute("UPDATE xmp_operations SET source_identity='1:2:3'", [])
+            .unwrap();
+        let content = identity_content(&"a".repeat(64), Some("1:2:3"));
+        let (report, _) = scan_with_content(&db, None, &selection(), &content, &|| Ok(())).unwrap();
+        assert_eq!(report.items[0].references.len(), 256);
+        insert(
+            &db,
+            128,
+            &format!("{}\\older.jpg", super::super::tests::ROOT),
+            "applied",
+        );
+        source_hash(&db, &"a".repeat(64));
+        db.execute("UPDATE xmp_operations SET source_identity='1:2:3'", [])
+            .unwrap();
+        let changes = db.total_changes();
+        assert!(
+            scan_with_content(&db, None, &selection(), &content, &|| Ok(()))
+                .unwrap_err()
+                .contains("256 candidates")
+        );
+        assert_eq!(db.total_changes(), changes);
+    }
     fn verified(hash: &str) -> Vec<Option<ContentIdentity>> {
         vec![Some(ContentIdentity {
+            recorded_xmp_identity: None,
             bytes: 42,
             sha256: hash.into(),
         })]
@@ -599,6 +790,7 @@ mod tests {
         let mut content = verified(&"a".repeat(64));
         content.extend([
             Some(ContentIdentity {
+                recorded_xmp_identity: None,
                 bytes: 99,
                 sha256: "a".repeat(64),
             }),

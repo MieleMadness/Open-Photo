@@ -14,6 +14,18 @@ pub(crate) struct Observation {
     held: File,
 }
 impl Observation {
+    /// Compare the writer's recorded format through the retained source handle.
+    /// A historical ID may be reused; this value is never an authorization token.
+    pub(crate) fn recorded_xmp_identity(&self) -> Option<String> {
+        #[cfg(windows)]
+        {
+            crate::xmp_transactions::identity(&self.held).ok()
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    }
     pub(crate) fn same_file(&self, other: &Self) -> bool {
         self.identity.volume == other.identity.volume && self.identity.file == other.identity.file
     }

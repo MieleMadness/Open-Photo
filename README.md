@@ -1,3 +1,9 @@
+## Retained source observations and XMP identity evidence — local 0.56.116
+
+Cleanup now retains verified selected-source handles through both saved-reference passes and rechecks their paths and link counts before returning results. Recorded XMP identity-and-hash matches appear as separate candidates, alongside path and hash evidence. Equal-content copies do not receive identity evidence unless their recorded values also match; historical ID reuse remains explicitly unresolved.
+
+No original is locked against edits or authorized for removal. Handles are released on completion, error or cancellation; no extra media bytes, sidecar or recovery contents are read. Inventory remains incomplete and recycling/undo stays disabled. See [scope and evidence](docs/LOCAL_CLEANUP_XMP_SOURCE_IDENTITIES_0_56_116.md).
+
 ## Recorded XMP source-hash candidates — local 0.56.115
 
 Cleanup now compares recorded XMP source hashes with currently verified originals, independently of saved paths. A matching digest adds a separate candidate for pending, interrupted, completed or retained operations, including records owned by removed workspaces. Copies can match; this does not prove physical identity, original location or sidecar ownership.
