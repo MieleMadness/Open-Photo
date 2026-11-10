@@ -1,3 +1,10 @@
+## 0.56.123 — creation-record cleanup inventory (local, unreleased)
+
+- Inventory and fingerprint bounded temporary-file creation records in the same saved-settings snapshot as journal operations. Include orphan/unrelated records in freshness detection; never fabricate their source paths.
+- Add per-attempt saved journal-path candidates only for matching operation/workspace owners. Show historical creation wording and an explicit current-file/ownership caveat in cleanup review.
+- Reject malformed names, IDs, native identity encodings, hashes, lengths, versions and duplicates. Enforce a 4 KiB creation-row bound and shared 1000-record/8 MiB/256-candidate budgets with cooperative cancellation.
+- Validate the frontend contract and long-name layouts. No staged-file opens, historical intent proof, recovery grant, cleanup execution, push or merge.
+
 ## 0.56.122 — durable staging creation journal (local, unreleased)
 
 - Commit per-attempt workspace/operation/name, creator/parent identity, intended candidate digest/length and intent digest before candidate writes or original moves. Keep the exclusive creator handle live across the commit.

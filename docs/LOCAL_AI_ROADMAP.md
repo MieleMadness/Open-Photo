@@ -1,3 +1,9 @@
+## Creation-record cleanup inventory — local 0.56.123
+
+Cleanup review now inventories the bounded XMP temporary-file creation journal and includes every valid record in its freshness check, including records unrelated to the selected files. Saved path candidates require a matching operation and workspace; missing or mismatched journal owners remain explicitly unresolved.
+
+Each displayed record says that creation was recorded while the current file and ownership remain unchecked. The scan reads database metadata only, applies shared record/byte/candidate limits and rejects malformed or unsupported records. It never opens the recorded temporary file or enables recovery/deletion. See [scope and evidence](LOCAL_XMP_STAGE_INVENTORY_0_56_123.md).
+
 ## Durable staging creation journal — local 0.56.122
 
 Each new XMP staging file now gets a committed creation record before candidate bytes are written or an existing sidecar is moved. Records bind the workspace/operation, strict stage name, creator and parent identities, intended candidate digest/length and reviewed intent digest. The creator handle remains open across the commit; publication starts only after fresh authorization and unchanged intent/creation-record checks.

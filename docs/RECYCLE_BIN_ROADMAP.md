@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.122
+# Safe library cleanup — local 0.56.123
+
+## Creation-record cleanup inventory — local 0.56.123
+
+Cleanup review now inventories the bounded XMP temporary-file creation journal and includes every valid record in its freshness check, including records unrelated to the selected files. Saved path candidates require a matching operation and workspace; missing or mismatched journal owners remain explicitly unresolved.
+
+Each displayed record says that creation was recorded while the current file and ownership remain unchecked. The scan reads database metadata only, applies shared record/byte/candidate limits and rejects malformed or unsupported records. It never opens the recorded temporary file or enables recovery/deletion. See [scope and evidence](LOCAL_XMP_STAGE_INVENTORY_0_56_123.md).
 
 ## Durable staging creation journal — local 0.56.122
 
@@ -155,6 +161,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.123 passed 679 full native tests (9 ignored), including 77 focused cleanup-impact checks and 11 new creation-record fixtures. The full frontend suite passed 632 tests across 85 files, with 20 new creation-record cases. TypeScript/build, warnings-denied Clippy, combined-feature compilation, formatting and mocked light/dark/narrow layout checks passed. All 68 original mixed-worktree hashes match; generated output remains on D:. Creation metadata now participates in cleanup freshness, while protected staged-file content/ownership inspection remains incomplete. See [the creation-record inventory checkpoint](LOCAL_XMP_STAGE_INVENTORY_0_56_123.md).
 
 0.56.122 passed 668 full native tests (9 ignored), 86 focused transaction/recovery cases (1 opt-in case ignored), and 146 focused frontend recovery/cleanup checks. Nine new native tests cover durable creation observations, real commit failure, journal/authority mutation, legacy blockers, retries and migration; existing process-exit matrices now include the new commit boundary. TypeScript/build, warnings-denied Clippy, combined-feature compilation and formatting passed. Frontend production code is unchanged, so full frontend/browser reruns were not repeated. All 68 original mixed-worktree hashes match; generated output remains on D:. Cleanup still needs bounded inventory/fingerprinting of the creation table. See [the durable creation checkpoint](LOCAL_XMP_STAGE_JOURNAL_0_56_122.md).
 

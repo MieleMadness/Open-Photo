@@ -176,6 +176,18 @@ impl Scan<'_> {
             )?;
             self.record(original.as_deref().unwrap_or("").as_bytes())?;
             self.record(candidate.as_bytes())?;
+            self.xmp_paths.insert(
+                id,
+                XmpJournalPath {
+                    workspace: workspace.clone(),
+                    selected: self
+                        .keys
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, key)| (key == &path_key).then_some(index))
+                        .collect(),
+                },
+            );
             for selected in 0..self.keys.len() {
                 (self.check)()?;
                 if self.keys[selected] == path_key {

@@ -25,6 +25,27 @@ afterEach(()=>{cleanup();vi.resetAllMocks();});
 function open(){fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));}
 function check(){fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));}
 
+const stageName=".openphoto-xmp-123-7-456.tmp";
+it.each(["current","changed","unavailable","unverified"] as const)("shows historical XMP creation records for %s originals without claiming ownership",async status=>{
+  const value=report();value.items[0].status=status;value.impact.items[0].references=[{kind:"xmp_stage_creation",workspace_id:"removed",workspace_name:null,name:stageName,id:"7",revision:null,history_id:null}];nativeReview.mockResolvedValue(value);
+  render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText(stageName);
+  expect(screen.getByText(/Saved XMP temporary-file record:/)).toBeTruthy();expect(screen.getByText(/creation recorded; current file and ownership unchecked/)).toBeTruthy();expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();
+});
+it.each([
+  {id:"0"},{id:"9007199254740992"},{id:"row"},{id:"8"},{revision:1},{history_id:7},{source_snapshot:"a".repeat(64)},
+  {name:"../foreign.tmp"},{name:".openphoto-xmp-0-7-456.tmp"},{name:".openphoto-xmp-4294967296-7-456.tmp"},
+  {name:".openphoto-xmp-123-7-340282366920938463463374607431768211456.tmp"},{name:".openphoto-xmp-123-7-456.tmp\n"},
+  {name:".openphoto-xmp-123-7-"+"0".repeat(110)+".tmp"},
+  {name:stageName+String.fromCharCode(10)},{name:stageName+String.fromCharCode(13)},
+])("rejects malformed historical stage evidence %j",async invalid=>{
+  const value=report();value.impact.items[0].references=[{kind:"xmp_stage_creation",workspace_id:"one",workspace_name:null,name:stageName,id:"7",revision:null,history_id:null,...invalid}];nativeReview.mockResolvedValue(value);
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/inventory is incomplete or invalid/);
+});
+it("accepts native-sized staging name boundaries without adding recovery actions",async()=>{
+  const value=report();value.impact.items[0].references=[{kind:"xmp_stage_creation",workspace_id:"one",workspace_name:"Library",name:".openphoto-xmp-4294967295-7-340282366920938463463374607431768211455.tmp",id:"7",revision:null,history_id:null}];nativeReview.mockResolvedValue(value);
+  await expect(reviewCleanup("one",selection)).resolves.toEqual(value);
+});
+
 it("shows observed XMP folder identity with its saved root and historical continuity caveat",async()=>{
   const value=report();value.impact.items[0].references=[{kind:"xmp_folder_identity",workspace_id:"removed",workspace_name:null,name:"Observed XMP folder identity",id:"C:\\Photos",revision:null,history_id:null}];nativeReview.mockResolvedValue(value);
   render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText("Observed XMP folder identity");expect(screen.getByText(/Saved XMP folder identity:/)).toBeTruthy();expect(screen.getByText("C:\\Photos",{exact:true})).toBeTruthy();expect(screen.getByText(/current root observed; historical continuity unproven/)).toBeTruthy();expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();

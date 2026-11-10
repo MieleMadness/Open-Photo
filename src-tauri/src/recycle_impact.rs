@@ -17,6 +17,8 @@ mod transitions;
 mod xmp;
 #[path = "recycle_impact_xmp_folders.rs"]
 mod xmp_folders;
+#[path = "recycle_impact_xmp_stages.rs"]
+mod xmp_stages;
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Reference {
@@ -89,7 +91,12 @@ struct Scan<'a> {
     report: Impact,
     keys: Vec<String>,
     content: Vec<Option<ContentIdentity>>,
+    xmp_paths: BTreeMap<i64, XmpJournalPath>,
     check: &'a dyn Fn() -> Result<(), String>,
+}
+struct XmpJournalPath {
+    workspace: String,
+    selected: Vec<usize>,
 }
 #[derive(Deserialize)]
 struct Workspace {
@@ -563,7 +570,7 @@ pub(crate) fn scan_with_content(
     if selection.is_empty() || selection.len() > 20 {
         return Err("Review 1–20 selected library files".into());
     }
-    let mut scan=Scan{remaining:MAX_BYTES,references:0,documents:0,roots:0,paths:0,workspaces:0,names:BTreeMap::new(),stamp:Sha256::new(),content:content.to_vec(),keys:selection.iter().map(|s|key(&s.path)).collect::<Result<_,_>>()?,check,report:Impact{complete:false,items:selection.iter().map(|s|Item{root:s.root.clone(),path:s.path.clone(),references:vec![]}).collect(),limitations:vec![
+    let mut scan=Scan{remaining:MAX_BYTES,references:0,documents:0,roots:0,paths:0,workspaces:0,names:BTreeMap::new(),stamp:Sha256::new(),content:content.to_vec(),xmp_paths:BTreeMap::new(),keys:selection.iter().map(|s|key(&s.path)).collect::<Result<_,_>>()?,check,report:Impact{complete:false,items:selection.iter().map(|s|Item{root:s.root.clone(),path:s.path.clone(),references:vec![]}).collect(),limitations:vec![
         "Saved paths are lexical candidates; hard-link, symlink, short-name and non-ASCII case aliases are not resolved".into(),
         "Unsaved editor/organizational changes and unindexed companions are not inventoried".into(),
         "These references do not prove a complete impact inventory or permission to remove originals".into(),
@@ -574,6 +581,7 @@ pub(crate) fn scan_with_content(
     scan.settings(&settings_tx)?;
     scan.xmp_folder_references(&settings_tx)?;
     scan.xmp_references(&settings_tx)?;
+    scan.xmp_stage_references(&settings_tx)?;
     if let Some(projects) = projects {
         let tx = projects
             .unchecked_transaction()
