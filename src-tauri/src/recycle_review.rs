@@ -65,6 +65,14 @@ fn readonly(path: &Path) -> Result<Connection, String> {
 
 /// Reject link/reparse components rather than canonicalizing away their presence.
 fn ordinary(path: &Path, file: bool) -> Result<(), String> {
+    ordinary_checked(path, file, &|| Ok(()))
+}
+pub(crate) fn ordinary_checked(
+    path: &Path,
+    file: bool,
+    check: &dyn Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    check()?;
     if !path.is_absolute()
         || path
             .components()
@@ -73,6 +81,7 @@ fn ordinary(path: &Path, file: bool) -> Result<(), String> {
         return Err("An absolute ordinary library path is required".into());
     }
     for ancestor in path.ancestors() {
+        check()?;
         let meta = fs::symlink_metadata(ancestor).map_err(|e| e.to_string())?;
         let linked = meta.file_type().is_symlink();
         #[cfg(windows)]
@@ -93,7 +102,7 @@ fn ordinary(path: &Path, file: bool) -> Result<(), String> {
             return Err("Library file or folder is unavailable".into());
         }
     }
-    Ok(())
+    check()
 }
 
 #[cfg(test)]
@@ -724,6 +733,7 @@ struct ObservedReview {
     report: Review,
     observations: Vec<Option<crate::recycle_source::Observation>>,
     folders: std::collections::BTreeMap<String, Option<crate::recycle_source::FolderObservation>>,
+    parents: crate::recycle_source::ParentObservations,
 }
 impl ObservedReview {
     fn content(
@@ -762,6 +772,7 @@ impl ObservedReview {
         {
             return Err("Held source observations do not match this review".into());
         }
+        self.parents.recheck(check)?;
         for (root, folder) in &self.folders {
             check()?;
             ordinary(Path::new(root), false)?;
@@ -865,9 +876,18 @@ fn review_observed_checked(
             folders.insert(selected.root.clone(), folder);
         }
     }
+    let parents = crate::recycle_source::ParentObservations::observe(
+        selection
+            .iter()
+            .zip(&inspected)
+            .filter(|(_, (_, observed))| observed.is_some())
+            .map(|(selected, _)| Path::new(&selected.path)),
+        folders.keys().map(Path::new),
+        check,
+    )?;
     let (items, observations) = inspected.into_iter().unzip();
     check()?;
-    let observed = ObservedReview { observations, folders, report: Review {
+    let observed = ObservedReview { observations, folders, parents, report: Review {
         read_only: true,
         selected_aliases,
         impact: crate::recycle_impact::Impact::default(),
@@ -878,6 +898,8 @@ fn review_observed_checked(
             "Saved-path reference candidates are advisory; see the incomplete impact inventory",
             "XMP candidates are preserved; ownership is not inferred from names",
             "Alias groups cover current verified selected paths only; other aliases and their references remain unchecked",
+            "Selected Windows parent paths have bounded metadata observations; names and contents are not locked and may change after a check",
+            "Parent observation limits are 20 selected paths, 64 parent directories per path and 128 retained directory handles including selected roots",
             "Windows Recycle Bin execution and undo are not enabled",
         ],
     }};

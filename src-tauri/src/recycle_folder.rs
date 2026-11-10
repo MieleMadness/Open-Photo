@@ -9,9 +9,15 @@ pub(crate) struct FolderObservation {
 }
 impl FolderObservation {
     pub(crate) fn observe(path: &Path) -> Result<Option<Self>, String> {
+        Self::observe_with(path, false)
+    }
+    pub(crate) fn observe_parent(path: &Path) -> Result<Option<Self>, String> {
+        Self::observe_with(path, true)
+    }
+    fn observe_with(path: &Path, attributes_only: bool) -> Result<Option<Self>, String> {
         #[cfg(windows)]
         {
-            let held = open(path)?;
+            let held = open_with(path, attributes_only)?;
             let identity = identity_kind(&held, true)?;
             let observed = Self { identity, held };
             observed.recheck(path)?;
@@ -19,7 +25,7 @@ impl FolderObservation {
         }
         #[cfg(not(windows))]
         {
-            let _ = path;
+            let _ = (path, attributes_only);
             Ok(None)
         }
     }
@@ -37,7 +43,7 @@ impl FolderObservation {
         #[cfg(windows)]
         {
             let held = identity_kind(&self.held, true)?;
-            let current = identity_kind(&open(path)?, true)?;
+            let current = identity_kind(&open_with(path, true)?, true)?;
             // Directory link counts can change with child entries. Only the
             // retained object identity is compared; no directory is enumerated.
             if [held, current]
@@ -54,16 +60,26 @@ impl FolderObservation {
 }
 
 #[cfg(windows)]
+#[cfg(test)]
 fn open(path: &Path) -> Result<File, String> {
+    open_with(path, false)
+}
+#[cfg(windows)]
+fn open_with(path: &Path, attributes_only: bool) -> Result<File, String> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
-    let file = std::fs::OpenOptions::new()
+    let mut options = std::fs::OpenOptions::new();
+    options
         .read(true)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+    if attributes_only {
+        options.access_mode(FILE_READ_ATTRIBUTES);
+    }
+    let file = options
         .open(path)
         .map_err(|e| format!("Selected folder observation is unavailable: {e}"))?;
     let metadata = file.metadata().map_err(|e| e.to_string())?;

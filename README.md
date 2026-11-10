@@ -1,3 +1,9 @@
+## Bounded selected-parent observations — local 0.56.118
+
+Cleanup now retains bounded metadata observations for selected originals’ intermediate and ancestor directories through both saved-reference passes. It rechecks those paths before returning results, so a stable original and root no longer hide a replaced parent directory. Parent opens request attributes-only access and share read/write/delete; no directory is enumerated and no extra content is read.
+
+Checks are limited to 20 selected paths, 64 parent directories per path and 128 retained directory handles including selected roots. Exceeding a limit requires separate review. Names and contents remain unlocked; recovery/staging ownership and execution protection remain unresolved. See [scope and evidence](docs/LOCAL_CLEANUP_PARENT_OBSERVATIONS_0_56_118.md).
+
 ## Selected-root observations and XMP folder identity — local 0.56.117
 
 Cleanup now retains Windows handles for the current roots of verified selected originals through both saved-reference passes. It rejects late folder replacement even if the same original is moved back into its old path, and adds a separate candidate when a saved XMP folder identity matches an exact selected root. Recorded locations are never opened by the metadata scanner.

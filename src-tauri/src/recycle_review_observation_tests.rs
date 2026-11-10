@@ -36,6 +36,45 @@ fn held_sources_survive_both_inventory_passes_without_database_or_media_writes()
 }
 #[cfg(windows)]
 #[test]
+fn final_parent_check_rejects_replaced_intermediate_with_root_and_source_identity_unchanged() {
+    let mut f = Fixture::new();
+    let nested = f.root.join("nested");
+    fs::create_dir(&nested).unwrap();
+    let path = nested.join("photo.jpg");
+    fs::rename(&f.selection.path, &path).unwrap();
+    f.selection.path = path.to_string_lossy().into_owned();
+    f.index
+        .execute("UPDATE media SET path=?1", [&f.selection.path])
+        .unwrap();
+    let held = held_review(&f);
+    assert!(held.parents.count() > held.folders.len());
+    inventory_pass(&f, &held);
+    let moved = f.root.join("moved.jpg");
+    let old = f.root.join("old");
+    fs::rename(&path, &moved).unwrap();
+    fs::rename(&nested, &old).unwrap();
+    fs::create_dir(&nested).unwrap();
+    fs::rename(&moved, &path).unwrap();
+    held.observations[0]
+        .as_ref()
+        .unwrap()
+        .recheck(&path)
+        .unwrap();
+    held.folders
+        .get(&f.selection.root)
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .recheck(&f.root)
+        .unwrap();
+    inventory_pass(&f, &held);
+    assert!(held
+        .recheck(std::slice::from_ref(&f.selection), &|| Ok(()))
+        .is_err());
+    assert_eq!(fs::read(path).unwrap(), b"synthetic original");
+}
+#[cfg(windows)]
+#[test]
 fn current_folder_observations_are_shared_per_root_and_feed_only_exact_binding_roots() {
     let f = Fixture::new();
     let alias = alias_selection(&f, "other.jpg", true);
@@ -143,6 +182,7 @@ fn noncurrent_sources_do_not_open_roots_or_gain_recorded_folder_identity() {
         .unwrap();
     let held = held_review(&f);
     assert!(held.folders.is_empty());
+    assert_eq!(held.parents.count(), 0);
     assert!(held.content(std::slice::from_ref(&f.selection)).unwrap()[0].is_none());
     let f = Fixture::new();
     let mut held = held_review(&f);

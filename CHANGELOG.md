@@ -1,3 +1,10 @@
+## 0.56.118 — bounded selected-parent observations (local, unreleased)
+
+- Retain current selected-source intermediate/ancestor directory observations across both saved-reference passes; recheck them before returning results alongside existing source/root observations.
+- Preflight at most 20 current selected paths, 64 parents per path and 128 directory handles including existing roots. Share common parents and stop without partial success if limits are exceeded.
+- Request attributes-only access for parent observations and directory reopens, retain reparse checks and share read/write/delete access. Check cancellation between ancestor metadata lookups. No directory listing or additional content reads.
+- Preserve the reference response shape, native write/restore authorization and original media/XMP/database state. Namespace locking, recovery/staging ownership and destructive execution remain gated. Generated output stays on D:; no push or merge.
+
 ## 0.56.117 — selected-root observations and XMP folder identity (local, unreleased)
 
 - Retain one metadata-only Windows directory observation per exact root of current selected originals through both saved-reference scans. Compare full held/path object IDs before returning results, including when an original is moved back into a replaced root.
