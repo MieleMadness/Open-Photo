@@ -688,7 +688,20 @@ fn review_snapshot_on(db: &mut Connection, workspace: &str, id: i64) -> Result<S
             bind_root(&tx, workspace, &root, &guard)?;
             let mut observed = bound_snapshot(workspace, &row, &mut guard)?;
             // Advisory only: not part of approval fingerprints or write checks.
-            observed.staging = Some(crate::xmp_staging_inventory::inspect(&guard.path, row.id));
+            #[cfg(windows)]
+            {
+                observed.staging = Some(crate::xmp_staging_inventory::inspect_in_parent(
+                    guard
+                        ._directories
+                        .last()
+                        .ok_or("Missing pinned staging parent")?,
+                    row.id,
+                ));
+            }
+            #[cfg(not(windows))]
+            {
+                observed.staging = Some(crate::xmp_staging_inventory::inspect(&guard.path, row.id));
+            }
             Ok(observed)
         }
         Err(error) => Ok(Snapshot {

@@ -2,7 +2,13 @@
 //! the authorized parent directory guard. Never read staged bytes, follow links,
 //! establish ownership, choose a winner, or use this inventory to authorize saves.
 use serde::Serialize;
+#[cfg(any(test, not(windows)))]
 use std::{fs, path::Path};
+#[cfg(windows)]
+#[path = "xmp_staging_handle_inventory.rs"]
+mod handle_inventory;
+#[cfg(windows)]
+pub(crate) use handle_inventory::inspect as inspect_in_parent;
 
 #[derive(Serialize, Debug)]
 pub(crate) struct StagingEntry {
@@ -39,6 +45,7 @@ fn matches_operation(name: &str, id: i64) -> bool {
         && stamp.bytes().all(|b| b.is_ascii_digit())
         && stamp.parse::<u128>().is_ok()
 }
+#[cfg(any(test, not(windows)))]
 fn kind(metadata: &fs::Metadata) -> &'static str {
     #[cfg(windows)]
     {
@@ -57,9 +64,11 @@ fn kind(metadata: &fs::Metadata) -> &'static str {
         "other"
     }
 }
+#[cfg(any(test, not(windows)))]
 pub(crate) fn inspect(sidecar: &Path, id: i64) -> StagingInventory {
     inspect_limited(sidecar, id, 4096, 20)
 }
+#[cfg(any(test, not(windows)))]
 fn inspect_limited(
     sidecar: &Path,
     id: i64,

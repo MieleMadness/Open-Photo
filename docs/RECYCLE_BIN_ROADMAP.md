@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.119
+# Safe library cleanup — local 0.56.120
+
+## Handle-based staging metadata inventory — local 0.56.120
+
+XMP staging observations now enumerate names, kinds and size metadata through the retained authorized parent-directory handle instead of resolving a directory pathname. The scan does not open staged contents or acquire staged-file sharing locks. Existing 4096-entry/20-match limits are retained, with an added 64-query metadata budget.
+
+This protects the inventory’s directory scope without reading staged bytes or establishing creator identity, content integrity or ownership. Cleanup recovery/staging execution remains disabled. See [scope and evidence](LOCAL_XMP_HANDLE_STAGING_0_56_120.md).
 
 ## Parent-relative XMP recovery opens — local 0.56.119
 
@@ -137,6 +143,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.120 passed 651 full native tests (9 ignored), a final 24 staging-focused cases (1 opt-in case ignored), and 146 focused frontend recovery/cleanup checks. The increment adds 10 native handle/decoder fixtures. TypeScript/build, warnings-denied Clippy, combined-feature compilation, formatting and mocked rendered compatibility passed. Frontend production code is unchanged, so its full suite was not repeated. All 68 original hashes match; generated build/cache/profile output remains on D:. See [the handle-based staging checkpoint](LOCAL_XMP_HANDLE_STAGING_0_56_120.md).
 
 0.56.119 passed 641 full native tests (9 ignored), including 69 targeted XMP transaction/recovery cases (1 opt-in case ignored) and 7 new relative-open fixtures, plus 146 focused frontend recovery/cleanup cases. TypeScript/build, warnings-denied Clippy, combined-feature compilation, formatting and mocked rendered compatibility passed. Frontend production code is unchanged; no full frontend rerun was requested. All 68 original hashes match and generated output remains on D:. See [the parent-relative recovery checkpoint](LOCAL_XMP_RELATIVE_RECOVERY_0_56_119.md).
 

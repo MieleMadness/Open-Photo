@@ -1,3 +1,9 @@
+## Handle-based staging metadata inventory — local 0.56.120
+
+XMP staging observations now enumerate names, kinds and size metadata through the retained authorized parent-directory handle instead of resolving a directory pathname. The scan does not open staged contents or acquire staged-file sharing locks. Existing 4096-entry/20-match limits are retained, with an added 64-query metadata budget.
+
+This protects the inventory’s directory scope without reading staged bytes or establishing creator identity, content integrity or ownership. Cleanup recovery/staging execution remains disabled. See [scope and evidence](LOCAL_XMP_HANDLE_STAGING_0_56_120.md).
+
 ## Parent-relative XMP recovery opens — local 0.56.119
 
 Existing reviewed XMP recovery now opens the recorded backup leaf relative to its retained parent-directory handle. It no longer reconstructs an absolute recovery path for the open. Existing name/operation checks, no-follow behavior, protected sharing, identity/content verification and explicit restore consent remain in force.

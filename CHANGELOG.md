@@ -1,3 +1,10 @@
+## 0.56.120 — handle-based staging metadata inventory (local, unreleased)
+
+- Enumerate Windows staging names and metadata using the retained authorized parent handle. Remove path-based directory listing and per-entry path queries from the Windows review snapshot.
+- Retain strict operation-name filtering, 4096 scanned entries and 20 matching entries; add 64 bounded 64 KiB directory queries. Reject malformed offsets/lengths and invalid matching-file sizes, with explicit incomplete/error results.
+- Restart enumeration for each inventory, continue across buffers, sort results and preserve metadata-only behavior even when staged files have exclusive writers. No staged bytes, file IDs or ownership tokens are exposed.
+- Preserve the response shape, approval fingerprints and Apply/Restore decisions. Original media/XMP, journal state and unowned staging files remain unchanged; no cleanup execution, push or merge.
+
 ## 0.56.119 — parent-relative XMP recovery opens (local, unreleased)
 
 - Open existing recovery originals with NtCreateFile using the retained parent-directory handle and a bounded, operation-specific leaf name. Remove absolute-path reconstruction for recovery reads and restore-handle acquisition.

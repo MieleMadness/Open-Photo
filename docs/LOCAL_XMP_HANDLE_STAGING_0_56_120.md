@@ -1,0 +1,31 @@
+# Local handle-based staging metadata inventory — 0.56.120
+
+Branch `feature/xmp-handle-staging-inventory-0.56.120` stacks on `2cfbebb56b9acf42afd96393c83c1a68369cfa37`. Existing source worktrees and the local dependency stack remain preserved.
+
+## Scope and directory binding
+
+The existing XMP review snapshot already retains an authorized, protected directory/source guard. Its Windows staging inventory previously used read_dir and per-entry pathname metadata beneath guard.path. It now passes the guard’s last parent handle to a native directory enumerator; no directory pathname or staged leaf is opened for this inventory. A renamed/replaced old pathname cannot redirect enumeration away from the retained directory object.
+
+GetFileInformationByHandleEx uses FileIdBothDirectoryRestartInfo for the first batch and FileIdBothDirectoryInfo to continue. Each inventory starts a fresh cursor. An aligned 64 KiB buffer receives filename, attribute and end-of-file metadata; directory file IDs and short names are ignored, not surfaced as ownership or authorization. The decoder uses binding-derived field offsets and checked byte slices. It validates record boundaries, aligned next offsets, nonempty/even UTF-16 lengths and nonnegative matching regular-file sizes. Repeated candidate names are flagged as an incomplete changing-directory result, not separate physical-file claims. Invalid records mark inventory incomplete with an error; no invalid structure is cast to a Rust reference.
+
+The existing strict modern operation/PID/timestamp name filter is retained. Dot entries are skipped, other names count against scan limits, and arbitrary Unicode/long names are skipped without unbounded string allocation. Candidate names are bounded ASCII. Files, directory entries and reparse entries retain separate metadata kinds; no candidate directory/junction is traversed.
+
+## Bounds and safety
+
+At most 4096 non-dot directory entries are scanned and 20 matching entries returned, with at most 64 queries of 64 KiB each (4 MiB of buffer requests). These bound application decoding and query work, not physical disk I/O or response time. Failed/unsupported parent queries, malformed metadata and exhausted budgets are explicit incomplete results; there is no fallback to a pathname-based scan. Results are sorted by name. The existing non-Windows fallback remains unchanged; Windows path-scanner fixtures are retained as legacy compatibility tests only.
+
+Directory metadata can lag an active writer and can become stale immediately. Neither names, attributes, sizes nor entry presence establish bytes, creator identity, physical ownership or recoverability. No staged content is read and no staged-file handle or sharing lock is acquired. The fixture with an exclusive staged writer verifies metadata visibility while contents remain protected and unchanged. Existing protected parent/source context is still a caller precondition.
+
+Staging observations remain outside consent fingerprints and independent of Apply/Restore decisions. No retry authorization is inferred from an empty or truncated inventory, no staged file is chosen, altered or deleted, and no new UI action or database/schema field is added. Cleanup still has no recovery/staging content-read or execution authority. Original media/XMP, journals, prior worktrees and all release gates remain preserved; installed/physical-input/drive acceptance stays deferred pre-V1.
+
+## Verification
+
+651 full native tests passed (9 opt-in/child modes ignored), including 10 new handle/decoder fixtures. The 146 focused frontend recovery/cleanup checks, TypeScript and production build passed; Vite retains its existing large-chunk advisory. Warnings-denied Clippy, combined private-vault/phase-j-preview compilation and Rust formatting passed. After a lint-only fixed-size byte-chunk iterator adjustment, all 24 targeted staging cases passed (1 opt-in case ignored), including the 10 new fixtures and existing interrupted/retry/restore cases. New fixtures cover retained-directory scope after path replacement, exclusive writers, restart/strict naming, multiple batches, scan/match/query caps, directory/junction candidates, invalid parent/operation input and malformed/Unicode/long-name/repeated-candidate buffer records. Existing interrupted-operation snapshots and explicit restore tests validate integrated behavior and unchanged approval fingerprints.
+
+Mocked light/dark/800×580 rendered compatibility passed without horizontal overflow. It issued one advisory review, not actual staging I/O or physical-input acceptance. All 68 original mixed-worktree hashes match, old C: target/temp/dist folders remain absent, and browser profile temporary files for this check use D: alongside the build/cache output. Evidence uses audit-output/xmp-handle-staging-* and design-verification/xmp-handle-staging-results.json.
+
+The API/layout was checked against [Microsoft’s GetFileInformationByHandleEx reference](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getfileinformationbyhandleex) and [FILE_ID_BOTH_DIR_INFO reference](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_both_dir_info), including cursor continuation and 8-byte record alignment. Frontend production code and response shapes are unchanged; use focused recovery/cleanup checks rather than repeating the full frontend suite. Generated output remains on D:/ChatGPT Files/Open Photo Generated Files/2026-11-09; unavailable F: output stays untouched.
+
+No push, PR, remote run, merge or release is part of this increment. Last remote inspection at 0.56.104 found intentionally unmerged drafts [#122](https://github.com/MieleMadness/Open-Photo/pull/122) (7b9fa55; successful #1437), [#123](https://github.com/MieleMadness/Open-Photo/pull/123) (c4b1860; successful #1439) and [#124](https://github.com/MieleMadness/Open-Photo/pull/124) (ede53f1; successful fast #1440). Those older heads do not validate this stack. Existing design guidance/styles are retained. The master-system PDF remains unavailable in current workspace/attachments and has not been consulted.
+
+Next: staged-byte integrity and creator/ownership bindings behind protected relative reads, complete cleanup inventory and remaining historical/alias/state-owner coverage. Keep destructive cleanup gated.
