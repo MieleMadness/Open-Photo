@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.118
+# Safe library cleanup — local 0.56.119
+
+## Parent-relative XMP recovery opens — local 0.56.119
+
+Existing reviewed XMP recovery now opens the recorded backup leaf relative to its retained parent-directory handle. It no longer reconstructs an absolute recovery path for the open. Existing name/operation checks, no-follow behavior, protected sharing, identity/content verification and explicit restore consent remain in force.
+
+This hardens the existing consent-driven recovery path; cleanup does not gain authority to open historical backups or execute removal. Staging ownership, complete cleanup inventory and execution serialization remain unresolved. See [scope and evidence](LOCAL_XMP_RELATIVE_RECOVERY_0_56_119.md).
 
 ## Bounded selected-parent observations — local 0.56.118
 
@@ -131,6 +137,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.119 passed 641 full native tests (9 ignored), including 69 targeted XMP transaction/recovery cases (1 opt-in case ignored) and 7 new relative-open fixtures, plus 146 focused frontend recovery/cleanup cases. TypeScript/build, warnings-denied Clippy, combined-feature compilation, formatting and mocked rendered compatibility passed. Frontend production code is unchanged; no full frontend rerun was requested. All 68 original hashes match and generated output remains on D:. See [the parent-relative recovery checkpoint](LOCAL_XMP_RELATIVE_RECOVERY_0_56_119.md).
 
 0.56.118 passed 634 full native tests (9 ignored), 126 focused cleanup cases and a final 17 parent-related recheck after lint simplification, plus 135 targeted frontend contract/recovery cases. TypeScript/build, warnings-denied Clippy, combined-feature compilation, formatting and mocked light/dark/narrow limit-layout compatibility passed. Frontend production code is unchanged, so the full frontend suite was not repeated. All 68 original hashes match; generated output remains on D:. See [the parent-observation checkpoint](LOCAL_CLEANUP_PARENT_OBSERVATIONS_0_56_118.md).
 

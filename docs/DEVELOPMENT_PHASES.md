@@ -1,3 +1,9 @@
+## Parent-relative XMP recovery opens — local 0.56.119
+
+Existing reviewed XMP recovery now opens the recorded backup leaf relative to its retained parent-directory handle. It no longer reconstructs an absolute recovery path for the open. Existing name/operation checks, no-follow behavior, protected sharing, identity/content verification and explicit restore consent remain in force.
+
+This hardens the existing consent-driven recovery path; cleanup does not gain authority to open historical backups or execute removal. Staging ownership, complete cleanup inventory and execution serialization remain unresolved. See [scope and evidence](LOCAL_XMP_RELATIVE_RECOVERY_0_56_119.md).
+
 ## Bounded selected-parent observations — local 0.56.118
 
 Cleanup now retains bounded metadata observations for selected originals’ intermediate and ancestor directories through both saved-reference passes. It rechecks those paths before returning results, so a stable original and root no longer hide a replaced parent directory. Parent opens request attributes-only access and share read/write/delete; no directory is enumerated and no extra content is read.

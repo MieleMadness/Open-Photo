@@ -1,3 +1,10 @@
+## 0.56.119 — parent-relative XMP recovery opens (local, unreleased)
+
+- Open existing recovery originals with NtCreateFile using the retained parent-directory handle and a bounded, operation-specific leaf name. Remove absolute-path reconstruction for recovery reads and restore-handle acquisition.
+- Use FILE_OPEN, synchronous read access, non-directory and open-reparse-point constraints, and the existing read-only sharing policy. Retain DELETE access only for the existing explicit restore path; never request data-write, create, truncate or delete-on-close behavior.
+- Preserve original identity/hash/single-link checks, byte limits, source/folder authorization, consent fingerprints and no-overwrite restore outcomes. Add parent-rebinding, invalid-name, sharing, access-rights and junction fixtures.
+- No frontend production/schema changes or cleanup recovery execution. Generated output stays on D:; no push, merge or release.
+
 ## 0.56.118 — bounded selected-parent observations (local, unreleased)
 
 - Retain current selected-source intermediate/ancestor directory observations across both saved-reference passes; recheck them before returning results alongside existing source/root observations.

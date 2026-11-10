@@ -7,6 +7,9 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
 };
+#[cfg(windows)]
+#[path = "xmp_relative_recovery.rs"]
+mod relative_recovery;
 
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -1685,7 +1688,7 @@ fn recovery_original(
     guard: &Guard,
     for_restore: bool,
 ) -> (RecoveryOriginal, Option<fs::File>) {
-    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::*;
     let name = row.backup_name.clone().unwrap_or_default();
     let mut info = RecoveryOriginal {
@@ -1696,22 +1699,15 @@ fn recovery_original(
         error: None,
     };
     let result = (|| -> Result<fs::File, String> {
-        let prefix = format!(".openphoto-xmp-original-{}-", row.id);
-        let pid = name
-            .strip_prefix(&prefix)
-            .and_then(|s| s.strip_suffix(".bak"))
-            .ok_or("Unrecognized recovery filename; it has not been opened")?;
-        if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) || pid.len() > 20 {
-            return Err("Unsafe recovery filename; it has not been opened".into());
-        }
-        let path = guard.path.with_file_name(&name);
-        let mut file = fs::OpenOptions::new()
-            .read(true)
-            .access_mode(0x80000000 | if for_restore { 0x10000 } else { 0 })
-            .share_mode(FILE_SHARE_READ)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(&path)
-            .map_err(|e| e.to_string())?;
+        let mut file = relative_recovery::open(
+            guard
+                ._directories
+                .last()
+                .ok_or("Missing pinned recovery parent")?,
+            &name,
+            row.id,
+            for_restore,
+        )?;
         let mut metadata = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
         // SAFETY: successful API call initializes the output for this live handle.
         if unsafe { GetFileInformationByHandle(file.as_raw_handle(), metadata.as_mut_ptr()) } == 0 {
