@@ -34,6 +34,65 @@ fn held_sources_survive_both_inventory_passes_without_database_or_media_writes()
     );
     assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
 }
+#[test]
+fn ai_work_store_is_opened_read_only_and_detects_changes_across_inventory_passes() {
+    let f = Fixture::new();
+    let path = f.root.join("ai-work.sqlite");
+    assert!(readonly(&path).is_err());
+    assert!(!path.exists());
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE jobs(workspace TEXT,root TEXT,path TEXT,modified INTEGER,bytes INTEGER,service TEXT,model TEXT,status TEXT,error TEXT,attempted INTEGER);CREATE TABLE exclusions(workspace TEXT,folder TEXT)").unwrap();
+    db.execute(
+        "INSERT INTO jobs VALUES('one',?1,?2,1,18,'semantic','fixture','pending',NULL,NULL)",
+        params![f.selection.root, f.selection.path],
+    )
+    .unwrap();
+    drop(db);
+    let original = fs::read(&path).unwrap();
+    let first = readonly(&path).unwrap();
+    let held = held_review(&f);
+    let selected = std::slice::from_ref(&f.selection);
+    let content = held.content(selected).unwrap();
+    let (_, stamp) = crate::recycle_impact::scan_with_ai_work(
+        &f.settings,
+        None,
+        Some(&first),
+        selected,
+        &content,
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(first.total_changes(), 0);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    Connection::open(&path)
+        .unwrap()
+        .execute("UPDATE jobs SET status='indexed'", [])
+        .unwrap();
+    let fresh = readonly(&path).unwrap();
+    let (_, new_stamp) = crate::recycle_impact::scan_with_ai_work(
+        &f.settings,
+        None,
+        Some(&fresh),
+        selected,
+        &content,
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert_ne!(stamp, new_stamp);
+    assert_eq!(fresh.total_changes(), 0);
+    assert_eq!(
+        fresh
+            .query_row(
+                "SELECT count(*) FROM pragma_table_info('jobs') WHERE name='source_version'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        0
+    );
+    held.recheck(selected, &|| Ok(())).unwrap();
+    assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
+}
 #[cfg(windows)]
 #[test]
 fn final_parent_check_rejects_replaced_intermediate_with_root_and_source_identity_unchanged() {

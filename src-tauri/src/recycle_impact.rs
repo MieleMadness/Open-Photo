@@ -9,6 +9,8 @@ const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ROW: usize = 2 * 1024 * 1024;
 const MAX_DOCUMENTS: usize = 1000;
 const MAX_REFERENCES: usize = 256;
+#[path = "recycle_impact_ai_work.rs"]
+mod ai_work;
 #[path = "recycle_impact_annotations.rs"]
 mod annotations;
 #[path = "recycle_impact_legacy.rs"]
@@ -287,6 +289,14 @@ impl Scan<'_> {
                 .setting_bounded(db, name, MAX_ROW)?
                 .unwrap_or_else(|| "{}".into());
             self.annotation_value(name, &raw, None)?;
+        }
+        if let Some(value) = self.setting_bounded(db, "openphoto.ai.optin", 256)? {
+            if !matches!(value.as_str(), "true" | "false") {
+                return Err("Saved AI preference is unsupported".into());
+            }
+        }
+        if let Some(value) = self.setting_bounded(db, "openphoto.ai.device", 256)? {
+            label(&value, 128)?;
         }
         self.settings_history(db)
     }
@@ -572,9 +582,20 @@ pub(crate) fn scan(
         check,
     )
 }
+#[cfg(test)]
 pub(crate) fn scan_with_content(
     settings: &Connection,
     projects: Option<&Connection>,
+    selection: &[Selection],
+    content: &[Option<ContentIdentity>],
+    check: &dyn Fn() -> Result<(), String>,
+) -> Result<(Impact, String), String> {
+    scan_with_ai_work(settings, projects, None, selection, content, check)
+}
+pub(crate) fn scan_with_ai_work(
+    settings: &Connection,
+    projects: Option<&Connection>,
+    ai_work: Option<&Connection>,
     selection: &[Selection],
     content: &[Option<ContentIdentity>],
     check: &dyn Fn() -> Result<(), String>,
@@ -608,6 +629,15 @@ pub(crate) fn scan_with_content(
     } else {
         scan.record(b"project store unavailable")?;
         scan.report.limitations.push("Project reference store is unavailable; projects and recovery snapshots were not checked".into());
+    }
+    if let Some(ai_work) = ai_work {
+        let tx = ai_work
+            .unchecked_transaction()
+            .map_err(|_| "AI work snapshot is unavailable")?;
+        scan.ai_work_references(&tx)?;
+    } else {
+        scan.record(b"AI work store unavailable")?;
+        scan.note("AI work store is unavailable; saved indexing jobs and folder exclusions were not checked");
     }
     scan.report.limitations.sort();
     scan.report.limitations.dedup();

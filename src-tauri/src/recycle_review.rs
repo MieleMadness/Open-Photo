@@ -954,9 +954,11 @@ pub async fn review_library_recycle(
             })?;
         let content = observed.content(&selection)?;
         let projects = readonly(&directory.join("video-projects.sqlite")).ok();
-        let (impact, stamp) = crate::recycle_impact::scan_with_content(
+        let ai_work = readonly(&directory.join("ai-work.sqlite")).ok();
+        let (impact, stamp) = crate::recycle_impact::scan_with_ai_work(
             &settings,
             projects.as_ref(),
+            ai_work.as_ref(),
             &selection,
             &content,
             &|| lease.check(),
@@ -966,9 +968,11 @@ pub async fn review_library_recycle(
             return Err("Workspace folders changed during review; retry".into());
         }
         let fresh_projects = readonly(&directory.join("video-projects.sqlite")).ok();
-        let (_, fresh_stamp) = crate::recycle_impact::scan_with_content(
+        let fresh_ai_work = readonly(&directory.join("ai-work.sqlite")).ok();
+        let (_, fresh_stamp) = crate::recycle_impact::scan_with_ai_work(
             &fresh,
             fresh_projects.as_ref(),
+            fresh_ai_work.as_ref(),
             &selection,
             &content,
             &|| lease.check(),

@@ -1,3 +1,10 @@
+## 0.56.127 — saved local AI work inventory (local, unreleased)
+
+- Open the optional ai-work.sqlite store read-only in both cleanup snapshot passes; never call AI initialization, reconciliation or inference from the scan. Include bounded saved jobs, diagnostics/version metadata and folder exclusions in freshness detection.
+- Emit lexical saved-job and folder-policy candidates with recorded workspace owners. Preserve removed-owner records and legacy jobs without source_version; disclose missing stores/tables and refuse malformed, duplicate or unsupported metadata.
+- Track AI configuration/pause/settings work, explicit exclusion and retry requests across unmount and scope changes. Await all outstanding prerequisites before releasing configuration tracking; keep passive polling separate.
+- Observe saved AI enable/device preferences without treating them as file-access grants. Add native/frontend, read-only adapter and layout coverage. No cached OCR/face/vector inspection, destructive endpoint, push or merge.
+
 ## 0.56.126 — saved library annotation inventory (local, unreleased)
 
 - Include current and retained ratings, cleared-rating records, preferred-copy choices and saved comparison membership in bounded cleanup reference scans and freshness fingerprints. Keep these records library-wide rather than assigning a current workspace.

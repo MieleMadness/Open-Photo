@@ -1,4 +1,4 @@
-import {act,cleanup,fireEvent,render,screen} from "@testing-library/react";
+import {act,cleanup,fireEvent,render,renderHook,screen,waitFor} from "@testing-library/react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 vi.hoisted(()=>{(window as unknown as Record<string,unknown>).__TAURI_INTERNALS__={};});
 import {invoke} from "@tauri-apps/api/core";
@@ -9,6 +9,7 @@ import {loadTransitionDraft,type TransitionState} from "./workspaceTransitions";
 import {reviewCleanup,type CleanupReview} from "./cleanupReview";
 import {LibraryCleanupReview} from "./LibraryCleanupReview";
 import {cleanupSavedState} from "./cleanupSavedState";
+import {useAiIndex} from "./useAiIndex";
 import {NumberField} from "./EditorFields";
 
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
@@ -36,7 +37,7 @@ beforeEach(async()=>{
     return [];
   });
   saveSetting("openphoto.workspaces",'[{"id":"one","name":"Library","root":"C:/Pictures"}]');
-  saveSetting("openphoto.collections","[]");saveSetting("openphoto.ratings","{}");saveSetting("openphoto.duplicateReview","{}");await flushSettings();vi.mocked(invoke).mockClear();
+  saveSetting("openphoto.collections","[]");saveSetting("openphoto.ratings","{}");saveSetting("openphoto.duplicateReview","{}");saveSetting("openphoto.ai.optin","false");saveSetting("openphoto.ai.device","cpu");await flushSettings();vi.mocked(invoke).mockClear();
 });
 afterEach(async()=>{
   cleanup();owners.forEach(owner=>{owner.discard();owner.release();});
@@ -80,6 +81,8 @@ it("ignores unrelated appearance settings when checking saved-reference stabilit
   reply.resolve(report());await expect(pending).resolves.toMatchObject({read_only:true});
 });
 const annotationValues=[
+  ["openphoto.ai.optin","true"],
+  ["openphoto.ai.device","directml"],
   ["openphoto.ratings",'{"C:/Pictures/one.jpg":5}'],
   ["openphoto.duplicateReview",'{"C:/Pictures/one.jpg|C:/Pictures/other.jpg":"C:/Pictures/one.jpg"}'],
 ] as const;
@@ -107,6 +110,25 @@ it.each(annotationValues)("invalidates a completed review after %s changes",asyn
   await act(async()=>{saveSetting(key,value);await flushSettings();});
   expect(screen.queryByText("Matches saved snapshot")).toBeNull();expect(screen.getByText(/Saved work changed/)).toBeTruthy();expect(count("review_library_recycle")).toBe(1);
   check();await screen.findByText("Matches saved snapshot");expect(count("review_library_recycle")).toBe(2);
+});
+it("keeps pending AI configuration visible after its view unmounts",async()=>{
+  const configured=deferred<void>(undefined),normal=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="configure_ai_index"?configured.promise:normal(command,args));
+  const view=renderHook(()=>useAiIndex({workspace:"one",enabled:false,device:"cpu",snapshot:null,desktop:true,onProgress:()=>{}}));
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith("configure_ai_index",expect.objectContaining({workspaceId:"one"})));
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/resolve pending saves/);view.unmount();expect(projectSaveState().pending).toBe(true);
+  await act(async()=>{configured.resolve();});expect(projectSaveState().pending).toBe(false);
+});
+it.each(["exclude","retry"] as const)("keeps an explicit AI %s request bound and observed after unmount",async action=>{
+  const reply=deferred<void>(undefined),normal=vi.mocked(invoke).getMockImplementation()!;
+  const command=action==="exclude"?"ai_index_exclude":"retry_ai_index";
+  vi.mocked(invoke).mockImplementation(async(name,args)=>name===command?reply.promise:normal(name,args));
+  const view=renderHook(()=>useAiIndex({workspace:"one",enabled:false,device:"cpu",snapshot:null,desktop:true,onProgress:()=>{}}));
+  await waitFor(()=>expect(projectSaveState().pending).toBe(false));
+  const work=action==="exclude"?view.result.current.exclude("C:/Pictures",true):view.result.current.retry("C:/Pictures/one.jpg");
+  expect(invoke).toHaveBeenCalledWith(command,expect.objectContaining({workspaceId:"one"}));view.unmount();
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/resolve pending saves/);expect(projectSaveState().pending).toBe(true);
+  const calls=count("ai_index_report");await act(async()=>{reply.resolve();await work;});expect(projectSaveState().pending).toBe(false);expect(count("ai_index_report")).toBe(calls);
 });
 it("cancels a late reservation when relevant settings change before the reservation arrives",async()=>{
   const reservation=deferred("late-state-job"),normal=vi.mocked(invoke).getMockImplementation()!;

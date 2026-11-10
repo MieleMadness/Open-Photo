@@ -1,3 +1,9 @@
+## Saved local AI work inventory — local 0.56.127
+
+Cleanup review now checks the existing AI work database read-only for saved indexing jobs and folder exclusions. It includes those records in both freshness passes and shows their recorded workspace ownership without claiming current results, live-worker state or media ownership.
+
+AI configuration, exclusion and retry requests now remain observed until their responses exit, including after unmount. Ordinary report polling stays separate. AI preference changes also participate in stale-review protection. No models or cached recognition results are opened by the cleanup scan. See [scope and evidence](docs/LOCAL_CLEANUP_AI_WORK_0_56_127.md).
+
 ## Ratings and preferred-copy inventory — local 0.56.126
 
 Cleanup review now includes saved ratings, cleared ratings, preferred-copy choices and comparison membership, together with their retained settings history. These are library-wide saved path annotations; no workspace ownership, physical identity or permission to remove a file is inferred.

@@ -3,6 +3,7 @@ import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {invoke} from "@tauri-apps/api/core";
 import {flushSettings} from "./userData";
 import {useAiIndex,isAiExcluded,type IndexReport} from "./useAiIndex";
+import {projectSaveState} from "./projectSession";
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));vi.mock("./userData",()=>({flushSettings:vi.fn(async()=>{})}));
 const report:IndexReport={counts:{indexed:1,pending:0,failed:0,partial:0,unsupported:0,excluded:0},folders:[],failures:[],failure_total:0,running:false,error:null,revision:1,generation:1};
 const initial={workspace:"one",enabled:true,device:"cpu",snapshot:{},desktop:true,onProgress:()=>{}};
@@ -17,4 +18,23 @@ it("pauses immediately when disabled even if saving preferences fails",async()=>
 });
 it("normalizes Windows and Unicode paths without confusing neighboring folder names",()=>{
  const folders=[{path:"C:/ФОТО/Секрет",excluded:true,inherited:false,counts:report.counts}];expect(isAiExcluded("\\\\?\\c:\\фото\\секрет\\one.jpg",folders)).toBe(true);expect(isAiExcluded("C:/ФОТО/Секрет-other/one.jpg",folders)).toBe(false);
+});
+it("retains configuration work after unmount until both pause and settings work exit",async()=>{
+  let pause!:()=>void;vi.mocked(invoke).mockImplementation(async cmd=>cmd==="pause_ai_index"?new Promise<void>(resolve=>{pause=resolve}):cmd==="ai_index_report"?report:undefined);
+  vi.mocked(flushSettings).mockRejectedValue(Error("Settings unavailable"));
+  const view=renderHook(()=>useAiIndex(initial));expect(projectSaveState().pending).toBe(true);view.unmount();await act(async()=>{});expect(projectSaveState().pending).toBe(true);
+  await act(async()=>{pause();});await waitFor(()=>expect(projectSaveState().pending).toBe(false));
+  expect(vi.mocked(invoke).mock.calls.some(([cmd])=>cmd==="configure_ai_index")).toBe(false);
+});
+it("refuses configuration after a failed pause without dropping an outstanding settings write",async()=>{
+  let save!:()=>void;vi.mocked(flushSettings).mockImplementation(()=>new Promise<void>(resolve=>{save=resolve}));
+  vi.mocked(invoke).mockImplementation(async cmd=>{if(cmd==="pause_ai_index")throw Error("Pause unavailable");return cmd==="ai_index_report"?report:undefined;});
+  const {result}=renderHook(()=>useAiIndex(initial));await act(async()=>{});expect(projectSaveState().pending).toBe(true);
+  await act(async()=>save());await waitFor(()=>expect(result.current.error).toContain("Pause unavailable"));expect(projectSaveState().pending).toBe(false);
+  expect(vi.mocked(invoke).mock.calls.some(([cmd])=>cmd==="configure_ai_index")).toBe(false);
+});
+it("does not classify passive report polling as a mutation",async()=>{
+  const {result}=renderHook(()=>useAiIndex(initial));await waitFor(()=>expect(projectSaveState().pending).toBe(false));
+  const before=projectSaveState().version;await act(async()=>{await result.current.refresh();});
+  expect(projectSaveState().version).toBe(before);expect(projectSaveState().pending).toBe(false);
 });

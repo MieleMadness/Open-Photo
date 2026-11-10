@@ -25,6 +25,24 @@ afterEach(()=>{cleanup();vi.resetAllMocks();});
 function open(){fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));}
 function check(){fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));}
 
+it.each(["current","changed","unavailable","unverified"] as const)("shows saved AI queue metadata for %s originals without claiming results",async status=>{
+  const value=report();value.items[0].status=status;value.impact.items[0].references=[{kind:"ai_job",workspace_id:"removed",workspace_name:null,name:"Text recognition work — failed",id:"a".repeat(64),revision:null,history_id:null}];nativeReview.mockResolvedValue(value);
+  render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText("Text recognition work — failed");
+  expect(screen.getByText(/Saved AI work:/)).toBeTruthy();expect(screen.getByText(/saved queue state; current results and ownership unchecked/)).toBeTruthy();
+});
+it("shows saved AI exclusion coverage and its recorded folder",async()=>{
+  const value=report();value.impact.items[0].references=[{kind:"ai_exclusion",workspace_id:"one",workspace_name:"Library",name:"Folder excluded from local AI",id:"C:\\Photos",revision:null,history_id:null}];nativeReview.mockResolvedValue(value);
+  render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText("Folder excluded from local AI");expect(screen.getByText("C:\\Photos",{exact:true})).toBeTruthy();expect(screen.getByText(/saved folder policy; no media-use or ownership claim/)).toBeTruthy();
+});
+it.each([{id:"row"},{id:"A".repeat(64)},{workspace_id:null},{revision:1},{history_id:7},{source_snapshot:"a".repeat(64)}])("rejects malformed saved AI work claims %j",async invalid=>{
+  const value=report();value.impact.items[0].references=[{kind:"ai_job",workspace_id:"one",workspace_name:null,name:"Image search work — queued",id:"a".repeat(64),revision:null,history_id:null,...invalid}];nativeReview.mockResolvedValue(value);
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/inventory is incomplete or invalid/);
+});
+it.each([{id:"relative"},{id:"C:/Photos/../Other"},{id:"x".repeat(4097)},{revision:1},{history_id:7},{source_snapshot:"a".repeat(64)}])("rejects malformed AI folder coverage %j",async invalid=>{
+  const value=report();value.impact.items[0].references=[{kind:"ai_exclusion",workspace_id:"one",workspace_name:null,name:"Folder excluded from local AI",id:"C:\\Photos",revision:null,history_id:null,...invalid}];nativeReview.mockResolvedValue(value);
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/inventory is incomplete or invalid/);
+});
+
 it.each([
   ["global_rating","Saved rating","Rating: 5 stars"],
   ["global_rating_history","Earlier rating","Cleared rating"],
