@@ -1,3 +1,9 @@
+## Durable staging creation journal — local 0.56.122
+
+Each new XMP staging file now gets a committed creation record before candidate bytes are written or an existing sidecar is moved. Records bind the workspace/operation, strict stage name, creator and parent identities, intended candidate digest/length and reviewed intent digest. The creator handle remains open across the commit; publication starts only after fresh authorization and unchanged intent/creation-record checks.
+
+Failed journal writes leave an empty stage and preserve the original. Retried saves append records; earlier attempts remain available for future recovery inspection. These are historical creation observations, not proof of current ownership after restart, completed contents or permission to delete. No new UI or destructive cleanup path is enabled. See [scope and evidence](docs/LOCAL_XMP_STAGE_JOURNAL_0_56_122.md).
+
 ## Staging creator continuity — local 0.56.121
 
 XMP publication now creates and reopens its new staging file relative to the retained parent-directory handle. A metadata-only creator handle remains alive while the writer closes and the immutable reader opens, keeping the created object identifiable across that handoff. Identity and exact candidate bytes still have to match before no-overwrite publication.

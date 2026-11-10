@@ -16,6 +16,8 @@ mod relative_recovery;
 #[cfg(windows)]
 #[path = "xmp_relative_stage.rs"]
 mod relative_stage;
+#[path = "xmp_stage_records.rs"]
+mod stage_records;
 
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -54,6 +56,11 @@ fn schema(db: &Connection) -> Result<(), String> {
         original_hash TEXT, candidate_hash TEXT NOT NULL, identity TEXT,
         state TEXT NOT NULL, decision_hash TEXT);
       CREATE TABLE IF NOT EXISTS xmp_folder_bindings(workspace TEXT NOT NULL,root TEXT NOT NULL,identity TEXT NOT NULL,PRIMARY KEY(workspace,root));
+      CREATE TABLE IF NOT EXISTS xmp_stage_creations(
+        workspace TEXT NOT NULL,operation INTEGER NOT NULL,name TEXT NOT NULL,
+        format_version INTEGER NOT NULL,creator_identity TEXT NOT NULL,parent_identity TEXT NOT NULL,
+        candidate_hash TEXT NOT NULL,candidate_bytes INTEGER NOT NULL,intent_hash TEXT NOT NULL,
+        PRIMARY KEY(workspace,operation,name));
       CREATE UNIQUE INDEX IF NOT EXISTS xmp_pending ON xmp_operations(workspace,path)
         WHERE state IN ('prepared','review_required');").map_err(|e| e.to_string())?;
     let columns = db
@@ -979,9 +986,28 @@ fn batch_with_checkpoint(
                         .into(),
                 );
             }
-            // All ancestor/source handles remain pinned across both transactions.
+            let stage = stage_records::create(&tx, &workspace, &prepared, &guard)?;
+            checkpoint("before_stage_binding_commit", &guard.path)?;
+            tx.commit().map_err(|e| e.to_string())?;
+            checkpoint("after_stage_binding_commit", &guard.path)?;
+            let tx = db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(|e| e.to_string())?;
+            authorize(&tx, &workspace, &root)?;
+            bind_root(&tx, &workspace, &root, &guard)?;
+            if load_review(&tx, &workspace, id)? != prepared {
+                return Err("The prepared XMP record changed; no sidecar was published. Refresh saved changes.".into());
+            }
+            stage_records::verify(&tx, &workspace, &prepared, &stage)?;
+            if legacy_pending(&guard.path)? {
+                return Err(
+                    "Legacy recovery files need manual review; all versions have been preserved"
+                        .into(),
+                );
+            }
+            // All ancestor/source handles remain pinned across transactions.
             // create-new publication refuses any competing sidecar, never replaces it.
-            publish_new(&guard, &candidate, id, |point| {
+            publish_new(&guard, &candidate, id, stage, |point| {
                 checkpoint(point, &guard.path)
             })?;
             checkpoint("after_publish", &guard.path)?;
@@ -1316,6 +1342,8 @@ mod tests {
         for boundary in [
             "before_record_commit",
             "after_record_commit",
+            "before_stage_binding_commit",
+            "after_stage_binding_commit",
             "after_stage_create",
             "after_stage_write",
             "after_stage_flush",
@@ -1353,6 +1381,17 @@ mod tests {
                 usize::from(boundary != "before_record_commit")
             );
             assert_eq!(f.sidecar().exists(), boundary == "after_publish");
+            let creations: i64 =
+                f.db.query_row("SELECT COUNT(*) FROM xmp_stage_creations", [], |r| r.get(0))
+                    .unwrap();
+            assert_eq!(
+                creations,
+                i64::from(!matches!(
+                    boundary,
+                    "before_record_commit" | "after_record_commit" | "before_stage_binding_commit"
+                )),
+                "{boundary}"
+            );
             let snapshot = serde_json::to_string(&list(&f.db, "w").unwrap()).unwrap();
             f.reopen();
             assert_eq!(
@@ -1441,6 +1480,7 @@ fn publish_new(
     guard: &Guard,
     candidate: &str,
     id: i64,
+    stage: stage_records::Stage,
     mut checkpoint: impl FnMut(&str) -> Result<(), String>,
 ) -> Result<(), String> {
     let path = &guard.path;
@@ -1448,12 +1488,8 @@ fn publish_new(
         ._directories
         .last()
         .ok_or("Missing pinned staging parent")?;
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_nanos();
-    let stage_name = format!(".openphoto-xmp-{}-{id}-{stamp}.tmp", std::process::id());
-    let mut file = relative_stage::create(parent, &stage_name, id)?;
+    let stage_name = stage.name;
+    let mut file = stage.file;
     // Exclusive creation and denied write sharing protect the complete bytes.
     // Rename uses the owned handle, never the possibly renamed staging path.
     let staging_identity = identity(&file)?;
@@ -1502,6 +1538,7 @@ fn publish_new(
     _: &Guard,
     _: &str,
     _: i64,
+    _: stage_records::Stage,
     _: impl FnMut(&str) -> Result<(), String>,
 ) -> Result<(), String> {
     Err("Unsupported filesystem".into())
@@ -1626,6 +1663,24 @@ fn apply_on(
     if authoritative != intended {
         return Err("Apply intent changed; all versions have been preserved".into());
     }
+    let stage = stage_records::create(&tx, workspace, &intended, &guard)?;
+    checkpoint("before_stage_binding_commit", &guard.path)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    checkpoint("after_stage_binding_commit", &guard.path)?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    authorize(&tx, workspace, &root)?;
+    bind_root(&tx, workspace, &root, &guard)?;
+    if load_review(&tx, workspace, id)? != intended {
+        return Err("Apply intent changed; all versions have been preserved".into());
+    }
+    stage_records::verify(&tx, workspace, &intended, &stage)?;
+    if legacy_pending(&guard.path)? {
+        return Err(
+            "Legacy recovery files need manual review; all versions have been preserved".into(),
+        );
+    }
     let mut moved = false;
     let result = (|| -> Result<(), String> {
         if let Some(name) = &backup_name {
@@ -1642,7 +1697,7 @@ fn apply_on(
             moved = true;
             checkpoint("after_original_move", &guard.path)?;
         }
-        publish_new(&guard, &row.candidate, id, |point| {
+        publish_new(&guard, &row.candidate, id, stage, |point| {
             checkpoint(point, &guard.path)
         })?;
         checkpoint("after_apply_publish", &guard.path)?;
@@ -1873,4 +1928,5 @@ include!("xmp_worker_tests.rs");
 include!("xmp_paging_tests.rs");
 include!("xmp_staging_observation_tests.rs");
 include!("xmp_staging_creator_tests.rs");
+include!("xmp_stage_record_tests.rs");
 include!("xmp_intent_binding_tests.rs");

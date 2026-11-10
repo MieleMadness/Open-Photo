@@ -1,3 +1,10 @@
+## 0.56.122 — durable staging creation journal (local, unreleased)
+
+- Commit per-attempt workspace/operation/name, creator/parent identity, intended candidate digest/length and intent digest before candidate writes or original moves. Keep the exclusive creator handle live across the commit.
+- Recheck authorization, root binding, complete operation intent, exact creation record and legacy recovery blockers in a fresh write transaction before publication. Preserve denied-write verification and no-overwrite owned-handle publication.
+- Retain earlier attempt records and empty/unacknowledged stages on failure; do not infer present ownership or authorize restart-stage cleanup from historical file IDs. Existing databases gain an additive table without backfilling invented creator facts.
+- Cover journal refusals, altered bindings, changed authority, retries and abrupt process exits. No frontend wire/UI change, destructive endpoint, push or merge.
+
 ## 0.56.121 — parent-relative staging creator continuity (local, unreleased)
 
 - Use retained-parent-relative exclusive creation and immutable reopen for current staging files. Existing files are never opened for data write or overwritten by creation.

@@ -644,6 +644,8 @@ if std::time::Instant::now()>deadline{child.kill().unwrap();child.wait().unwrap(
         for boundary in [
             "before_apply_intent_commit",
             "after_apply_intent_commit",
+            "before_stage_binding_commit",
+            "after_stage_binding_commit",
             "before_original_move",
             "after_original_move",
             "after_stage_create",
@@ -723,6 +725,8 @@ if std::time::Instant::now()>deadline{child.kill().unwrap();child.wait().unwrap(
         for boundary in [
             "before_apply_intent_commit",
             "after_apply_intent_commit",
+            "before_stage_binding_commit",
+            "after_stage_binding_commit",
             "after_original_move",
             "after_stage_flush",
             "after_apply_publish",
@@ -756,6 +760,19 @@ if std::time::Instant::now()>deadline{child.kill().unwrap();child.wait().unwrap(
             assert_eq!(status.code(), Some(77));
             f.reopen();
             let saved = load_review(&f.db, "w", row.id).unwrap();
+            let creations: i64 =
+                f.db.query_row("SELECT COUNT(*) FROM xmp_stage_creations", [], |r| r.get(0))
+                    .unwrap();
+            assert_eq!(
+                creations,
+                i64::from(!matches!(
+                    boundary,
+                    "before_apply_intent_commit"
+                        | "after_apply_intent_commit"
+                        | "before_stage_binding_commit"
+                )),
+                "{boundary}"
+            );
             assert_eq!(saved.original.as_deref().unwrap().as_bytes(), original);
             assert_eq!(list(&f.db, "w").unwrap().len(), 1);
             match boundary {

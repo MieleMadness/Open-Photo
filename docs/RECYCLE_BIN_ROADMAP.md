@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.121
+# Safe library cleanup — local 0.56.122
+
+## Durable staging creation journal — local 0.56.122
+
+Each new XMP staging file now gets a committed creation record before candidate bytes are written or an existing sidecar is moved. Records bind the workspace/operation, strict stage name, creator and parent identities, intended candidate digest/length and reviewed intent digest. The creator handle remains open across the commit; publication starts only after fresh authorization and unchanged intent/creation-record checks.
+
+Failed journal writes leave an empty stage and preserve the original. Retried saves append records; earlier attempts remain available for future recovery inspection. These are historical creation observations, not proof of current ownership after restart, completed contents or permission to delete. No new UI or destructive cleanup path is enabled. See [scope and evidence](LOCAL_XMP_STAGE_JOURNAL_0_56_122.md).
 
 ## Staging creator continuity — local 0.56.121
 
@@ -149,6 +155,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.122 passed 668 full native tests (9 ignored), 86 focused transaction/recovery cases (1 opt-in case ignored), and 146 focused frontend recovery/cleanup checks. Nine new native tests cover durable creation observations, real commit failure, journal/authority mutation, legacy blockers, retries and migration; existing process-exit matrices now include the new commit boundary. TypeScript/build, warnings-denied Clippy, combined-feature compilation and formatting passed. Frontend production code is unchanged, so full frontend/browser reruns were not repeated. All 68 original mixed-worktree hashes match; generated output remains on D:. Cleanup still needs bounded inventory/fingerprinting of the creation table. See [the durable creation checkpoint](LOCAL_XMP_STAGE_JOURNAL_0_56_122.md).
 
 0.56.121 passed 659 full native tests (9 ignored), 77 focused transaction/recovery cases (1 opt-in case ignored), and 146 focused frontend recovery/cleanup checks. The increment adds 8 native creator-continuity/refusal cases. TypeScript/build, warnings-denied Clippy, combined-feature compilation, formatting and mocked rendered compatibility passed. Frontend production code is unchanged, so its full suite was not repeated. All 68 original mixed-worktree hashes match; generated build/cache/profile output remains on D:. See [the staging creator checkpoint](LOCAL_XMP_STAGING_CREATOR_0_56_121.md).
 
