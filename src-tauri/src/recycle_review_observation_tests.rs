@@ -1,5 +1,89 @@
 // Included inside the disposable-fixture test module; never touches user media.
 #[test]
+fn people_cache_adapter_is_read_only_private_and_observes_renames_and_link_changes() {
+    let f = Fixture::new();
+    let path = f.root.join("ai-faces.sqlite");
+    assert!(readonly(&path).is_err());
+    assert!(!path.exists());
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE people(id TEXT PRIMARY KEY,name TEXT);CREATE TABLE person_faces(face_key TEXT PRIMARY KEY,person_id TEXT);CREATE TABLE face_index_state(root TEXT,path TEXT,modified_unix INTEGER,detector_key TEXT,embedder_key TEXT,faces INTEGER);CREATE TABLE face_embeddings(root TEXT,path TEXT,face_index INTEGER,modified_unix INTEGER,detector_key TEXT,embedder_key TEXT,x REAL,y REAL,width REAL,height REAL,score REAL,landmarks BLOB,dimensions INTEGER,vector BLOB)").unwrap();
+    crate::source_version::initialize(&db).unwrap();
+    db.execute(
+        "INSERT INTO face_index_state VALUES(?1,?2,1,'private-detector','private-embedder',1)",
+        params![f.selection.root, f.selection.path],
+    )
+    .unwrap();
+    db.execute("INSERT INTO face_embeddings VALUES(?1,?2,0,1,'private-detector','private-embedder',1000,2000,320,48,0.9,zeroblob(40),128,zeroblob(512))",params![f.selection.root,f.selection.path]).unwrap();
+    db.execute(
+        "INSERT INTO people VALUES('private-person','Private Person Name')",
+        [],
+    )
+    .unwrap();
+    let key = crate::ai_faces::face_key("private-embedder", &[0; 512]);
+    db.execute(
+        "INSERT INTO person_faces VALUES(?1,'private-person')",
+        [&key],
+    )
+    .unwrap();
+    drop(db);
+    let original = fs::read(&path).unwrap();
+    let held = held_review(&f);
+    let selected = std::slice::from_ref(&f.selection);
+    let content = held.content(selected).unwrap();
+    let scan = |db: &Connection| {
+        crate::recycle_impact::scan_with_stores(
+            &f.settings,
+            crate::recycle_impact::Stores {
+                people_cache: Some(db),
+                ..Default::default()
+            },
+            selected,
+            &content,
+            &|| Ok(()),
+        )
+        .unwrap()
+    };
+    let first = readonly(&path).unwrap();
+    let (impact, stamp) = scan(&first);
+    let json = serde_json::to_string(&impact).unwrap();
+    assert!(json.contains("Saved person assignment for face 1"));
+    for private in [
+        "private-person",
+        "Private Person Name",
+        "private-embedder",
+        &key,
+    ] {
+        assert!(!json.contains(private));
+    }
+    assert_eq!(first.total_changes(), 0);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(first.execute("DELETE FROM people", []).is_err());
+    Connection::open(&path)
+        .unwrap()
+        .execute("UPDATE people SET name='Private Renamed Person'", [])
+        .unwrap();
+    let fresh = readonly(&path).unwrap();
+    let renamed = scan(&fresh).1;
+    assert_ne!(stamp, renamed);
+    assert_eq!(fresh.total_changes(), 0);
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE face_embeddings SET vector=CAST(x'01'||substr(vector,2) AS BLOB)",
+            [],
+        )
+        .unwrap();
+    let fresh = readonly(&path).unwrap();
+    let (impact, changed) = scan(&fresh);
+    assert_ne!(renamed, changed);
+    let json = serde_json::to_string(&impact).unwrap();
+    assert!(!json.contains("Saved person assignment for face 1"));
+    assert!(!json.contains("Private Renamed Person"));
+    assert_eq!(fresh.total_changes(), 0);
+    held.recheck(selected, &|| Ok(())).unwrap();
+    assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
+}
+#[test]
 fn ocr_cache_adapter_is_read_only_private_and_observes_later_payload_changes() {
     let f = Fixture::new();
     let path = f.root.join("ai-ocr.sqlite");

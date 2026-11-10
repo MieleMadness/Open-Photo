@@ -19,6 +19,8 @@ mod image_cache;
 mod legacy;
 #[path = "recycle_impact_ocr_cache.rs"]
 mod ocr_cache;
+#[path = "recycle_impact_people_cache.rs"]
+mod people_cache;
 #[path = "recycle_impact_transitions.rs"]
 mod transitions;
 #[path = "recycle_impact_video_cache.rs"]
@@ -625,6 +627,7 @@ pub(crate) struct Stores<'a> {
     pub(crate) ai_work: Option<&'a Connection>,
     pub(crate) image_cache: Option<&'a Connection>,
     pub(crate) ocr_cache: Option<&'a Connection>,
+    pub(crate) people_cache: Option<&'a Connection>,
 }
 pub(crate) fn scan_with_stores(
     settings: &Connection,
@@ -692,7 +695,17 @@ pub(crate) fn scan_with_stores(
         scan.record(b"unavailable")?;
         scan.note("Text-recognition cache store is unavailable; saved OCR results and source-version bindings were not checked");
     }
-    scan.note("Face/person assignments and other AI result stores remain unchecked");
+    scan.record(b"People cache")?;
+    if let Some(cache) = stores.people_cache {
+        let tx = cache
+            .unchecked_transaction()
+            .map_err(|_| "People cache snapshot is unavailable")?;
+        scan.people_cache_references(&tx)?;
+    } else {
+        scan.record(b"unavailable")?;
+        scan.note("People cache store is unavailable; saved face records, people, assignments and source-version bindings were not checked");
+    }
+    scan.note("Legacy People name preferences, foreground People mutation tracking and other AI result stores remain unchecked");
     scan.report.limitations.sort();
     scan.report.limitations.dedup();
     check()?;

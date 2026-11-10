@@ -957,6 +957,7 @@ pub async fn review_library_recycle(
         let ai_work = readonly(&directory.join("ai-work.sqlite")).ok();
         let image_cache = readonly(&directory.join("ai-embeddings.sqlite")).ok();
         let ocr_cache = readonly(&directory.join("ai-ocr.sqlite")).ok();
+        let people_cache = readonly(&directory.join("ai-faces.sqlite")).ok();
         let (impact, stamp) = crate::recycle_impact::scan_with_stores(
             &settings,
             crate::recycle_impact::Stores {
@@ -964,6 +965,7 @@ pub async fn review_library_recycle(
                 ai_work: ai_work.as_ref(),
                 image_cache: image_cache.as_ref(),
                 ocr_cache: ocr_cache.as_ref(),
+                people_cache: people_cache.as_ref(),
             },
             &selection,
             &content,
@@ -977,6 +979,7 @@ pub async fn review_library_recycle(
         let fresh_ai_work = readonly(&directory.join("ai-work.sqlite")).ok();
         let fresh_image_cache = readonly(&directory.join("ai-embeddings.sqlite")).ok();
         let fresh_ocr_cache = readonly(&directory.join("ai-ocr.sqlite")).ok();
+        let fresh_people_cache = readonly(&directory.join("ai-faces.sqlite")).ok();
         let (_, fresh_stamp) = crate::recycle_impact::scan_with_stores(
             &fresh,
             crate::recycle_impact::Stores {
@@ -984,6 +987,7 @@ pub async fn review_library_recycle(
                 ai_work: fresh_ai_work.as_ref(),
                 image_cache: fresh_image_cache.as_ref(),
                 ocr_cache: fresh_ocr_cache.as_ref(),
+                people_cache: fresh_people_cache.as_ref(),
             },
             &selection,
             &content,

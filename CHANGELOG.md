@@ -1,3 +1,10 @@
+## 0.56.131 — local face/person cache inventory (unreleased)
+
+- Open the existing People cache read-only in both freshness passes, inspecting saved people, assignments, index records, embeddings and source-version bindings without initializing stores, loading models or opening recorded media.
+- Follow exact saved model/vector keys to selected cached paths; expose separate generic assignment candidates and disclose unmapped/dangling records without inventing names, owners or current identity.
+- Fingerprint private names and every bounded saved field/payload byte, including unrelated records, within the shared scan limits. Keep person IDs/names, face keys, geometry and biometric payloads out of responses.
+- Retain legacy People preferences/foreground work, remaining owners, aliases and execution policy as outstanding. Recycling, undo and destructive cleanup stay disabled; installed/physical acceptance remains deferred near V1. See [scope and evidence](docs/LOCAL_CLEANUP_PEOPLE_CACHE_0_56_131.md).
+
 ## 0.56.130 — local text-recognition cache inventory (unreleased)
 
 - Open the existing OCR cache read-only in both freshness passes, inventorying saved recognition rows and source-version bindings without creating/migrating stores, loading models or opening recorded media.

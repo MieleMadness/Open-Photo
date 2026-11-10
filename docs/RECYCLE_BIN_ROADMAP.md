@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.130
+# Safe library cleanup — local 0.56.131
+
+## Saved face/person cache inventory — local 0.56.131
+
+Cleanup review now inspects saved face index records, embeddings, people, assignments and source-version bindings in both read-only passes. It follows exact saved model/vector keys to selected cached paths and discloses unmapped or dangling assignments without inventing owners.
+
+Person names and biometric payloads remain private to the local fingerprint. These are library-wide cache candidates, not current identity or usable-result guarantees. Legacy People preferences/work tracking, remaining owners and aliases stay outstanding; recycling and undo remain disabled. See [scope and evidence](LOCAL_CLEANUP_PEOPLE_CACHE_0_56_131.md).
 
 ## Saved text-recognition cache inventory — local 0.56.130
 

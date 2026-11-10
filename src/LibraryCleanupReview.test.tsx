@@ -34,6 +34,10 @@ it.each(["Saved search-cache source binding","Saved search-cache staged source b
   const value=report();value.impact.items[0].references=[{kind:"ai_cache",workspace_id:null,workspace_name:null,name,id:"b".repeat(64),revision:null,history_id:null}];nativeReview.mockResolvedValue(value);
   render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText(name);expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();
 });
+it.each(["Saved face index record","Saved face embedding 100","Saved person assignment for face 100","Saved person assignment for face 100 — person record unavailable","Saved face-cache source binding","Saved face-cache staged source binding"])("shows %s without exposing private person metadata",async name=>{
+  const value=report();value.impact.items[0].references=[{kind:"ai_cache",workspace_id:null,workspace_name:null,name,id:"e".repeat(64),revision:null,history_id:null}];nativeReview.mockResolvedValue(value);
+  render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText(name);expect(screen.getByText(/library-wide cache record; current results and ownership unchecked/)).toBeTruthy();expect(screen.queryByText(/Unavailable or unnamed workspace/)).toBeNull();expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();
+});
 it.each(["Saved text-recognition result","Saved text-recognition source binding","Saved text-recognition staged source binding"])("shows %s as private library-wide metadata",async name=>{
   const value=report();value.impact.items[0].references=[{kind:"ai_cache",workspace_id:null,workspace_name:null,name,id:"d".repeat(64),revision:null,history_id:null}];nativeReview.mockResolvedValue(value);
   render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText(name);expect(screen.getByText(/library-wide cache record; current results and ownership unchecked/)).toBeTruthy();expect(screen.queryByText(/Unavailable or unnamed workspace/)).toBeNull();expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();
