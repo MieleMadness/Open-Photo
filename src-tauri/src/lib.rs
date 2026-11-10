@@ -1499,6 +1499,7 @@ pub fn run() {
             xmp_transactions::xmp_review_page,
             xmp_transactions::xmp_review_record,
             xmp_transactions::xmp_review_snapshot,
+            xmp_transactions::stage_inspection::xmp_review_stage_inspect,
             xmp_transactions::xmp_review_decide,
             xmp_transactions::xmp_review_apply,
             xmp_transactions::xmp_review_restore,

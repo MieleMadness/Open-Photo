@@ -1,3 +1,11 @@
+## 0.56.124 — explicit protected temporary XMP inspection (local, unreleased)
+
+- Add an explicit read-only stage-inspection command and review control. Check selected workspace/proposal integrity, current source hash/identity, root binding and recorded parent/candidate metadata before reporting any match.
+- Open recorded staging leaves relative to the retained parent with read access only and denied write/delete sharing. Reject detected aliases/reparse entries and competing writers; compare creator identity, length, SHA-256 and exact proposal bytes under a bounded read.
+- Limit metadata to 20 records/4 KiB per row and staged reads to 1 MiB including EOF probes; report partial, unavailable, changed and mismatched observations without fallback or file mutation.
+- Validate response bindings and names, clear earlier approval, ignore stale replies and retain in-flight inspection tracking after unmount. Preserve independent Apply/Restore checks and incomplete cleanup gates.
+- Add native and frontend regression coverage plus mocked light/dark/narrow rendering. No historical ownership proof, automatic recovery, cleanup endpoint, push or merge.
+
 ## 0.56.123 — creation-record cleanup inventory (local, unreleased)
 
 - Inventory and fingerprint bounded temporary-file creation records in the same saved-settings snapshot as journal operations. Include orphan/unrelated records in freshness detection; never fabricate their source paths.

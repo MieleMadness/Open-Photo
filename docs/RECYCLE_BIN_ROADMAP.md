@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.123
+# Safe library cleanup — local 0.56.124
+
+## Explicit temporary XMP checks — local 0.56.124
+
+Saved XMP reviews now offer an explicit read-only check of recorded temporary files. The check retains protected source/folder handles, opens only recorded leaves relative to the retained parent, refuses detected aliases and competing writers, and compares bounded current bytes with the saved proposal.
+
+Results describe the file observed during the check; historical ownership and recovery permission remain unproven. No files are applied, restored or deleted by this action. Reads are capped at 20 records and a 1 MiB staged-content budget, with explicit partial/unavailable results. See [scope and evidence](LOCAL_XMP_STAGE_INSPECTION_0_56_124.md).
 
 ## Creation-record cleanup inventory — local 0.56.123
 
@@ -161,6 +167,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.124 passed 690 full native tests (9 ignored), including 97 focused transaction/recovery cases (1 opt-in case ignored) and 11 new protected-inspection cases. The full frontend suite passed 655 tests across 86 files, with 23 new cases; 189 focused cases passed. TypeScript/build, warnings-denied Clippy, combined-feature compilation, formatting and mocked light/dark/narrow layout checks passed. All 68 original mixed-worktree hashes match; generated output remains on D:. Explicit stage observations do not prove historical ownership or authorize cleanup. See [the protected temporary-file inspection checkpoint](LOCAL_XMP_STAGE_INSPECTION_0_56_124.md).
 
 0.56.123 passed 679 full native tests (9 ignored), including 77 focused cleanup-impact checks and 11 new creation-record fixtures. The full frontend suite passed 632 tests across 85 files, with 20 new creation-record cases. TypeScript/build, warnings-denied Clippy, combined-feature compilation, formatting and mocked light/dark/narrow layout checks passed. All 68 original mixed-worktree hashes match; generated output remains on D:. Creation metadata now participates in cleanup freshness, while protected staged-file content/ownership inspection remains incomplete. See [the creation-record inventory checkpoint](LOCAL_XMP_STAGE_INVENTORY_0_56_123.md).
 

@@ -16,6 +16,8 @@ mod relative_recovery;
 #[cfg(windows)]
 #[path = "xmp_relative_stage.rs"]
 mod relative_stage;
+#[path = "xmp_stage_inspection.rs"]
+pub(crate) mod stage_inspection;
 #[path = "xmp_stage_records.rs"]
 mod stage_records;
 

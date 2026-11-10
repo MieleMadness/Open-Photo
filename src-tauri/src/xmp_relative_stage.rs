@@ -13,6 +13,10 @@ fn open(parent: &File, name: &str, id: i64, mode: Mode) -> Result<File, String> 
         return Err("Unsafe staging filename; file was not opened".into());
     }
     let file = relative_file::open(parent, &name.encode_utf16().collect::<Vec<_>>(), mode)?;
+    recheck(&file)?;
+    Ok(file)
+}
+pub(super) fn recheck(file: &File) -> Result<(), String> {
     let metadata = file.metadata().map_err(|e| e.to_string())?;
     if metadata.file_attributes() & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) != 0 {
         return Err("Staging leaf is linked or not an ordinary file".into());
@@ -24,9 +28,9 @@ fn open(parent: &File, name: &str, id: i64, mode: Mode) -> Result<File, String> 
     }
     // SAFETY: successful initialization was checked above.
     if unsafe { info.assume_init() }.nNumberOfLinks != 1 {
-        return Err("Staging leaf has aliases; publication refused".into());
+        return Err("Staging leaf has aliases; access refused".into());
     }
-    Ok(file)
+    Ok(())
 }
 pub(super) fn create(parent: &File, name: &str, id: i64) -> Result<File, String> {
     open(parent, name, id, Mode::StageCreate)
@@ -46,6 +50,9 @@ pub(super) fn pin_created(
 pub(super) fn reopen(parent: &File, name: &str, id: i64) -> Result<File, String> {
     open(parent, name, id, Mode::StageReopen)
 }
+pub(super) fn inspect(parent: &File, name: &str, id: i64) -> Result<File, String> {
+    open(parent, name, id, Mode::StageInspect)
+}
 
 #[cfg(test)]
 mod tests {
@@ -61,6 +68,27 @@ mod tests {
         FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
     const NAME: &str = ".openphoto-xmp-123-7-456.tmp";
+    #[test]
+    fn inspection_has_no_write_or_delete_rights_and_denies_competing_writers() {
+        let f = Fixture::new();
+        fs::write(f.0.join(NAME), b"candidate").unwrap();
+        let parent = parent(&f.0);
+        let mut reader = inspect(&parent, NAME, 7).unwrap();
+        assert!(reader.write_all(b"changed").is_err());
+        assert!(reader.set_len(0).is_err());
+        assert!(
+            super::super::rename_owned_no_replace(&reader, &f.0.join("renamed.tmp"), &parent)
+                .is_err()
+        );
+        assert!(fs::OpenOptions::new()
+            .write(true)
+            .open(f.0.join(NAME))
+            .is_err());
+        assert!(fs::rename(f.0.join(NAME), f.0.join("foreign-rename.tmp")).is_err());
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"candidate");
+    }
     struct Fixture(PathBuf);
     impl Fixture {
         fn new() -> Self {

@@ -35,6 +35,7 @@ pub(super) enum Mode {
     StageCreate,
     StagePin,
     StageReopen,
+    StageInspect,
 }
 pub(super) fn open(parent: &File, units: &[u16], mode: Mode) -> Result<File, String> {
     if units.is_empty()
@@ -52,7 +53,9 @@ pub(super) fn open(parent: &File, units: &[u16], mode: Mode) -> Result<File, Str
         return Err("Pinned XMP parent is linked or not an ordinary directory".into());
     }
     let (access, share, disposition) = match mode {
-        Mode::RecoveryInspect => (FILE_GENERIC_READ, FILE_SHARE_READ, FILE_OPEN),
+        Mode::RecoveryInspect | Mode::StageInspect => {
+            (FILE_GENERIC_READ, FILE_SHARE_READ, FILE_OPEN)
+        }
         Mode::RecoveryRestore => (FILE_GENERIC_READ | DELETE, FILE_SHARE_READ, FILE_OPEN),
         Mode::StageCreate => (
             FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE,

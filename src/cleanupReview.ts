@@ -1,6 +1,7 @@
 import {invoke} from "@tauri-apps/api/core";
 import {flushSettings} from "./userData";
 import {cleanupSavedState,cleanupSettingKeys,sameCleanupState,subscribeCleanupState} from "./cleanupSavedState";
+import {validStageName} from "./xmpStageInspection";
 
 export type CleanupSelection = {root:string;path:string;expected_source_version:string};
 export type CleanupItem = {
@@ -14,11 +15,6 @@ export type CleanupReview = {read_only:true;selected_aliases:CleanupAliasPath[][
 const statuses = new Set(["current","changed","unavailable","unverified"]);
 const strings = (value:unknown):value is string[] => Array.isArray(value)&&value.every(v=>typeof v==="string");
 const positive=(value:unknown)=>value===null||(typeof value==="number"&&Number.isSafeInteger(value)&&value>0);
-function validStageName(ref:SavedReference){
-  if(ref.name.length>128)return false;
-  const fields=ref.name.match(/^\.openphoto-xmp-([0-9]+)-([0-9]+)-([0-9]+)\.tmp$/);
-  return !!fields&&fields[0]===ref.name&&fields[2]===ref.id&&BigInt(fields[1])>0n&&BigInt(fields[1])<=4294967295n&&BigInt(fields[3])<=340282366920938463463374607431768211455n;
-}
 function validAliases(report:CleanupReview){
   if(!Array.isArray(report.selected_aliases)||report.selected_aliases.length>10)return false;
   const current=new Set(report.items.filter(item=>item.status==="current").map(item=>JSON.stringify([item.root,item.path])));
@@ -36,7 +32,7 @@ function validImpact(impact:CleanupImpact,selection:CleanupSelection[],sources:C
   let count=0;
   return impact.items.every(item=>item&&expected.delete(JSON.stringify([item.root,item.path]))&&Array.isArray(item.references)&&item.references.every(ref=>{
     count++;
-    return count<=256&&ref&&["xmp_stage_creation","xmp_folder_identity","xmp_source_identity","xmp_source_hash","xmp_folder_binding","xmp_operation","workspace_folder","collection","project","project_history","legacy_project","legacy_project_history","legacy_sequence","legacy_sequence_history","workspace_history","collection_history","transition_base","transition_draft","transition_revision"].includes(ref.kind)&&(ref.kind.startsWith("legacy_")?ref.workspace_id===null&&ref.workspace_name===null:typeof ref.workspace_id==="string"&&!!ref.workspace_id)&&typeof ref.id==="string"&&!!ref.id&&typeof ref.name==="string"&&!!ref.name&&(ref.workspace_name===null||typeof ref.workspace_name==="string")&&(!["xmp_stage_creation","xmp_operation","xmp_source_hash","xmp_source_identity"].includes(ref.kind)||(ref.revision===null&&/^[1-9][0-9]{0,15}$/.test(ref.id)&&Number.isSafeInteger(Number(ref.id))))&&(!["xmp_folder_binding","xmp_folder_identity"].includes(ref.kind)||(ref.revision===null&&ref.id.length<=4096))&&(!["xmp_source_hash","xmp_source_identity","xmp_folder_identity"].includes(ref.kind)||sources.some(source=>source.root===item.root&&source.path===item.path&&source.status==="current"))&&(ref.kind!=="xmp_stage_creation"||validStageName(ref))&&positive(ref.revision)&&positive(ref.history_id)&&(ref.kind.endsWith("_history")?ref.history_id!==null:ref.history_id===null)&&(ref.kind.startsWith("transition_")?sources.some(source=>source.root===item.root&&source.path===item.path&&source.status==="current")&&typeof ref.source_snapshot==="string"&&/^[a-f0-9]{64}$/i.test(ref.source_snapshot)&&(ref.kind==="transition_base"?ref.revision===null:ref.revision!==null):ref.source_snapshot==null);
+    return count<=256&&ref&&["xmp_stage_creation","xmp_folder_identity","xmp_source_identity","xmp_source_hash","xmp_folder_binding","xmp_operation","workspace_folder","collection","project","project_history","legacy_project","legacy_project_history","legacy_sequence","legacy_sequence_history","workspace_history","collection_history","transition_base","transition_draft","transition_revision"].includes(ref.kind)&&(ref.kind.startsWith("legacy_")?ref.workspace_id===null&&ref.workspace_name===null:typeof ref.workspace_id==="string"&&!!ref.workspace_id)&&typeof ref.id==="string"&&!!ref.id&&typeof ref.name==="string"&&!!ref.name&&(ref.workspace_name===null||typeof ref.workspace_name==="string")&&(!["xmp_stage_creation","xmp_operation","xmp_source_hash","xmp_source_identity"].includes(ref.kind)||(ref.revision===null&&/^[1-9][0-9]{0,15}$/.test(ref.id)&&Number.isSafeInteger(Number(ref.id))))&&(!["xmp_folder_binding","xmp_folder_identity"].includes(ref.kind)||(ref.revision===null&&ref.id.length<=4096))&&(!["xmp_source_hash","xmp_source_identity","xmp_folder_identity"].includes(ref.kind)||sources.some(source=>source.root===item.root&&source.path===item.path&&source.status==="current"))&&(ref.kind!=="xmp_stage_creation"||validStageName(ref.name,ref.id))&&positive(ref.revision)&&positive(ref.history_id)&&(ref.kind.endsWith("_history")?ref.history_id!==null:ref.history_id===null)&&(ref.kind.startsWith("transition_")?sources.some(source=>source.root===item.root&&source.path===item.path&&source.status==="current")&&typeof ref.source_snapshot==="string"&&/^[a-f0-9]{64}$/i.test(ref.source_snapshot)&&(ref.kind==="transition_base"?ref.revision===null:ref.revision!==null):ref.source_snapshot==null);
   }));
 }
 

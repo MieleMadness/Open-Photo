@@ -44,6 +44,15 @@ it.each(["xmp_review_record","xmp_review_snapshot"])("retains %s after unmount u
   await waitFor(()=>expect(invoke).toHaveBeenCalledWith(command,expect.anything()));view.unmount();expect(editorDraftState().pending).toBe(false);expect(projectSaveState().pending).toBe(true);
   await act(async()=>{reply.resolve(command==="xmp_review_record"?row:snapshot);});expect(projectSaveState().pending).toBe(false);
 });
+it("retains an explicit temporary-file read after unmount until its response exits",async()=>{
+  const result={id:7,candidate_hash:"b",entries:[],limited:false};const reply=deferred(result);
+  vi.mocked(invoke).mockImplementation(name=>name==="xmp_review_stage_inspect"?reply.promise:backend(name));
+  const view=render(<XmpRecovery workspace="one" refresh={0}/>);await inspect();
+  fireEvent.click(screen.getByText("Check recorded temporary files"));
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith("xmp_review_stage_inspect",{workspace:"one",id:7,candidateHash:"b"}));
+  view.unmount();expect(projectSaveState().pending).toBe(true);
+  await act(async()=>{reply.resolve(result)});expect(projectSaveState().pending).toBe(false);
+});
 it.each(["apply","cancel","keep","restore"])("observes confirmed %s work after unmount without changing its binding",async action=>{
   const command=action==="apply"?"xmp_review_apply":action==="restore"?"xmp_review_restore":"xmp_review_decide";
   const reply=deferred({state:"applied",backup_name:null});const changed=vi.fn();
