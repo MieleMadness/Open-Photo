@@ -1,3 +1,9 @@
+## Staging creator continuity — local 0.56.121
+
+XMP publication now creates and reopens its new staging file relative to the retained parent-directory handle. A metadata-only creator handle remains alive while the writer closes and the immutable reader opens, keeping the created object identifiable across that handoff. Identity and exact candidate bytes still have to match before no-overwrite publication.
+
+Recovery opens share the same bounded native I/O implementation while keeping their existing read/restore rights. No persisted stage ownership record, cleanup receipt or destructive endpoint is added. See [scope and evidence](LOCAL_XMP_STAGING_CREATOR_0_56_121.md).
+
 ## Handle-based staging metadata inventory — local 0.56.120
 
 XMP staging observations now enumerate names, kinds and size metadata through the retained authorized parent-directory handle instead of resolving a directory pathname. The scan does not open staged contents or acquire staged-file sharing locks. Existing 4096-entry/20-match limits are retained, with an added 64-query metadata budget.

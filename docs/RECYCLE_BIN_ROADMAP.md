@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.120
+# Safe library cleanup — local 0.56.121
+
+## Staging creator continuity — local 0.56.121
+
+XMP publication now creates and reopens its new staging file relative to the retained parent-directory handle. A metadata-only creator handle remains alive while the writer closes and the immutable reader opens, keeping the created object identifiable across that handoff. Identity and exact candidate bytes still have to match before no-overwrite publication.
+
+Recovery opens share the same bounded native I/O implementation while keeping their existing read/restore rights. No persisted stage ownership record, cleanup receipt or destructive endpoint is added. See [scope and evidence](LOCAL_XMP_STAGING_CREATOR_0_56_121.md).
 
 ## Handle-based staging metadata inventory — local 0.56.120
 
@@ -143,6 +149,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.121 passed 659 full native tests (9 ignored), 77 focused transaction/recovery cases (1 opt-in case ignored), and 146 focused frontend recovery/cleanup checks. The increment adds 8 native creator-continuity/refusal cases. TypeScript/build, warnings-denied Clippy, combined-feature compilation, formatting and mocked rendered compatibility passed. Frontend production code is unchanged, so its full suite was not repeated. All 68 original mixed-worktree hashes match; generated build/cache/profile output remains on D:. See [the staging creator checkpoint](LOCAL_XMP_STAGING_CREATOR_0_56_121.md).
 
 0.56.120 passed 651 full native tests (9 ignored), a final 24 staging-focused cases (1 opt-in case ignored), and 146 focused frontend recovery/cleanup checks. The increment adds 10 native handle/decoder fixtures. TypeScript/build, warnings-denied Clippy, combined-feature compilation, formatting and mocked rendered compatibility passed. Frontend production code is unchanged, so its full suite was not repeated. All 68 original hashes match; generated build/cache/profile output remains on D:. See [the handle-based staging checkpoint](LOCAL_XMP_HANDLE_STAGING_0_56_120.md).
 

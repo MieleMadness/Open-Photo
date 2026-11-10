@@ -1,25 +1,5 @@
-//! Open only an existing recovery leaf relative to an owned parent handle.
-//! The caller retains its protected directory chain and verifies identity/bytes.
-use std::{
-    fs::File,
-    os::windows::io::{AsRawHandle, FromRawHandle},
-};
-use windows_sys::{
-    Wdk::{
-        Foundation::OBJECT_ATTRIBUTES,
-        Storage::FileSystem::{
-            NtCreateFile, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT,
-            FILE_SYNCHRONOUS_IO_NONALERT,
-        },
-    },
-    Win32::{
-        Foundation::{
-            RtlNtStatusToDosError, INVALID_HANDLE_VALUE, OBJ_CASE_INSENSITIVE, UNICODE_STRING,
-        },
-        Storage::FileSystem::{DELETE, FILE_GENERIC_READ, FILE_SHARE_READ},
-        System::IO::IO_STATUS_BLOCK,
-    },
-};
+//! Existing recovery leaf validation; parent-relative I/O uses bounded native modes.
+use std::fs::File;
 
 fn leaf(name: &str, id: i64) -> Result<Vec<u16>, String> {
     if id <= 0 {
@@ -37,62 +17,13 @@ fn leaf(name: &str, id: i64) -> Result<Vec<u16>, String> {
 }
 
 pub(super) fn open(parent: &File, name: &str, id: i64, for_restore: bool) -> Result<File, String> {
-    use std::os::windows::fs::MetadataExt;
-    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-    let mut units = leaf(name, id)?;
-    let metadata = parent.metadata().map_err(|e| e.to_string())?;
-    if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err("Pinned recovery parent is linked or not an ordinary directory".into());
-    }
-    let length: u16 = (units.len() * 2)
-        .try_into()
-        .map_err(|_| "Recovery filename is too long")?;
-    let unicode = UNICODE_STRING {
-        Length: length,
-        MaximumLength: length,
-        Buffer: units.as_mut_ptr(),
+    let units = leaf(name, id)?;
+    let mode = if for_restore {
+        super::relative_file::Mode::RecoveryRestore
+    } else {
+        super::relative_file::Mode::RecoveryInspect
     };
-    let attributes = OBJECT_ATTRIBUTES {
-        Length: std::mem::size_of::<OBJECT_ATTRIBUTES>() as u32,
-        RootDirectory: parent.as_raw_handle(),
-        ObjectName: &unicode,
-        Attributes: OBJ_CASE_INSENSITIVE,
-        SecurityDescriptor: std::ptr::null(),
-        SecurityQualityOfService: std::ptr::null(),
-    };
-    let mut io = IO_STATUS_BLOCK::default();
-    let mut handle = std::ptr::null_mut();
-    // SAFETY: the owned parent is live. The bounded single-component Unicode
-    // buffer and all structures remain live for this synchronous FILE_OPEN call.
-    // FILE_OPEN cannot create/truncate; reparse processing is disabled for the leaf.
-    let status = unsafe {
-        NtCreateFile(
-            &mut handle,
-            FILE_GENERIC_READ | if for_restore { DELETE } else { 0 },
-            &attributes,
-            &mut io,
-            std::ptr::null(),
-            0,
-            FILE_SHARE_READ,
-            FILE_OPEN,
-            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
-            std::ptr::null(),
-            0,
-        )
-    };
-    if status < 0 {
-        // SAFETY: converting a returned NTSTATUS does not access caller memory.
-        let code = unsafe { RtlNtStatusToDosError(status) };
-        return Err(format!(
-            "Recovery file could not be opened in its pinned parent: {}",
-            std::io::Error::from_raw_os_error(code as i32)
-        ));
-    }
-    if handle.is_null() || handle == INVALID_HANDLE_VALUE {
-        return Err("Recovery open returned no valid file handle".into());
-    }
-    // SAFETY: successful synchronous NtCreateFile returned a fresh owned handle.
-    Ok(unsafe { File::from_raw_handle(handle) })
+    super::relative_file::open(parent, &units, mode)
 }
 
 #[cfg(test)]

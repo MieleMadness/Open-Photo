@@ -8,8 +8,14 @@ use std::{
     path::{Path, PathBuf},
 };
 #[cfg(windows)]
+#[path = "xmp_relative_file.rs"]
+mod relative_file;
+#[cfg(windows)]
 #[path = "xmp_relative_recovery.rs"]
 mod relative_recovery;
+#[cfg(windows)]
+#[path = "xmp_relative_stage.rs"]
+mod relative_stage;
 
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -1437,25 +1443,17 @@ fn publish_new(
     id: i64,
     mut checkpoint: impl FnMut(&str) -> Result<(), String>,
 ) -> Result<(), String> {
-    use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
     let path = &guard.path;
+    let parent = guard
+        ._directories
+        .last()
+        .ok_or("Missing pinned staging parent")?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_nanos();
-    let temp = path.with_file_name(format!(
-        ".openphoto-xmp-{}-{id}-{stamp}.tmp",
-        std::process::id()
-    ));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        // GENERIC_READ | GENERIC_WRITE | DELETE: rename uses our owned handle.
-        .access_mode(0xC0010000)
-        .create_new(true)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
-        .open(&temp)
-        .map_err(|e| e.to_string())?;
+    let stage_name = format!(".openphoto-xmp-{}-{id}-{stamp}.tmp", std::process::id());
+    let mut file = relative_stage::create(parent, &stage_name, id)?;
     // Exclusive creation and denied write sharing protect the complete bytes.
     // Rename uses the owned handle, never the possibly renamed staging path.
     let staging_identity = identity(&file)?;
@@ -1466,18 +1464,17 @@ fn publish_new(
         checkpoint("after_stage_write")?;
         file.sync_all().map_err(|e| e.to_string())?;
         checkpoint("after_stage_flush")?;
+        // A metadata-only handle retains the creator's object across the
+        // write-handle release without blocking denied-write reacquisition.
+        let creator_pin = relative_stage::pin_created(parent, &stage_name, id, &file)?;
         drop(file);
         checkpoint("before_stage_reopen")?;
         // This is an owned new staging file, never the destination. After
         // reopening, verify identity AND bytes under denied-write sharing.
         // Any writer opened in this interval prevents guard acquisition.
-        let mut immutable = fs::OpenOptions::new()
-            .read(true)
-            .access_mode(0x80010000)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
-            .open(&temp)
-            .map_err(|e| e.to_string())?;
-        if identity(&immutable)? != staging_identity {
+        let mut immutable = relative_stage::reopen(parent, &stage_name, id)?;
+        if identity(&immutable)? != staging_identity || identity(&creator_pin)? != staging_identity
+        {
             return Err("Staging identity changed; publication refused".into());
         }
         let mut bytes = Vec::new();
@@ -1875,4 +1872,5 @@ include!("xmp_source_content_tests.rs");
 include!("xmp_worker_tests.rs");
 include!("xmp_paging_tests.rs");
 include!("xmp_staging_observation_tests.rs");
+include!("xmp_staging_creator_tests.rs");
 include!("xmp_intent_binding_tests.rs");

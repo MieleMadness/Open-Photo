@@ -1,3 +1,10 @@
+## 0.56.121 — parent-relative staging creator continuity (local, unreleased)
+
+- Use retained-parent-relative exclusive creation and immutable reopen for current staging files. Existing files are never opened for data write or overwritten by creation.
+- Retain an attributes-only creator pin before releasing the writer; require the pin, creator and reopened identities to agree. Preserve exact candidate-byte comparison under denied-write sharing before owned-handle no-overwrite publication.
+- Reject reparse/directory/multi-link staging leaves on open. Test handoff aliases and pre-pin replacement through the actual Apply path, preserving the exact original and both owned/foreign staged versions on refusal.
+- Share bounded native leaf I/O modes with recovery while preserving its inspection/restore rights. No frontend/schema change, historical ownership inference, cleanup execution, push or merge.
+
 ## 0.56.120 — handle-based staging metadata inventory (local, unreleased)
 
 - Enumerate Windows staging names and metadata using the retained authorized parent handle. Remove path-based directory listing and per-entry path queries from the Windows review snapshot.

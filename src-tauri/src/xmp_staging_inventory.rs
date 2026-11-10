@@ -23,7 +23,7 @@ pub(crate) struct StagingInventory {
     truncated: bool,
     error: Option<String>,
 }
-fn matches_operation(name: &str, id: i64) -> bool {
+pub(crate) fn matches_operation(name: &str, id: i64) -> bool {
     let Some(body) = name
         .strip_prefix(".openphoto-xmp-")
         .and_then(|s| s.strip_suffix(".tmp"))
