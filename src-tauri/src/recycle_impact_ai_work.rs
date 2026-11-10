@@ -4,7 +4,7 @@ const MAX_AI_ROW: usize = 16 * 1024;
 impl Scan<'_> {
     pub(super) fn ai_work_references(&mut self, db: &Connection) -> Result<(), String> {
         self.note("Saved AI jobs and exclusions are workspace-owned path/policy candidates, not current content identity, available results, live-worker state or media ownership");
-        self.note("AI embeddings, recognized text, face/person assignments and other cached result stores remain unchecked; no models or recorded source paths are opened by this metadata scan");
+        self.note("No models or recorded source paths are opened by the saved AI metadata scan");
         if self.table_present(db, "jobs")? {
             self.ai_jobs(db)?;
         }

@@ -13,6 +13,8 @@ const MAX_REFERENCES: usize = 256;
 mod ai_work;
 #[path = "recycle_impact_annotations.rs"]
 mod annotations;
+#[path = "recycle_impact_image_cache.rs"]
+mod image_cache;
 #[path = "recycle_impact_legacy.rs"]
 mod legacy;
 #[path = "recycle_impact_transitions.rs"]
@@ -592,10 +594,36 @@ pub(crate) fn scan_with_content(
 ) -> Result<(Impact, String), String> {
     scan_with_ai_work(settings, projects, None, selection, content, check)
 }
+#[cfg(test)]
 pub(crate) fn scan_with_ai_work(
     settings: &Connection,
     projects: Option<&Connection>,
     ai_work: Option<&Connection>,
+    selection: &[Selection],
+    content: &[Option<ContentIdentity>],
+    check: &dyn Fn() -> Result<(), String>,
+) -> Result<(Impact, String), String> {
+    scan_with_stores(
+        settings,
+        Stores {
+            projects,
+            ai_work,
+            ..Stores::default()
+        },
+        selection,
+        content,
+        check,
+    )
+}
+#[derive(Default)]
+pub(crate) struct Stores<'a> {
+    pub(crate) projects: Option<&'a Connection>,
+    pub(crate) ai_work: Option<&'a Connection>,
+    pub(crate) image_cache: Option<&'a Connection>,
+}
+pub(crate) fn scan_with_stores(
+    settings: &Connection,
+    stores: Stores<'_>,
     selection: &[Selection],
     content: &[Option<ContentIdentity>],
     check: &dyn Fn() -> Result<(), String>,
@@ -619,7 +647,7 @@ pub(crate) fn scan_with_ai_work(
     scan.xmp_folder_references(&settings_tx)?;
     scan.xmp_references(&settings_tx)?;
     scan.xmp_stage_references(&settings_tx)?;
-    if let Some(projects) = projects {
+    if let Some(projects) = stores.projects {
         let tx = projects
             .unchecked_transaction()
             .map_err(|_| "Project reference snapshot is unavailable")?;
@@ -630,7 +658,7 @@ pub(crate) fn scan_with_ai_work(
         scan.record(b"project store unavailable")?;
         scan.report.limitations.push("Project reference store is unavailable; projects and recovery snapshots were not checked".into());
     }
-    if let Some(ai_work) = ai_work {
+    if let Some(ai_work) = stores.ai_work {
         let tx = ai_work
             .unchecked_transaction()
             .map_err(|_| "AI work snapshot is unavailable")?;
@@ -639,6 +667,17 @@ pub(crate) fn scan_with_ai_work(
         scan.record(b"AI work store unavailable")?;
         scan.note("AI work store is unavailable; saved indexing jobs and folder exclusions were not checked");
     }
+    scan.record(b"image search cache")?;
+    if let Some(cache) = stores.image_cache {
+        let tx = cache
+            .unchecked_transaction()
+            .map_err(|_| "Image search cache snapshot is unavailable")?;
+        scan.image_cache_references(&tx)?;
+    } else {
+        scan.record(b"unavailable")?;
+        scan.note("Image search cache store is unavailable; saved image embeddings and source-version bindings were not checked");
+    }
+    scan.note("Video frame results/staging, recognized text, face/person assignments and other AI result stores remain unchecked");
     scan.report.limitations.sort();
     scan.report.limitations.dedup();
     check()?;

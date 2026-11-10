@@ -1,3 +1,10 @@
+## 0.56.128 — local image-search cache inventory (unreleased)
+
+- Inspect existing image-search embeddings and published/staged cache source-version bindings without creating/migrating stores, loading models or opening recorded source paths.
+- Include bounded embedding bytes, metadata, table presence and unrelated rows in both saved-reference fingerprints; reject unsupported/malformed/oversized records within the existing shared limits.
+- Show library-wide cache candidates with explicit result/ownership caveats; reject fabricated workspace, history, revision and content-match claims.
+- Keep video frame/staging, OCR and face/person result inventory and execution policy outstanding. Destructive cleanup, recycling and undo remain disabled; installed/physical acceptance is deferred near V1. See [scope and evidence](docs/LOCAL_CLEANUP_IMAGE_CACHE_0_56_128.md).
+
 ## 0.56.127 — saved local AI work inventory (local, unreleased)
 
 - Open the optional ai-work.sqlite store read-only in both cleanup snapshot passes; never call AI initialization, reconciliation or inference from the scan. Include bounded saved jobs, diagnostics/version metadata and folder exclusions in freshness detection.

@@ -25,6 +25,20 @@ afterEach(()=>{cleanup();vi.resetAllMocks();});
 function open(){fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));}
 function check(){fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));}
 
+it.each(["current","changed","unavailable","unverified"] as const)("shows cached search records for %s originals without inventing a workspace",async status=>{
+  const value=report();value.items[0].status=status;value.impact.items[0].references=[{kind:"ai_cache",workspace_id:null,workspace_name:null,name:"Saved image search embedding",id:"a".repeat(64),revision:null,history_id:null}];nativeReview.mockResolvedValue(value);
+  render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText("Saved image search embedding");
+  expect(screen.getByText(/Saved AI search cache:/)).toBeTruthy();expect(screen.getByText(/library-wide cache record; current results and ownership unchecked/)).toBeTruthy();expect(screen.queryByText(/Unavailable or unnamed workspace/)).toBeNull();
+});
+it.each(["Saved search-cache source binding","Saved search-cache staged source binding"])("shows %s separately from saved work",async name=>{
+  const value=report();value.impact.items[0].references=[{kind:"ai_cache",workspace_id:null,workspace_name:null,name,id:"b".repeat(64),revision:null,history_id:null}];nativeReview.mockResolvedValue(value);
+  render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText(name);expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();
+});
+it.each([{id:"row"},{id:"A".repeat(64)},{workspace_id:"one"},{workspace_name:"Library"},{revision:1},{history_id:7},{source_snapshot:"a".repeat(64)}])("rejects malformed or overclaimed saved search-cache metadata %j",async invalid=>{
+  const value=report();value.impact.items[0].references=[{kind:"ai_cache",workspace_id:null,workspace_name:null,name:"Saved image search embedding",id:"a".repeat(64),revision:null,history_id:null,...invalid}];nativeReview.mockResolvedValue(value);
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/inventory is incomplete or invalid/);
+});
+
 it.each(["current","changed","unavailable","unverified"] as const)("shows saved AI queue metadata for %s originals without claiming results",async status=>{
   const value=report();value.items[0].status=status;value.impact.items[0].references=[{kind:"ai_job",workspace_id:"removed",workspace_name:null,name:"Text recognition work — failed",id:"a".repeat(64),revision:null,history_id:null}];nativeReview.mockResolvedValue(value);
   render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText("Text recognition work — failed");

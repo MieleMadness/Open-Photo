@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.127
+# Safe library cleanup — local 0.56.128
+
+## Saved image-search cache inventory — local 0.56.128
+
+Cleanup review now opens the existing image-search cache read-only and includes saved embeddings and published/staged source-version bindings in both freshness passes. These are library-wide lexical candidates; no workspace ownership, current result availability or physical identity is inferred.
+
+Embedding bytes stay within the shared scan budget and are fingerprinted locally. Candidate responses omit vectors, model keys and source versions. Video frame rows/staging, OCR and people results remain unchecked; recycling and undo remain disabled. See [scope and evidence](LOCAL_CLEANUP_IMAGE_CACHE_0_56_128.md).
 
 ## Saved local AI work inventory — local 0.56.127
 

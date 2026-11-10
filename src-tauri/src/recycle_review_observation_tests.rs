@@ -1,4 +1,72 @@
 // Included inside the disposable-fixture test module; never touches user media.
+#[test]
+fn image_cache_adapter_is_read_only_without_creation_migration_or_stale_payload_acceptance() {
+    let f = Fixture::new();
+    let path = f.root.join("ai-embeddings.sqlite");
+    assert!(readonly(&path).is_err());
+    assert!(!path.exists());
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE semantic_embeddings(root TEXT,path TEXT,modified_unix INTEGER,model_sha256 TEXT,dimensions INTEGER,vector BLOB)").unwrap();
+    db.execute(
+        "INSERT INTO semantic_embeddings VALUES(?1,?2,1,'fixture',512,zeroblob(2048))",
+        params![f.selection.root, f.selection.path],
+    )
+    .unwrap();
+    drop(db);
+    let original = fs::read(&path).unwrap();
+    let first = readonly(&path).unwrap();
+    let held = held_review(&f);
+    let selected = std::slice::from_ref(&f.selection);
+    let content = held.content(selected).unwrap();
+    let scan = |db: &Connection| {
+        crate::recycle_impact::scan_with_stores(
+            &f.settings,
+            crate::recycle_impact::Stores {
+                image_cache: Some(db),
+                ..Default::default()
+            },
+            selected,
+            &content,
+            &|| Ok(()),
+        )
+        .unwrap()
+    };
+    let (impact, stamp) = scan(&first);
+    assert!(
+        serde_json::to_value(impact).unwrap()["items"][0]["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["kind"] == "ai_cache")
+    );
+    assert_eq!(first.total_changes(), 0);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(first
+        .execute("DELETE FROM semantic_embeddings", [])
+        .is_err());
+    assert_eq!(
+        first
+            .query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name='ai_source_versions'",
+                [],
+                |r| r.get::<_, usize>(0)
+            )
+            .unwrap(),
+        0
+    );
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE semantic_embeddings SET vector=CAST(x'01'||substr(vector,2) AS BLOB)",
+            [],
+        )
+        .unwrap();
+    let fresh = readonly(&path).unwrap();
+    assert_ne!(stamp, scan(&fresh).1);
+    assert_eq!(fresh.total_changes(), 0);
+    held.recheck(selected, &|| Ok(())).unwrap();
+    assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
+}
 fn held_review(f: &Fixture) -> ObservedReview {
     review_observed_checked(
         &f.settings,
