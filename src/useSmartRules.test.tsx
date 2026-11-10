@@ -1,0 +1,15 @@
+import {StrictMode} from "react";
+import {act,cleanup,renderHook} from "@testing-library/react";
+import {afterEach,beforeEach,expect,it,vi} from "vitest";
+import {readSetting,saveSetting} from "./userData";
+import {useSmartRules,smartRulesKey} from "./useSmartRules";
+import type {SmartRule} from "./settingsRepository";
+vi.mock("./userData",()=>({readSetting:vi.fn(),saveSetting:vi.fn(),flushSettings:vi.fn()}));
+const rule=(id="one"):SmartRule=>({id,workspaceId:"library",name:"Saved rule",minRating:0,type:"all",minMB:0});
+beforeEach(()=>{vi.mocked(readSetting).mockReturnValue("[]");});afterEach(()=>{cleanup();vi.resetAllMocks();});
+it("preserves a supported envelope on mount under StrictMode without writing",()=>{vi.mocked(readSetting).mockReturnValue(JSON.stringify({schemaVersion:1,value:[rule()]}));const view=renderHook(()=>useSmartRules(),{wrapper:StrictMode});expect(view.result.current[0]).toEqual([rule()]);expect(saveSetting).not.toHaveBeenCalled();});
+it("queues each explicit update once and merges rapid intents before rerender",()=>{const view=renderHook(()=>useSmartRules(),{wrapper:StrictMode});act(()=>{view.result.current[1](old=>[...old,rule()]);view.result.current[1](old=>[...old,rule("two")]);});expect(saveSetting).toHaveBeenCalledTimes(2);expect(saveSetting).toHaveBeenLastCalledWith(smartRulesKey,JSON.stringify([rule(),rule("two")]));expect(view.result.current[0]).toHaveLength(2);});
+it("removes only the requested rule and preserves the remaining criteria",()=>{vi.mocked(readSetting).mockReturnValue(JSON.stringify([rule(),{...rule("two"),minRating:5,minMB:1.25,type:"video"}]));const view=renderHook(()=>useSmartRules());act(()=>view.result.current[1](old=>old.filter(r=>r.id!=="one")));expect(view.result.current[0]).toEqual([{...rule("two"),minRating:5,minMB:1.25,type:"video"}]);expect(saveSetting).toHaveBeenCalledTimes(1);});
+it.each([{minRating:-1},{minRating:1.5},{minRating:6},{minMB:NaN},{minMB:Infinity},{minMB:-1},{type:"other"},{id:""}])("refuses invalid rule intent before writing or publication %j",invalid=>{const view=renderHook(()=>useSmartRules());expect(()=>view.result.current[1](()=>[{...rule(),...invalid} as SmartRule])).toThrow(/preserved/);expect(view.result.current[0]).toEqual([]);expect(saveSetting).not.toHaveBeenCalled();});
+it("refuses duplicate IDs and retains the preceding state",()=>{vi.mocked(readSetting).mockReturnValue(JSON.stringify([rule()]));const view=renderHook(()=>useSmartRules());expect(()=>view.result.current[1](old=>[...old,rule()])).toThrow(/preserved/);expect(view.result.current[0]).toEqual([rule()]);expect(saveSetting).not.toHaveBeenCalled();});
+it("publishes only after synchronous queue admission succeeds",()=>{const view=renderHook(()=>useSmartRules());vi.mocked(saveSetting).mockImplementationOnce(()=>{expect(view.result.current[0]).toEqual([]);throw Error("App is closing");});expect(()=>view.result.current[1](old=>[...old,rule()])).toThrow("closing");expect(view.result.current[0]).toEqual([]);act(()=>view.result.current[1](old=>[...old,rule("retry")]));expect(view.result.current[0]).toEqual([rule("retry")]);});

@@ -26,6 +26,7 @@ import {readSetting,saveSetting,retrySettings} from "./userData";
 import {AiDashboard} from "./AiDashboard";
 import {useAiIndex,isAiExcluded} from "./useAiIndex";
 import {usePeopleWork} from "./usePeopleWork";
+import {useSmartRules} from "./useSmartRules";
 import {LibraryFilmstrip} from "./LibraryFilmstrip";
 import {ImageViewport} from "./ImageViewport";
 import FileLocation from "./FileLocation";
@@ -203,8 +204,7 @@ export default function App() {
   const [tagRefreshKey,setTagRefreshKey]=useState(0);
   const {managedTags,tagIndexBusy,tagIndexError}=useManagedTags(result?.photos,root,activeWorkspace,isDesktop&&(view==="tags"||!!selectedTag||!!query.trim()),tagRefreshKey);
   const [selectedSmartRule,setSelectedSmartRule]=useState("");
-  const [smartRules,setSmartRules]=useState(()=>readStructuredSetting("smartRules"));
-  useEffect(()=>saveSetting("openphoto.smartRules",JSON.stringify(smartRules)),[smartRules]);
+  const [smartRules,setSmartRules]=useSmartRules();
   const [photoView, setPhotoView] = useState<PhotoView>("grid");
   const [sortBy, setSortBy] = useState<SortBy>("newest");
   const browsingSort=useRef<SortBy>("newest");

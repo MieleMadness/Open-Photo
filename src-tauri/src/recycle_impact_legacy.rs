@@ -6,7 +6,7 @@ impl Scan<'_> {
         if !self.table_present(db, "user_data_history")? {
             return Ok(());
         }
-        let mut statement=db.prepare("SELECT id,key,length(CAST(value AS BLOB)),CASE WHEN length(CAST(value AS BLOB))<=?1 THEN value END FROM user_data_history WHERE key IN ('openphoto.workspaces','openphoto.collections','openphoto.ratings','openphoto.duplicateReview','openphoto.peopleNames') ORDER BY id LIMIT 1001").map_err(|_|"Settings recovery schema is unsupported")?;
+        let mut statement=db.prepare("SELECT id,key,length(CAST(value AS BLOB)),CASE WHEN length(CAST(value AS BLOB))<=?1 THEN value END FROM user_data_history WHERE key IN ('openphoto.workspaces','openphoto.collections','openphoto.ratings','openphoto.duplicateReview','openphoto.peopleNames','openphoto.smartRules') ORDER BY id LIMIT 1001").map_err(|_|"Settings recovery schema is unsupported")?;
         let mut rows = statement
             .query([MAX_ROW])
             .map_err(|_| "Settings recovery snapshot is unavailable")?;
@@ -31,6 +31,7 @@ impl Scan<'_> {
                 "openphoto.workspaces" => self.workspace_value(&raw, Some(id))?,
                 "openphoto.collections" => self.collection_value(&raw, Some(id))?,
                 "openphoto.peopleNames" => self.people_names_value(&raw)?,
+                "openphoto.smartRules" => self.smart_rule_values(&raw)?,
                 "openphoto.ratings" | "openphoto.duplicateReview" => {
                     self.annotation_value(&key, &raw, Some(id))?
                 }

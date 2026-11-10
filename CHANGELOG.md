@@ -1,3 +1,10 @@
+## 0.56.133 — local smart-filter state observation (unreleased)
+
+- Add current and retained smart-filter settings to both private, bounded metadata fingerprints and the cleanup save/staleness guard.
+- Validate saved versions, identities and criteria without evaluating filters, inventing member paths or returning private rule metadata; retain shared field, record and byte limits.
+- Queue explicit rule creation/removal before intended-state publication, preserve rapid updates and synchronous-admission failures, and stop rewriting rule settings on App mount.
+- Keep remaining cache/project/recovery owners, work lifetimes, aliases and execution policy outstanding. Destructive cleanup, recycling and undo stay disabled; installed/physical acceptance remains deferred near V1. See [scope and evidence](docs/LOCAL_CLEANUP_SMART_RULES_0_56_133.md).
+
 ## 0.56.132 — local People work and legacy-name observation (unreleased)
 
 - Track foreground grouping and naming from queued intent through both native responses and compatibility saves, retaining observation after unmount and suppressing obsolete scope/generation callbacks.

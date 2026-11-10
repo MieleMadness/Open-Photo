@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.132
+# Safe library cleanup — local 0.56.133
+
+## Smart-filter state observation — local 0.56.133
+
+Cleanup now fingerprints current and retained smart-filter criteria and includes their writes in save/staleness guards. Rule creation/removal queues validated intent before UI publication; mounting the App preserves existing versioned rule settings.
+
+Rules contain criteria, not saved member paths. Their names/IDs remain private and no file-use or ownership candidate is invented. Remaining cache/project/recovery owners, work lifetimes and aliases stay outstanding; recycling and undo remain disabled. See [scope and evidence](LOCAL_CLEANUP_SMART_RULES_0_56_133.md).
 
 ## People work and legacy-name observation — local 0.56.132
 

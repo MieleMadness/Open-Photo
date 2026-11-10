@@ -11,6 +11,7 @@ import {LibraryCleanupReview} from "./LibraryCleanupReview";
 import {cleanupSavedState} from "./cleanupSavedState";
 import {useAiIndex} from "./useAiIndex";
 import {usePeopleWork} from "./usePeopleWork";
+import {useSmartRules} from "./useSmartRules";
 import {NumberField} from "./EditorFields";
 
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
@@ -30,6 +31,11 @@ function count(command:string){return vi.mocked(invoke).mock.calls.filter(([name
 function open(){fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));}
 function check(){fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));}
 function peopleOptions(){return {scope:"one",generation:{current:0},roots:["C:/Pictures"],desktop:true,enabled:true,names:{},onGroups:()=>{},onNames:()=>{},onNamed:()=>{},onError:()=>{}};}
+it("observes smart-rule intent immediately and waits for its queued write after unmount",async()=>{
+  const saved=deferred<void>(undefined),normal=vi.mocked(invoke).getMockImplementation()!;vi.mocked(invoke).mockImplementation(async(command,args)=>command==="save_user_data"&&(args as {key:string}).key==="openphoto.smartRules"?saved.promise:normal(command,args));
+  const view=renderHook(()=>useSmartRules()),before=cleanupSavedState();act(()=>view.result.current[1](old=>[...old,{id:"s",workspaceId:"one",name:"Rated",minRating:1,type:"all",minMB:0}]));
+  expect(cleanupSavedState().settings).not.toBe(before.settings);view.unmount();const review=reviewCleanup("one",selection);await act(async()=>{});expect(count("start_library_recycle_review")).toBe(0);saved.resolve();await expect(review).resolves.toMatchObject({read_only:true});expect(count("save_user_data")).toBe(1);
+});
 it("blocks cleanup while a failed People status response leaves grouping pending after unmount",async()=>{
   const grouped=deferred<unknown[]>([]),normal=vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation(async(command,args)=>{if(command==="ai_people_groups")return grouped.promise;if(command==="ai_face_index_status")throw Error("Status unavailable");return normal(command,args);});
@@ -53,7 +59,7 @@ beforeEach(async()=>{
     return [];
   });
   saveSetting("openphoto.workspaces",'[{"id":"one","name":"Library","root":"C:/Pictures"}]');
-  saveSetting("openphoto.collections","[]");saveSetting("openphoto.ratings","{}");saveSetting("openphoto.duplicateReview","{}");saveSetting("openphoto.ai.optin","false");saveSetting("openphoto.ai.device","cpu");saveSetting("openphoto.peopleNames","{}");await flushSettings();vi.mocked(invoke).mockClear();
+  saveSetting("openphoto.collections","[]");saveSetting("openphoto.ratings","{}");saveSetting("openphoto.duplicateReview","{}");saveSetting("openphoto.ai.optin","false");saveSetting("openphoto.ai.device","cpu");saveSetting("openphoto.peopleNames","{}");saveSetting("openphoto.smartRules","[]");await flushSettings();vi.mocked(invoke).mockClear();
 });
 afterEach(async()=>{
   cleanup();owners.forEach(owner=>{owner.discard();owner.release();});
@@ -97,6 +103,7 @@ it("ignores unrelated appearance settings when checking saved-reference stabilit
   reply.resolve(report());await expect(pending).resolves.toMatchObject({read_only:true});
 });
 const annotationValues=[
+  ["openphoto.smartRules",'[{"id":"rule","workspaceId":"one","name":"Rated","type":"all","minRating":1,"minMB":0}]'],
   ["openphoto.peopleNames",'{"person":"Private name"}'],
   ["openphoto.ai.optin","true"],
   ["openphoto.ai.device","directml"],

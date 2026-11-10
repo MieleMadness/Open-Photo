@@ -2,7 +2,7 @@ import {settingsSaveVersion,subscribeSettingChanges} from "./userData";
 import {projectSaveState,subscribeProjectSaves} from "./projectSession";
 import {editorDraftState,subscribeEditorDrafts} from "./editorDrafts";
 
-export const cleanupSettingKeys:readonly string[]=Object.freeze(["openphoto.workspaces","openphoto.collections","openphoto.ratings","openphoto.duplicateReview","openphoto.ai.optin","openphoto.ai.device","openphoto.peopleNames"]);
+export const cleanupSettingKeys:readonly string[]=Object.freeze(["openphoto.workspaces","openphoto.collections","openphoto.ratings","openphoto.duplicateReview","openphoto.ai.optin","openphoto.ai.device","openphoto.peopleNames","openphoto.smartRules"]);
 export function cleanupSavedState(){
   const project=projectSaveState();
   const draft=editorDraftState();

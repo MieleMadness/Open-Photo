@@ -24,6 +24,8 @@ mod people_cache;
 #[cfg(test)]
 #[path = "recycle_impact_people_names_tests.rs"]
 mod people_names_tests;
+#[path = "recycle_impact_smart_rules.rs"]
+mod smart_rules;
 #[path = "recycle_impact_transitions.rs"]
 mod transitions;
 #[path = "recycle_impact_video_cache.rs"]
@@ -313,6 +315,10 @@ impl Scan<'_> {
             .setting_bounded(db, "openphoto.peopleNames", MAX_ROW)?
             .unwrap_or_else(|| "{}".into());
         self.people_names_value(&names)?;
+        let rules = self
+            .setting_bounded(db, "openphoto.smartRules", MAX_ROW)?
+            .unwrap_or_else(|| "[]".into());
+        self.smart_rule_values(&rules)?;
         self.settings_history(db)
     }
     fn workspace_value(&mut self, raw: &str, history: Option<i64>) -> Result<(), String> {
