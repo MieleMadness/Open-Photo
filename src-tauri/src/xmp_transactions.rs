@@ -62,6 +62,7 @@ fn schema(db: &Connection) -> Result<(), String> {
         workspace TEXT NOT NULL,operation INTEGER NOT NULL,name TEXT NOT NULL,
         format_version INTEGER NOT NULL,creator_identity TEXT NOT NULL,parent_identity TEXT NOT NULL,
         candidate_hash TEXT NOT NULL,candidate_bytes INTEGER NOT NULL,intent_hash TEXT NOT NULL,
+        intent_state TEXT,intent_backup_name TEXT,intent_decision_hash TEXT,
         PRIMARY KEY(workspace,operation,name));
       CREATE UNIQUE INDEX IF NOT EXISTS xmp_pending ON xmp_operations(workspace,path)
         WHERE state IN ('prepared','review_required');").map_err(|e| e.to_string())?;
@@ -81,6 +82,21 @@ fn schema(db: &Connection) -> Result<(), String> {
         if !columns.iter().any(|c| c == column) {
             db.execute_batch(&format!(
                 "ALTER TABLE xmp_operations ADD COLUMN {column} TEXT"
+            ))
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    let stage_columns = db
+        .prepare("PRAGMA table_info(xmp_stage_creations)")
+        .map_err(|e| e.to_string())?
+        .query_map([], |r| r.get::<_, String>(1))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    for column in ["intent_state", "intent_backup_name", "intent_decision_hash"] {
+        if !stage_columns.iter().any(|existing| existing == column) {
+            db.execute_batch(&format!(
+                "ALTER TABLE xmp_stage_creations ADD COLUMN {column} TEXT"
             ))
             .map_err(|e| e.to_string())?;
         }

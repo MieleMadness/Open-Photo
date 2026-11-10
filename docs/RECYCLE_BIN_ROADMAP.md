@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.124
+# Safe library cleanup — local 0.56.125
+
+## Preserved temporary-file save details — local 0.56.125
+
+New XMP temporary-file attempts preserve their original save state, recovery filename and confirmation checksum alongside the existing intent digest. Inspection can check those details after later cancellation or restoration, independently of the current file observation. Conflicting intent blocks the staged-file open; older records remain explicitly unknown.
+
+The additive migration never invents missing history. Cleanup freshness includes the new metadata, while consistency of saved data remains separate from historical ownership or permission to recover/delete files. See [scope and evidence](LOCAL_XMP_STAGE_HISTORY_0_56_125.md).
 
 ## Explicit temporary XMP checks — local 0.56.124
 
@@ -167,6 +173,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.125 passed 702 full native tests (9 ignored), including 180 focused XMP checks (1 opt-in case ignored) and 12 new saved-intent cases. The full frontend suite passed 662 tests across 86 files, with 7 new cases; 196 focused cases passed. TypeScript/build, warnings-denied Clippy, combined-feature compilation, formatting and mocked light/dark/narrow layouts passed. All 68 original mixed-worktree hashes match; generated output remains on D:. New attempts retain their original intent fields; legacy rows remain unknown and a conflict blocks the staged-file open. Neither consistency nor current byte matches establish historical ownership. See [the saved creation-intent checkpoint](LOCAL_XMP_STAGE_HISTORY_0_56_125.md).
 
 0.56.124 passed 690 full native tests (9 ignored), including 97 focused transaction/recovery cases (1 opt-in case ignored) and 11 new protected-inspection cases. The full frontend suite passed 655 tests across 86 files, with 23 new cases; 189 focused cases passed. TypeScript/build, warnings-denied Clippy, combined-feature compilation, formatting and mocked light/dark/narrow layout checks passed. All 68 original mixed-worktree hashes match; generated output remains on D:. Explicit stage observations do not prove historical ownership or authorize cleanup. See [the protected temporary-file inspection checkpoint](LOCAL_XMP_STAGE_INSPECTION_0_56_124.md).
 

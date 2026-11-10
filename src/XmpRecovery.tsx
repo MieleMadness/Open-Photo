@@ -12,6 +12,7 @@ type StagingInventory={entries:{name:string;kind:string;bytes:number|null;error:
 type Snapshot={current:string|null;fingerprint:string;can_apply:boolean;reason:string|null;observation:string;backup_name:string|null;candidate_hash:string;operation_state?:string;can_restore?:boolean;recovery_original?:{name:string;status:string;error:string|null}|null;staging?:StagingInventory|null};
 const stagingKinds:Record<string,string>={file:"File — contents not checked",directory:"Folder — not searched",link:"Link — not followed",other:"Other entry — not checked",unavailable:"Entry could not be inspected"};
 const inspectionLabels={matches_record:"Identity and proposed bytes matched during this check",different:"Current bytes or length differ",unavailable:"Could not check this file",record_mismatch:"Recorded bindings differ — contents not read",not_checked:"Contents not checked — read limit"};
+const intentLabels={consistent:"Original save details match the retained journal",different:"Original save details conflict — file not opened",not_recorded:"Original save details were not recorded for this older attempt"};
 const pending=(row:ReviewSummary)=>row.state==="prepared"||row.state==="review_required";
 const interrupted=(row:ReviewSummary)=>row.state==="applying"||row.state==="backed_up"||row.state==="restoring";
 export function XmpRecovery({workspace,refresh,onChanged}:{workspace:string;refresh:number;onChanged?:()=>void}){
@@ -135,7 +136,7 @@ export function XmpRecovery({workspace,refresh,onChanged}:{workspace:string;refr
         <p>A match describes the file observed during this check. It does not prove historical ownership. This check does not apply, restore or delete files.</p>
         {stageInspection.limited&&<p>Only part of the recorded files could be checked within the limits. Unchecked files are still preserved.</p>}
         {!stageInspection.entries.length&&<p>No creation records were saved for this operation.</p>}
-        <ul>{stageInspection.entries.map(entry=><li key={entry.name}><span className="break-anywhere">{entry.name}</span> · {inspectionLabels[entry.status]}{entry.error&&<p className="break-anywhere">{entry.error}</p>}</li>)}</ul>
+        <ul>{stageInspection.entries.map(entry=><li key={entry.name}><span className="break-anywhere">{entry.name}</span> · {inspectionLabels[entry.status]}<p className="results-note">{intentLabels[entry.intent]}</p>{entry.error&&<p className="break-anywhere">{entry.error}</p>}</li>)}</ul>
       </section>}
       {snapshot&&<>
         {pending(selected)&&<>

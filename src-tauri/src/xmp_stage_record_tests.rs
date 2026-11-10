@@ -124,12 +124,15 @@ mod stage_record_tests {
             "UPDATE xmp_stage_creations SET workspace='other'",
             "UPDATE xmp_stage_creations SET operation=operation+1",
             "UPDATE xmp_stage_creations SET name='other.tmp'",
-            "UPDATE xmp_stage_creations SET format_version=2",
+            "UPDATE xmp_stage_creations SET format_version=3",
             "UPDATE xmp_stage_creations SET creator_identity='changed'",
             "UPDATE xmp_stage_creations SET parent_identity='changed'",
             "UPDATE xmp_stage_creations SET candidate_hash='changed'",
             "UPDATE xmp_stage_creations SET candidate_bytes=candidate_bytes+1",
             "UPDATE xmp_stage_creations SET intent_hash='changed'",
+            "UPDATE xmp_stage_creations SET intent_state='changed'",
+            "UPDATE xmp_stage_creations SET intent_backup_name='changed'",
+            "UPDATE xmp_stage_creations SET intent_decision_hash='changed'",
         ];
         for existing in [false, true] {
             for sql in changes {

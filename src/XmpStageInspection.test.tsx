@@ -6,7 +6,7 @@ import type {StageInspection} from "./xmpStageInspection";
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
 const row={id:7,path:"C:\\Photos\\one.jpg",state:"review_required",original:"original",candidate:"proposal",original_hash:"b".repeat(64),candidate_hash:"a".repeat(64)};
 const snapshot={current:"original",fingerprint:"fresh",can_apply:true,reason:null,observation:"changed",backup_name:null,candidate_hash:row.candidate_hash};
-const entry={name:".openphoto-xmp-123-7-456.tmp",status:"matches_record" as const,bytes:8,sha256:row.candidate_hash,error:null};
+const entry={name:".openphoto-xmp-123-7-456.tmp",status:"matches_record" as const,intent:"not_recorded" as const,bytes:8,sha256:row.candidate_hash,error:null};
 const report=():StageInspection=>({id:7,candidate_hash:row.candidate_hash,limited:false,entries:[{...entry}]});
 function backend(response:unknown=report()){
   vi.mocked(invoke).mockImplementation(async (cmd)=>{
@@ -51,12 +51,24 @@ it("distinguishes an empty creation journal from inspected matching files",async
   expect(screen.queryByText(/Identity and proposed bytes matched/)).toBeNull();
 });
 it.each([
+  ["consistent","Original save details match the retained journal"],
+  ["different","Original save details conflict — file not opened"],
+  ["not_recorded","Original save details were not recorded for this older attempt"],
+] as const)("shows %s intent independently of file ownership",async(intent,label)=>{
+  const value=report();value.entries=[intent==="different"?{...entry,intent,status:"record_mismatch",bytes:null,sha256:null,error:"Conflicting saved intent"}:{...entry,intent}];
+  backend(value);await open();check();await screen.findByText(label);
+  expect(screen.getByText(/It does not prove historical ownership/)).toBeTruthy();
+  if(intent==="different")expect(screen.queryByText(/Identity and proposed bytes matched/)).toBeNull();
+});
+it.each([
   {id:8},{candidate_hash:"changed"},{limited:"yes"},{limited:true,entries:[]},
   {entries:[{...entry,name:"../foreign.tmp"}]},{entries:[{...entry,status:"verified_owner"}]},
   {entries:[{...entry,bytes:9}]},{entries:[{...entry,sha256:"b".repeat(64)}]},
   {entries:[{...entry,error:"cannot match and fail"}]},{entries:[entry,entry]},
   {entries:[{...entry,status:"not_checked",sha256:null}]},
   {entries:[{...entry,status:"different",bytes:NaN,sha256:null}]},
+  {entries:[{...entry,intent:undefined}]},{entries:[{...entry,intent:"verified_owner"}]},
+  {entries:[{...entry,intent:"different"}]},{entries:[{...entry,intent:"different",status:"unavailable",sha256:null}]},
   {entries:Array.from({length:21},(_,i)=>({...entry,name:`.openphoto-xmp-123-7-${i}.tmp`}))},
 ])("refuses malformed or mismatched inspection responses %j",async invalid=>{
   backend({...report(),...invalid});await open();check();await screen.findByRole("alert");

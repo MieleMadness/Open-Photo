@@ -27,6 +27,14 @@ impl Scan<'_> {
         }
         self.note("XMP temporary-file creation records are historical observations; file existence, staged contents, present ownership and historical intent consistency are not verified");
         self.note("XMP temporary-file candidates use matching saved journal owner/path metadata; historical IDs can be reused and these records never authorize recovery or cleanup");
+        let history_columns = ["intent_state", "intent_backup_name", "intent_decision_hash"];
+        let mut present = Vec::new();
+        for column in history_columns {
+            let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('xmp_stage_creations') WHERE name=?1)",[column],|r|r.get(0)).map_err(|_|"Creation-intent schema is unavailable")?;
+            self.record(column.as_bytes())?;
+            self.record(if exists { b"present" } else { b"absent" })?;
+            present.push(exists);
+        }
         let columns = [
             "workspace",
             "operation",
@@ -38,17 +46,34 @@ impl Scan<'_> {
             "candidate_bytes",
             "intent_hash",
         ];
-        let size = columns
+        let mut size = columns
             .iter()
             .map(|column| format!("length(CAST({column} AS BLOB))"))
             .collect::<Vec<_>>()
             .join("+");
+        for (column, exists) in history_columns.iter().zip(&present) {
+            if *exists {
+                size.push_str(&format!("+coalesce(length(CAST({column} AS BLOB)),0)"));
+            }
+        }
         let bounded = columns
             .iter()
             .map(|column| format!("CASE WHEN {size}<=?1 THEN {column} END"))
             .collect::<Vec<_>>()
             .join(",");
-        let sql = format!("SELECT {size},{bounded} FROM xmp_stage_creations ORDER BY workspace,operation,name LIMIT 1001");
+        let extras = history_columns
+            .iter()
+            .zip(&present)
+            .map(|(column, exists)| {
+                if *exists {
+                    format!("CASE WHEN {size}<=?1 THEN {column} END")
+                } else {
+                    "NULL".into()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!("SELECT {size},{bounded},{extras} FROM xmp_stage_creations ORDER BY workspace,operation,name LIMIT 1001");
         let mut statement = db
             .prepare(&sql)
             .map_err(|_| "XMP creation-record schema is unsupported")?;
@@ -85,7 +110,6 @@ impl Scan<'_> {
                 |value: &str| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit());
             if operation <= 0
                 || operation > 9_007_199_254_740_991
-                || version != 1
                 || name.len() > 128
                 || !crate::xmp_staging_inventory::matches_operation(&name, operation)
                 || !native_identity(&creator)
@@ -98,10 +122,23 @@ impl Scan<'_> {
             {
                 return Err("XMP creation record is malformed, duplicated or unsupported".into());
             }
+            let history = crate::xmp_creation_intent::parse(
+                version,
+                operation,
+                &name,
+                row.get(10).map_err(|_| "Invalid recorded creation state")?,
+                row.get(11)
+                    .map_err(|_| "Invalid recorded creation backup")?,
+                row.get(12)
+                    .map_err(|_| "Invalid recorded creation decision")?,
+            )?;
+            if history.is_none() {
+                self.note("Some creation records predate saved intent fields; their historical intent consistency cannot be checked");
+            }
             self.record(
                 &serde_json::to_vec(&(
                     &workspace, operation, &name, version, &creator, &parent, &candidate, bytes,
-                    &intent,
+                    &intent, &history,
                 ))
                 .map_err(|e| e.to_string())?,
             )?;
@@ -465,5 +502,69 @@ mod tests {
             error.contains("byte budget") || error.contains("8 MiB"),
             "{error}"
         );
+    }
+    #[test]
+    fn version_two_fields_and_schema_presence_participate_in_freshness() {
+        let db = fixture();
+        creation(&db, "removed", 7, 1);
+        let old = stamp(&db);
+        db.execute_batch(
+            "ALTER TABLE xmp_stage_creations ADD COLUMN intent_state TEXT;
+            ALTER TABLE xmp_stage_creations ADD COLUMN intent_backup_name TEXT;
+            ALTER TABLE xmp_stage_creations ADD COLUMN intent_decision_hash TEXT;",
+        )
+        .unwrap();
+        assert_ne!(old, stamp(&db));
+        db.execute_batch("UPDATE xmp_stage_creations SET format_version=2,intent_state='prepared'")
+            .unwrap();
+        let prepared = stamp(&db);
+        db.execute(
+            "UPDATE xmp_stage_creations SET intent_state='applying',intent_decision_hash=?1",
+            ["a".repeat(64)],
+        )
+        .unwrap();
+        assert_ne!(prepared, stamp(&db));
+        let applying = stamp(&db);
+        db.execute(
+            "UPDATE xmp_stage_creations SET intent_decision_hash=?1",
+            ["c".repeat(64)],
+        )
+        .unwrap();
+        assert_ne!(applying, stamp(&db));
+        let before_backup = stamp(&db);
+        db.execute_batch(
+            "UPDATE xmp_stage_creations SET intent_backup_name='.openphoto-xmp-original-7-123.bak'",
+        )
+        .unwrap();
+        assert_ne!(before_backup, stamp(&db));
+    }
+    #[test]
+    fn incomplete_or_oversized_saved_intent_is_not_ignored() {
+        for mode in 0..3 {
+            let db = fixture();
+            creation(&db, "removed", 7, 1);
+            if mode != 0 {
+                db.execute_batch(
+                    "ALTER TABLE xmp_stage_creations ADD COLUMN intent_state TEXT;
+                    ALTER TABLE xmp_stage_creations ADD COLUMN intent_backup_name TEXT;
+                    ALTER TABLE xmp_stage_creations ADD COLUMN intent_decision_hash TEXT;",
+                )
+                .unwrap();
+            }
+            match mode {
+                0 => {
+                    db.execute_batch("UPDATE xmp_stage_creations SET format_version=2")
+                        .unwrap();
+                }
+                1 => {
+                    db.execute_batch("UPDATE xmp_stage_creations SET intent_state='prepared'")
+                        .unwrap();
+                } // cannot silently downgrade populated fields
+                _ => {
+                    db.execute_batch("UPDATE xmp_stage_creations SET format_version=2,intent_state=zeroblob(1000000)").unwrap();
+                }
+            }
+            assert!(scan(&db, None, &selection(), &|| Ok(())).is_err());
+        }
     }
 }

@@ -99,6 +99,7 @@ mod xmp;
 mod xmp_batch_preservation_tests;
 #[cfg(test)]
 mod xmp_conflict_state_tests;
+mod xmp_creation_intent;
 #[cfg(test)]
 mod xmp_publish_race_tests;
 mod xmp_recovery_inventory;

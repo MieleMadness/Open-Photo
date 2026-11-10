@@ -1,5 +1,6 @@
 //! Explicit bounded read-only observations. Never a recovery/cleanup authority.
 use super::*;
+use crate::xmp_creation_intent::{CreationIntent, IntentEvidence};
 const MAX_RECORDS: usize = 20;
 const MAX_ROW: usize = 4096;
 const READ_BUDGET: u64 = 1024 * 1024;
@@ -20,6 +21,7 @@ struct Entry {
     bytes: Option<u64>,
     sha256: Option<String>,
     error: Option<String>,
+    intent: IntentEvidence,
 }
 #[derive(Serialize, Debug)]
 pub(crate) struct Inspection {
@@ -34,9 +36,11 @@ struct Creation {
     parent: String,
     candidate: String,
     bytes: u64,
+    intent_hash: String,
+    intent: Option<CreationIntent>,
 }
 fn records(db: &Connection, workspace: &str, id: i64) -> Result<(Vec<Creation>, bool), String> {
-    let size="length(CAST(name AS BLOB))+length(CAST(format_version AS BLOB))+length(CAST(creator_identity AS BLOB))+length(CAST(parent_identity AS BLOB))+length(CAST(candidate_hash AS BLOB))+length(CAST(candidate_bytes AS BLOB))+length(CAST(intent_hash AS BLOB))";
+    let size="length(CAST(name AS BLOB))+length(CAST(format_version AS BLOB))+length(CAST(creator_identity AS BLOB))+length(CAST(parent_identity AS BLOB))+length(CAST(candidate_hash AS BLOB))+length(CAST(candidate_bytes AS BLOB))+length(CAST(intent_hash AS BLOB))+coalesce(length(CAST(intent_state AS BLOB)),0)+coalesce(length(CAST(intent_backup_name AS BLOB)),0)+coalesce(length(CAST(intent_decision_hash AS BLOB)),0)";
     let fields = [
         "name",
         "format_version",
@@ -45,6 +49,9 @@ fn records(db: &Connection, workspace: &str, id: i64) -> Result<(Vec<Creation>, 
         "candidate_hash",
         "candidate_bytes",
         "intent_hash",
+        "intent_state",
+        "intent_backup_name",
+        "intent_decision_hash",
     ]
     .iter()
     .map(|column| format!("CASE WHEN {size}<=?3 THEN {column} END"))
@@ -72,8 +79,7 @@ fn records(db: &Connection, workspace: &str, id: i64) -> Result<(Vec<Creation>, 
         let bytes: i64 = row.get(6).map_err(|_| "Invalid creation byte length")?;
         let intent: String = row.get(7).map_err(|_| "Invalid creation intent")?;
         let digest = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
-        if version != 1
-            || name.len() > 128
+        if name.len() > 128
             || !crate::xmp_staging_inventory::matches_operation(&name, id)
             || !names.insert(name.clone())
             || !digest(&candidate)
@@ -90,26 +96,53 @@ fn records(db: &Connection, workspace: &str, id: i64) -> Result<(Vec<Creation>, 
                     .into(),
             );
         }
+        let history = crate::xmp_creation_intent::parse(
+            version,
+            id,
+            &name,
+            row.get(8).map_err(|_| "Invalid saved creation state")?,
+            row.get(9).map_err(|_| "Invalid saved creation backup")?,
+            row.get(10).map_err(|_| "Invalid saved creation decision")?,
+        )?;
         out.push(Creation {
             name,
             creator,
             parent,
             candidate,
             bytes: bytes as u64,
+            intent_hash: intent,
+            intent: history,
         });
     }
     Ok((out, false))
 }
 #[cfg(windows)]
-fn observe(guard: &Guard, row: &Review, record: Creation, remaining: &mut u64) -> Entry {
+fn observe(
+    guard: &Guard,
+    workspace: &str,
+    row: &Review,
+    record: Creation,
+    remaining: &mut u64,
+) -> Entry {
     let mut entry = Entry {
         name: record.name.clone(),
         status: Status::Unavailable,
         bytes: None,
         sha256: None,
         error: None,
+        intent: IntentEvidence::NotRecorded,
     };
     let result = (|| -> Result<(), String> {
+        entry.intent = stage_records::historical_intent(
+            workspace,
+            row,
+            record.intent.as_ref(),
+            &record.intent_hash,
+        )?;
+        if entry.intent == IntentEvidence::Different {
+            entry.status = Status::RecordMismatch;
+            return Err("The saved creation intent conflicts with the retained journal; this file was not opened".into());
+        }
         let parent = guard
             ._directories
             .last()
@@ -170,12 +203,14 @@ fn observe(guard: &Guard, row: &Review, record: Creation, remaining: &mut u64) -
     entry
 }
 #[cfg(not(windows))]
-fn observe(_: &Guard, _: &Review, record: Creation, _: &mut u64) -> Entry {
+fn observe(_: &Guard, _: &str, _: &Review, record: Creation, _: &mut u64) -> Entry {
     let _ = (
         &record.creator,
         &record.parent,
         &record.candidate,
         record.bytes,
+        &record.intent_hash,
+        &record.intent,
     );
     Entry {
         name: record.name,
@@ -183,6 +218,7 @@ fn observe(_: &Guard, _: &Review, record: Creation, _: &mut u64) -> Entry {
         bytes: None,
         sha256: None,
         error: Some("Unsupported filesystem".into()),
+        intent: IntentEvidence::NotRecorded,
     }
 }
 fn inspect_on(
@@ -214,7 +250,7 @@ fn inspect_on(
     let entries = records
         .into_iter()
         .map(|record| {
-            let entry = observe(&guard, &row, record, &mut remaining);
+            let entry = observe(&guard, workspace, &row, record, &mut remaining);
             limited |= entry.status == Status::NotChecked;
             entry
         })
@@ -421,7 +457,7 @@ mod tests {
     fn malformed_metadata_fails_before_any_stage_observation() {
         for sql in [
             "UPDATE xmp_stage_creations SET name='../foreign.tmp'",
-            "UPDATE xmp_stage_creations SET format_version=2",
+            "UPDATE xmp_stage_creations SET format_version=3",
             "UPDATE xmp_stage_creations SET intent_hash='bad'",
             "UPDATE xmp_stage_creations SET name=zeroblob(2000000)",
             "UPDATE xmp_stage_creations SET candidate_bytes=-1",
@@ -438,7 +474,7 @@ mod tests {
     fn record_count_is_bounded_and_other_owners_are_not_inspected() {
         let (mut f, row, name) = staged();
         for stamp in 1..=22 {
-            f.db.execute("INSERT INTO xmp_stage_creations SELECT workspace,operation,?1,format_version,creator_identity,parent_identity,candidate_hash,candidate_bytes,intent_hash FROM xmp_stage_creations WHERE name=?2",params![format!(".openphoto-xmp-123-{}-{stamp}.tmp",row.id),name]).unwrap();
+            f.db.execute("INSERT INTO xmp_stage_creations SELECT workspace,operation,?1,format_version,creator_identity,parent_identity,candidate_hash,candidate_bytes,intent_hash,intent_state,intent_backup_name,intent_decision_hash FROM xmp_stage_creations WHERE name=?2",params![format!(".openphoto-xmp-{}-{}-{stamp}.tmp",std::process::id(),row.id),name]).unwrap();
         }
         let report = inspect(&mut f, &row);
         assert_eq!(report.entries.len(), 20);
@@ -468,7 +504,7 @@ mod tests {
             fs::write(&path, row.candidate.as_bytes()).unwrap();
             let creator = identity(&fs::File::open(&path).unwrap()).unwrap();
             f.db.execute(
-                "INSERT INTO xmp_stage_creations VALUES('w',?1,?2,1,?3,?4,?5,?6,?7)",
+                "INSERT INTO xmp_stage_creations(workspace,operation,name,format_version,creator_identity,parent_identity,candidate_hash,candidate_bytes,intent_hash) VALUES('w',?1,?2,1,?3,?4,?5,?6,?7)",
                 params![
                     row.id,
                     name,
@@ -498,6 +534,129 @@ mod tests {
                 .filter(|e| e.status == Status::NotChecked && e.sha256.is_none())
                 .count(),
             2
+        );
+    }
+    #[test]
+    fn captured_intent_survives_handled_refusal_and_later_cancellation() {
+        let (mut f, row, _) = staged();
+        let saved = load_review(&f.db, "w", row.id).unwrap();
+        assert_eq!(saved.state, "review_required");
+        assert!(saved.decision_hash.is_none() && saved.backup_name.is_none());
+        assert_eq!(
+            inspect(&mut f, &row).entries[0].intent,
+            IntentEvidence::Consistent
+        );
+        review_decide_on(&mut f.db, "w", row.id, "cancelled", &row.candidate_hash).unwrap();
+        f.reopen();
+        let report = inspect(&mut f, &row);
+        assert_eq!(report.entries[0].intent, IntentEvidence::Consistent);
+        assert_eq!(report.entries[0].status, Status::MatchesRecord);
+        assert_eq!(load_review(&f.db, "w", row.id).unwrap().state, "cancelled");
+    }
+    #[test]
+    fn automatic_and_applied_intents_remain_checkable_after_publication() {
+        for existing in [false, true] {
+            let mut f = Fixture::new();
+            if existing {
+                let (row, view) = f.proposal();
+                f.apply(&row, &view).unwrap();
+            } else {
+                fs::remove_file(f.sidecar()).unwrap();
+                let result = batch(
+                    &mut f.db,
+                    "w".into(),
+                    f.root.to_str().unwrap().into(),
+                    vec![f.source.to_str().unwrap().into()],
+                    vec!["New".into()],
+                )
+                .unwrap();
+                assert!(result.errors.is_empty());
+            }
+            f.reopen();
+            let row = list_history(&f.db, "w", true).unwrap().remove(0);
+            let report = inspect(&mut f, &row);
+            assert_eq!(report.entries[0].intent, IntentEvidence::Consistent);
+            assert_eq!(report.entries[0].status, Status::Unavailable); // published stage name is gone
+        }
+    }
+    #[test]
+    fn explicit_restore_does_not_erase_the_original_creation_intent() {
+        let mut f = Fixture::new();
+        let (row, view) = f.proposal();
+        apply_on(
+            &mut f.db,
+            "w",
+            row.id,
+            &view.fingerprint,
+            &row.candidate_hash,
+            |point, path| {
+                if point == "after_original_move" {
+                    fs::write(path, b"competing destination").unwrap();
+                    return Err("fixture interruption".into());
+                }
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        fs::remove_file(f.sidecar()).unwrap();
+        let ready = review_snapshot_on(&mut f.db, "w", row.id).unwrap();
+        assert!(ready.can_restore);
+        restore_on(
+            &mut f.db,
+            "w",
+            row.id,
+            &ready.fingerprint,
+            &row.candidate_hash,
+            |_, _| Ok(()),
+        )
+        .unwrap();
+        f.reopen();
+        let report = inspect(&mut f, &row);
+        assert_eq!(report.entries[0].intent, IntentEvidence::Consistent);
+        assert_eq!(report.entries[0].status, Status::Different); // empty stage before candidate write
+        assert_eq!(load_review(&f.db, "w", row.id).unwrap().state, "restored");
+    }
+    #[test]
+    fn valid_looking_conflicting_digests_block_stage_opens() {
+        let (mut f, row, name) = staged();
+        let original = fs::read(f.sidecar()).unwrap();
+        f.db.execute(
+            "UPDATE xmp_stage_creations SET intent_hash=?1",
+            ["0".repeat(64)],
+        )
+        .unwrap();
+        let report = inspect(&mut f, &row);
+        assert_eq!(report.entries[0].intent, IntentEvidence::Different);
+        assert_eq!(report.entries[0].status, Status::RecordMismatch);
+        assert!(report.entries[0].bytes.is_none() && report.entries[0].sha256.is_none());
+        assert_eq!(
+            fs::read(f.root.join(name)).unwrap(),
+            row.candidate.as_bytes()
+        );
+        assert_eq!(fs::read(f.sidecar()).unwrap(), original);
+    }
+    #[test]
+    fn legacy_migration_keeps_unknown_intent_without_backfilling_history() {
+        let (mut f, row, name) = staged();
+        f.db.execute_batch("UPDATE xmp_stage_creations SET format_version=1,intent_state=NULL,intent_backup_name=NULL,intent_decision_hash=NULL;
+            ALTER TABLE xmp_stage_creations DROP COLUMN intent_state;
+            ALTER TABLE xmp_stage_creations DROP COLUMN intent_backup_name;
+            ALTER TABLE xmp_stage_creations DROP COLUMN intent_decision_hash;").unwrap();
+        let digest: String =
+            f.db.query_row("SELECT intent_hash FROM xmp_stage_creations", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        schema(&f.db).unwrap();
+        schema(&f.db).unwrap();
+        let saved:(String,Option<String>,Option<String>,Option<String>)=f.db.query_row("SELECT intent_hash,intent_state,intent_backup_name,intent_decision_hash FROM xmp_stage_creations",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
+        assert_eq!(saved, (digest, None, None, None));
+        let report = inspect(&mut f, &row);
+        assert_eq!(report.entries[0].intent, IntentEvidence::NotRecorded);
+        assert_eq!(report.entries[0].status, Status::MatchesRecord);
+        assert_eq!(
+            fs::read(f.root.join(name)).unwrap(),
+            row.candidate.as_bytes()
         );
     }
 }

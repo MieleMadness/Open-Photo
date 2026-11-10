@@ -1,3 +1,10 @@
+## 0.56.125 — preserved staging creation intent (local, unreleased)
+
+- Add nullable original state/backup/decision fields to staging creation records. New format-2 attempts commit those fields before candidate writes or original moves and recheck them before publication; format-1 records remain unchanged.
+- Reconstruct the recorded creation intent from retained journal data and the captured fields using the existing canonical checksum. Report consistent, conflicting or not-recorded evidence independently of live file observations; a conflict prevents opening that stage.
+- Include optional intent-field schema presence and values in bounded cleanup freshness. Reject malformed/future versions, unsafe or mismatched recovery names and silently downgraded populated records.
+- Add lifecycle, migration, tampering, durability and response-contract coverage. No historical-authorship/ownership proof, automatic recovery, cleanup endpoint, push or merge.
+
 ## 0.56.124 — explicit protected temporary XMP inspection (local, unreleased)
 
 - Add an explicit read-only stage-inspection command and review control. Check selected workspace/proposal integrity, current source hash/identity, root binding and recorded parent/candidate metadata before reporting any match.
