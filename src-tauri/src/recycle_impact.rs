@@ -17,6 +17,8 @@ mod annotations;
 mod image_cache;
 #[path = "recycle_impact_legacy.rs"]
 mod legacy;
+#[path = "recycle_impact_ocr_cache.rs"]
+mod ocr_cache;
 #[path = "recycle_impact_transitions.rs"]
 mod transitions;
 #[path = "recycle_impact_video_cache.rs"]
@@ -622,6 +624,7 @@ pub(crate) struct Stores<'a> {
     pub(crate) projects: Option<&'a Connection>,
     pub(crate) ai_work: Option<&'a Connection>,
     pub(crate) image_cache: Option<&'a Connection>,
+    pub(crate) ocr_cache: Option<&'a Connection>,
 }
 pub(crate) fn scan_with_stores(
     settings: &Connection,
@@ -679,9 +682,17 @@ pub(crate) fn scan_with_stores(
         scan.record(b"unavailable")?;
         scan.note("Image/video search cache store is unavailable; saved embeddings, video index/frame work and source-version bindings were not checked");
     }
-    scan.note(
-        "Recognized text, face/person assignments and other AI result stores remain unchecked",
-    );
+    scan.record(b"OCR cache")?;
+    if let Some(cache) = stores.ocr_cache {
+        let tx = cache
+            .unchecked_transaction()
+            .map_err(|_| "Text-recognition cache snapshot is unavailable")?;
+        scan.ocr_cache_references(&tx)?;
+    } else {
+        scan.record(b"unavailable")?;
+        scan.note("Text-recognition cache store is unavailable; saved OCR results and source-version bindings were not checked");
+    }
+    scan.note("Face/person assignments and other AI result stores remain unchecked");
     scan.report.limitations.sort();
     scan.report.limitations.dedup();
     check()?;

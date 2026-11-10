@@ -1,5 +1,68 @@
 // Included inside the disposable-fixture test module; never touches user media.
 #[test]
+fn ocr_cache_adapter_is_read_only_private_and_observes_later_payload_changes() {
+    let f = Fixture::new();
+    let path = f.root.join("ai-ocr.sqlite");
+    assert!(readonly(&path).is_err());
+    assert!(!path.exists());
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE ocr_index(root TEXT,path TEXT,modified_unix INTEGER,detector_key TEXT,recognizer_key TEXT,text TEXT,regions_json TEXT)").unwrap();
+    let regions = |text: &str| {
+        serde_json::json!([{"x":1000.0,"y":2000.0,"width":320.0,"height":48.0,"text":text,"confidence":0.9}]).to_string()
+    };
+    db.execute("INSERT INTO ocr_index VALUES(?1,?2,1,'private-detector','private-recognizer','private words',?3)",params![f.selection.root,f.selection.path,regions("private words")]).unwrap();
+    drop(db);
+    let original = fs::read(&path).unwrap();
+    let held = held_review(&f);
+    let selected = std::slice::from_ref(&f.selection);
+    let content = held.content(selected).unwrap();
+    let scan = |db: &Connection| {
+        crate::recycle_impact::scan_with_stores(
+            &f.settings,
+            crate::recycle_impact::Stores {
+                ocr_cache: Some(db),
+                ..Default::default()
+            },
+            selected,
+            &content,
+            &|| Ok(()),
+        )
+        .unwrap()
+    };
+    let first = readonly(&path).unwrap();
+    let (impact, stamp) = scan(&first);
+    let json = serde_json::to_string(&impact).unwrap();
+    assert!(json.contains("Saved text-recognition result"));
+    for secret in ["private words", "private-detector", "private-recognizer"] {
+        assert!(!json.contains(secret));
+    }
+    assert_eq!(first.total_changes(), 0);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(first.execute("DELETE FROM ocr_index", []).is_err());
+    assert_eq!(
+        first
+            .query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name='ai_source_versions'",
+                [],
+                |r| r.get::<_, usize>(0)
+            )
+            .unwrap(),
+        0
+    );
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE ocr_index SET text='changed private words',regions_json=?1",
+            [regions("changed private words")],
+        )
+        .unwrap();
+    let fresh = readonly(&path).unwrap();
+    assert_ne!(stamp, scan(&fresh).1);
+    assert_eq!(fresh.total_changes(), 0);
+    held.recheck(selected, &|| Ok(())).unwrap();
+    assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
+}
+#[test]
 fn video_cache_adapter_preserves_existing_staging_and_observes_fresh_payload_changes() {
     let f = Fixture::new();
     let path = f.root.join("ai-embeddings.sqlite");

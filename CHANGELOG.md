@@ -1,3 +1,10 @@
+## 0.56.130 — local text-recognition cache inventory (unreleased)
+
+- Open the existing OCR cache read-only in both freshness passes, inventorying saved recognition rows and source-version bindings without creating/migrating stores, loading models or opening recorded media.
+- Bound and validate saved text/region structure, pixel coordinates, confidence and writer-consistent aggregate text; fingerprint every saved field and raw payload byte, including unrelated rows, within the shared scan limits.
+- Keep recognized content, model policies and versions out of responses. Give OCR bindings separate store IDs while preserving existing image/video IDs and the library-wide evidence contract.
+- Keep face/person inventory, aliases, ownership and execution policy outstanding. Destructive cleanup, recycling and undo remain disabled; installed/physical acceptance remains deferred near V1. See [scope and evidence](docs/LOCAL_CLEANUP_OCR_CACHE_0_56_130.md).
+
 ## 0.56.129 — local video-search cache inventory (unreleased)
 
 - Inspect saved video index, published-frame and intermediate sample records within both existing read-only search-cache snapshots; never decode media, resume inference or initialize/migrate a store.

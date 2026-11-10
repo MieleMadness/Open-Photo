@@ -1,3 +1,9 @@
+## Saved text-recognition cache inventory — local 0.56.130
+
+Cleanup review now inspects saved OCR results and source-version bindings in both read-only metadata passes. Recognized text and region contents stay private to the local fingerprint; the dialog shows library-wide saved-cache candidates without claiming current results or ownership.
+
+Bounded region/text validation preserves empty results and pixel-coordinate regions, rejects malformed records, and uses separate OCR binding IDs. Face/person stores, aliases and execution policy remain outstanding. Recycling and undo stay disabled. See [scope and evidence](LOCAL_CLEANUP_OCR_CACHE_0_56_130.md).
+
 ## Saved video-search cache inventory — local 0.56.129
 
 Cleanup review now includes saved video-search index records, published frames and intermediate frame work in both read-only cache observations. Each frame/sample remains a separate library-wide path candidate; samples without embeddings are retained without claiming an active worker or current usable result.

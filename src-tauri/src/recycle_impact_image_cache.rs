@@ -11,7 +11,16 @@ impl Scan<'_> {
         }
         for table in ["ai_source_versions", "ai_staged_versions"] {
             if self.table_present(db, table)? {
-                self.image_cache_versions(db, table)?;
+                self.cache_source_versions(
+                    db,
+                    table,
+                    table,
+                    if table == "ai_source_versions" {
+                        "Saved search-cache source binding"
+                    } else {
+                        "Saved search-cache staged source binding"
+                    },
+                )?;
             }
         }
         self.video_cache_references(db)?;
@@ -128,53 +137,49 @@ impl Scan<'_> {
         }
         Ok(())
     }
-    fn image_cache_versions(&mut self, db: &Connection, table: &str) -> Result<(), String> {
-        // `table` comes only from the fixed internal allowlist above, never a saved value.
+    pub(super) fn cache_source_versions(
+        &mut self,
+        db: &Connection,
+        table: &str,
+        candidate_table: &str,
+        name: &str,
+    ) -> Result<(), String> {
+        if !matches!(table, "ai_source_versions" | "ai_staged_versions") {
+            return Err("Unsupported AI cache source-version format".into());
+        }
         let size =
             "length(CAST(root AS BLOB))+length(CAST(path AS BLOB))+length(CAST(version AS BLOB))";
-        let mut statement = db.prepare(&format!("SELECT {size},CASE WHEN {size}<=?1 THEN root END,CASE WHEN {size}<=?1 THEN path END,CASE WHEN {size}<=?1 THEN version END FROM {table} ORDER BY root,path LIMIT 1001")).map_err(|_| "Image cache source-version schema is unsupported")?;
+        let mut statement = db.prepare(&format!("SELECT {size},CASE WHEN {size}<=?1 THEN root END,CASE WHEN {size}<=?1 THEN path END,CASE WHEN {size}<=?1 THEN version END FROM {table} ORDER BY root,path LIMIT 1001")).map_err(|_| "AI cache source-version schema is unsupported")?;
         let mut rows = statement
             .query([MAX_CACHE_ROW])
-            .map_err(|_| "Image cache source-version snapshot is unavailable")?;
+            .map_err(|_| "AI cache source-version snapshot is unavailable")?;
         let mut seen = HashSet::new();
         while let Some(row) = rows
             .next()
-            .map_err(|_| "Image cache source-version row is unavailable")?
+            .map_err(|_| "AI cache source-version row is unavailable")?
         {
             self.entry()?;
             let size: usize = row
                 .get(0)
-                .map_err(|_| "Invalid image cache source-version size")?;
+                .map_err(|_| "Invalid AI cache source-version size")?;
             if size > MAX_CACHE_ROW || size > self.remaining {
-                return Err("Image cache source versions exceed the review byte budget".into());
+                return Err("AI cache source versions exceed the review byte budget".into());
             }
             let root: String = row
                 .get(1)
-                .map_err(|_| "Invalid image cache source-version root")?;
+                .map_err(|_| "Invalid AI cache source-version root")?;
             let path: String = row
                 .get(2)
-                .map_err(|_| "Invalid image cache source-version path")?;
-            let version: String = row
-                .get(3)
-                .map_err(|_| "Invalid image cache source version")?;
+                .map_err(|_| "Invalid AI cache source-version path")?;
+            let version: String = row.get(3).map_err(|_| "Invalid AI cache source version")?;
             label(&version, 256)?;
             if !seen.insert((root.clone(), path.clone())) {
-                return Err("Duplicate image cache source-version binding".into());
+                return Err("Duplicate AI cache source-version binding".into());
             }
             self.record(
                 &serde_json::to_vec(&(&root, &path, &version)).map_err(|e| e.to_string())?,
             )?;
-            self.search_cache_candidate(
-                &root,
-                &path,
-                table,
-                None,
-                if table == "ai_source_versions" {
-                    "Saved search-cache source binding"
-                } else {
-                    "Saved search-cache staged source binding"
-                },
-            )?;
+            self.search_cache_candidate(&root, &path, candidate_table, None, name)?;
         }
         Ok(())
     }
