@@ -723,6 +723,7 @@ fn review_checked(
 struct ObservedReview {
     report: Review,
     observations: Vec<Option<crate::recycle_source::Observation>>,
+    folders: std::collections::BTreeMap<String, Option<crate::recycle_source::FolderObservation>>,
 }
 impl ObservedReview {
     fn content(
@@ -734,12 +735,20 @@ impl ObservedReview {
             return Err("Held source observations do not match this review".into());
         }
         let mut content = verified_content(selection, &self.report);
-        for (content, observation) in content.iter_mut().zip(&self.observations) {
+        for ((content, observation), selected) in
+            content.iter_mut().zip(&self.observations).zip(selection)
+        {
             if let Some(content) = content {
                 content.recorded_xmp_identity = observation
                     .as_ref()
                     .ok_or("Current source has no held observation")?
                     .recorded_xmp_identity();
+                content.recorded_root_identity = self
+                    .folders
+                    .get(&selected.root)
+                    .ok_or("Current source has no selected-folder observation")?
+                    .as_ref()
+                    .and_then(|folder| folder.recorded_xmp_identity());
             }
         }
         Ok(content)
@@ -752,6 +761,13 @@ impl ObservedReview {
         if selection.len() != self.observations.len() || selection.len() != self.report.items.len()
         {
             return Err("Held source observations do not match this review".into());
+        }
+        for (root, folder) in &self.folders {
+            check()?;
+            ordinary(Path::new(root), false)?;
+            if let Some(folder) = folder {
+                folder.recheck(Path::new(root))?;
+            }
         }
         for ((selected, observed), item) in selection
             .iter()
@@ -838,9 +854,20 @@ fn review_observed_checked(
                 .collect()
         })
         .collect();
+    let mut folders = std::collections::BTreeMap::new();
+    for (selected, (_, source)) in selection.iter().zip(&inspected) {
+        check()?;
+        if source.is_some() && !folders.contains_key(&selected.root) {
+            ordinary(Path::new(&selected.root), false)?;
+            let folder =
+                crate::recycle_source::FolderObservation::observe(Path::new(&selected.root))?;
+            ordinary(Path::new(&selected.root), false)?;
+            folders.insert(selected.root.clone(), folder);
+        }
+    }
     let (items, observations) = inspected.into_iter().unzip();
     check()?;
-    Ok(ObservedReview { observations, report: Review {
+    let observed = ObservedReview { observations, folders, report: Review {
         read_only: true,
         selected_aliases,
         impact: crate::recycle_impact::Impact::default(),
@@ -853,7 +880,9 @@ fn review_observed_checked(
             "Alias groups cover current verified selected paths only; other aliases and their references remain unchecked",
             "Windows Recycle Bin execution and undo are not enabled",
         ],
-    }})
+    }};
+    observed.recheck(&selection, check)?;
+    Ok(observed)
 }
 
 fn verified_content(

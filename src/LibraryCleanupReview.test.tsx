@@ -25,6 +25,17 @@ afterEach(()=>{cleanup();vi.resetAllMocks();});
 function open(){fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));}
 function check(){fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));}
 
+it("shows observed XMP folder identity with its saved root and historical continuity caveat",async()=>{
+  const value=report();value.impact.items[0].references=[{kind:"xmp_folder_identity",workspace_id:"removed",workspace_name:null,name:"Observed XMP folder identity",id:"C:\\Photos",revision:null,history_id:null}];nativeReview.mockResolvedValue(value);
+  render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText("Observed XMP folder identity");expect(screen.getByText(/Saved XMP folder identity:/)).toBeTruthy();expect(screen.getByText("C:\\Photos",{exact:true})).toBeTruthy();expect(screen.getByText(/current root observed; historical continuity unproven/)).toBeTruthy();expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();
+});
+it.each(["changed","unavailable","unverified"] as const)("rejects observed folder identity for %s originals",async status=>{
+  const value=report();value.items[0].status=status;value.impact.items[0].references=[{kind:"xmp_folder_identity",workspace_id:"one",workspace_name:null,name:"Observed XMP folder identity",id:"C:\\Photos",revision:null,history_id:null}];nativeReview.mockResolvedValue(value);await expect(reviewCleanup("one",selection)).rejects.toThrow(/inventory is incomplete or invalid/);
+});
+it.each([{revision:1},{history_id:7},{source_snapshot:"a".repeat(64)},{id:"x".repeat(4097)}])("rejects malformed observed folder evidence %j",async invalid=>{
+  const value=report();value.impact.items[0].references=[{kind:"xmp_folder_identity",workspace_id:"one",workspace_name:null,name:"Observed XMP folder identity",id:"C:\\Photos",revision:null,history_id:null,...invalid}];nativeReview.mockResolvedValue(value);await expect(reviewCleanup("one",selection)).rejects.toThrow(/inventory is incomplete or invalid/);
+});
+
 it("shows recorded XMP identity and hash evidence without claiming historical continuity",async()=>{
   const value=report();value.impact.items[0].references=[{kind:"xmp_source_identity",workspace_id:"removed",workspace_name:null,name:"Retained XMP decision",id:"7",revision:null,history_id:null}];nativeReview.mockResolvedValue(value);
   render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText("Retained XMP decision");expect(screen.getByText(/Saved XMP identity and hash:/)).toBeTruthy();expect(screen.getByText(/recorded values match; historical identity unproven/)).toBeTruthy();expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();

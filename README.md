@@ -1,3 +1,9 @@
+## Selected-root observations and XMP folder identity — local 0.56.117
+
+Cleanup now retains Windows handles for the current roots of verified selected originals through both saved-reference passes. It rejects late folder replacement even if the same original is moved back into its old path, and adds a separate candidate when a saved XMP folder identity matches an exact selected root. Recorded locations are never opened by the metadata scanner.
+
+Folder contents and historical continuity remain unverified; these are advisory observations, not access grants. No directory is enumerated or media bytes reread. Recovery/staging ownership remains outstanding and recycling/undo stays disabled. See [scope and evidence](docs/LOCAL_CLEANUP_XMP_ROOT_OBSERVATIONS_0_56_117.md).
+
 ## Retained source observations and XMP identity evidence — local 0.56.116
 
 Cleanup now retains verified selected-source handles through both saved-reference passes and rechecks their paths and link counts before returning results. Recorded XMP identity-and-hash matches appear as separate candidates, alongside path and hash evidence. Equal-content copies do not receive identity evidence unless their recorded values also match; historical ID reuse remains explicitly unresolved.

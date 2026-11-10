@@ -1,3 +1,10 @@
+## 0.56.117 — selected-root observations and XMP folder identity (local, unreleased)
+
+- Retain one metadata-only Windows directory observation per exact root of current selected originals through both saved-reference scans. Compare full held/path object IDs before returning results, including when an original is moved back into a replaced root.
+- Use reparse-aware leaf opens and shared read/write/delete access; preserve child-entry edits and release handles on completion, errors and cancellation. No directory enumeration or additional content reads.
+- Add bounded XMP folder-identity candidates only for matching recorded values at an exact selected root. Preserve distinct saved case records, current-source admission, candidate budgets and historical/access caveats.
+- Preserve native write/restore authorization, original media/XMP and database records. Recovery/staging ownership remains unverified; no recycling, push or merge.
+
 ## 0.56.116 — retained source observations and XMP identity evidence (local, unreleased)
 
 - Keep verified selected-source handles alive through both saved-reference passes. Recheck ordinary selected paths, observed identities and link counts before returning the advisory report; release handles on errors and cancellation.

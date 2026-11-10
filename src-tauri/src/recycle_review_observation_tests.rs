@@ -34,6 +34,121 @@ fn held_sources_survive_both_inventory_passes_without_database_or_media_writes()
     );
     assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
 }
+#[cfg(windows)]
+#[test]
+fn current_folder_observations_are_shared_per_root_and_feed_only_exact_binding_roots() {
+    let f = Fixture::new();
+    let alias = alias_selection(&f, "other.jpg", true);
+    let selected = vec![f.selection.clone(), alias];
+    let held = review_observed_checked(&f.settings, &f.index, "one", selected.clone(), &|| Ok(()))
+        .unwrap();
+    assert_eq!(held.folders.len(), 1);
+    let content = held.content(&selected).unwrap();
+    let identity = content[0]
+        .as_ref()
+        .unwrap()
+        .recorded_root_identity
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        content[1].as_ref().unwrap().recorded_root_identity.as_ref(),
+        Some(identity)
+    );
+    f.settings
+        .execute_batch("CREATE TABLE xmp_folder_bindings(workspace TEXT,root TEXT,identity TEXT)")
+        .unwrap();
+    for root in [
+        &f.selection.root,
+        &f.root.parent().unwrap().to_string_lossy().into_owned(),
+    ] {
+        f.settings
+            .execute(
+                "INSERT INTO xmp_folder_bindings VALUES('removed',?1,?2)",
+                params![root, identity],
+            )
+            .unwrap();
+    }
+    let changes = f.settings.total_changes();
+    let (impact, _) = crate::recycle_impact::scan_with_content(
+        &f.settings,
+        None,
+        &selected,
+        &content,
+        &|| Ok(()),
+    )
+    .unwrap();
+    let value = serde_json::to_value(impact).unwrap();
+    for item in value["items"].as_array().unwrap() {
+        let refs: Vec<_> = item["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["kind"] == "xmp_folder_identity")
+            .collect();
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0]["id"], f.selection.root);
+    }
+    held.recheck(&selected, &|| Ok(())).unwrap();
+    assert_eq!(f.settings.total_changes(), changes);
+}
+#[cfg(windows)]
+#[test]
+fn final_folder_check_rejects_replaced_root_even_when_selected_source_identity_stays_current() {
+    let mut f = Fixture::new();
+    let root = f.root.join("selected");
+    fs::create_dir(&root).unwrap();
+    let source = root.join("photo.jpg");
+    fs::rename(&f.selection.path, &source).unwrap();
+    f.selection.root = root.to_string_lossy().into_owned();
+    f.selection.path = source.to_string_lossy().into_owned();
+    f.index
+        .execute(
+            "UPDATE media SET root=?1,path=?2",
+            params![f.selection.root, f.selection.path],
+        )
+        .unwrap();
+    f.settings
+        .execute(
+            "UPDATE user_data SET value=?1 WHERE key='openphoto.workspaces'",
+            [serde_json::json!([{"id":"one","roots":[f.selection.root]}]).to_string()],
+        )
+        .unwrap();
+    let held = held_review(&f);
+    inventory_pass(&f, &held);
+    let old = f.root.join("retained");
+    let moved_source = f.root.join("moved.jpg");
+    fs::rename(&f.selection.path, &moved_source).unwrap();
+    fs::rename(&root, &old).unwrap();
+    fs::create_dir(&root).unwrap();
+    fs::rename(&moved_source, &f.selection.path).unwrap();
+    held.observations[0]
+        .as_ref()
+        .unwrap()
+        .recheck(Path::new(&f.selection.path))
+        .unwrap();
+    inventory_pass(&f, &held);
+    assert!(held
+        .recheck(std::slice::from_ref(&f.selection), &|| Ok(()))
+        .unwrap_err()
+        .contains("folder identity changed"));
+    drop(held);
+    fs::remove_dir(&old).unwrap();
+    assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
+}
+#[test]
+fn noncurrent_sources_do_not_open_roots_or_gain_recorded_folder_identity() {
+    let f = Fixture::new();
+    f.index
+        .execute("UPDATE media SET source_version=NULL", [])
+        .unwrap();
+    let held = held_review(&f);
+    assert!(held.folders.is_empty());
+    assert!(held.content(std::slice::from_ref(&f.selection)).unwrap()[0].is_none());
+    let f = Fixture::new();
+    let mut held = held_review(&f);
+    held.folders.clear();
+    assert!(held.content(std::slice::from_ref(&f.selection)).is_err());
+}
 #[test]
 fn replacement_after_inventory_fails_even_when_bytes_and_timestamp_match() {
     let f = Fixture::new();

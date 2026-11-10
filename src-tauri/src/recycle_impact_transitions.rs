@@ -323,6 +323,7 @@ mod tests {
     fn content() -> Vec<Option<ContentIdentity>> {
         vec![Some(ContentIdentity {
             recorded_xmp_identity: None,
+            recorded_root_identity: None,
             bytes: 7,
             sha256: HASH.into(),
         })]
@@ -371,11 +372,13 @@ mod tests {
             None,
             Some(ContentIdentity {
                 recorded_xmp_identity: None,
+                recorded_root_identity: None,
                 bytes: 8,
                 sha256: HASH.into(),
             }),
             Some(ContentIdentity {
                 recorded_xmp_identity: None,
+                recorded_root_identity: None,
                 bytes: 7,
                 sha256: "1".repeat(64),
             }),

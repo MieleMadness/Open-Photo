@@ -55,6 +55,7 @@ pub(crate) struct ContentIdentity {
     pub(crate) bytes: u64,
     pub(crate) sha256: String,
     pub(crate) recorded_xmp_identity: Option<String>,
+    pub(crate) recorded_root_identity: Option<String>,
 }
 impl ContentIdentity {
     pub(crate) fn verified_version(value: &str) -> Option<Self> {
@@ -72,6 +73,7 @@ impl ContentIdentity {
             bytes: fields[1].parse().ok()?,
             sha256: fields[4].to_ascii_lowercase(),
             recorded_xmp_identity: None,
+            recorded_root_identity: None,
         })
     }
 }

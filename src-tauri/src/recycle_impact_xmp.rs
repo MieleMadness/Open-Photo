@@ -671,6 +671,7 @@ mod tests {
     fn verified(hash: &str) -> Vec<Option<ContentIdentity>> {
         vec![Some(ContentIdentity {
             recorded_xmp_identity: None,
+            recorded_root_identity: None,
             bytes: 42,
             sha256: hash.into(),
         })]
@@ -791,6 +792,7 @@ mod tests {
         content.extend([
             Some(ContentIdentity {
                 recorded_xmp_identity: None,
+                recorded_root_identity: None,
                 bytes: 99,
                 sha256: "a".repeat(64),
             }),

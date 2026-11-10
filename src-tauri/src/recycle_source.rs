@@ -1,5 +1,8 @@
 //! Transient identity observations for cleanup's advisory read, never execution receipts.
 use std::{fs::File, path::Path};
+#[path = "recycle_folder.rs"]
+mod folder;
+pub(crate) use folder::FolderObservation;
 
 #[derive(Debug, PartialEq, Eq)]
 struct Identity {
@@ -40,6 +43,10 @@ impl Observation {
 
 #[cfg(windows)]
 fn identity(file: &File) -> Result<Identity, String> {
+    identity_kind(file, false)
+}
+#[cfg(windows)]
+fn identity_kind(file: &File, directory: bool) -> Result<Identity, String> {
     use std::{mem::MaybeUninit, os::windows::io::AsRawHandle};
     use windows_sys::Win32::Storage::FileSystem::{
         FileIdInfo, FileStandardInfo, GetFileInformationByHandleEx, FILE_ID_INFO,
@@ -77,7 +84,7 @@ fn identity(file: &File) -> Result<Identity, String> {
         || id.FileId.Identifier == [0; 16]
         || standard.NumberOfLinks == 0
         || standard.DeletePending
-        || standard.Directory
+        || standard.Directory != directory
     {
         return Err("Physical source identity is unresolved; separate review required".into());
     }

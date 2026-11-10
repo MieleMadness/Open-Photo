@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.116
+# Safe library cleanup — local 0.56.117
+
+## Selected-root observations and XMP folder identity — local 0.56.117
+
+Cleanup now retains Windows handles for the current roots of verified selected originals through both saved-reference passes. It rejects late folder replacement even if the same original is moved back into its old path, and adds a separate candidate when a saved XMP folder identity matches an exact selected root. Recorded locations are never opened by the metadata scanner.
+
+This supplies a prerequisite for future recovery-file checks, not complete parent-chain protection, historical identity continuity, source/sidecar ownership or access authorization. Stage 2 stays incomplete and recycling/undo stays disabled. See [scope and evidence](LOCAL_CLEANUP_XMP_ROOT_OBSERVATIONS_0_56_117.md).
 
 ## Retained source observations and XMP identity evidence — local 0.56.116
 
@@ -119,6 +125,8 @@ There is no execution endpoint, recycle token, delete button or undo promise in 
 - Add disposable synthetic fixtures for preview/execution tampering, identity races, unsupported volumes, sidecars/Live pairs, partial shell failure, restart recovery and occupied restore destinations. Actual shell/installer/drive acceptance remains a pre-V1 gate, separate from unit tests. Do not exercise user media to validate this feature.
 
 ## Local validation
+
+0.56.117 passed 612 frontend tests across 85 files, 625 full native tests (9 ignored), 135 focused frontend and 117 focused cleanup native cases, TypeScript/build, warnings-denied Clippy, combined-feature compilation and Rust formatting. Mocked light/dark/narrow root-identity caveats and existing safeguards passed. All 68 original hashes match; generated output remains on D:. See [the selected-root checkpoint](LOCAL_CLEANUP_XMP_ROOT_OBSERVATIONS_0_56_117.md).
 
 0.56.116 passed 604 frontend tests across 85 files, 614 full native tests (9 opt-in/child modes ignored), 127 focused frontend and 106 focused cleanup native cases, TypeScript/build, warnings-denied Clippy, combined-feature compilation and Rust formatting. Synthetic light/dark/narrow identity/history caveat and existing safety guards passed. All 68 original hashes match; generated output uses D:. See [the retained-observation and identity checkpoint](LOCAL_CLEANUP_XMP_SOURCE_IDENTITIES_0_56_116.md).
 

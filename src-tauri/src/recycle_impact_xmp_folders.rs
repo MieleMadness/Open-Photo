@@ -1,4 +1,4 @@
-//! Recorded folder coverage only. Never open folders or grant source access.
+//! Saved folder metadata and native selected-root observations; never open recorded paths.
 use super::*;
 impl Scan<'_> {
     pub(super) fn xmp_folder_references(&mut self, db: &Connection) -> Result<(), String> {
@@ -6,6 +6,15 @@ impl Scan<'_> {
             return Ok(());
         }
         self.note("Recorded XMP folder bindings describe saved folder coverage, not media use, verified physical identity or current access");
+        self.note("XMP folder identity matches compare stored values with retained selected-root observations; historical IDs can be reused and no historical continuity, parent-chain protection or access grant is established");
+        if self
+            .content
+            .iter()
+            .flatten()
+            .any(|source| source.recorded_root_identity.is_none())
+        {
+            self.note("Some current originals lack a comparable selected-root identity; their XMP folder identity relationships were not checked");
+        }
         let size="length(CAST(workspace AS BLOB))+length(CAST(root AS BLOB))+length(CAST(identity AS BLOB))";
         let bounded = |column: &str| format!("CASE WHEN {size}<=?1 THEN {column} END");
         let sql = format!(
@@ -43,6 +52,7 @@ impl Scan<'_> {
                 &serde_json::to_vec(&(&workspace, &root, &identity)).map_err(|e| e.to_string())?,
             )?;
             for selected in 0..self.keys.len() {
+                (self.check)()?;
                 if within(&self.keys[selected], &root_key) {
                     self.add(
                         selected,
@@ -61,6 +71,30 @@ impl Scan<'_> {
                             source_snapshot: None,
                         },
                     )?;
+                    if self.content[selected]
+                        .as_ref()
+                        .and_then(|source| source.recorded_root_identity.as_ref())
+                        .is_some_and(|observed| observed == &identity)
+                        && key(&self.report.items[selected].root)? == root_key
+                    {
+                        self.add(
+                            selected,
+                            Reference {
+                                kind: "xmp_folder_identity",
+                                workspace_id: Some(workspace.clone()),
+                                workspace_name: self
+                                    .names
+                                    .get(&workspace)
+                                    .filter(|name| !name.is_empty())
+                                    .cloned(),
+                                name: "Observed XMP folder identity".into(),
+                                id: root.clone(),
+                                revision: None,
+                                history_id: None,
+                                source_snapshot: None,
+                            },
+                        )?;
+                    }
                 }
             }
         }
@@ -85,6 +119,101 @@ mod tests {
             rusqlite::params![workspace, root, identity],
         )
         .unwrap();
+    }
+    fn observed(identity: Option<&str>) -> Vec<Option<ContentIdentity>> {
+        vec![Some(ContentIdentity {
+            bytes: 42,
+            sha256: "a".repeat(64),
+            recorded_xmp_identity: None,
+            recorded_root_identity: identity.map(str::to_string),
+        })]
+    }
+    #[test]
+    fn folder_identity_evidence_requires_current_content_exact_selected_root_and_matching_value() {
+        let db = fixture();
+        insert(&db, "removed", ROOT, "1:2:3");
+        let changes = db.total_changes();
+        for (identity, matched) in [(Some("1:2:3"), true), (Some("1:2:4"), false), (None, false)] {
+            let (report, _) =
+                scan_with_content(&db, None, &selection(), &observed(identity), &|| Ok(()))
+                    .unwrap();
+            let refs: Vec<_> = report.items[0]
+                .references
+                .iter()
+                .filter(|r| r.kind == "xmp_folder_identity")
+                .collect();
+            assert_eq!(!refs.is_empty(), matched);
+            if let Some(reference) = refs.first() {
+                assert_eq!(reference.id, ROOT);
+                assert_eq!(reference.workspace_id.as_deref(), Some("removed"));
+                assert!(
+                    reference.workspace_name.is_none()
+                        && reference.revision.is_none()
+                        && reference.history_id.is_none()
+                        && reference.source_snapshot.is_none()
+                );
+            }
+            if identity.is_none() {
+                assert!(report
+                    .limitations
+                    .iter()
+                    .any(|note| note.contains("lack a comparable selected-root identity")));
+            }
+            assert!(!report.complete);
+        }
+        let (report, _) = scan(&db, None, &selection(), &|| Ok(())).unwrap();
+        assert!(!report.items[0]
+            .references
+            .iter()
+            .any(|r| r.kind == "xmp_folder_identity"));
+        assert_eq!(db.total_changes(), changes);
+    }
+    #[test]
+    fn folder_identity_evidence_preserves_case_records_and_never_infers_unselected_parent_identity()
+    {
+        let db = fixture();
+        insert(&db, "old", ROOT, "1:2:3");
+        insert(&db, "old", &ROOT.to_ascii_lowercase(), "1:2:3");
+        insert(&db, "parent", "C:\\", "1:2:3");
+        let (report, _) = scan_with_content(
+            &db,
+            None,
+            &selection(),
+            &observed(Some("1:2:3")),
+            &|| Ok(()),
+        )
+        .unwrap();
+        let refs: Vec<_> = report.items[0]
+            .references
+            .iter()
+            .filter(|r| r.kind == "xmp_folder_identity")
+            .collect();
+        assert_eq!(refs.len(), 2);
+        assert!(refs
+            .iter()
+            .all(|r| r.workspace_id.as_deref() == Some("old")));
+        assert!(report
+            .limitations
+            .iter()
+            .any(|note| note.contains("historical IDs can be reused")));
+    }
+    #[test]
+    fn observed_folder_evidence_uses_the_shared_candidate_limit() {
+        let db = fixture();
+        for id in 0..127 {
+            insert(&db, &format!("old-{id}"), ROOT, "1:2:3");
+        }
+        let content = observed(Some("1:2:3"));
+        let (report, _) = scan_with_content(&db, None, &selection(), &content, &|| Ok(())).unwrap();
+        assert_eq!(report.items[0].references.len(), 256);
+        insert(&db, "extra", ROOT, "1:2:3");
+        let changes = db.total_changes();
+        assert!(
+            scan_with_content(&db, None, &selection(), &content, &|| Ok(()))
+                .unwrap_err()
+                .contains("256 candidates")
+        );
+        assert_eq!(db.total_changes(), changes);
     }
     #[test]
     fn removed_workspace_binding_is_a_lexical_candidate_without_filesystem_access() {
