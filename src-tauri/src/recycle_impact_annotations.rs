@@ -51,6 +51,19 @@ fn decode<T: serde::de::DeserializeOwned>(raw: &str) -> Result<BTreeMap<String, 
     }
 }
 impl Scan<'_> {
+    pub(super) fn people_names_value(&mut self, raw: &str) -> Result<(), String> {
+        // Preserve the renderer's reserved envelope/version semantics, then reject duplicate keys.
+        decode_setting(raw)?;
+        let names = decode::<String>(raw)?;
+        self.note("Legacy People name preferences and retained settings history are fingerprinted privately; their opaque IDs are not mapped to current people, paths, workspaces or media ownership");
+        for (id, name) in names {
+            self.entry()?;
+            if id.len() > 1024 || name.len() > 4096 {
+                return Err("Legacy People name preferences exceed the review field bounds".into());
+            }
+        }
+        Ok(())
+    }
     fn annotation_path(&mut self, path: &str) -> Result<String, String> {
         (self.check)()?;
         self.paths += 1;

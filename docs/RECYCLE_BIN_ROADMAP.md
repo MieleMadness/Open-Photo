@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.131
+# Safe library cleanup — local 0.56.132
+
+## People work and legacy-name observation — local 0.56.132
+
+Cleanup now observes foreground People grouping and naming through their queued work, native responses and compatibility saves. Renderer-local ordering and scope checks prevent stale follow-ups and older foreground grouping from reimporting a name after a later rename. Opening the App preserves existing name preferences.
+
+Current and retained legacy name preferences now participate in private metadata fingerprints and cleanup save guards. Their opaque IDs are not mapped to media owners. Background/cross-process work, remaining owners and aliases stay outstanding; recycling and undo remain disabled. See [scope and evidence](LOCAL_CLEANUP_PEOPLE_WORK_0_56_132.md).
 
 ## Saved face/person cache inventory — local 0.56.131
 

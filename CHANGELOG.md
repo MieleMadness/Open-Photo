@@ -1,3 +1,10 @@
+## 0.56.132 — local People work and legacy-name observation (unreleased)
+
+- Track foreground grouping and naming from queued intent through both native responses and compatibility saves, retaining observation after unmount and suppressing obsolete scope/generation callbacks.
+- Order renderer-local People mutations, coalesce superseded queued refreshes, use newly saved names for later grouping and keep retry-to-refresh work continuously observed. Preserve existing names on App mount.
+- Add current/retained legacy name preferences to private bounded metadata fingerprints and cleanup save guards; reject malformed/unsupported maps without repair and never treat opaque IDs as media ownership.
+- Retain background/cross-process work, remaining owners, aliases and execution policy as outstanding. Recycling, undo and destructive cleanup stay disabled; installed/physical acceptance remains deferred near V1. See [scope and evidence](docs/LOCAL_CLEANUP_PEOPLE_WORK_0_56_132.md).
+
 ## 0.56.131 — local face/person cache inventory (unreleased)
 
 - Open the existing People cache read-only in both freshness passes, inspecting saved people, assignments, index records, embeddings and source-version bindings without initializing stores, loading models or opening recorded media.

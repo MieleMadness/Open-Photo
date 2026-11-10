@@ -31,6 +31,19 @@ beforeEach(()=>{vi.spyOn(HTMLMediaElement.prototype,"pause").mockImplementation(
 });
 afterEach(async()=>{cleanup();await act(async()=>{});vi.resetAllMocks();vi.restoreAllMocks();vi.unstubAllGlobals();});
 function openFolders(){fireEvent.click(screen.getByRole("button",{name:"Folders"}));}
+it("opens the library without rewriting existing versioned People-name preferences",async()=>{
+  const original=JSON.stringify({schemaVersion:1,value:{"legacy-person":"Earlier name"}});localStorage.setItem("openphoto.peopleNames",original);
+  render(<App/>);await screen.findByText("alpha-0.jpg");await act(async()=>{});expect(localStorage.getItem("openphoto.peopleNames")).toBe(original);
+});
+it("wires People naming through the native response and compatibility save",async()=>{
+  localStorage.setItem("openphoto.ai.optin","true");localStorage.setItem("openphoto.peopleNames",JSON.stringify({"person-one":"Earlier name"}));let finish!:()=>void;
+  const group={id:"person-one",name:"",members:[{root:A,path:`${A}\\photo-0.jpg`,face_index:0,x:1,y:1,width:1,height:1,score:0.9}]};
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{if(command==="ai_people_groups")return [group];if(command==="ai_face_index_status")return {faces:1,indexed_images:1};if(command==="ai_name_person")return new Promise<void>(resolve=>{finish=resolve;});return fallback(command,args);});
+  render(<App/>);await screen.findByText("alpha-0.jpg");fireEvent.click(screen.getByRole("button",{name:"People"}));await screen.findByRole("heading",{name:"Earlier name"});
+  fireEvent.click(screen.getByRole("button",{name:"Name person"}));fireEvent.change(screen.getByLabelText("Person name (leave blank to remove)"),{target:{value:"Updated name"}});fireEvent.click(screen.getByRole("button",{name:"Save name"}));
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith("ai_name_person",{id:"person-one",name:"Updated name"}));expect(JSON.parse(localStorage.getItem("openphoto.peopleNames")!)["person-one"]).toBe("Earlier name");
+  await act(async()=>{finish();});await screen.findByRole("heading",{name:"Updated name"});expect(JSON.parse(localStorage.getItem("openphoto.peopleNames")!)["person-one"]).toBe("Updated name");
+});
 function createWorkspaceFromFolders(name:string){openFolders();fireEvent.change(screen.getByRole("combobox",{name:"Active workspace"}),{target:{value:"__new__"}});fireEvent.change(screen.getByLabelText("Workspace name"),{target:{value:name}});fireEvent.click(screen.getByRole("button",{name:"Create"}));}
 it("persists a stock accent choice from Settings",async()=>{
   render(<App/>);await screen.findByText("alpha-0.jpg");fireEvent.click(screen.getByRole("button",{name:"Settings"}));

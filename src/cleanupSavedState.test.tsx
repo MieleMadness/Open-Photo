@@ -10,6 +10,7 @@ import {reviewCleanup,type CleanupReview} from "./cleanupReview";
 import {LibraryCleanupReview} from "./LibraryCleanupReview";
 import {cleanupSavedState} from "./cleanupSavedState";
 import {useAiIndex} from "./useAiIndex";
+import {usePeopleWork} from "./usePeopleWork";
 import {NumberField} from "./EditorFields";
 
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
@@ -28,6 +29,21 @@ function session(driver:(value:{title:string},revision:number)=>Promise<number>)
 function count(command:string){return vi.mocked(invoke).mock.calls.filter(([name])=>name===command).length;}
 function open(){fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));}
 function check(){fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));}
+function peopleOptions(){return {scope:"one",generation:{current:0},roots:["C:/Pictures"],desktop:true,enabled:true,names:{},onGroups:()=>{},onNames:()=>{},onNamed:()=>{},onError:()=>{}};}
+it("blocks cleanup while a failed People status response leaves grouping pending after unmount",async()=>{
+  const grouped=deferred<unknown[]>([]),normal=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{if(command==="ai_people_groups")return grouped.promise;if(command==="ai_face_index_status")throw Error("Status unavailable");return normal(command,args);});
+  const view=renderHook(()=>usePeopleWork(peopleOptions()));let work!:Promise<void>;act(()=>{work=view.result.current.refresh();});await act(async()=>{});view.unmount();
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/resolve pending saves/);expect(count("start_library_recycle_review")).toBe(0);expect(projectSaveState().pending).toBe(true);
+  await act(async()=>{grouped.resolve([]);await work;});expect(projectSaveState().pending).toBe(false);
+});
+it("invalidates a completed cleanup report as soon as People grouping begins",async()=>{
+  const grouped=deferred<unknown[]>([]),normal=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="ai_people_groups"?grouped.promise:command==="ai_face_index_status"?{faces:0,indexed_images:0}:normal(command,args));
+  const people=renderHook(()=>usePeopleWork(peopleOptions()));render(<LibraryCleanupReview workspaceId="one" selection={selection} snapshot={{}} scope="one"/>);open();check();await screen.findByText("Matches saved snapshot");
+  let work!:Promise<void>;act(()=>{work=people.result.current.refresh();});expect(screen.queryByText("Matches saved snapshot")).toBeNull();expect((screen.getByRole("button",{name:"Check selected files"}) as HTMLButtonElement).disabled).toBe(true);await act(async()=>{grouped.resolve([]);await work;});
+  expect(screen.queryByText("Matches saved snapshot")).toBeNull();expect(screen.getByText(/Saved work changed/)).toBeTruthy();check();await screen.findByText("Matches saved snapshot");
+});
 beforeEach(async()=>{
   cleanupTasks=[];owners=[];localStorage.clear();vi.mocked(invoke).mockReset();let id=0;
   vi.mocked(invoke).mockImplementation(async(command)=>{
@@ -37,7 +53,7 @@ beforeEach(async()=>{
     return [];
   });
   saveSetting("openphoto.workspaces",'[{"id":"one","name":"Library","root":"C:/Pictures"}]');
-  saveSetting("openphoto.collections","[]");saveSetting("openphoto.ratings","{}");saveSetting("openphoto.duplicateReview","{}");saveSetting("openphoto.ai.optin","false");saveSetting("openphoto.ai.device","cpu");await flushSettings();vi.mocked(invoke).mockClear();
+  saveSetting("openphoto.collections","[]");saveSetting("openphoto.ratings","{}");saveSetting("openphoto.duplicateReview","{}");saveSetting("openphoto.ai.optin","false");saveSetting("openphoto.ai.device","cpu");saveSetting("openphoto.peopleNames","{}");await flushSettings();vi.mocked(invoke).mockClear();
 });
 afterEach(async()=>{
   cleanup();owners.forEach(owner=>{owner.discard();owner.release();});
@@ -81,6 +97,7 @@ it("ignores unrelated appearance settings when checking saved-reference stabilit
   reply.resolve(report());await expect(pending).resolves.toMatchObject({read_only:true});
 });
 const annotationValues=[
+  ["openphoto.peopleNames",'{"person":"Private name"}'],
   ["openphoto.ai.optin","true"],
   ["openphoto.ai.device","directml"],
   ["openphoto.ratings",'{"C:/Pictures/one.jpg":5}'],

@@ -21,6 +21,9 @@ mod legacy;
 mod ocr_cache;
 #[path = "recycle_impact_people_cache.rs"]
 mod people_cache;
+#[cfg(test)]
+#[path = "recycle_impact_people_names_tests.rs"]
+mod people_names_tests;
 #[path = "recycle_impact_transitions.rs"]
 mod transitions;
 #[path = "recycle_impact_video_cache.rs"]
@@ -306,6 +309,10 @@ impl Scan<'_> {
         if let Some(value) = self.setting_bounded(db, "openphoto.ai.device", 256)? {
             label(&value, 128)?;
         }
+        let names = self
+            .setting_bounded(db, "openphoto.peopleNames", MAX_ROW)?
+            .unwrap_or_else(|| "{}".into());
+        self.people_names_value(&names)?;
         self.settings_history(db)
     }
     fn workspace_value(&mut self, raw: &str, history: Option<i64>) -> Result<(), String> {
@@ -705,7 +712,7 @@ pub(crate) fn scan_with_stores(
         scan.record(b"unavailable")?;
         scan.note("People cache store is unavailable; saved face records, people, assignments and source-version bindings were not checked");
     }
-    scan.note("Legacy People name preferences, foreground People mutation tracking and other AI result stores remain unchecked");
+    scan.note("Other windows/processes, background People indexing/grouping lifetimes and other AI result stores remain unchecked");
     scan.report.limitations.sort();
     scan.report.limitations.dedup();
     check()?;
