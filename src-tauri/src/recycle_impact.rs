@@ -19,6 +19,8 @@ mod image_cache;
 mod legacy;
 #[path = "recycle_impact_transitions.rs"]
 mod transitions;
+#[path = "recycle_impact_video_cache.rs"]
+mod video_cache;
 #[path = "recycle_impact_xmp.rs"]
 mod xmp;
 #[path = "recycle_impact_xmp_folders.rs"]
@@ -675,9 +677,11 @@ pub(crate) fn scan_with_stores(
         scan.image_cache_references(&tx)?;
     } else {
         scan.record(b"unavailable")?;
-        scan.note("Image search cache store is unavailable; saved image embeddings and source-version bindings were not checked");
+        scan.note("Image/video search cache store is unavailable; saved embeddings, video index/frame work and source-version bindings were not checked");
     }
-    scan.note("Video frame results/staging, recognized text, face/person assignments and other AI result stores remain unchecked");
+    scan.note(
+        "Recognized text, face/person assignments and other AI result stores remain unchecked",
+    );
     scan.report.limitations.sort();
     scan.report.limitations.dedup();
     check()?;

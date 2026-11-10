@@ -1,5 +1,75 @@
 // Included inside the disposable-fixture test module; never touches user media.
 #[test]
+fn video_cache_adapter_preserves_existing_staging_and_observes_fresh_payload_changes() {
+    let f = Fixture::new();
+    let path = f.root.join("ai-embeddings.sqlite");
+    let db = Connection::open(&path).unwrap();
+    crate::video_semantic::initialize(&db).unwrap();
+    db.execute(
+        "INSERT INTO video_index_state VALUES(?1,?2,1,18,'fixture')",
+        params![f.selection.root, f.selection.path],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO video_frames VALUES(?1,?2,1,18,'fixture',1.25,zeroblob(2048))",
+        params![f.selection.root, f.selection.path],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO video_frame_work VALUES(?1,?2,1,18,'fixture',0,1.25,-1,0,127,255,NULL)",
+        params![f.selection.root, f.selection.path],
+    )
+    .unwrap();
+    drop(db);
+    let original = fs::read(&path).unwrap();
+    let held = held_review(&f);
+    let selected = std::slice::from_ref(&f.selection);
+    let content = held.content(selected).unwrap();
+    let scan = |db: &Connection| {
+        crate::recycle_impact::scan_with_stores(
+            &f.settings,
+            crate::recycle_impact::Stores {
+                image_cache: Some(db),
+                ..Default::default()
+            },
+            selected,
+            &content,
+            &|| Ok(()),
+        )
+        .unwrap()
+    };
+    let first = readonly(&path).unwrap();
+    let (impact, stamp) = scan(&first);
+    assert_eq!(
+        serde_json::to_value(impact).unwrap()["items"][0]["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["kind"] == "ai_cache")
+            .count(),
+        3
+    );
+    assert_eq!(first.total_changes(), 0);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(first.execute("DELETE FROM video_frame_work", []).is_err());
+    Connection::open(&path)
+        .unwrap()
+        .execute("UPDATE video_frame_work SET vector=zeroblob(2048)", [])
+        .unwrap();
+    let fresh = readonly(&path).unwrap();
+    assert_ne!(stamp, scan(&fresh).1);
+    assert_eq!(fresh.total_changes(), 0);
+    assert_eq!(
+        fresh
+            .query_row("SELECT count(*) FROM video_frame_work", [], |r| r
+                .get::<_, usize>(0))
+            .unwrap(),
+        1
+    );
+    held.recheck(selected, &|| Ok(())).unwrap();
+    assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
+}
+#[test]
 fn image_cache_adapter_is_read_only_without_creation_migration_or_stale_payload_acceptance() {
     let f = Fixture::new();
     let path = f.root.join("ai-embeddings.sqlite");

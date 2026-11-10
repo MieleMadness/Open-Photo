@@ -1,3 +1,9 @@
+## Saved video-search cache inventory — local 0.56.129
+
+Cleanup review now includes saved video-search index records, published frames and intermediate frame work in both read-only cache observations. Each frame/sample remains a separate library-wide path candidate; samples without embeddings are retained without claiming an active worker or current usable result.
+
+Metadata and bounded embedding bytes share the existing scan limits and remain private to the local fingerprint. OCR and people-result stores, alias coverage and execution policy remain outstanding. Recycling and undo stay disabled. See [scope and evidence](docs/LOCAL_CLEANUP_VIDEO_CACHE_0_56_129.md).
+
 ## Saved image-search cache inventory — local 0.56.128
 
 Cleanup review now opens the existing image-search cache read-only and includes saved embeddings and published/staged source-version bindings in both freshness passes. These are library-wide lexical candidates; no workspace ownership, current result availability or physical identity is inferred.

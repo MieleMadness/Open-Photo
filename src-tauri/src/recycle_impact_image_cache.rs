@@ -14,24 +14,28 @@ impl Scan<'_> {
                 self.image_cache_versions(db, table)?;
             }
         }
+        self.video_cache_references(db)?;
         Ok(())
     }
-    fn image_cache_candidate(
+    pub(super) fn search_cache_candidate(
         &mut self,
         root: &str,
         path: &str,
         table: &str,
+        record_key: Option<&str>,
         name: &str,
     ) -> Result<(), String> {
         let root_key = key(root)?;
         let path_key = key(path)?;
         if !within(&path_key, &root_key) {
-            return Err("Image search cache path is outside its saved folder".into());
+            return Err("Search cache path is outside its saved folder".into());
         }
-        let id = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&(table, root, path)).map_err(|e| e.to_string())?)
-        );
+        let encoded = match record_key {
+            Some(record_key) => serde_json::to_vec(&(table, root, path, record_key)),
+            None => serde_json::to_vec(&(table, root, path)),
+        }
+        .map_err(|e| e.to_string())?;
+        let id = format!("{:x}", Sha256::digest(encoded));
         for index in 0..self.keys.len() {
             (self.check)()?;
             if self.keys[index] == path_key {
@@ -114,10 +118,11 @@ impl Scan<'_> {
                     .map_err(|e| e.to_string())?,
             )?;
             self.record(&vector)?;
-            self.image_cache_candidate(
+            self.search_cache_candidate(
                 &root,
                 &path,
                 "semantic_embeddings",
+                None,
                 "Saved image search embedding",
             )?;
         }
@@ -159,10 +164,11 @@ impl Scan<'_> {
             self.record(
                 &serde_json::to_vec(&(&root, &path, &version)).map_err(|e| e.to_string())?,
             )?;
-            self.image_cache_candidate(
+            self.search_cache_candidate(
                 &root,
                 &path,
                 table,
+                None,
                 if table == "ai_source_versions" {
                     "Saved search-cache source binding"
                 } else {
@@ -318,7 +324,7 @@ mod tests {
             .0
             .limitations
             .iter()
-            .any(|s| s.contains("Image search cache store is unavailable")));
+            .any(|s| s.contains("Image/video search cache store is unavailable")));
     }
     #[test]
     fn invalid_embedding_fields_types_duplicates_and_oversized_rows_refuse_review() {

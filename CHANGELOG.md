@@ -1,3 +1,10 @@
+## 0.56.129 — local video-search cache inventory (unreleased)
+
+- Inspect saved video index, published-frame and intermediate sample records within both existing read-only search-cache snapshots; never decode media, resume inference or initialize/migrate a store.
+- Fingerprint every bounded saved field and embedding byte, including unrelated rows, skipped samples and table/record changes; retain shared scan limits and reject unsupported/malformed metadata.
+- Reuse library-wide saved-cache candidates with distinct frame/sample IDs, readable times and embedding-presence labels; keep vectors, model keys and visual signatures out of responses.
+- Leave OCR/people cache inventory, aliases, ownership and execution policy outstanding. Recycling, undo and destructive cleanup stay disabled; installed/physical acceptance remains deferred near V1. See [scope and evidence](docs/LOCAL_CLEANUP_VIDEO_CACHE_0_56_129.md).
+
 ## 0.56.128 — local image-search cache inventory (unreleased)
 
 - Inspect existing image-search embeddings and published/staged cache source-version bindings without creating/migrating stores, loading models or opening recorded source paths.
