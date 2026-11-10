@@ -9,6 +9,8 @@ const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ROW: usize = 2 * 1024 * 1024;
 const MAX_DOCUMENTS: usize = 1000;
 const MAX_REFERENCES: usize = 256;
+#[path = "recycle_impact_annotations.rs"]
+mod annotations;
 #[path = "recycle_impact_legacy.rs"]
 mod legacy;
 #[path = "recycle_impact_transitions.rs"]
@@ -246,9 +248,17 @@ impl Scan<'_> {
         Ok(())
     }
     fn setting(&mut self, db: &Connection, name: &str) -> Result<Option<String>, String> {
+        self.setting_bounded(db, name, self.remaining)
+    }
+    fn setting_bounded(
+        &mut self,
+        db: &Connection,
+        name: &str,
+        limit: usize,
+    ) -> Result<Option<String>, String> {
         let value: Option<(usize, Option<String>)> = db.query_row(
             "SELECT length(CAST(value AS BLOB)),CASE WHEN length(CAST(value AS BLOB))<=?1 THEN value END FROM user_data WHERE key=?2",
-            rusqlite::params![self.remaining, name], |r| Ok((r.get(0)?, r.get(1)?)),
+            rusqlite::params![limit.min(self.remaining), name], |r| Ok((r.get(0)?, r.get(1)?)),
         ).optional().map_err(|_| "Saved reference settings are unavailable")?;
         self.record(name.as_bytes())?;
         match value {
@@ -272,6 +282,12 @@ impl Scan<'_> {
             .setting(db, "openphoto.collections")?
             .unwrap_or_else(|| "[]".into());
         self.collection_value(&raw, None)?;
+        for name in ["openphoto.ratings", "openphoto.duplicateReview"] {
+            let raw = self
+                .setting_bounded(db, name, MAX_ROW)?
+                .unwrap_or_else(|| "{}".into());
+            self.annotation_value(name, &raw, None)?;
+        }
         self.settings_history(db)
     }
     fn workspace_value(&mut self, raw: &str, history: Option<i64>) -> Result<(), String> {

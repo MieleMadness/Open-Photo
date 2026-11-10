@@ -25,6 +25,34 @@ afterEach(()=>{cleanup();vi.resetAllMocks();});
 function open(){fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));}
 function check(){fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));}
 
+it.each([
+  ["global_rating","Saved rating","Rating: 5 stars"],
+  ["global_rating_history","Earlier rating","Cleared rating"],
+  ["global_keep","Saved preferred-copy choice","Preferred copy"],
+  ["global_keep_history","Earlier preferred-copy choice","Preferred copy"],
+  ["global_comparison","Saved comparison","Compared file"],
+  ["global_comparison_history","Earlier comparison","Compared file"],
+] as const)("shows %s as library-wide metadata without a fabricated workspace",async(kind,label,name)=>{
+  const value=report();value.impact.items[0].references=[{kind,workspace_id:null,workspace_name:null,name,id:"a".repeat(64),revision:null,history_id:kind.endsWith("_history")?7:null}];nativeReview.mockResolvedValue(value);
+  render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText(name);
+  expect(screen.getByText(new RegExp(label+":"))).toBeTruthy();expect(screen.getByText(/library-wide saved metadata; ownership and aliases unchecked/)).toBeTruthy();
+  expect(screen.queryByText(/Unavailable or unnamed workspace/)).toBeNull();expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();
+});
+it.each(["current","changed","unavailable","unverified"] as const)("allows lexical annotation candidates for %s originals",async status=>{
+  const value=report();value.items[0].status=status;value.impact.items[0].references=[{kind:"global_keep",workspace_id:null,workspace_name:null,name:"Preferred copy",id:"a".repeat(64),revision:null,history_id:null}];nativeReview.mockResolvedValue(value);
+  await expect(reviewCleanup("one",selection)).resolves.toEqual(value);
+});
+it.each([
+  {workspace_id:"one"},{workspace_name:"Library"},{revision:1},{history_id:7},{id:"row"},{id:"A".repeat(64)},{source_snapshot:"a".repeat(64)},
+])("rejects malformed or misowned global metadata %j",async invalid=>{
+  const value=report();value.impact.items[0].references=[{kind:"global_rating",workspace_id:null,workspace_name:null,name:"Rating: 5 stars",id:"a".repeat(64),revision:null,history_id:null,...invalid}];nativeReview.mockResolvedValue(value);
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/inventory is incomplete or invalid/);
+});
+it.each([null,-1,1.5,9007199254740992])("rejects invalid earlier annotation identity %s",async history_id=>{
+  const value=report();value.impact.items[0].references=[{kind:"global_rating_history",workspace_id:null,workspace_name:null,name:"Rating: 5 stars",id:"a".repeat(64),revision:null,history_id}];nativeReview.mockResolvedValue(value);
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/inventory is incomplete or invalid/);
+});
+
 const stageName=".openphoto-xmp-123-7-456.tmp";
 it.each(["current","changed","unavailable","unverified"] as const)("shows historical XMP creation records for %s originals without claiming ownership",async status=>{
   const value=report();value.items[0].status=status;value.impact.items[0].references=[{kind:"xmp_stage_creation",workspace_id:"removed",workspace_name:null,name:stageName,id:"7",revision:null,history_id:null}];nativeReview.mockResolvedValue(value);

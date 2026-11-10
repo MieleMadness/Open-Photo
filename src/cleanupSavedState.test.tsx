@@ -36,7 +36,7 @@ beforeEach(async()=>{
     return [];
   });
   saveSetting("openphoto.workspaces",'[{"id":"one","name":"Library","root":"C:/Pictures"}]');
-  saveSetting("openphoto.collections","[]");await flushSettings();vi.mocked(invoke).mockClear();
+  saveSetting("openphoto.collections","[]");saveSetting("openphoto.ratings","{}");saveSetting("openphoto.duplicateReview","{}");await flushSettings();vi.mocked(invoke).mockClear();
 });
 afterEach(async()=>{
   cleanup();owners.forEach(owner=>{owner.discard();owner.release();});
@@ -78,6 +78,35 @@ it("ignores unrelated appearance settings when checking saved-reference stabilit
   saveSetting("openphoto.theme","dark");await flushSettings();
   expect(count("cancel_library_recycle_review")).toBe(0);
   reply.resolve(report());await expect(pending).resolves.toMatchObject({read_only:true});
+});
+const annotationValues=[
+  ["openphoto.ratings",'{"C:/Pictures/one.jpg":5}'],
+  ["openphoto.duplicateReview",'{"C:/Pictures/one.jpg|C:/Pictures/other.jpg":"C:/Pictures/one.jpg"}'],
+] as const;
+it.each(annotationValues)("waits for queued %s writes without retrying them",async(key,value)=>{
+  const saved=deferred<void>(undefined),normal=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="save_user_data"?saved.promise:normal(command,args));
+  saveSetting(key,value);const pending=reviewCleanup("one",selection);await act(async()=>{});
+  expect(count("start_library_recycle_review")).toBe(0);saved.resolve();await expect(pending).resolves.toMatchObject({read_only:true});
+  expect(count("save_user_data")).toBe(1);expect(readSetting(key)).toBe(value);
+});
+it.each(annotationValues)("refuses a failed %s save before native review",async(key,value)=>{
+  const normal=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{if(command==="save_user_data"&&(args as {key:string}).key===key)throw Error("Annotation storage unavailable");return normal(command,args);});
+  saveSetting(key,value);await expect(reviewCleanup("one",selection)).rejects.toThrow(/Annotation storage unavailable/);
+  expect(count("start_library_recycle_review")).toBe(0);expect(count("save_user_data")).toBe(1);expect(readSetting(key)).toBe(value);
+});
+it.each(annotationValues)("discards late native reports after %s changes",async(key,value)=>{
+  const reply=deferred(report()),normal=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="review_library_recycle"?reply.promise:normal(command,args));
+  const pending=reviewCleanup("one",selection);await act(async()=>{});saveSetting(key,value);await flushSettings();reply.resolve(report());
+  await expect(pending).rejects.toThrow(/Saved work changed/);expect(invoke).toHaveBeenCalledWith("cancel_library_recycle_review",{jobId:"state-job-1"});
+});
+it.each(annotationValues)("invalidates a completed review after %s changes",async(key,value)=>{
+  render(<LibraryCleanupReview workspaceId="one" selection={selection} snapshot={{}} scope="one"/>);open();check();await screen.findByText("Matches saved snapshot");
+  await act(async()=>{saveSetting(key,value);await flushSettings();});
+  expect(screen.queryByText("Matches saved snapshot")).toBeNull();expect(screen.getByText(/Saved work changed/)).toBeTruthy();expect(count("review_library_recycle")).toBe(1);
+  check();await screen.findByText("Matches saved snapshot");expect(count("review_library_recycle")).toBe(2);
 });
 it("cancels a late reservation when relevant settings change before the reservation arrives",async()=>{
   const reservation=deferred("late-state-job"),normal=vi.mocked(invoke).getMockImplementation()!;

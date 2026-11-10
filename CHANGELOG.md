@@ -1,3 +1,10 @@
+## 0.56.126 — saved library annotation inventory (local, unreleased)
+
+- Include current and retained ratings, cleared-rating records, preferred-copy choices and saved comparison membership in bounded cleanup reference scans and freshness fingerprints. Keep these records library-wide rather than assigning a current workspace.
+- Support bare settings and version-1 envelopes; reject duplicate JSON keys, unsupported shapes/versions, invalid ratings, unsafe paths and inconsistent comparison membership. Share record/byte/candidate/path limits and cooperative cancellation.
+- Observe queued rating and duplicate-choice saves in cleanup stability; wait for existing writes, block on failures, discard late reports and invalidate completed reviews on changes. No automatic metadata save retry or repair.
+- Label current/earlier choices without implying safe removal, unchanged duplicates, physical identity or media ownership. Original media, XMP and annotation records remain unchanged by review. No execution endpoint, push or merge.
+
 ## 0.56.125 — preserved staging creation intent (local, unreleased)
 
 - Add nullable original state/backup/decision fields to staging creation records. New format-2 attempts commit those fields before candidate writes or original moves and recheck them before publication; format-1 records remain unchanged.

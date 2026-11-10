@@ -1,3 +1,9 @@
+## Ratings and preferred-copy inventory — local 0.56.126
+
+Cleanup review now includes saved ratings, cleared ratings, preferred-copy choices and comparison membership, together with their retained settings history. These are library-wide saved path annotations; no workspace ownership, physical identity or permission to remove a file is inferred.
+
+Queued rating/preferred-copy saves now participate in cleanup stability checks, and later changes hide or discard stale reports. The scan remains bounded and read-only; malformed or excessive metadata refuses the review without repairing or deleting records. See [scope and evidence](LOCAL_CLEANUP_LIBRARY_ANNOTATIONS_0_56_126.md).
+
 ## Preserved temporary-file save details — local 0.56.125
 
 New XMP temporary-file attempts preserve their original save state, recovery filename and confirmation checksum alongside the existing intent digest. Inspection can check those details after later cancellation or restoration, independently of the current file observation. Conflicting intent blocks the staged-file open; older records remain explicitly unknown.
