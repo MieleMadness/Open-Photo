@@ -1,3 +1,8 @@
+## 0.56.138 — local native render-worker endpoints (unreleased)
+
+- Track queued/running preview and export workers independently of registry/status lifetimes and reject cleanup when native endpoint epochs differ or workers remain active.
+- Keep accounting private and preserve media/source/publication safeguards; add bounded lifecycle tests. Recycling and undo remain disabled. See [scope and evidence](docs/LOCAL_CLEANUP_RENDER_WORKERS_0_56_138.md).
+
 ## 0.56.137 — local editor action work observation (unreleased)
 
 - Observe sequence/crossfade asynchronous action runners through flushes, chooser replies and awaited responses, including after unmount; retain existing rapid-action and workspace guards.

@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.137
+## Native render-worker endpoints — local 0.56.138
+
+Cleanup now requires idle native preview/export workers and an unchanged work epoch at both review endpoints. Tokens survive registry replacement, cancellation and terminal status until worker ownership exits.
+
+Later work, other processes, cache disposal and complete ownership remain unresolved; recycling and undo stay disabled. See [scope and evidence](LOCAL_CLEANUP_RENDER_WORKERS_0_56_138.md).
+
+# Safe library cleanup — local 0.56.138
 
 ## Editor action work observation — local 0.56.137
 

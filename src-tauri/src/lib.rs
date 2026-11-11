@@ -70,6 +70,7 @@ mod recycle_impact;
 mod recycle_review;
 mod recycle_review_jobs;
 mod recycle_source;
+mod render_work;
 mod safe_output;
 mod search;
 mod search_providers;

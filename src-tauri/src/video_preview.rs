@@ -60,12 +60,14 @@ impl Drop for Job {
     }
 }
 pub struct PreviewJobs {
+    pub(crate) render_work: crate::render_work::Work,
     current: Mutex<Option<Arc<Job>>>,
     gate: Arc<tokio::sync::Semaphore>,
 }
 impl Default for PreviewJobs {
     fn default() -> Self {
         Self {
+            render_work: crate::render_work::Work::default(),
             current: Mutex::new(None),
             gate: Arc::new(tokio::sync::Semaphore::new(1)),
         }
@@ -386,6 +388,7 @@ fn start_job(
         .app_cache_dir()
         .map_err(|e| e.to_string())?
         .join("video-preview-v1");
+    let work = jobs.render_work.begin()?;
     let job = Arc::new(Job {
         id: new_id(),
         cancel: AtomicBool::new(false),
@@ -408,6 +411,9 @@ fn start_job(
             return;
         }
         let _ = tauri::async_runtime::spawn_blocking(move || {
+            // Tuple fields drop in order, including on panic: job cleanup precedes idle.
+            let owned = (job, work);
+            let job = owned.0.clone();
             let _permit = permit;
             let result = (|| {
                 fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
@@ -469,7 +475,7 @@ fn start_job(
                         error: Some(error),
                     },
                 };
-            }
+            };
         })
         .await;
     });

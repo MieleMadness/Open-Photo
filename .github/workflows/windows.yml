@@ -1,5 +1,5 @@
-name: Open-Photo 0.56.137 · Windows Desktop Build
-run-name: "Open-Photo 0.56.137 · Windows Desktop Build · CI #${{ github.run_number }}"
+name: Open-Photo 0.56.138 · Windows Desktop Build
+run-name: "Open-Photo 0.56.138 · Windows Desktop Build · CI #${{ github.run_number }}"
 on:
   push:
     branches: [main]

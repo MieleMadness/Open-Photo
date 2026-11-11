@@ -1,6 +1,6 @@
 [package]
 name = "open-photo"
-version = "0.56.137"
+version = "0.56.138"
 description = "Offline-first Windows photo organizer"
 authors = ["Open-Photo contributors"]
 edition = "2021"

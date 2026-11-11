@@ -913,6 +913,7 @@ fn review_observed_checked(
             "Selected Windows parent paths have bounded metadata observations; names and contents are not locked and may change after a check",
             "Parent observation limits are 20 selected paths, 64 parent directories per path and 128 retained directory handles including selected roots",
             "Windows Recycle Bin execution and undo are not enabled",
+            "Preview/export worker idleness is checked at native review endpoints; later work and other processes are not locked",
         ],
     }};
     observed.recheck(&selection, check)?;
@@ -943,6 +944,7 @@ fn verified_content(
 #[tauri::command]
 pub async fn review_library_recycle(
     jobs: tauri::State<'_, crate::recycle_review_jobs::ReviewJobs>,
+    previews: tauri::State<'_, crate::video_preview::PreviewJobs>,
     job_id: String,
     workspace_id: String,
     selection: Vec<Selection>,
@@ -950,8 +952,10 @@ pub async fn review_library_recycle(
     // Reserve the only worker before enqueueing; cancelled workers keep their slot
     // until the blocking closure exits, including across slow OS reads.
     let lease = jobs.claim(&job_id)?;
+    let render_work = previews.render_work.clone();
     tauri::async_runtime::spawn_blocking(move || {
         lease.check()?;
+        let render_stamp = render_work.idle_stamp()?;
         let directory = dirs::data_local_dir()
             .ok_or("Local data directory unavailable")?
             .join("Open-Photo");
@@ -1014,6 +1018,7 @@ pub async fn review_library_recycle(
         }
         observed.recheck_with_waveform(&selection, &waveform, &|| lease.check())?;
         observed.report.impact = impact;
+        render_work.recheck(render_stamp)?;
         lease.check()?;
         Ok(observed.report)
     })

@@ -463,6 +463,7 @@ fn start_export(
     source: SourceRequest,
     options: Options,
 ) -> Result<String, String> {
+    let work = previews.render_work.begin()?;
     let Options {
         destination,
         size,
@@ -508,6 +509,8 @@ fn start_export(
     drop(current);
     let gate = previews.processing_gate();
     tauri::async_runtime::spawn_blocking(move || {
+        let owned = (job, work);
+        let job = owned.0.clone();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _permit = loop {
                 check_cancel(job.as_ref())?;
@@ -582,7 +585,7 @@ fn start_export(
                     status.error = Some(error);
                 }
             }
-        }
+        };
     });
     Ok(id)
 }

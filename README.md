@@ -1,3 +1,9 @@
+## Native render-worker endpoints — local 0.56.138
+
+Cleanup now requires idle native preview/export workers and an unchanged work epoch at both review endpoints. Tokens survive registry replacement, cancellation and terminal status until worker ownership exits.
+
+Later work, other processes, cache disposal and complete ownership remain unresolved; recycling and undo stay disabled. See [scope and evidence](docs/LOCAL_CLEANUP_RENDER_WORKERS_0_56_138.md).
+
 ## Editor action work observation — local 0.56.137
 
 Cleanup now observes admitted sequence/crossfade editor actions across flushes, file choosers and awaited responses, including after unmount. Direct crossfade-copy writes are observed too; completing or failing a copy still requires a fresh cleanup check.
