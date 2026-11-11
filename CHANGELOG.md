@@ -1,3 +1,10 @@
+## 0.56.134 — local waveform work observation (unreleased)
+
+- Observe waveform reservation, measurement and cancellation IPC through response exit, retaining pending work after unmount and source replacement; deduplicate cancellation per effect.
+- Await both measurement and cancellation lifetimes without treating cancellation acknowledgement as worker completion. Preserve prompt fallback, explicit retry, measured peaks and global-timeline seeking.
+- Add native permit-ownership regression coverage and renderer/cleanup lifecycle cases for late reservations, pending/failed cancellations, malformed IDs, retries, StrictMode and scope replacement.
+- Record the mutating cache API boundary and leave cache-file inventory, remaining owners, aliases and execution policy outstanding. Recycling, undo and destructive cleanup stay disabled; installed/physical acceptance remains deferred near V1. See [scope and evidence](docs/LOCAL_CLEANUP_WAVEFORM_WORK_0_56_134.md).
+
 ## 0.56.133 — local smart-filter state observation (unreleased)
 
 - Add current and retained smart-filter settings to both private, bounded metadata fingerprints and the cleanup save/staleness guard.

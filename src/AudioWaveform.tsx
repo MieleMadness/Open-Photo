@@ -1,6 +1,7 @@
 import {useEffect,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {waveformPosition,waveformSeek,waveformWindow} from "./waveformNavigation";
+import {trackProjectWork} from "./projectSession";
 
 type Props={
   workspaceId:string;
@@ -25,23 +26,34 @@ export function AudioWaveform({workspaceId,projectId,assetId,revision,sourceIn,d
   const peaks=ready&&result?.identity===identity?result.peaks:null;
   const error=failure?.identity===identity?failure.message:"";
   useEffect(()=>{
-    let disposed=false,jobId:string|undefined;
+    let disposed=false,jobId:string|undefined,cancellation:Promise<void>|undefined;
     setResult(null);setFailure(null);
-    const cancel=()=>{if(jobId)void invoke("cancel_audio_waveform",{jobId}).catch(()=>{});};
+    const cancel=()=>{
+      if(!jobId)return Promise.resolve();
+      if(!cancellation)cancellation=trackProjectWork(async()=>{try{await invoke("cancel_audio_waveform",{jobId});}catch{/* The measurement response still owns its worker lifetime. */}});
+      return cancellation;
+    };
     if(!ready||revision<1||visibleSeconds===0||!Number.isFinite(sourceIn)||sourceIn<0)return()=>{disposed=true;};
-    void (async()=>{
-      jobId=await invoke<string>("start_audio_waveform");
-      if(typeof jobId!=="string"||!jobId||jobId.length>128)throw Error("Invalid waveform job");
-      if(disposed){cancel();return;}
-      const values=await invoke<number[]>("workspace_audio_waveform",{
-        jobId,workspaceId,id:projectId,assetId,expectedRevision:revision,
-        sourceInSeconds:sourceIn,durationSeconds:duration
-      });
-      if(disposed)return;
-      if(!Array.isArray(values)||values.length!==64||!values.every(value=>typeof value==="number"&&Number.isFinite(value)&&value>=0&&value<=100))throw Error("Invalid waveform measurements");
-      setResult({identity,peaks:values});
-    })().catch(()=>{cancel();if(!disposed)setFailure({identity,message:"Waveform unavailable — audio editing still works."});});
-    return()=>{disposed=true;cancel();};
+    void trackProjectWork(async()=>{
+      try{
+        const reserved=await invoke<string>("start_audio_waveform");
+        if(typeof reserved!=="string"||!reserved||reserved.length>128)throw Error("Invalid waveform job");
+        jobId=reserved;
+        if(disposed){await cancel();return;}
+        const values=await invoke<number[]>("workspace_audio_waveform",{
+          jobId,workspaceId,id:projectId,assetId,expectedRevision:revision,
+          sourceInSeconds:sourceIn,durationSeconds:duration
+        });
+        if(disposed)return;
+        if(!Array.isArray(values)||values.length!==64||!values.every(value=>typeof value==="number"&&Number.isFinite(value)&&value>=0&&value<=100))throw Error("Invalid waveform measurements");
+        setResult({identity,peaks:values});
+      }catch{
+        const stopped=cancel();
+        if(!disposed)setFailure({identity,message:"Waveform unavailable — audio editing still works."});
+        await stopped;
+      }finally{if(cancellation)await cancellation;}
+    });
+    return()=>{disposed=true;void cancel();};
   },[workspaceId,projectId,assetId,revision,sourceIn,duration,ready,visibleSeconds,identity,attempt]);
   return <div className="sequence-waveform-container" role="group" aria-label="Measured audio waveform">
     {peaks?<div className="sequence-waveform-seek">

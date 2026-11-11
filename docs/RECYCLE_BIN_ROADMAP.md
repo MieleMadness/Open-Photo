@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.133
+# Safe library cleanup — local 0.56.134
+
+## Waveform work observation — local 0.56.134
+
+Cleanup now observes waveform reservation, measurement and cancellation requests through response exit, including after unmount or source replacement. Cancellation acknowledgement cannot release an outstanding measurement, and retries retain separate job ownership.
+
+The cache-owner audit identified that ordinary cache APIs can create or prune entries. Cache-file inventory still needs a dedicated read-only observer; ownership, aliases and execution policy remain unresolved. Recycling and undo remain disabled. See [scope and evidence](LOCAL_CLEANUP_WAVEFORM_WORK_0_56_134.md).
 
 ## Smart-filter state observation — local 0.56.133
 

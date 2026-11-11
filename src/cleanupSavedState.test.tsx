@@ -12,6 +12,7 @@ import {cleanupSavedState} from "./cleanupSavedState";
 import {useAiIndex} from "./useAiIndex";
 import {usePeopleWork} from "./usePeopleWork";
 import {useSmartRules} from "./useSmartRules";
+import {AudioWaveform} from "./AudioWaveform";
 import {NumberField} from "./EditorFields";
 
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
@@ -31,6 +32,21 @@ function count(command:string){return vi.mocked(invoke).mock.calls.filter(([name
 function open(){fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));}
 function check(){fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));}
 function peopleOptions(){return {scope:"one",generation:{current:0},roots:["C:/Pictures"],desktop:true,enabled:true,names:{},onGroups:()=>{},onNames:()=>{},onNamed:()=>{},onError:()=>{}};}
+it("blocks cleanup after waveform cancellation acknowledgement until measurement exits",async()=>{
+  const measured=deferred(Array.from({length:64},()=>50)),normal=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="start_audio_waveform"?"wave-job":command==="workspace_audio_waveform"?measured.promise:command==="cancel_audio_waveform"?undefined:normal(command,args));
+  const waveform=render(<AudioWaveform workspaceId="one" projectId="p" assetId="a" revision={1} sourceIn={0} duration={10} ready trackStart={0} playhead={0} onSeek={()=>{}}/>);await waitFor(()=>expect(count("workspace_audio_waveform")).toBe(1));waveform.unmount();await act(async()=>{});
+  expect(count("cancel_audio_waveform")).toBe(1);await expect(reviewCleanup("one",selection)).rejects.toThrow(/resolve pending saves/);expect(count("start_library_recycle_review")).toBe(0);
+  await act(async()=>measured.resolve(Array.from({length:64},()=>50)));await expect(reviewCleanup("one",selection)).resolves.toMatchObject({read_only:true});
+});
+it("discards a completed cleanup report when waveform work starts and requires a fresh check",async()=>{
+  const measured=deferred(Array.from({length:64},()=>50)),normal=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="start_audio_waveform"?"wave-job":command==="workspace_audio_waveform"?measured.promise:command==="cancel_audio_waveform"?undefined:normal(command,args));
+  render(<LibraryCleanupReview workspaceId="one" selection={selection} snapshot={{}} scope="one"/>);open();check();await screen.findByText("Matches saved snapshot");
+  render(<AudioWaveform workspaceId="one" projectId="p" assetId="a" revision={1} sourceIn={0} duration={10} ready trackStart={0} playhead={0} onSeek={()=>{}}/>);
+  expect(screen.queryByText("Matches saved snapshot")).toBeNull();expect((screen.getByRole("button",{name:"Check selected files"}) as HTMLButtonElement).disabled).toBe(true);await act(async()=>measured.resolve(Array.from({length:64},()=>50)));
+  expect(screen.queryByText("Matches saved snapshot")).toBeNull();expect(screen.getByText(/Saved work changed/)).toBeTruthy();check();await screen.findByText("Matches saved snapshot");
+});
 it("observes smart-rule intent immediately and waits for its queued write after unmount",async()=>{
   const saved=deferred<void>(undefined),normal=vi.mocked(invoke).getMockImplementation()!;vi.mocked(invoke).mockImplementation(async(command,args)=>command==="save_user_data"&&(args as {key:string}).key==="openphoto.smartRules"?saved.promise:normal(command,args));
   const view=renderHook(()=>useSmartRules()),before=cleanupSavedState();act(()=>view.result.current[1](old=>[...old,{id:"s",workspaceId:"one",name:"Rated",minRating:1,type:"all",minMB:0}]));

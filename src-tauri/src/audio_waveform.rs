@@ -264,6 +264,30 @@ mod tests {
         assert!(jobs.claim(&id).is_err());
     }
     #[test]
+    fn cancellation_acknowledgement_does_not_release_an_active_worker_permit() {
+        let jobs = WaveformJobs::default();
+        let first = jobs.begin().unwrap();
+        let running = jobs.claim(&first).unwrap();
+        let permit = running.wait().unwrap();
+        jobs.cancel(&first);
+        assert!(running.cancelled());
+        assert!(jobs.claim(&first).is_err());
+        let next = jobs.begin().unwrap();
+        let queued = jobs.claim(&next).unwrap();
+        assert!(!queued.cancelled());
+        // Cancellation removes the control record, not the running worker's semaphore ownership.
+        assert!(jobs.inner.gate.clone().try_acquire_owned().is_err());
+        drop(running);
+        assert!(jobs.inner.gate.clone().try_acquire_owned().is_err());
+        jobs.cancel(&first);
+        assert!(!queued.cancelled());
+        drop(permit);
+        let next_permit = queued.wait().unwrap();
+        drop(next_permit);
+        drop(queued);
+        assert!(jobs.claim(&next).is_err());
+    }
+    #[test]
     fn streaming_handles_odd_reads_full_duration_and_budget() {
         struct OneByte(std::io::Cursor<Vec<u8>>);
         impl Read for OneByte {
