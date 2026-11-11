@@ -6,6 +6,7 @@ import {TransitionSession,maximumCrossfadeFrames} from "./transitionSession";
 import {loadTransitionDraft,saveTransitionDraft,transitionCapabilities,transitionHistory,recoverTransitionDraft,exportTransitionDraft,exportTransitionHistory,importTransitionFile,writeTransitionCopy,recoverTransitionProject,type TransitionState,type TransitionCapabilities} from "./workspaceTransitions";
 import {type SequenceSession,type LoadedSequence} from "./videoSequence";
 import {type CrossfadeBoundary} from "./crossfadeClock";
+import {trackProjectWork} from "./projectSession";
 
 type Props={session:SequenceSession;present:boolean;disabled:boolean;flushRef:RefObject<(()=>Promise<void>)|null>;onEdited:()=>void;onPresence:(present:boolean)=>void;onBusy:(busy:boolean)=>void;onRecovered:(loaded:LoadedSequence)=>void;onPreview:(state:TransitionState)=>Promise<void>;onExport:(state:TransitionState)=>Promise<void>;canPreview:boolean;canExport:boolean};
 /** Proposals use the same save queue and player as the source timeline. */
@@ -16,7 +17,7 @@ export function CrossfadeProposalEditor(props:Props){
   const [,refresh]=useState(0),generation=useRef(0),working=useRef(false),active=useRef(true),liveOwner=useRef<TransitionSession|null>(null);
   const project=session.history.present,edges=owner?.history.present.edges||[],from=project.clips[pair],to=project.clips[pair+1],edge=edges.find(e=>e.from_clip_id===from?.id&&e.to_clip_id===to?.id);
   function adopt(state:TransitionState){if(!active.current)return;liveOwner.current?.release();const next=new TransitionSession(session,state);liveOwner.current=next;setOwner(next);setHistory(state.history);setHistoryId("");setRebase(false);props.onPresence(!!state.record);}
-  async function task(action:()=>Promise<void>){if(working.current)return;working.current=true;setBusy(true);setError("");setMessage("");try{await action();}catch(cause){setError(String(cause));}finally{working.current=false;setBusy(false);}}
+  async function task(action:()=>Promise<void>){if(working.current)return;working.current=true;setBusy(true);setError("");setMessage("");try{await trackProjectWork(action);}catch(cause){setError(String(cause));}finally{working.current=false;setBusy(false);}}
   useEffect(()=>{const token=++generation.current;if(started){setBusy(true);setError("");void Promise.all([loadTransitionDraft(session),transitionCapabilities()]).then(([state,available])=>{if(token===generation.current){adopt(state);setCapabilities(available);}}).catch(cause=>{if(token===generation.current)setError(String(cause));}).finally(()=>{if(token===generation.current)setBusy(false);});}return()=>{generation.current++;};},[started,session]);
   useEffect(()=>{active.current=true;return()=>{active.current=false;liveOwner.current?.release();};},[session]);
   useEffect(()=>owner?.subscribe(()=>{refresh(n=>n+1);props.onPresence(!!owner.saved.record);}),[owner,props.onPresence]);

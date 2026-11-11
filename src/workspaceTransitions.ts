@@ -94,7 +94,7 @@ export function importTransitionFile(session:SequenceSession,state:TransitionSta
   return request(session,{type:"import_file",...expected(session,state),path,rebase});
 }
 export function writeTransitionCopy(document:string,destination:string){
-  return invoke<void>("write_transition_proposal_copy",{document,destination});
+  return trackProjectWork(()=>invoke<void>("write_transition_proposal_copy",{document,destination}));
 }
 export function exportTransitionHistory(session:SequenceSession,state:TransitionState,historyRevision:number){
   return request(session,{type:"export_history",...expected(session,state),history_revision:historyRevision});

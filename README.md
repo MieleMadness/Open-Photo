@@ -1,3 +1,9 @@
+## Editor action work observation — local 0.56.137
+
+Cleanup now observes admitted sequence/crossfade editor actions across flushes, file choosers and awaited responses, including after unmount. Direct crossfade-copy writes are observed too; completing or failing a copy still requires a fresh cleanup check.
+
+Native background preview/export worker lifetimes and complete ownership remain unresolved; recycling and undo stay disabled. See [scope and evidence](docs/LOCAL_CLEANUP_EDITOR_ACTIONS_0_56_137.md).
+
 ## Project migration metadata observation — local 0.56.136
 
 Cleanup now includes saved legacy-to-workspace project migration mappings in both metadata checks. Mapping IDs remain private and do not become file-use or ownership claims. Unavailable mappings remain explicitly unchecked; unsupported or ambiguous records are preserved for separate review.

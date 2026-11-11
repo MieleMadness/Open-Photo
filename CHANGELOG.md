@@ -1,3 +1,9 @@
+## 0.56.137 — local editor action work observation (unreleased)
+
+- Observe sequence/crossfade asynchronous action runners through flushes, chooser replies and awaited responses, including after unmount; retain existing rapid-action and workspace guards.
+- Observe direct crossfade-copy writes independently, preserving success/error propagation and requiring fresh cleanup review after completion or failure.
+- Add chooser, copy, history, replacement, retry and cleanup-invalidation coverage. Background preview/export workers, remaining owners, aliases and execution policy stay outstanding; recycling and undo remain disabled. See [scope and evidence](docs/LOCAL_CLEANUP_EDITOR_ACTIONS_0_56_137.md).
+
 ## 0.56.136 — local project migration metadata observation (unreleased)
 
 - Include legacy-to-workspace project migration mappings in both private metadata fingerprints, with bounded field extraction, shared record/byte budgets, duplicate-key rejection and cancellation.

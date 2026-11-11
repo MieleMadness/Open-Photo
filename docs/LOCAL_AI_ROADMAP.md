@@ -1,3 +1,9 @@
+## Editor action work observation — local 0.56.137
+
+Sequence/crossfade action runners and direct crossfade-copy IPC now participate in cleanup's pending-work and stale-report guards, retaining observation across chooser replies and unmounts.
+
+Background preview/export worker exit, remaining state/ownership and aliases require further work; recycling and undo stay disabled. See [scope and evidence](LOCAL_CLEANUP_EDITOR_ACTIONS_0_56_137.md).
+
 ## Project migration metadata observation — local 0.56.136
 
 Private legacy-to-workspace migration records now participate in both cleanup metadata passes. Unsupported/ambiguous records fail without repair, and source/target existence or file usage is not inferred from opaque IDs.

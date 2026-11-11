@@ -5,7 +5,7 @@ import {invoke} from "@tauri-apps/api/core";
 import {flushSettings,readSetting,saveSetting,subscribeSettingChanges} from "./userData";
 import {DurableProjectSession,hasUnsavedProjects,projectSaveState,trackProjectWork,subscribeProjectSaves} from "./projectSession";
 import {workspaceProject,workspaceProjects,type SequenceSession} from "./videoSequence";
-import {loadTransitionDraft,type TransitionState} from "./workspaceTransitions";
+import {loadTransitionDraft,writeTransitionCopy,type TransitionState} from "./workspaceTransitions";
 import {reviewCleanup,type CleanupReview} from "./cleanupReview";
 import {LibraryCleanupReview} from "./LibraryCleanupReview";
 import {cleanupSavedState} from "./cleanupSavedState";
@@ -32,6 +32,15 @@ function count(command:string){return vi.mocked(invoke).mock.calls.filter(([name
 function open(){fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));}
 function check(){fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));}
 function peopleOptions(){return {scope:"one",generation:{current:0},roots:["C:/Pictures"],desktop:true,enabled:true,names:{},onGroups:()=>{},onNames:()=>{},onNamed:()=>{},onError:()=>{}};}
+it("blocks cleanup until a direct project-copy response exits",async()=>{
+  const reply=deferred<void>(undefined),normal=vi.mocked(invoke).getMockImplementation()!;vi.mocked(invoke).mockImplementation((command,args)=>command==="write_transition_proposal_copy"?reply.promise:normal(command,args));
+  const work=writeTransitionCopy("mocked portable snapshot","D:/fixture/copy.json");await expect(reviewCleanup("one",selection)).rejects.toThrow(/resolve pending saves/);expect(count("start_library_recycle_review")).toBe(0);reply.resolve();await work;await expect(reviewCleanup("one",selection)).resolves.toMatchObject({read_only:true});
+});
+it.each(["resolve","reject"] as const)("invalidates an existing cleanup report through a copy that %ss and requires a fresh check",async outcome=>{
+  const reply=deferred<void>(undefined),normal=vi.mocked(invoke).getMockImplementation()!;vi.mocked(invoke).mockImplementation((command,args)=>command==="write_transition_proposal_copy"?reply.promise:normal(command,args));render(<LibraryCleanupReview workspaceId="one" selection={selection} snapshot={{}} scope="one"/>);open();check();await screen.findByText("Matches saved snapshot");
+  let work!:Promise<void>;act(()=>{work=writeTransitionCopy("mocked portable snapshot","D:/fixture/copy.json");});const settled=work.catch(()=>{});expect(screen.queryByText("Matches saved snapshot")).toBeNull();expect((screen.getByRole("button",{name:"Check selected files"}) as HTMLButtonElement).disabled).toBe(true);
+  await act(async()=>{if(outcome==="resolve")reply.resolve();else reply.reject(Error("Copy failed"));await settled;});expect(screen.queryByText("Matches saved snapshot")).toBeNull();expect(screen.getByText(/Saved work changed/)).toBeTruthy();check();await screen.findByText("Matches saved snapshot");
+});
 it("blocks cleanup after waveform cancellation acknowledgement until measurement exits",async()=>{
   const measured=deferred(Array.from({length:64},()=>50)),normal=vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation(async(command,args)=>command==="start_audio_waveform"?"wave-job":command==="workspace_audio_waveform"?measured.promise:command==="cancel_audio_waveform"?undefined:normal(command,args));

@@ -5,10 +5,13 @@ import {open,save} from "@tauri-apps/plugin-dialog";
 import {VideoSequences} from "./VideoSequences";
 import {SequenceSession,type LoadedSequence} from "./videoSequence";
 import {defaultEdits,discardProjectSaves,flushProjects,hasUnsavedProjects} from "./videoProject";
+import {projectSaveState} from "./projectSession";
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
 vi.mock("@tauri-apps/plugin-dialog",()=>({open:vi.fn(),save:vi.fn()}));
 vi.mock("./VideoPlayer",()=>({VideoPlayer:({path,root}:{path:string;root:string})=><div><p data-root={root}>Preview: {path}</p></div>}));
 const info={duration_seconds:2,codec:"h264",width:96,height:64,time_base:"1/90000",frame_rate:"30/1",nominal_frame_rate:"30/1",sample_aspect_ratio:"1:1",rotation_degrees:0,color_transfer:null,hdr:false,audio:[],warnings:[]};
+let pendingReleases:(()=>void)[]=[];
+function deferred<T>(fallback:T){let resolve!:(value:T)=>void,reject!:(error:unknown)=>void;const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no;});pendingReleases.push(()=>resolve(fallback));return {promise,resolve,reject};}
 function loaded():LoadedSequence{return {project:{schema_version:3,id:"p",title:"Two short videos",assets:["one","two"].map(id=>({id,relative_path:`${id}.mp4`,sha256:(id==="one"?"1":"2").repeat(64),bytes:100,media:{kind:"video" as const,info}})),clips:["one","two"].map(id=>({id:`clip-${id}`,asset_id:id,source_in:{ticks:"0",time_base:"1/90000"},source_out:{ticks:"180000",time_base:"1/90000"},edits:defaultEdits()})),output:{width:1920,height:1080,fit:"fit"},frame_rate:30},revision:1,sources:["one","two"].map(id=>({asset_id:id,path:`/library/${id}.mp4`,root:"/library",status:"ready"}))};}
 it("edits photo duration and geometry in the same project without exposing photo audio controls",async()=>{
   const value=loaded();value.project.assets.push({id:"photo",relative_path:"still.png",sha256:"3".repeat(64),bytes:200,media:{kind:"photo",width:64,height:96}});
@@ -40,13 +43,38 @@ it("searches the media bin and toggles panels without resetting the timeline or 
   expect((screen.getByLabelText("Audio volume (%)") as HTMLInputElement).value).toBe("999");expect(save).not.toHaveBeenCalled();expect(screen.getByRole("tab",{name:"Clip"}).getAttribute("aria-selected")).toBe("true");
   expect(screen.getByRole("button",{name:"Clip 2: two.mp4"}).getAttribute("aria-pressed")).toBe("true");
 });
-beforeEach(()=>{vi.spyOn(HTMLMediaElement.prototype,"pause").mockImplementation(()=>{});vi.spyOn(HTMLMediaElement.prototype,"load").mockImplementation(()=>{});vi.mocked(invoke).mockImplementation(async(command,args)=>{
+beforeEach(()=>{pendingReleases=[];vi.spyOn(HTMLMediaElement.prototype,"pause").mockImplementation(()=>{});vi.spyOn(HTMLMediaElement.prototype,"load").mockImplementation(()=>{});vi.mocked(invoke).mockImplementation(async(command,args)=>{
   if(command==="preview_image")return "data:image/png;base64,photo";
   if(command==="workspace_video_projects")return {projects:[{id:"p",title:"Two short videos"}],warnings:[]};
   if(command==="edit_workspace_video_project")return (args as {action:{type:string}}).action.type==="add"?{...loaded(),revision:2}:loaded();
   if(command==="save_workspace_video_project")return (args as {expectedRevision:number}).expectedRevision+1;
 });});
-afterEach(async()=>{cleanup();await act(async()=>{});discardProjectSaves();vi.resetAllMocks();});
+afterEach(async()=>{cleanup();pendingReleases.forEach(finish=>finish());await act(async()=>{});discardProjectSaves();vi.resetAllMocks();});
+it("keeps the copy chooser observed after unmount and suppresses a late obsolete write",async()=>{
+  const chosen=deferred<string|null>(null);vi.mocked(save).mockReturnValue(chosen.promise);
+  const ui=render(<VideoSequences roots={["/library"]} workspaceId="w" initial={loaded()}/>);await waitFor(()=>expect(projectSaveState().pending).toBe(false));
+  fireEvent.click(screen.getByText("Save project copy…"));await waitFor(()=>expect(save).toHaveBeenCalledOnce());expect(projectSaveState().pending).toBe(true);ui.unmount();expect(projectSaveState().pending).toBe(true);
+  await act(async()=>chosen.resolve("/copies/old.json"));expect(projectSaveState().pending).toBe(false);expect(vi.mocked(invoke).mock.calls.some(([c])=>c==="write_video_sequence_copy")).toBe(false);
+});
+it("retains an issued project-copy write until its response after unmount",async()=>{
+  const written=deferred<void>(undefined),normal=vi.mocked(invoke).getMockImplementation()!;vi.mocked(save).mockResolvedValue("/copies/timeline.json");vi.mocked(invoke).mockImplementation((command,args)=>command==="write_video_sequence_copy"?written.promise:normal(command,args));
+  const value=loaded(),ui=render(<VideoSequences roots={["/library"]} workspaceId="w" initial={value}/>);await waitFor(()=>expect(projectSaveState().pending).toBe(false));fireEvent.click(screen.getByText("Save project copy…"));
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith("write_video_sequence_copy",{project:value.project,destination:"/copies/timeline.json"}));ui.unmount();expect(projectSaveState().pending).toBe(true);await act(async()=>written.resolve());expect(projectSaveState().pending).toBe(false);
+});
+it("ends a cancelled chooser and allows an explicit retry without duplicate dialogs",async()=>{
+  const chosen=deferred<string|null>(null);vi.mocked(save).mockReturnValueOnce(chosen.promise).mockResolvedValue(null);
+  render(<VideoSequences roots={["/library"]} workspaceId="w" initial={loaded()}/>);await waitFor(()=>expect(projectSaveState().pending).toBe(false));const button=screen.getByText("Save project copy…");fireEvent.click(button);fireEvent.click(button);
+  await waitFor(()=>expect(save).toHaveBeenCalledOnce());await act(async()=>chosen.resolve(null));expect(projectSaveState().pending).toBe(false);fireEvent.click(button);await waitFor(()=>expect(save).toHaveBeenCalledTimes(2));await waitFor(()=>expect(projectSaveState().pending).toBe(false));
+});
+it.each(["resolve","reject"] as const)("retains a history read after unmount until it %ss",async outcome=>{
+  const history=deferred<unknown[]>([]),normal=vi.mocked(invoke).getMockImplementation()!;vi.mocked(invoke).mockImplementation((command,args)=>command==="workspace_video_history"?history.promise:normal(command,args));
+  const ui=render(<VideoSequences roots={["/library"]} workspaceId="w" initial={loaded()}/>);await waitFor(()=>expect(projectSaveState().pending).toBe(false));fireEvent.click(screen.getByText("Refresh previous saves"));await waitFor(()=>expect(invoke).toHaveBeenCalledWith("workspace_video_history",{workspaceId:"w",id:"p"}));ui.unmount();expect(projectSaveState().pending).toBe(true);
+  await act(async()=>outcome==="resolve"?history.resolve([]):history.reject(Error("History unavailable")));expect(projectSaveState().pending).toBe(false);
+});
+it("keeps an old chooser observed across workspace replacement without writing its copy",async()=>{
+  const chosen=deferred<string|null>(null);vi.mocked(save).mockReturnValue(chosen.promise);const ui=render(<VideoSequences roots={["/library"]} workspaceId="old" initial={loaded()}/>);await waitFor(()=>expect(projectSaveState().pending).toBe(false));fireEvent.click(screen.getByText("Save project copy…"));await waitFor(()=>expect(save).toHaveBeenCalledOnce());
+  const next=loaded();next.project={...next.project,id:"next",title:"Next workspace"};ui.rerender(<VideoSequences roots={["/library"]} workspaceId="next" initial={next}/>);await screen.findByDisplayValue("Next workspace");expect(projectSaveState().pending).toBe(true);await act(async()=>chosen.resolve("/copies/obsolete.json"));expect(projectSaveState().pending).toBe(false);expect(vi.mocked(invoke).mock.calls.some(([c])=>c==="write_video_sequence_copy")).toBe(false);
+});
 it("imports several short videos, previews a selected source, and autosaves the project name",async()=>{
   vi.mocked(open).mockResolvedValue(["/library/one.mp4","/library/two.mp4"]);
   render(<VideoSequences roots={["/library"]} workspaceId="w"/>);fireEvent.click(screen.getByText("New video project…"));

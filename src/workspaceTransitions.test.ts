@@ -1,13 +1,25 @@
-import {beforeEach,expect,it,vi} from "vitest";
+import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {invoke} from "@tauri-apps/api/core";
 import {flushSettings} from "./userData";
 import {type SequenceSession} from "./videoSequence";
-import {loadTransitionDraft,saveTransitionDraft,recoverTransitionDraft,seekTransitionDraft,transitionHistory,exportTransitionDraft,importTransitionDraft,type TransitionState} from "./workspaceTransitions";
+import {loadTransitionDraft,saveTransitionDraft,recoverTransitionDraft,seekTransitionDraft,transitionHistory,exportTransitionDraft,importTransitionDraft,writeTransitionCopy,type TransitionState} from "./workspaceTransitions";
+import {projectSaveState} from "./projectSession";
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
 vi.mock("./userData",()=>({flushSettings:vi.fn(async()=>{})}));
 function session(){return {workspaceId:"one",revision:7,history:{present:{id:"p"}},flush:vi.fn(async()=>{})} as unknown as SequenceSession;}
 function state():TransitionState{return {project:{revision:7,hash:"a".repeat(64)},revision:0,record:null,stale:false,history:[],timing:{fps:30,total_frames:180,total_samples:288000,clips:[],titles:[],audio:[]},seek:null,portable:null};}
-beforeEach(()=>{vi.clearAllMocks();vi.mocked(invoke).mockResolvedValue(state());});
+let pendingReleases:(()=>void)[]=[];
+function deferred(){let resolve!:()=>void,reject!:(error:unknown)=>void;const promise=new Promise<void>((yes,no)=>{resolve=yes;reject=no;});pendingReleases.push(resolve);return {promise,resolve,reject};}
+beforeEach(()=>{pendingReleases=[];vi.clearAllMocks();vi.mocked(invoke).mockResolvedValue(state());});
+afterEach(async()=>{pendingReleases.forEach(finish=>finish());await Promise.resolve();await Promise.resolve();expect(projectSaveState().pending).toBe(false);});
+it.each(["resolve","reject"] as const)("observes a direct portable-copy write until its response %ss",async outcome=>{
+  const reply=deferred();vi.mocked(invoke).mockReturnValue(reply.promise);const before=projectSaveState().version,work=writeTransitionCopy("portable snapshot","/copies/timeline.json");expect(projectSaveState().pending).toBe(true);expect(invoke).toHaveBeenCalledWith("write_transition_proposal_copy",{document:"portable snapshot",destination:"/copies/timeline.json"});
+  if(outcome==="reject"){const checked=expect(work).rejects.toThrow("Copy failed");reply.reject(Error("Copy failed"));await checked;}else{reply.resolve();expect(await work).toBeUndefined();}
+  expect(projectSaveState().pending).toBe(false);expect(projectSaveState().version).toBeGreaterThan(before);
+});
+it("keeps concurrent direct copy requests independently observed",async()=>{
+  const first=deferred(),second=deferred();vi.mocked(invoke).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);const one=writeTransitionCopy("first","/copies/one.json"),two=writeTransitionCopy("second","/copies/two.json");first.resolve();await one;expect(projectSaveState().pending).toBe(true);second.resolve();await two;expect(projectSaveState().pending).toBe(false);
+});
 it("flushes workspace and shared project saves before reading native-owned transitions",async()=>{
   const s=session();await loadTransitionDraft(s);
   expect(flushSettings).toHaveBeenCalledWith(["openphoto.workspaces"]);

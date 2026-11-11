@@ -9,6 +9,7 @@ import {PhotoClipSource} from "./PhotoClipSource";
 import {assetGeometry,videoInfo} from "./sequenceMedia";
 import {VideoPlayer} from "./VideoPlayer";
 import {SequenceSession,workspaceProject,workspaceProjects,type LoadedSequence,type SequenceProject} from "./videoSequence";
+import {trackProjectWork} from "./projectSession";
 import {exportFilename} from "./videoExport";
 import {PanelLeft,PanelRight,ArrowLeft,Plus,Search} from "lucide-react";
 import {EditorProjectMenu} from "./EditorProjectMenu";
@@ -50,7 +51,7 @@ function SequenceWorkspace({roots,workspaceId,initial,onBack}:{roots:string[];wo
   useEffect(()=>{if(initial){const token=generation.current;adopt(initial,()=>token===generation.current);}},[initial,workspaceId]);
   async function run(task:(current:()=>boolean)=>Promise<void>,flush=true){
     if(working.current)return;working.current=true;setBusy(true);setError("");setMessage("");const token=generation.current,current=()=>token===generation.current;
-    try{if(flush){await owner.current?.flush();await proposalFlush.current?.();}if(current())await task(current);}catch(e){if(current())setError(String(e));}finally{working.current=false;if(current())setBusy(false);}
+    try{await trackProjectWork(async()=>{if(flush){await owner.current?.flush();await proposalFlush.current?.();}if(current())await task(current);});}catch(e){if(current())setError(String(e));}finally{working.current=false;if(current())setBusy(false);}
   }
   function adopt(value:LoadedSequence,current:()=>boolean){
     if(!current())return;owner.current?.release();const next=new SequenceSession(root,value,workspaceId);owner.current=next;setSession(next);setLoaded(value);setProposalPresent(!!value.transition_proposal);setPrevious(null);setPreviousId("");setPlayhead(0);
