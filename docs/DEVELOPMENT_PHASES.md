@@ -1,3 +1,9 @@
+## Native render admission observation — local 0.56.140
+
+Cleanup now observes preview/export admission before validation, workspace/database reads and worker registration. Transition-export tokens follow blocking reads and remain held through worker handoff, including when callers disappear.
+
+Other native work, persisted recovery state and complete ownership stay outstanding; recycling and undo remain disabled. See [scope and evidence](LOCAL_CLEANUP_RENDER_ADMISSION_0_56_140.md).
+
 ## Preview cache-disposal observation — local 0.56.139
 
 Preview jobs now observe generated-directory disposal through the final retained reference, including after worker exit. Unavailable accounting leaves the cache in place; best-effort disposal does not establish that it was removed.

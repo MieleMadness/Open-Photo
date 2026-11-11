@@ -878,6 +878,7 @@ pub fn start_workspace_video_preview(
     id: String,
     expected_revision: u64,
 ) -> Result<String, String> {
+    let _admission = jobs.render_work.begin()?;
     let roots = user_data::workspace_roots(&workspace_id)?;
     let snapshot = render_snapshot(&database()?, &workspace_id, &roots, &id, expected_revision)?;
     crate::video_preview::start_sequence_preview(app, jobs, snapshot)
@@ -892,6 +893,7 @@ pub fn start_workspace_video_export(
     expected_revision: u64,
     options: crate::video_export::Options,
 ) -> Result<String, String> {
+    let _admission = previews.render_work.begin()?;
     let roots = user_data::workspace_roots(&workspace_id)?;
     let snapshot = render_snapshot(&database()?, &workspace_id, &roots, &id, expected_revision)?;
     crate::video_export::start_sequence_export(app, jobs, previews, snapshot, options)

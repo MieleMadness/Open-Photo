@@ -189,6 +189,7 @@ pub async fn start_workspace_transition_preview(
     jobs: tauri::State<'_, crate::video_preview::PreviewJobs>,
     request: TransitionRenderRequest,
 ) -> Result<String, String> {
+    let _admission = jobs.render_work.begin()?;
     require_transition_preview_gate()?;
     crate::video_preview::start_transition_preview(app, jobs, request)
 }
@@ -200,9 +201,11 @@ pub async fn start_workspace_transition_export(
     request: TransitionRenderRequest,
     options: crate::video_export::Options,
 ) -> Result<String, String> {
+    let admission = previews.render_work.begin()?;
     require_transition_preview_gate()?;
     request.validate()?;
-    let (request, title) = tauri::async_runtime::spawn_blocking(move || {
+    let (request, title, _admission) = tauri::async_runtime::spawn_blocking(move || {
+        let admission_work = admission;
         let settings = user_data::database()?;
         user_data::workspace_roots_from(&settings, &request.workspace_id)?;
         let projects = database()?;
@@ -214,7 +217,7 @@ pub async fn start_workspace_transition_export(
         let title = super::read(&projects, &request.workspace_id, &request.id)?
             .project
             .title;
-        Ok::<_, String>((request, title))
+        Ok::<_, String>((request, title, admission_work))
     })
     .await
     .map_err(|e| e.to_string())??;

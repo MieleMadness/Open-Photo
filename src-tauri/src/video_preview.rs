@@ -334,6 +334,7 @@ pub fn start_video_preview(
     path: String,
     proxy: bool,
 ) -> Result<String, String> {
+    let _admission = jobs.render_work.begin()?;
     let source = crate::media_stream::validated_video(&root, &path)?;
     start_job(app, jobs, source, proxy, None)
 }
@@ -345,6 +346,7 @@ pub fn start_video_project_preview(
     root: String,
     project: crate::video_project::Project,
 ) -> Result<String, String> {
+    let _admission = jobs.render_work.begin()?;
     crate::video_project::validate(&project)?;
     start_job(
         app,
@@ -360,6 +362,7 @@ pub(crate) fn start_transition_preview(
     jobs: tauri::State<'_, PreviewJobs>,
     request: crate::video_workspace::transitions::TransitionRenderRequest,
 ) -> Result<String, String> {
+    let _admission = jobs.render_work.begin()?;
     request.validate()?;
     start_job(
         app,
@@ -379,6 +382,7 @@ pub(crate) fn start_sequence_preview(
     jobs: tauri::State<'_, PreviewJobs>,
     snapshot: crate::video_sequence_render::Snapshot,
 ) -> Result<String, String> {
+    let _admission = jobs.render_work.begin()?;
     snapshot.validate()?;
     start_job(
         app,
@@ -395,13 +399,13 @@ fn start_job(
     proxy: bool,
     project: Option<ProjectPreview>,
 ) -> Result<String, String> {
+    let work = jobs.render_work.begin()?;
     let engine = video_engine::directory(&app)?;
     let cache = app
         .path()
         .app_cache_dir()
         .map_err(|e| e.to_string())?
         .join("video-preview-v1");
-    let work = jobs.render_work.begin()?;
     let job = Arc::new(Job {
         disposal_work: jobs.render_work.clone(),
         id: new_id(),

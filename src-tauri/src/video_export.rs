@@ -402,6 +402,7 @@ pub fn start_video_export(
     project: Project,
     options: Options,
 ) -> Result<String, String> {
+    let _admission = previews.render_work.begin()?;
     start_export(
         app,
         jobs,
@@ -420,6 +421,7 @@ pub(crate) fn start_sequence_export(
     snapshot: crate::video_sequence_render::Snapshot,
     options: Options,
 ) -> Result<String, String> {
+    let _admission = previews.render_work.begin()?;
     start_export(
         app,
         jobs,
@@ -436,6 +438,7 @@ pub(crate) fn start_transition_export(
     title: String,
     options: Options,
 ) -> Result<String, String> {
+    let _admission = previews.render_work.begin()?;
     request.validate()?;
     start_export(
         app,

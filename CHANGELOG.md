@@ -1,3 +1,8 @@
+## 0.56.140 — local native render admission observation (unreleased)
+
+- Observe audited preview/export entry points before admission validation and workspace/database reads, maintaining overlap through worker registration.
+- Retain transition-export observation inside blocking admission reads and their returned handoff, including detached callers and error/panic paths. Source and publication safeguards remain unchanged. See [scope and evidence](docs/LOCAL_CLEANUP_RENDER_ADMISSION_0_56_140.md).
+
 ## 0.56.139 — local preview cache-disposal observation (unreleased)
 
 - Observe generated preview-directory disposal independently of worker/registry lifetime, including final status references, failure and unwinding.

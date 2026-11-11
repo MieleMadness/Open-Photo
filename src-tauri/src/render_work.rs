@@ -73,6 +73,89 @@ impl Drop for Worker {
 mod tests {
     use super::*;
     #[test]
+    fn blocking_admission_returns_its_token_for_continuous_worker_handoff() {
+        let work = Work::default();
+        let stamp = work.idle_stamp().unwrap();
+        let admission = work.begin().unwrap();
+        let task = tauri::async_runtime::spawn_blocking(move || {
+            let held = admission;
+            (42, held)
+        });
+        let (payload, admission) = tauri::async_runtime::block_on(task).unwrap();
+        assert_eq!(payload, 42);
+        assert!(work.idle_stamp().is_err());
+        let worker = work.begin().unwrap();
+        drop(admission);
+        assert!(work.idle_stamp().is_err());
+        drop(worker);
+        assert!(work.idle_stamp().is_ok());
+        assert!(work.recheck(stamp).is_err());
+    }
+    #[test]
+    fn detached_blocking_admission_remains_observed_until_its_read_exits() {
+        let work = Work::default();
+        let admission = work.begin().unwrap();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (finish_tx, finish_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let task = tauri::async_runtime::spawn_blocking(move || {
+            let held = admission;
+            started_tx.send(()).unwrap();
+            finish_rx.recv().unwrap();
+            drop(held);
+            done_tx.send(()).unwrap();
+        });
+        started_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        drop(task);
+        assert!(work.idle_stamp().is_err());
+        finish_tx.send(()).unwrap();
+        done_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        assert!(work.idle_stamp().is_ok());
+    }
+    #[test]
+    fn blocking_admission_error_releases_work_without_producing_a_worker() {
+        let work = Work::default();
+        let stamp = work.idle_stamp().unwrap();
+        let admission = work.begin().unwrap();
+        let task = tauri::async_runtime::spawn_blocking(move || {
+            let _held = admission;
+            Err::<(), _>("fixture admission failed")
+        });
+        assert_eq!(
+            tauri::async_runtime::block_on(task).unwrap(),
+            Err("fixture admission failed")
+        );
+        assert!(work.idle_stamp().is_ok());
+        assert!(work.recheck(stamp).is_err());
+    }
+    #[test]
+    fn panicking_blocking_admission_releases_its_token_on_unwind() {
+        let work = Work::default();
+        let admission = work.begin().unwrap();
+        let task = tauri::async_runtime::spawn_blocking(move || {
+            let _held = admission;
+            panic!("fixture admission panic");
+        });
+        assert!(tauri::async_runtime::block_on(task).is_err());
+        assert!(work.idle_stamp().is_ok());
+    }
+    #[test]
+    fn rejected_synchronous_admission_changes_the_endpoint_without_queued_work() {
+        let work = Work::default();
+        let stamp = work.idle_stamp().unwrap();
+        let result = (|| {
+            let _held = work.begin()?;
+            Err::<(), String>("fixture validation failed".into())
+        })();
+        assert!(result.is_err());
+        assert!(work.idle_stamp().is_ok());
+        assert!(work.recheck(stamp).is_err());
+    }
+    #[test]
     fn pending_and_completed_workers_cannot_match_an_earlier_idle_endpoint() {
         let work = Work::default();
         let before = work.idle_stamp().unwrap();
