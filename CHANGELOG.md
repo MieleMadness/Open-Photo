@@ -1,3 +1,8 @@
+## 0.56.139 — local preview cache-disposal observation (unreleased)
+
+- Observe generated preview-directory disposal independently of worker/registry lifetime, including final status references, failure and unwinding.
+- Preserve cache directories when accounting is unavailable; retain best-effort removal behavior and source/XMP safeguards. Ownership, earlier admission and other lifetimes remain outstanding. See [scope and evidence](docs/LOCAL_CLEANUP_PREVIEW_DISPOSAL_0_56_139.md).
+
 ## 0.56.138 — local native render-worker endpoints (unreleased)
 
 - Track queued/running preview and export workers independently of registry/status lifetimes and reject cleanup when native endpoint epochs differ or workers remain active.

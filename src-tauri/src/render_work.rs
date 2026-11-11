@@ -10,6 +10,12 @@ struct State {
 pub(crate) struct Work(Arc<Mutex<State>>);
 pub(crate) struct Worker(Work);
 impl Work {
+    #[cfg(test)]
+    pub(crate) fn unavailable_fixture() -> Self {
+        let work = Self::default();
+        work.0.lock().unwrap().invalid = true;
+        work
+    }
     pub(crate) fn begin(&self) -> Result<Worker, String> {
         let mut state = self
             .0

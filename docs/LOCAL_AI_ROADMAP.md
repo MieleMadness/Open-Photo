@@ -1,3 +1,9 @@
+## Preview cache-disposal observation — local 0.56.139
+
+Preview jobs now observe generated-directory disposal through the final retained reference, including after worker exit. Unavailable accounting leaves the cache in place; best-effort disposal does not establish that it was removed.
+
+Earlier admission, remaining lifetimes and complete ownership stay outstanding; recycling and undo remain disabled. See [scope and evidence](LOCAL_CLEANUP_PREVIEW_DISPOSAL_0_56_139.md).
+
 ## Native render-worker endpoints — local 0.56.138
 
 Cleanup now requires idle native preview/export workers and an unchanged work epoch at both review endpoints. Tokens survive registry replacement, cancellation and terminal status until worker ownership exits.

@@ -45,18 +45,31 @@ pub struct PreviewStatus {
     error: Option<String>,
 }
 struct Job {
+    disposal_work: crate::render_work::Work,
     id: String,
     cancel: AtomicBool,
     status: Mutex<PreviewStatus>,
     directory: Mutex<Option<PathBuf>>,
 }
-impl Drop for Job {
-    fn drop(&mut self) {
+impl Job {
+    fn dispose_directory(&mut self, remove: impl FnOnce(PathBuf)) {
         if let Ok(directory) = self.directory.get_mut() {
             if let Some(directory) = directory.take() {
-                let _ = fs::remove_dir_all(directory);
+                // Cache disposal may occur long after the worker exits (for example,
+                // when a retained status request releases the final job reference).
+                let Ok(_work) = self.disposal_work.begin() else {
+                    return;
+                };
+                remove(directory);
             }
         }
+    }
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.dispose_directory(|directory| {
+            let _ = fs::remove_dir_all(directory);
+        });
     }
 }
 pub struct PreviewJobs {
@@ -390,6 +403,7 @@ fn start_job(
         .join("video-preview-v1");
     let work = jobs.render_work.begin()?;
     let job = Arc::new(Job {
+        disposal_work: jobs.render_work.clone(),
         id: new_id(),
         cancel: AtomicBool::new(false),
         status: Mutex::new(PreviewStatus {
@@ -526,8 +540,9 @@ pub fn cancel_video_preview(jobs: tauri::State<'_, PreviewJobs>, id: String) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn job() -> Arc<Job> {
+    fn job(work: &crate::render_work::Work) -> Arc<Job> {
         Arc::new(Job {
+            disposal_work: work.clone(),
             id: new_id(),
             cancel: AtomicBool::new(false),
             status: Mutex::new(PreviewStatus {
@@ -541,8 +556,8 @@ mod tests {
     #[test]
     fn obsolete_cancel_does_not_stop_the_new_job_and_cleanup_waits_for_worker() {
         let jobs = PreviewJobs::default();
-        let old = job();
-        let new = job();
+        let old = job(&jobs.render_work);
+        let new = job(&jobs.render_work);
         let root = std::env::temp_dir().join(new_id());
         fs::create_dir(&root).unwrap();
         let owned = root.join("owned");
@@ -563,5 +578,145 @@ mod tests {
         jobs.cancel(&new.id).unwrap();
         assert!(cancelled(&new));
         fs::remove_dir_all(root).unwrap();
+    }
+    struct DisposalFixture {
+        root: PathBuf,
+        owned: PathBuf,
+    }
+    impl DisposalFixture {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!("openphoto-disposal-{}", new_id()));
+            let owned = root.join("owned");
+            fs::create_dir_all(&owned).unwrap();
+            fs::write(owned.join("preview.mp4"), b"generated fixture").unwrap();
+            fs::write(root.join("original.mp4"), b"original fixture").unwrap();
+            fs::write(root.join("original.xmp"), b"xmp fixture").unwrap();
+            Self { root, owned }
+        }
+        fn assert_originals(&self) {
+            assert_eq!(
+                fs::read(self.root.join("original.mp4")).unwrap(),
+                b"original fixture"
+            );
+            assert_eq!(
+                fs::read(self.root.join("original.xmp")).unwrap(),
+                b"xmp fixture"
+            );
+        }
+    }
+    impl Drop for DisposalFixture {
+        fn drop(&mut self) {
+            assert_eq!(self.root.parent(), Some(std::env::temp_dir().as_path()));
+            assert!(self
+                .root
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("openphoto-disposal-"));
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+    #[test]
+    fn retained_status_reference_observes_disposal_after_registry_cancellation() {
+        let f = DisposalFixture::new();
+        let jobs = PreviewJobs::default();
+        let completed = job(&jobs.render_work);
+        *completed.directory.lock().unwrap() = Some(f.owned.clone());
+        jobs.replace(completed.clone()).unwrap();
+        let status = completed.clone();
+        let stamp = jobs.render_work.idle_stamp().unwrap();
+        jobs.cancel(&completed.id).unwrap();
+        drop(completed);
+        jobs.render_work.recheck(stamp).unwrap();
+        assert!(f.owned.exists());
+        drop(status);
+        assert!(!f.owned.exists());
+        assert!(jobs.render_work.recheck(stamp).is_err());
+        f.assert_originals();
+    }
+    #[test]
+    fn replacement_disposal_does_not_end_an_independent_running_worker() {
+        let f = DisposalFixture::new();
+        let jobs = PreviewJobs::default();
+        let completed = job(&jobs.render_work);
+        *completed.directory.lock().unwrap() = Some(f.owned.clone());
+        jobs.replace(completed).unwrap();
+        let worker = jobs.render_work.begin().unwrap();
+        jobs.replace(job(&jobs.render_work)).unwrap();
+        assert!(!f.owned.exists());
+        assert!(jobs.render_work.idle_stamp().is_err());
+        drop(worker);
+        assert!(jobs.render_work.idle_stamp().is_ok());
+        f.assert_originals();
+    }
+    #[test]
+    fn disposal_remains_pending_during_the_removal_callback() {
+        let f = DisposalFixture::new();
+        let work = crate::render_work::Work::default();
+        let mut completed = Arc::try_unwrap(job(&work)).ok().unwrap();
+        *completed.directory.get_mut().unwrap() = Some(f.owned.clone());
+        let stamp = work.idle_stamp().unwrap();
+        completed.dispose_directory(|path| {
+            assert_eq!(path, f.owned);
+            assert!(work.idle_stamp().is_err());
+            fs::remove_dir_all(path).unwrap();
+            assert!(work.idle_stamp().is_err());
+        });
+        assert!(work.idle_stamp().is_ok());
+        assert!(work.recheck(stamp).is_err());
+        f.assert_originals();
+    }
+    #[test]
+    fn no_directory_does_not_start_disposal_work_or_call_removal() {
+        let work = crate::render_work::Work::default();
+        let stamp = work.idle_stamp().unwrap();
+        let mut completed = Arc::try_unwrap(job(&work)).ok().unwrap();
+        completed.dispose_directory(|_| panic!("no directory"));
+        drop(completed);
+        work.recheck(stamp).unwrap();
+    }
+    #[test]
+    fn unavailable_accounting_preserves_the_directory_without_attempting_removal() {
+        let f = DisposalFixture::new();
+        let work = crate::render_work::Work::unavailable_fixture();
+        let mut completed = Arc::try_unwrap(job(&work)).ok().unwrap();
+        *completed.directory.get_mut().unwrap() = Some(f.owned.clone());
+        completed.dispose_directory(|_| panic!("unobserved removal"));
+        drop(completed);
+        assert!(f.owned.exists());
+        assert!(work.idle_stamp().is_err());
+        f.assert_originals();
+    }
+    #[test]
+    fn failed_removal_is_observed_without_claiming_the_cache_was_removed() {
+        let f = DisposalFixture::new();
+        let work = crate::render_work::Work::default();
+        let mut completed = Arc::try_unwrap(job(&work)).ok().unwrap();
+        *completed.directory.get_mut().unwrap() = Some(f.owned.clone());
+        let stamp = work.idle_stamp().unwrap();
+        completed.dispose_directory(|_| {
+            assert!(work.idle_stamp().is_err());
+        });
+        assert!(f.owned.exists());
+        assert!(work.idle_stamp().is_ok());
+        assert!(work.recheck(stamp).is_err());
+        f.assert_originals();
+    }
+    #[test]
+    fn unwinding_removal_releases_observation_without_repeating_the_attempt() {
+        let f = DisposalFixture::new();
+        let work = crate::render_work::Work::default();
+        let mut completed = Arc::try_unwrap(job(&work)).ok().unwrap();
+        *completed.directory.get_mut().unwrap() = Some(f.owned.clone());
+        let stamp = work.idle_stamp().unwrap();
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+            || completed.dispose_directory(|_| panic!("fixture"))
+        ))
+        .is_err());
+        assert!(work.idle_stamp().is_ok());
+        assert!(work.recheck(stamp).is_err());
+        drop(completed);
+        assert!(f.owned.exists());
+        f.assert_originals();
     }
 }
