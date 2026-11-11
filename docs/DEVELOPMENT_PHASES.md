@@ -1,3 +1,9 @@
+## Project migration metadata observation — local 0.56.136
+
+Private legacy-to-workspace migration records now participate in both cleanup metadata passes. Unsupported/ambiguous records fail without repair, and source/target existence or file usage is not inferred from opaque IDs.
+
+Remaining project/recovery state, ownership, aliases and execution policy stay outstanding; recycling and undo remain disabled. See [scope and evidence](LOCAL_CLEANUP_PROJECT_MIGRATIONS_0_56_136.md).
+
 ## Read-only waveform cache observation — local 0.56.135
 
 Existing waveform peak-cache records now participate in cleanup's bounded read-only endpoint checks. Unknown, busy or linked state fails review without repair, pruning or lease creation; selected-source continuity checks remain required.

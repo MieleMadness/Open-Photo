@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.135
+# Safe library cleanup — local 0.56.136
+
+## Project migration metadata observation — local 0.56.136
+
+Private legacy-to-workspace migration records now participate in both cleanup metadata passes. Unsupported/ambiguous records fail without repair, and source/target existence or file usage is not inferred from opaque IDs.
+
+Remaining project/recovery state, ownership, aliases and execution policy stay outstanding; recycling and undo remain disabled. See [scope and evidence](LOCAL_CLEANUP_PROJECT_MIGRATIONS_0_56_136.md).
 
 ## Read-only waveform cache observation — local 0.56.135
 

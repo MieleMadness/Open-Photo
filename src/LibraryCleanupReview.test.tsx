@@ -27,6 +27,14 @@ it("keeps a busy waveform cache failure retryable without showing a partial repo
   expect(screen.queryByText("Matches saved snapshot")).toBeNull();check();await screen.findByText("Matches saved snapshot");
 });
 const nativeReview=vi.fn();
+it("shows private project migration limits without inventing file-use candidates",async()=>{
+  const value=report();value.impact.limitations.push(
+    "Saved project migration mappings were fingerprinted privately; mappings do not establish media paths, source/range ownership or selected-file usage",
+    "Migration source/target availability and historical continuity remain unchecked; retained mappings do not prove that legacy drafts or copied projects still exist",
+  );nativeReview.mockResolvedValue(value);
+  render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText(/Saved project migration mappings were fingerprinted privately/);
+  expect(screen.getByText(/Migration source\/target availability/)).toBeTruthy();expect(screen.getByText("0 saved reference candidates — incomplete inventory")).toBeTruthy();expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();
+});
 beforeEach(()=>{
   let next=0;
   vi.mocked(flushSettings).mockResolvedValue();

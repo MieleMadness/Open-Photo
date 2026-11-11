@@ -24,6 +24,8 @@ mod people_cache;
 #[cfg(test)]
 #[path = "recycle_impact_people_names_tests.rs"]
 mod people_names_tests;
+#[path = "recycle_impact_project_migrations.rs"]
+mod project_migrations;
 #[path = "recycle_impact_smart_rules.rs"]
 mod smart_rules;
 #[path = "recycle_impact_transitions.rs"]
@@ -674,6 +676,7 @@ pub(crate) fn scan_with_stores(
             .map_err(|_| "Project reference snapshot is unavailable")?;
         scan.projects(&tx)?;
         scan.legacy_projects(&tx)?;
+        scan.project_migrations(&tx)?;
         scan.transition_references(&tx)?;
     } else {
         scan.record(b"project store unavailable")?;

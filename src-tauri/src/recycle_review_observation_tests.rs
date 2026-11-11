@@ -1,4 +1,72 @@
 // Included inside the disposable-fixture test module; never touches user media.
+#[test]
+fn project_migration_adapter_is_read_only_private_and_observes_fresh_changes() {
+    let f = Fixture::new();
+    let path = f.root.join("video-projects.sqlite");
+    assert!(readonly(&path).is_err());
+    assert!(!path.exists());
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE workspace_video_migrations(workspace TEXT NOT NULL,kind TEXT NOT NULL,legacy_id TEXT NOT NULL,project_id TEXT NOT NULL,PRIMARY KEY(workspace,kind,legacy_id));INSERT INTO workspace_video_migrations VALUES('private-removed-workspace','single','private-old-id','private-copy-id')").unwrap();
+    drop(db);
+    let original = fs::read(&path).unwrap();
+    let held = held_review(&f);
+    let selected = std::slice::from_ref(&f.selection);
+    let content = held.content(selected).unwrap();
+    let scan = |db: &Connection| {
+        crate::recycle_impact::scan_with_stores(
+            &f.settings,
+            crate::recycle_impact::Stores {
+                projects: Some(db),
+                ..Default::default()
+            },
+            selected,
+            &content,
+            &|| Ok(()),
+        )
+        .unwrap()
+    };
+    let first = readonly(&path).unwrap();
+    let (impact, stamp) = scan(&first);
+    let baseline = crate::recycle_impact::scan_with_stores(
+        &f.settings,
+        Default::default(),
+        selected,
+        &content,
+        &|| Ok(()),
+    )
+    .unwrap()
+    .0;
+    let json = serde_json::to_string(&impact).unwrap();
+    assert!(json.contains("migration mappings were fingerprinted privately"));
+    for private in [
+        "private-removed-workspace",
+        "private-old-id",
+        "private-copy-id",
+    ] {
+        assert!(!json.contains(private));
+    }
+    assert_eq!(
+        serde_json::to_value(&impact).unwrap()["items"][0]["references"],
+        serde_json::to_value(&baseline).unwrap()["items"][0]["references"]
+    );
+    assert_eq!(first.total_changes(), 0);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(first
+        .execute("DELETE FROM workspace_video_migrations", [])
+        .is_err());
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE workspace_video_migrations SET project_id='private-replacement-id'",
+            [],
+        )
+        .unwrap();
+    let fresh = readonly(&path).unwrap();
+    assert_ne!(stamp, scan(&fresh).1);
+    assert_eq!(fresh.total_changes(), 0);
+    held.recheck(selected, &|| Ok(())).unwrap();
+    assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
+}
 #[cfg(windows)]
 #[test]
 fn waveform_cache_observation_is_required_before_appending_a_review_limit() {

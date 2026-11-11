@@ -1,3 +1,9 @@
+## Project migration metadata observation — local 0.56.136
+
+Cleanup now includes saved legacy-to-workspace project migration mappings in both metadata checks. Mapping IDs remain private and do not become file-use or ownership claims. Unavailable mappings remain explicitly unchecked; unsupported or ambiguous records are preserved for separate review.
+
+Source/target continuity, remaining owners, aliases and execution policy remain incomplete; recycling and undo stay disabled. See [scope and evidence](docs/LOCAL_CLEANUP_PROJECT_MIGRATIONS_0_56_136.md).
+
 ## Read-only waveform cache observation — local 0.56.135
 
 Cleanup now observes existing waveform peak records without creating, repairing or pruning the cache. Bounded Windows handle/lease checks and a fresh comparison reject busy, linked or changed cache state before returning results.

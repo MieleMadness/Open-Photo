@@ -1,3 +1,9 @@
+## 0.56.136 — local project migration metadata observation (unreleased)
+
+- Include legacy-to-workspace project migration mappings in both private metadata fingerprints, with bounded field extraction, shared record/byte budgets, duplicate-key rejection and cancellation.
+- Preserve mappings for removed workspaces or missing project documents without inferring paths, source/target continuity or selected-media usage. Add read-only adapter and renderer coverage; migration/recovery behavior is unchanged.
+- Keep ownership, remaining project/recovery state, aliases and execution policy outstanding; recycling and undo stay disabled. See [scope and evidence](docs/LOCAL_CLEANUP_PROJECT_MIGRATIONS_0_56_136.md).
+
 ## 0.56.135 — local read-only waveform cache observation (unreleased)
 
 - Add a dedicated noncreating/nonrepairing observer for existing waveform peak records and their lease, with bounded enumeration/reads, retained Windows identities and fresh endpoint comparison.
