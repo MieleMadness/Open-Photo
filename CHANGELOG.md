@@ -1,3 +1,9 @@
+## 0.56.135 — local read-only waveform cache observation (unreleased)
+
+- Add a dedicated noncreating/nonrepairing observer for existing waveform peak records and their lease, with bounded enumeration/reads, retained Windows identities and fresh endpoint comparison.
+- Reject busy, linked, malformed, oversized or unsupported cache entries without deleting/pruning them; retain existing source/parent/cancellation checks before publishing cleanup results.
+- Keep opaque cache payloads private and report only namespace-observation limits. Source/range ownership, other owners, aliases and execution policy remain unresolved; recycling and undo stay disabled. See [scope and evidence](docs/LOCAL_CLEANUP_WAVEFORM_CACHE_0_56_135.md).
+
 ## 0.56.134 — local waveform work observation (unreleased)
 
 - Observe waveform reservation, measurement and cancellation IPC through response exit, retaining pending work after unmount and source replacement; deduplicate cancellation per effect.

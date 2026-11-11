@@ -736,6 +736,18 @@ struct ObservedReview {
     parents: crate::recycle_source::ParentObservations,
 }
 impl ObservedReview {
+    fn recheck_with_waveform(
+        &mut self,
+        selection: &[Selection],
+        waveform: &crate::waveform_cache::observation::Observation,
+        check: &dyn Fn() -> Result<(), String>,
+    ) -> Result<(), String> {
+        waveform.recheck(check)?;
+        self.recheck(selection, check)?;
+        check()?;
+        self.report.limitations.push(waveform.limitation());
+        Ok(())
+    }
     fn content(
         &self,
         selection: &[Selection],
@@ -953,6 +965,10 @@ pub async fn review_library_recycle(
                 lease.check()
             })?;
         let content = observed.content(&selection)?;
+        let waveform = crate::waveform_cache::observation::observe(
+            &directory.join("audio-waveforms-v1"),
+            &|| lease.check(),
+        )?;
         let projects = readonly(&directory.join("video-projects.sqlite")).ok();
         let ai_work = readonly(&directory.join("ai-work.sqlite")).ok();
         let image_cache = readonly(&directory.join("ai-embeddings.sqlite")).ok();
@@ -996,7 +1012,7 @@ pub async fn review_library_recycle(
         if stamp != fresh_stamp {
             return Err("Saved reference inventory changed during review; refresh it".into());
         }
-        observed.recheck(&selection, &|| lease.check())?;
+        observed.recheck_with_waveform(&selection, &waveform, &|| lease.check())?;
         observed.report.impact = impact;
         lease.check()?;
         Ok(observed.report)

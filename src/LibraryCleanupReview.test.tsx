@@ -11,6 +11,21 @@ vi.mock("./userData",()=>({flushSettings:vi.fn(async()=>{}),settingsSaveVersion:
 const selection=[{root:"C:\\Photos",path:"C:\\Photos\\one.jpg",expected_source_version:"source-v1:one"}];
 const report=():CleanupReview=>({read_only:true,selected_aliases:[],impact:{complete:false,items:selection.map(item=>({...item,references:[]})),limitations:["Physical aliases are unchecked"]},items:[{...selection[0],status:"current",notes:[],related:[{path:"C:\\Photos\\one.xmp",kind:"xmp_candidate"},{path:"C:\\Photos\\one.mov",kind:"live_asset_id_match"}]}],limitations:["Windows Recycle Bin execution and undo are not enabled"]});
 const props={workspaceId:"one",selection,snapshot:{},scope:"one"};
+it.each([
+  "Existing waveform peak-cache records were observed read-only; opaque keys do not establish source/range ownership or selected-media references",
+  "The waveform peak-cache directory was absent at both checks; absence does not establish media ownership or future cache state",
+])("shows waveform observation limit without inventing a selected-media reference: %s",async limit=>{
+  const value=report();value.limitations.push(limit);nativeReview.mockResolvedValue(value);
+  render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText(limit);
+  expect(screen.getByText("0 saved reference candidates — incomplete inventory")).toBeTruthy();
+  expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();
+  expect(screen.getByText("Windows Recycle Bin execution and undo are not enabled")).toBeTruthy();
+});
+it("keeps a busy waveform cache failure retryable without showing a partial report",async()=>{
+  nativeReview.mockRejectedValueOnce("Waveform cache is busy, linked or unavailable; retry cleanup review").mockResolvedValue(report());
+  render(<LibraryCleanupReview {...props}/>);open();check();await screen.findByText(/Waveform cache is busy/);
+  expect(screen.queryByText("Matches saved snapshot")).toBeNull();check();await screen.findByText("Matches saved snapshot");
+});
 const nativeReview=vi.fn();
 beforeEach(()=>{
   let next=0;

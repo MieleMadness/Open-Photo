@@ -1,4 +1,49 @@
 // Included inside the disposable-fixture test module; never touches user media.
+#[cfg(windows)]
+#[test]
+fn waveform_cache_observation_is_required_before_appending_a_review_limit() {
+    let f = Fixture::new();
+    let selected = std::slice::from_ref(&f.selection);
+    let root = f.root.join("audio-waveforms-v1");
+    let mut held = held_review(&f);
+    let waveform = crate::waveform_cache::observation::observe(&root, &|| Ok(())).unwrap();
+    let count = held.report.limitations.len();
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("lease"), b"").unwrap();
+    assert!(held
+        .recheck_with_waveform(selected, &waveform, &|| Ok(()))
+        .is_err());
+    assert_eq!(held.report.limitations.len(), count);
+    drop(waveform);
+    let waveform = crate::waveform_cache::observation::observe(&root, &|| Ok(())).unwrap();
+    held.recheck_with_waveform(selected, &waveform, &|| Ok(()))
+        .unwrap();
+    let json = serde_json::to_string(&held.report).unwrap();
+    assert!(json.contains("opaque keys do not establish"));
+    assert!(!json.contains("audio-waveforms-v1"));
+    assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
+}
+#[cfg(windows)]
+#[test]
+fn stable_waveform_cache_does_not_bypass_source_continuity_or_cancellation() {
+    let f = Fixture::new();
+    let selected = std::slice::from_ref(&f.selection);
+    let waveform =
+        crate::waveform_cache::observation::observe(&f.root.join("audio-waveforms-v1"), &|| Ok(()))
+            .unwrap();
+    let mut held = held_review(&f);
+    let count = held.report.limitations.len();
+    assert!(held
+        .recheck_with_waveform(selected, &waveform, &|| Err("cancelled".into()))
+        .is_err());
+    assert_eq!(held.report.limitations.len(), count);
+    fs::hard_link(&f.selection.path, f.root.join("later-alias.jpg")).unwrap();
+    assert!(held
+        .recheck_with_waveform(selected, &waveform, &|| Ok(()))
+        .is_err());
+    assert_eq!(held.report.limitations.len(), count);
+    assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
+}
 #[test]
 fn people_cache_adapter_is_read_only_private_and_observes_renames_and_link_changes() {
     let f = Fixture::new();

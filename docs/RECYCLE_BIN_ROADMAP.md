@@ -1,4 +1,10 @@
-# Safe library cleanup — local 0.56.134
+# Safe library cleanup — local 0.56.135
+
+## Read-only waveform cache observation — local 0.56.135
+
+Existing waveform peak-cache records now participate in cleanup's bounded read-only endpoint checks. Unknown, busy or linked state fails review without repair, pruning or lease creation; selected-source continuity checks remain required.
+
+This observes supported cache metadata only. Source/range ownership, remaining owners, aliases and execution policy are incomplete; recycling/undo stay disabled. See [scope and evidence](LOCAL_CLEANUP_WAVEFORM_CACHE_0_56_135.md).
 
 ## Waveform work observation — local 0.56.134
 

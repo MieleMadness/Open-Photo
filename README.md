@@ -1,3 +1,9 @@
+## Read-only waveform cache observation — local 0.56.135
+
+Cleanup now observes existing waveform peak records without creating, repairing or pruning the cache. Bounded Windows handle/lease checks and a fresh comparison reject busy, linked or changed cache state before returning results.
+
+Opaque cache keys do not establish media ownership or selected-file usage. Remaining owners, aliases and execution policy stay outstanding; recycling and undo remain disabled. See [scope and evidence](docs/LOCAL_CLEANUP_WAVEFORM_CACHE_0_56_135.md).
+
 ## Waveform work observation — local 0.56.134
 
 Cleanup now observes waveform reservation, measurement and cancellation requests through response exit, including after unmount or source replacement. Cancellation acknowledgement cannot release an outstanding measurement, and retries retain separate job ownership.

@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 const LIMIT: usize = 128;
+#[path = "waveform_cache_observation.rs"]
+pub(crate) mod observation;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
