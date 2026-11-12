@@ -46,6 +46,13 @@ impl GenerationFence {
             .lock()
             .map_or(true, |c| c.generation != self.generation)
     }
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if self.cancelled() {
+            Err("AI indexing generation cancelled".into())
+        } else {
+            Ok(())
+        }
+    }
     /// Only the final commit belongs here, never inference or source hashing.
     /// Contention abandons this prepared publication instead of waiting after verification.
     pub(crate) fn commit<T>(
@@ -297,6 +304,7 @@ impl Worker {
         service: &str,
         device: &str,
         engine: Option<std::path::PathBuf>,
+        fence: &GenerationFence,
     ) -> Result<Self, String> {
         match service {
             "video" => Ok(Self::Video(Box::new(
@@ -306,7 +314,7 @@ impl Worker {
                 )?,
             ))),
             "semantic" => Ok(Self::Semantic(Box::new(
-                crate::ai_embeddings::IndexWorker::new(device)?,
+                crate::ai_embeddings::IndexWorker::new(device, fence)?,
             ))),
             "ocr" => Ok(Self::Ocr(crate::ai_ocr::IndexWorker::new(device)?)),
             _ => Ok(Self::People(crate::ai_faces::IndexWorker::new(device)?)),
@@ -408,15 +416,16 @@ fn run(state: AiIndexState) {
             if state.0.lock().unwrap().generation != generation {
                 return Ok(true);
             }
+            let fence = GenerationFence::new(&state, generation);
             if service != job.service {
                 worker = Some(Worker::new(
                     &job.service,
                     &config.device,
                     config.engine.clone(),
+                    &fence,
                 )?);
                 service = job.service.clone();
             }
-            let fence = GenerationFence::new(&state, generation);
             if fence.commit(||database.execute("UPDATE jobs SET status='running' WHERE workspace=?1 AND root=?2 AND path=?3 AND service=?4",params![config.workspace,job.root,job.path,job.service]).map_err(|e|e.to_string()))?.is_none() {
                 return Ok(true);
             }

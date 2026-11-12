@@ -13,6 +13,18 @@ pub(crate) fn semantic_image_session(
     crate::ai_runtime::normalized_device(device)?;
     crate::ai_gemma::GemmaSession::new(&crate::ai_models::gemma_bundle_directory()?, device)
 }
+pub(crate) fn semantic_image_session_checked(
+    device: Option<&str>,
+    mut check: impl FnMut() -> Result<(), String>,
+) -> Result<crate::ai_gemma::GemmaSession, String> {
+    crate::ai_runtime::normalized_device(device)?;
+    check()?;
+    crate::ai_gemma::GemmaSession::new_checked(
+        &crate::ai_models::gemma_bundle_directory()?,
+        device,
+        |_| check(),
+    )
+}
 pub(crate) fn run_semantic_dynamic(
     session: &mut crate::ai_gemma::GemmaSession,
     image: image::DynamicImage,
@@ -30,6 +42,23 @@ pub(crate) fn run_semantic_image_with_session(
 ) -> Result<InferenceResult, String> {
     let source = crate::safe_media_path(root, path)?;
     run_semantic_dynamic(session, crate::image_decode::decode(&source)?)
+}
+pub(crate) fn run_semantic_image_with_session_checked(
+    session: &mut crate::ai_gemma::GemmaSession,
+    root: &str,
+    path: &str,
+    mut check: impl FnMut() -> Result<(), String>,
+) -> Result<InferenceResult, String> {
+    check()?;
+    let source = crate::safe_media_path(root, path)?;
+    check()?;
+    let image = crate::image_decode::decode(&source)?;
+    check()?;
+    Ok(InferenceResult {
+        values: session.image_checked(image, |_| check())?,
+        output_shape: vec![1, 512],
+        model_key: session.model_key(),
+    })
 }
 pub(crate) fn run_semantic_image(
     root: String,
@@ -51,6 +80,18 @@ pub fn ai_run_semantic_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancelled_session_admission_stops_before_bundle_lookup() {
+        let error =
+            semantic_image_session_checked(Some("cpu"), || Err("cancel before models".into()))
+                .err()
+                .unwrap();
+        assert_eq!(error, "cancel before models");
+        let error = semantic_image_session_checked(Some("cuda"), || panic!("invalid device"))
+            .err()
+            .unwrap();
+        assert!(error.contains("preference"));
+    }
     #[test]
     fn internal_admission_key_does_not_change_image_ipc_contract() {
         let result = InferenceResult {

@@ -1,8 +1,14 @@
+## Background Gemma generation checkpoints — local 0.56.147
+
+Background photo indexing now uses shared loader/read/graph checkpoints with its existing generation fence, checks around decoding and retains transactional final publication. Active ONNX calls, decoding and source hashing remain non-preemptive. See [scope and evidence](GEMMA_GENERATION_CHECKPOINTS_0_56_147.md).
+
+Next: extend cooperative cancellation to foreground query and other admission paths, settle aggregate CPU/host thread-pool policy, then integrate Offline through a reviewed pinned native adapter. Direct/video/People/OCR publication review, representative 512/768 quality and installed release gates remain open.
+
 ## Shared native AI backend — local 0.56.146
 
 Open Photo now consumes `miele-photo-ai-native` 0.1.0 for pinned bundle verification, tokenization and CPU inference over the shared numeric core. The package accepts a host runtime and offers cooperative load/graph-boundary callbacks; active operators remain non-preemptive. See [scope and evidence](SHARED_NATIVE_AI_0_56_146.md).
 
-Next: wire host generation/cancellation into the checked API, settle aggregate resource policy, then connect Offline through a pinned native adapter with encrypted-index migration and independent acceptance. Offline's toolchain declaration was updated separately; its backend remains unchanged. Keep the 512-versus-768 representative quality comparison and installed release gates open.
+The subsequent 0.56.147 checkpoint wires background-photo generation checks into the checked API. Foreground/other entry points and aggregate resource policy remain next, followed by Offline's pinned native adapter with encrypted-index migration and independent acceptance. Offline's toolchain declaration was updated separately; its backend remains unchanged. Keep the 512-versus-768 representative quality comparison and installed release gates open.
 
 ## Shared Open Photo / Offline AI core — local 0.56.145
 

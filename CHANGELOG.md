@@ -1,3 +1,8 @@
+## 0.56.147 — background Gemma generation checkpoints (unreleased)
+
+- Wire background photo-indexing generations into the shared Gemma loader, bounded artifact reads and image graph boundaries. Check before/after source decoding and before opening the worker's cache database after loading; skip remaining work when a generation becomes obsolete.
+- Preserve final transactional publication fencing, source checks, CPU/one-thread policy, model keys and 512-value vectors. Add early-cancellation regressions and generated-only loading/vision cancellation plus session-reuse acceptance. Direct/batch, foreground query and other services retain their existing cancellation behavior. See [scope and evidence](docs/GEMMA_GENERATION_CHECKPOINTS_0_56_147.md).
+
 ## 0.56.146 — shared native photo-AI backend (unreleased)
 
 - Extract pinned Gemma bundle verification, manifest, tokenizer and CPU graph sessions into private `miele-photo-ai-native` 0.1.0; consume it through Open Photo's decoding/runtime adapter and remove the duplicate implementation.

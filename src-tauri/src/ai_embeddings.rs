@@ -470,8 +470,13 @@ pub(crate) struct IndexWorker {
     session: crate::ai_gemma::GemmaSession,
 }
 impl IndexWorker {
-    pub(crate) fn new(device: &str) -> Result<Self, String> {
-        let session = crate::ai_inference::semantic_image_session(Some(device))?;
+    pub(crate) fn new(
+        device: &str,
+        fence: &crate::ai_index::GenerationFence,
+    ) -> Result<Self, String> {
+        let session =
+            crate::ai_inference::semantic_image_session_checked(Some(device), || fence.check())?;
+        fence.check()?;
         Ok(Self {
             db: database()?,
             key: session.model_key(),
@@ -497,8 +502,12 @@ impl IndexWorker {
         if embedding_is_current(&self.db, root, path, modified, &self.key, &version)? {
             return Ok(true);
         }
-        let result =
-            crate::ai_inference::run_semantic_image_with_session(&mut self.session, root, path)?;
+        let result = crate::ai_inference::run_semantic_image_with_session_checked(
+            &mut self.session,
+            root,
+            path,
+            || fence.check(),
+        )?;
         if fence.cancelled() {
             return Ok(false);
         }
@@ -520,6 +529,13 @@ impl IndexWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancelled_background_worker_stops_before_model_or_database_admission() {
+        let (fence, invalidate) = crate::ai_index::test_generation_fence();
+        invalidate();
+        let error = IndexWorker::new("cpu", &fence).err().unwrap();
+        assert_eq!(error, "AI indexing generation cancelled");
+    }
 
     #[test]
     fn invalid_direct_text_search_fails_before_active_workspace_or_model_access() {

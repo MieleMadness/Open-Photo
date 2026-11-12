@@ -1,4 +1,7 @@
 //! Open Photo policy adapter over the shared native Gemma backend.
+#[cfg(test)]
+#[path = "ai_gemma_generation_tests.rs"]
+mod generation_tests;
 #[cfg(all(test, target_os = "windows"))]
 #[path = "ai_gemma_lifetime_tests.rs"]
 mod lifetime_tests;
@@ -11,6 +14,7 @@ pub(crate) use miele_photo_ai_core::{validate_query, MODEL_KEY as KEY};
 #[cfg(test)]
 use miele_photo_ai_native::pinned_manifest as manifest;
 pub(crate) use miele_photo_ai_native::verify_bundle;
+use miele_photo_ai_native::Checkpoint;
 #[cfg(test)]
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -42,19 +46,36 @@ impl GemmaSession {
     pub(crate) fn new_query(root: &Path, device: Option<&str>) -> Result<Self, String> {
         Self::load_with_threads(root, device, false, 1)
     }
+    pub(crate) fn new_checked(
+        root: &Path,
+        device: Option<&str>,
+        check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        Self::load_checked(root, device, true, 1, check)
+    }
     fn load_with_threads(
         root: &Path,
         device: Option<&str>,
         with_vision: bool,
         threads: usize,
     ) -> Result<Self, String> {
+        Self::load_checked(root, device, with_vision, threads, |_| Ok(()))
+    }
+    fn load_checked(
+        root: &Path,
+        device: Option<&str>,
+        with_vision: bool,
+        threads: usize,
+        check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<Self, String> {
         let options = miele_photo_ai_native::SessionOptions::new(with_vision, threads)?;
         crate::ai_runtime::normalized_device(device)?;
         Ok(Self {
-            inner: miele_photo_ai_native::Session::load(
+            inner: miele_photo_ai_native::Session::load_checked(
                 root,
                 options,
                 crate::ai_runtime::environment,
+                check,
             )?,
         })
     }
@@ -65,9 +86,17 @@ impl GemmaSession {
         self.inner.query_token_count(text)
     }
     pub(crate) fn image(&mut self, image: image::DynamicImage) -> Result<Vec<f32>, String> {
+        self.image_checked(image, |_| Ok(()))
+    }
+    pub(crate) fn image_checked(
+        &mut self,
+        image: image::DynamicImage,
+        mut check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<Vec<f32>, String> {
+        check(Checkpoint::PrepareImage)?;
         let rgb = image.to_rgb8();
         self.inner
-            .image_rgb(rgb.width(), rgb.height(), rgb.as_raw())
+            .image_rgb_checked(rgb.width(), rgb.height(), rgb.as_raw(), check)
     }
 }
 #[cfg(test)]
