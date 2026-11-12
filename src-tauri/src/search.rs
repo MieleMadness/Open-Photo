@@ -223,8 +223,13 @@ pub async fn search_workspace_evidence(
         if include_semantic && !query.trim().is_empty() {
             // Inference validates the pinned bundle once, rather than repeating it for every root.
             let result =
-                crate::ai_text::run_semantic_text(&query, device.as_deref()).and_then(|vector| {
-                    crate::search_providers::semantic(&roots, &vector, &excluded, cancelled)
+                crate::ai_text::run_semantic_text(&query, device.as_deref()).and_then(|inferred| {
+                    crate::search_providers::semantic(
+                        &roots,
+                        &inferred.values,
+                        &excluded,
+                        cancelled,
+                    )
                 });
             append(&mut response, "Image content search", result);
         }

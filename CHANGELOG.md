@@ -1,3 +1,8 @@
+## 0.56.142 — single-admission native Gemma inference (unreleased)
+
+- Remove redundant bundle verification from direct text search, direct image indexing, image batch startup and background image-worker startup by carrying the admitted session's model key. Preserve full pinned-bundle validation for every new session and existing source/publication safeguards.
+- Share text inference/token counting between search and the explicit text command; keep internal model keys out of text/image IPC. Reject invalid input/device preferences before model access and add compatibility/early-rejection regressions. See [scope and validation](docs/GEMMA_ADMISSION_0_56_142.md).
+
 ## 0.56.141 — native Windows EmbeddingGemma 2 semantic backend (unreleased)
 
 - Add an explicit generated-only native CPU reuse/reload probe with per-phase timing, Windows process memory, fixture/vector fingerprints and no-overwrite reports. This test-only follow-up does not change app behavior or establish resource/quality acceptance. See [diagnostic scope](docs/GEMMA_NATIVE_LIFETIME_VALIDATION.md).

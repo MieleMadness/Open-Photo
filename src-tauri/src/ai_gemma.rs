@@ -158,6 +158,10 @@ fn patches(image: image::DynamicImage) -> Result<(Vec<f32>, Vec<i64>, usize), St
 }
 
 impl GemmaSession {
+    /// Only constructed after complete pinned-bundle verification succeeds.
+    pub(crate) fn model_key(&self) -> String {
+        key()
+    }
     pub(crate) fn new(root: &Path, device: Option<&str>) -> Result<Self, String> {
         Self::load(root, device, true)
     }

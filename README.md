@@ -1,3 +1,7 @@
+## Single-admission Gemma inference — local 0.56.142
+
+Direct search and image-indexing startup now use the verified inference session's model key, eliminating a duplicate full-bundle read while retaining complete checks for every new session. Invalid text/device requests fail before model access, and inference response fields stay compatible. See [scope, safeguards and validation](docs/GEMMA_ADMISSION_0_56_142.md).
+
 ## EmbeddingGemma 2 Windows search — local 0.56.141
 
 Photo search, text queries and video-frame indexing now use the pinned EmbeddingGemma 2 text/vision models through the native Rust CPU backend. People and OCR keep their existing models. Gemma uses a separate search database, preserving previous OpenCLIP data; cleanup review observes both stores.

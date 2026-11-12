@@ -352,8 +352,10 @@ mod tests {
         assert_eq!(vision.values.len(), 512);
         assert!(vision.values.iter().all(|v| v.is_finite()));
         let text = crate::ai_text::run_semantic_text("a red photograph", Some("cpu")).unwrap();
-        assert_eq!(text.len(), 512);
-        assert!(text.iter().all(|v| v.is_finite()));
+        assert_eq!(text.values.len(), 512);
+        assert!(text.values.iter().all(|v| v.is_finite()));
+        assert_eq!(text.model_key, crate::ai_gemma::key());
+        assert_eq!(vision.model_key, text.model_key);
         crate::ai_faces::bundled_inference_acceptance().unwrap();
         crate::ai_ocr::bundled_inference_acceptance().unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), before);

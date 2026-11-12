@@ -4,10 +4,13 @@ use serde::Serialize;
 pub struct InferenceResult {
     pub(crate) output_shape: Vec<i64>,
     pub(crate) values: Vec<f32>,
+    #[serde(skip)]
+    pub(crate) model_key: String,
 }
 pub(crate) fn semantic_image_session(
     device: Option<&str>,
 ) -> Result<crate::ai_gemma::GemmaSession, String> {
+    crate::ai_runtime::normalized_device(device)?;
     crate::ai_gemma::GemmaSession::new(&crate::ai_models::gemma_bundle_directory()?, device)
 }
 pub(crate) fn run_semantic_dynamic(
@@ -17,6 +20,7 @@ pub(crate) fn run_semantic_dynamic(
     Ok(InferenceResult {
         values: session.image(image)?,
         output_shape: vec![1, 512],
+        model_key: session.model_key(),
     })
 }
 pub(crate) fn run_semantic_image_with_session(
@@ -42,4 +46,25 @@ pub fn ai_run_semantic_image(
     device: Option<String>,
 ) -> Result<InferenceResult, String> {
     run_semantic_image(root, path, device)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn internal_admission_key_does_not_change_image_ipc_contract() {
+        let result = InferenceResult {
+            output_shape: vec![1, 512],
+            values: vec![1.],
+            model_key: "internal-only".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(result).unwrap(),
+            serde_json::json!({"output_shape":[1,512],"values":[1.]})
+        );
+        assert!(semantic_image_session(Some("cuda"))
+            .err()
+            .unwrap()
+            .contains("preference"));
+    }
 }

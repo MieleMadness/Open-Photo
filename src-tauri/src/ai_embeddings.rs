@@ -129,7 +129,6 @@ pub fn ai_index_semantic_image(
     let source = crate::safe_media_path(&root, &path)?;
     let version = crate::source_version::capture(&root, &path)?;
     let modified_unix = modified_unix(&source)?;
-    let model_key = crate::ai_models::validate_semantic_bundle()?;
     let result = crate::ai_inference::run_semantic_image(root.clone(), path.clone(), device)?;
     let db = database()?;
     store_embedding(
@@ -137,7 +136,7 @@ pub fn ai_index_semantic_image(
         &root,
         &path,
         modified_unix,
-        &model_key,
+        &result.model_key,
         &result.values,
         &version,
     )
@@ -157,9 +156,9 @@ fn index_semantic_batch_blocking(
     paths: Vec<String>,
     device: Option<String>,
 ) -> Result<BatchEmbeddingResult, String> {
-    let model_key = crate::ai_models::validate_semantic_bundle()?;
-    let db = database()?;
     let mut session = crate::ai_inference::semantic_image_session(device.as_deref())?;
+    let model_key = session.model_key();
+    let db = database()?;
     let mut result = BatchEmbeddingResult {
         requested: paths.len(),
         indexed: 0,
@@ -345,9 +344,12 @@ pub fn ai_search_semantic_text(
     limit: usize,
     device: Option<String>,
 ) -> Result<Vec<SemanticMatch>, String> {
+    crate::ai_gemma::validate_query(&query)?;
+    crate::ai_runtime::normalized_device(device.as_deref())?;
     let excluded = crate::ai_index::active_exclusions()?;
-    let current_key = crate::ai_models::validate_semantic_bundle()?;
-    let query_vector = crate::ai_text::run_semantic_text(&query, device.as_deref())?;
+    let inferred = crate::ai_text::run_semantic_text(&query, device.as_deref())?;
+    let current_key = inferred.model_key;
+    let query_vector = inferred.values;
     let db = database()?;
     crate::search_providers::attach_current(&db, &crate::index::current_database_path()?)?;
     crate::search_providers::prepare_scope(&db, &excluded)?;
@@ -418,10 +420,11 @@ pub(crate) struct IndexWorker {
 }
 impl IndexWorker {
     pub(crate) fn new(device: &str) -> Result<Self, String> {
+        let session = crate::ai_inference::semantic_image_session(Some(device))?;
         Ok(Self {
             db: database()?,
-            key: crate::ai_models::validate_semantic_bundle()?,
-            session: crate::ai_inference::semantic_image_session(Some(device))?,
+            key: session.model_key(),
+            session,
         })
     }
     pub(crate) fn process(
@@ -455,6 +458,23 @@ impl IndexWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_direct_text_search_fails_before_active_workspace_or_model_access() {
+        let error = ai_search_semantic_text("unused".into(), " ".into(), 10, Some("cpu".into()))
+            .err()
+            .unwrap();
+        assert!(error.contains("500 characters"));
+        let error = ai_search_semantic_text(
+            "unused".into(),
+            "red square".into(),
+            10,
+            Some("cuda".into()),
+        )
+        .err()
+        .unwrap();
+        assert!(error.contains("preference"));
+    }
 
     #[test]
     fn replacement_with_preserved_mtime_replaces_vector_and_rejects_old_publication() {
