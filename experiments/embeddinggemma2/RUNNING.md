@@ -44,6 +44,18 @@ Indexes carry a model-space fingerprint derived from the entire model lock, dime
 
 ## Comparing models
 
+### Repeatability regression
+
+The following opt-in check uses the already downloaded model and exact generated smoke corpus only. It performs two six-input passes, checks 256/512/768-dimensional projections, compares 512-dimensional output to the initial index and verifies PNG/XMP preservation. It never downloads models. Choose a new output filename for subsequent runs.
+
+```powershell
+node repeatability.mjs --bundle $gemmaBundle --runtime $gemmaRuntime --corpus "$gemmaRoot/smoke-input-v1/corpus.json" --reference "$gemmaRoot/results-v1/gemma-index.json" --out "$gemmaRoot/results-v1/repeatability-v2.json"
+```
+
+The v2 output already exists on this machine. See [observed results](TESTING_0_1_1.md).
+
+### Cross-model reports
+
 `score` also accepts an imported vector set with the same schema as the generated index, matching corpus fingerprint, document source hashes and query/document IDs. Mark external data as `imported-vectors` and use its own model-space identity. The production OpenCLIP export bridge is not implemented yet; do not substitute invented vectors for an actual baseline run.
 
 Score each model separately against the same judged corpus and top-k, then run:

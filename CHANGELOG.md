@@ -1,3 +1,8 @@
+## Experiment 0.1.1 — synthetic regression testing (unreleased)
+
+- Reject comparison reports without valid model-space identities; add invalid-input, malformed-output and preflight regression coverage (26 tests total).
+- Add an explicit real-model repeatability check restricted to the generated smoke corpus. Two CPU passes matched exactly, with successful 256/512/768-dimensional scoring and preserved PNG/XMP. See [evidence and limitations](experiments/embeddinggemma2/TESTING_0_1_1.md).
+
 ## Experiment 0.1.0 — isolated EmbeddingGemma 2 evaluator (unreleased)
 
 - Add pinned text/vision artifacts and CPU runtime, offline encoding, separate model-space indexes, judged retrieval reports and comparison validation.

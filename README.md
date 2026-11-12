@@ -1,6 +1,6 @@
-## Isolated Gemma evaluator — local experiment 0.1.0
+## Isolated Gemma evaluator — local experiment 0.1.1
 
-The separate Gemma branch now includes a pinned offline text/PNG evaluator with verified Windows CPU inference on generated fixtures. OpenCLIP comparison and app integration remain pending. See [evidence and next steps](experiments/embeddinggemma2/BUILD_0_1.md). The application stays at 0.56.140.
+The separate Gemma branch includes a pinned offline text/PNG evaluator with verified Windows CPU inference, repeatability across two passes and three vector sizes, and 26 passing tests. OpenCLIP comparison and app integration remain pending. See [extended test evidence](experiments/embeddinggemma2/TESTING_0_1_1.md). The application stays at 0.56.140.
 
 ## Native render admission observation — local 0.56.140
 

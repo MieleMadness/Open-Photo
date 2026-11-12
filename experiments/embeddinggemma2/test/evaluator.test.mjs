@@ -121,3 +121,34 @@ test('CLI scores and compares complete vector files while preserving fixture inp
   const candidateFile=path.join(output,'candidate.json');await main(['score','--index',indexFile,'--corpus',corpusFile,'--out',candidateFile,'--k','1']);const baseline=await readJson(candidateFile);baseline.space='baseline';await writeExclusive(path.join(output,'baseline.json'),baseline);
   await main(['compare','--baseline',path.join(output,'baseline.json'),'--candidate',candidateFile,'--out',path.join(output,'comparison.json')]);assert.equal((await readJson(path.join(output,'comparison.json'))).delta.hit,0);await assert.rejects(main(['score','--index',indexFile,'--corpus',corpusFile,'--out',candidateFile]),/EEXIST/);assert.deepEqual(await readJson(corpusFile),c);
 });
+
+test('comparison rejects missing, empty or non-string model-space identities',async()=>{
+  const c=corpus(),index=await buildIndex(c,'.',{encode:async()=>basis(0)},{space:'fixture',dimensions:512}),report=evaluate(index,c);
+  for(const space of [undefined,null,'',42,'x'.repeat(201)]){
+    const other={...report,space};assert.throws(()=>compare(report,other),/model-space/);assert.throws(()=>compare(other,report),/model-space/);
+  }
+});
+
+test('CLI rejects invalid corpus and existing output before loading a runtime',async t=>{
+  const root=await fixture(t),input=path.join(root,'input'),out=path.join(root,'output');await fs.mkdir(input);await fs.mkdir(out);
+  const c=corpus();c.queries[0].relevant=['missing'];const corpusFile=path.join(input,'invalid.json');await writeExclusive(corpusFile,c);
+  const args=['encode','--bundle',path.join(root,'absent-bundle'),'--runtime',path.join(root,'absent-runtime'),'--corpus',corpusFile,'--out',path.join(out,'new.json')];
+  await assert.rejects(main(args),/judgments/);await assert.rejects(fs.access(path.join(out,'new.json')),/ENOENT/);
+  await writeExclusive(path.join(out,'new.json'),{sentinel:true});await assert.rejects(main(args),/EEXIST/);assert.deepEqual(await readJson(path.join(out,'new.json')),{sentinel:true});
+});
+
+test('bad tensors and invalid image inputs fail without dispatching unsafe images',async t=>{
+  const {root,lock}=await bundle(t);let modelCalls=0,decodeCalls=0,disposals=0;
+  let output={dims:[1,512],data:new Float32Array(basis(0,512))};
+  const processor=async()=>({});processor.image_processor={};const model=async()=>{modelCalls++;return {sentence_embedding:output};};model.dispose=async()=>{disposals++;};
+  const api={env:{},AutoConfig:{from_pretrained:async()=>({vision_config:{}})},AutoProcessor:{from_pretrained:async()=>processor},AutoModel:{from_pretrained:async()=>model},RawImage:{fromBlob:async()=>{decodeCalls++;return {};}}};
+  const encoder=await createGemmaEncoder({lock,bundle:root,runtime:'unused'},async()=>api);
+  try {
+    await assert.rejects(encoder.encode({type:'image',bytes:Buffer.from('bad png')}));
+    const huge=png();huge.writeUInt32BE(20001,16);await assert.rejects(encoder.encode({type:'image',bytes:huge}),/budget/);
+    assert.equal(decodeCalls,0);assert.equal(modelCalls,0);
+    for(const bad of [output,{dims:[1,768],data:new Float32Array(768)},{dims:[1,768],data:Array(768).fill(NaN)}]){output=bad;await assert.rejects(encoder.encode({type:'query',text:'cat'}));}
+    await assert.rejects(encoder.encode({type:'query',text:'a'.repeat(4097)}),/text input/);
+  } finally {await encoder.dispose();}
+  assert.equal(disposals,1);
+});

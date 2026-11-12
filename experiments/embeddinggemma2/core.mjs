@@ -177,6 +177,7 @@ export function evaluate(index, corpus, k = 10) {
 }
 export function compare(baseline,candidate) {
   const keys=['recall','hit','mrr','ndcg'];
+  for (const report of [baseline,candidate]) requireValue(typeof report?.space === 'string' && report.space.length > 0 && report.space.length <= 200, 'Comparison requires a model-space identity');
   for (const report of [baseline,candidate]) requireValue(report?.schema === 1 && report.kind === 'gemma-evaluation-report' && digest(report.corpusFingerprint) && digest(report.indexFingerprint) && Number.isInteger(report.k) && report.k>0 && report.k<=100 && Number.isInteger(report.queryCount) && report.queryCount>0 && keys.every(key=>typeof report.metrics?.[key] === 'number' && Number.isFinite(report.metrics[key]) && report.metrics[key]>=0 && report.metrics[key]<=1), 'Invalid comparison report');
   requireValue(baseline.corpusFingerprint === candidate.corpusFingerprint && baseline.k === candidate.k && baseline.queryCount === candidate.queryCount && baseline.space !== candidate.space, 'Comparison requires identical corpus/judgments/top-k and different model spaces');
   return {schema:1,kind:'gemma-evaluation-comparison',corpusFingerprint:baseline.corpusFingerprint,k:baseline.k,baselineSpace:baseline.space,candidateSpace:candidate.space,delta:Object.fromEntries(keys.map(key=>[key,candidate.metrics[key]-baseline.metrics[key]])),note:'Metric differences alone do not certify model identity, runtime compatibility or adoption.'};
