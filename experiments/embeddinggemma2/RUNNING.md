@@ -62,6 +62,19 @@ Evaluator 0.1.3 explicitly disposes owned input/output tensors after copying eac
 node --expose-gc repeatability.mjs --bundle $gemmaBundle --runtime $gemmaRuntime --corpus "$gemmaRoot/smoke-input-v1/corpus.json" --reference "$gemmaRoot/results-v1/gemma-index.json" --out "$gemmaRoot/results-v1/soak-v3.json" --passes 4 --cycles 2
 ```
 
+### Loading-only controls
+
+Use `--mode load-only --cycles 2` instead of `--passes` to observe model load/disposal without encoding. The same exact generated corpus and reference-index preflight are required. These schema 3 reports have `inferenceValidated: false`, empty pass/dimension arrays and null vector-drift fields. They are not retrieval test results.
+
+Add `--settle-ms 1000` for a bounded idle interval after immediate disposal/GC snapshots. The optional interval is limited to 0–2000 ms; additional samples record memory after settling and, with `--expose-gc`, after another pair of GC/event-loop turns. This separates in-progress background reads from later retained buffers. Defaults keep the interval at zero.
+
+```powershell
+node --expose-gc repeatability.mjs --bundle $gemmaBundle --runtime $gemmaRuntime --corpus "$gemmaRoot/smoke-input-v1/corpus.json" --reference "$gemmaRoot/results-v1/gemma-index.json" --out "$gemmaRoot/results-v1/load-only-settled-v5.json" --mode load-only --cycles 2 --settle-ms 1000
+node probe-file-response.mjs --runtime $gemmaRuntime --out "$gemmaRoot/file-response-probe-v5"
+```
+
+These v5 outputs already exist. Choose new names for reruns. The narrow probe verifies the installed FileResponse source hash before importing it, creates one 8 MiB generated binary, observes two eager reads with no acquired stream readers, cancels both queues and restores its process-local instrumentation. It never edits installed runtime code. See [results and limits](LOAD_MEMORY_0_1_4.md).
+
 ### Cross-model reports
 
 `score` also accepts an imported vector set with the same schema as the generated index, matching corpus fingerprint, document source hashes and query/document IDs. Mark external data as `imported-vectors` and use its own model-space identity. The production OpenCLIP export bridge is not implemented yet; do not substitute invented vectors for an actual baseline run.

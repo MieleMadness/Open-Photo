@@ -1,6 +1,6 @@
-## Isolated Gemma evaluator — local experiment 0.1.3
+## Isolated Gemma evaluator — local experiment 0.1.4
 
-The separate Gemma branch now explicitly releases owned inference tensors and shares awaited model disposal, with 31 passing tests. Eight-pass CPU regression retained identical vectors; memory retention after reloading remains unresolved. See [cleanup comparison](experiments/embeddinggemma2/TENSOR_CLEANUP_0_1_3.md). OpenCLIP comparison and app integration remain pending; the application stays at 0.56.140.
+The separate Gemma branch now isolates loading from inference and records bounded settling observations, with 32 passing tests. A pinned-runtime probe reproduced eager file reads; most tracked buffers in the load-only control were collected after reads settled. See [loading-memory diagnosis](experiments/embeddinggemma2/LOAD_MEMORY_0_1_4.md). Runtime remediation, memory acceptance, OpenCLIP comparison and app integration remain pending; the application stays at 0.56.140.
 
 ## Native render admission observation — local 0.56.140
 

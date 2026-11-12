@@ -1,6 +1,6 @@
 # EmbeddingGemma 2 evaluation branch
 
-Status: isolated evaluator 0.1.3; explicit tensor cleanup passed real CPU regression and 31 local tests. See [running instructions](RUNNING.md), [initial evidence](BUILD_0_1.md), [extended testing](TESTING_0_1_1.md), [memory/disposal observations](SOAK_0_1_2.md) and [cleanup comparison](TENSOR_CLEANUP_0_1_3.md). Retained memory, production integration and OpenCLIP comparison remain pending.
+Status: isolated evaluator 0.1.4; 32 local tests pass. Load-only and bounded settling controls identified eager local-file reads in the pinned runtime; see [loading-memory diagnosis](LOAD_MEMORY_0_1_4.md). Earlier [inference evidence](BUILD_0_1.md), [repeatability](TESTING_0_1_1.md), [soak](SOAK_0_1_2.md), [cleanup comparison](TENSOR_CLEANUP_0_1_3.md) and [running instructions](RUNNING.md) remain available. Runtime remediation, resource acceptance, production integration and OpenCLIP comparison remain pending.
 
 ## Branch and baseline
 

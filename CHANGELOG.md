@@ -1,3 +1,9 @@
+## Experiment 0.1.4 — loading-memory isolation (unreleased)
+
+- Add bounded load-only and settling modes with schema 3 evidence that explicitly distinguishes no-inference controls from retrieval validation. Add option-bound coverage (32 passing tests).
+- Reproduce eager local-file stream reads with a hash-pinned, generated-file diagnostic; leave the installed runtime unchanged. Settled load-only samples show most tracked buffers are collected, qualifying earlier immediate memory observations. See [diagnosis and next work](experiments/embeddinggemma2/LOAD_MEMORY_0_1_4.md).
+- Keep app 0.56.140, model/index identity, media/XMP and publication state unchanged. Memory acceptance remains open.
+
 ## Experiment 0.1.3 — explicit inference tensor cleanup (unreleased)
 
 - Copy embeddings before releasing owned input/output tensors, including unused hidden-state outputs, on success and failure. Deduplicate wrappers and preserve inference plus cleanup errors.

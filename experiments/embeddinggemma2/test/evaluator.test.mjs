@@ -40,6 +40,15 @@ test('real-model soak counts are bounded before any runtime or file access',()=>
   for(const extra of [['--passes','0'],['--passes','7'],['--passes','2.5'],['--cycles','3'],['--cycles','-1'],['--passes','2','--passes','3'],['--unknown','1']])assert.throws(()=>parseSoakOptions([...args,...extra]));
 });
 
+test('load-only observations cannot silently run inference or claim zero-pass repeatability',()=>{
+  const args=['--bundle','b','--runtime','r','--corpus','c','--reference','i','--out','o'];
+  const load=parseSoakOptions([...args,'--mode','load-only','--cycles','2']);assert.equal(load.passes,0);assert.equal(load.mode,'load-only');assert.equal(load.cycles,2);
+  assert.equal(parseSoakOptions(args).mode,'inference');
+  assert.equal(parseSoakOptions([...args,'--settle-ms','1000']).settleMilliseconds,1000);
+  for(const value of ['-1','2001','NaN','0.5'])assert.throws(()=>parseSoakOptions([...args,'--settle-ms',value]));
+  for(const extra of [['--mode','other'],['--mode','load-only','--passes','1'],['--mode','load-only','--cycles','3'],['--mode','load-only','--mode','inference']])assert.throws(()=>parseSoakOptions([...args,...extra]));
+});
+
 test('real-model soak rejects existing results and altered synthetic content before model load',async t=>{
   const root=await fixture(t),input=path.join(root,'input'),output=path.join(root,'result.json');const c=await makeFixture(input);
   const args=['--bundle',path.join(root,'absent-bundle'),'--runtime',path.join(root,'absent-runtime'),'--corpus',path.join(input,'corpus.json'),'--reference',path.join(root,'reference.json'),'--out',output];

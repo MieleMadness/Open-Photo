@@ -8,13 +8,20 @@ import {readJson,readBytes,sha,requireValue,canonical,buildIndex,evaluate,normal
 
 export function parseOptions(args) {
   const options={};
-  for(let i=0;i<args.length;i+=2){const key=args[i]?.slice(2);requireValue(args[i]?.startsWith('--') && ['bundle','runtime','corpus','reference','out','passes','cycles'].includes(key) && !options[key] && args[i+1] && !args[i+1].startsWith('--'),'Invalid smoke-test option');options[key]=args[i+1];}
+  for(let i=0;i<args.length;i+=2){const key=args[i]?.slice(2);requireValue(args[i]?.startsWith('--') && ['bundle','runtime','corpus','reference','out','passes','cycles','mode','settle-ms'].includes(key) && !options[key] && args[i+1] && !args[i+1].startsWith('--'),'Invalid smoke-test option');options[key]=args[i+1];}
   requireValue(['bundle','runtime','corpus','reference','out'].every(k=>options[k]),'Required: --bundle --runtime --corpus --reference --out');
+  options.mode??='inference';
+  requireValue(['inference','load-only'].includes(options.mode),'Unsupported observation mode');
+  requireValue(options.mode!=='load-only' || options.passes===undefined,'Load-only mode does not accept inference passes');
   for(const [key,fallback,max] of [['passes',2,6],['cycles',1,2]]){
     requireValue(options[key]===undefined || /^[1-9][0-9]*$/.test(options[key]),'Invalid bounded run count');
     options[key]=options[key]===undefined?fallback:Number(options[key]);
     requireValue(options[key]<=max,'Run count exceeds synthetic soak limit');
   }
+  if(options.mode==='load-only')options.passes=0;
+  requireValue(options['settle-ms']===undefined || /^(0|[1-9][0-9]*)$/.test(options['settle-ms']),'Invalid settling interval');
+  options.settleMilliseconds=Number(options['settle-ms']??0);
+  requireValue(options.settleMilliseconds<=2000,'Settling interval exceeds 2000 ms');
   return options;
 }
 export async function main(args) {
@@ -62,11 +69,19 @@ export async function main(args) {
         await new Promise(resolve=>setImmediate(resolve));globalThis.gc();
         await new Promise(resolve=>setImmediate(resolve));globalThis.gc();sample('after-explicit-gc',cycle);
       }
+      if(options.settleMilliseconds){
+        await new Promise(resolve=>setTimeout(resolve,options.settleMilliseconds));sample('after-settling',cycle);
+        if(typeof globalThis.gc==='function'){
+          await new Promise(resolve=>setImmediate(resolve));globalThis.gc();
+          await new Promise(resolve=>setImmediate(resolve));globalThis.gc();sample('after-settled-gc',cycle);
+        }
+      }
     }
   }
   requireValue(maxRepeatDelta<=1e-5 && maxReferenceDelta<=1e-5,'Embedding repeatability regression');
   await verifyBundle(lock,options.bundle);requireValue(canonical(before)===canonical(await snapshot()),'Fixture changed during inference');
-  const result={schema:2,kind:'gemma-synthetic-repeatability',syntheticOnly:true,modelRevision:lock.revision,runtime:runtimeProfile,requestedPassesPerCycle:options.passes,requestedCycles:options.cycles,explicitGc:typeof globalThis.gc==='function',passes,memory,dimensionResults,maxRepeatDelta,maxReferenceDelta,tolerance:1e-5,fixturesPreserved:true,bundleReverified:true,qualityComparison:false};
+  const result={schema:3,kind:options.mode==='load-only'?'gemma-model-load-observation':'gemma-synthetic-repeatability',mode:options.mode,inferenceValidated:options.mode==='inference',syntheticOnly:true,modelRevision:lock.revision,runtime:runtimeProfile,requestedPassesPerCycle:options.passes,requestedCycles:options.cycles,explicitGc:typeof globalThis.gc==='function',passes,memory,dimensionResults,maxRepeatDelta:options.passes?maxRepeatDelta:null,maxReferenceDelta:options.passes?maxReferenceDelta:null,tolerance:1e-5,fixturesPreserved:true,bundleReverified:true,qualityComparison:false};
+  result.settleMilliseconds=options.settleMilliseconds;
   await writeExclusive(output,result);console.log(JSON.stringify(result));
 }
 if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main(process.argv.slice(2)).catch(error=>{console.error(error.message);process.exitCode=1;});
