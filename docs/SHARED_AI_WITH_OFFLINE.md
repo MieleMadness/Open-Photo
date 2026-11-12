@@ -1,0 +1,49 @@
+# Open Photo / Offline shared AI checkpoint — local 0.56.145
+
+## Recommendation
+
+Prioritize one shared AI engine now. Freeze its contract, extract the deterministic code, finish runtime/cancellation/resource behavior once, then connect Offline through a small native adapter. Neither entire application needs to be finished first. One source of algorithm fixes, model-space rules and synthetic regression fixtures should reduce repeated development/debugging and token use after the initial extraction. App integration, archive safety, encryption and release acceptance still need separate verification; no numerical cost saving is promised.
+
+## Inspected implementations
+
+Open Photo was inspected at `a2e08d8735def12fdf8d62431328acf49a5da380` (0.56.144). Offline's relevant source files were verified against `e952664d1e2b46a892da4061bbe734eef30b3b42` in `MieleMadness/offline`, branch `feature/face-person-names-0.26.0`. Offline was inspected read-only; no Offline files/settings/archives were changed or tests rerun here. Selected file hashes and exact-head matches are retained in the workspace's `audit-output/offline-shared-ai-audit.json`.
+
+| Area | Open Photo | Offline at the inspected snapshot |
+| --- | --- | --- |
+| Gemma runtime | Native Rust ORT rc.15 with pinned q8 ONNX text/vision artifacts | MediaPipe Universal Embedder 1.2.2 adapter; local Ollama fallback |
+| Bundled Gemma readiness | Existing pinned ten-file bundle tested with native synthetic inference | `models/approved-embeddinggemma2.json` still `pending-verification` for the LiteRT/MediaPipe bundle |
+| Saved vector contract | Native 768 output truncated/renormalized to 512; revision/preprocess/decoder-policy keys | MediaPipe photo/text vectors are 768; model-revision binding in encrypted indexes |
+| Media admission | Original filesystem source identity, decode/orientation and 50 MP limits | Owner-bound original ZIP/member checks, JPEG/PNG, 4 MiB and 25 MP bounds |
+| Storage/publication | Private application databases and AI-generation/source-version fences | Family/workspace encryption, optimistic revisions and archive/model/page contexts |
+| Faces | Native YuNet 2026may + SFace | ONNX Runtime Web, YuNet 2023mar + SFace |
+
+The SFace artifact hash matches across both registries, but detector versions and runtime/preprocessing differ. This is an opportunity for shared alignment/normalization fixtures later, not permission to mix saved face vectors or person data. Sharing a model family name or dimensions alone is not proof of vector-space equivalence.
+
+## Implemented first extraction
+
+`crates/miele-photo-ai-core` version 0.1.0 is a private, dependency-free Rust library. Open Photo consumes it via an exact-version relative Cargo dependency; its duplicate Gemma numeric implementation was removed. The package owns canonical query formatting, bounded RGB patch/position preparation, the reference-compatible affine sampler and native-output validation/512-value normalization. It accepts already oriented RGB bytes, so it has no Tauri, decoder, file, ZIP, database, profile or runtime dependencies. Standalone consumer tests compile without either app.
+
+Offline's `src-tauri/src/ai_pack.rs::clean_name` rules were adapted into the common `valid_asset_name` helper. Open Photo now applies those canonical naming checks to its compiled model manifest before reading assets. Checksums/publisher approval remain separate; Offline's pending model approval was not changed or bypassed.
+
+The core's 50 MP ceiling does not relax Offline's stricter 25 MP/4 MiB limits. Open Photo retains all decoder/orientation, pinned-artifact and source/publication guards, model key, one-thread CPU setting and existing caches. The package includes no model weights and performs no network/filesystem/database access. Host-specific security checks stay outside it.
+
+## What should be reused next
+
+1. Extract Open Photo's pinned ONNX session/tokenizer/bundle-verification implementation into a native package using this core. Accept a host-owned ORT environment and explicit bounded cancellation/thread policy. Keep Tauri commands, data paths and app-state locks outside the package. Finish that implementation once; avoid starting a second native Gemma fork in Offline.
+2. Connect an Offline native adapter after synthetic parity and resource acceptance. Keep Offline's existing archive/member/owner validation before decoding and its encrypted per-family storage afterward. Rebuild into a separately identified 512-value native space; preserve existing 768-value encrypted indexes. Never relabel or truncate saved vectors to pretend they came from the new backend. Offline's text-document batching/prefix path also needs explicit coverage; the current core supplies search-query formatting, not its complete text-indexing service.
+3. Pin both app dependencies to the same reviewed package revision/version at an authorized publication checkpoint. The core currently lives in Open Photo and Offline does not consume it yet. Do not commit a developer-specific absolute sibling path or copy source into both repos. A dedicated shared repository/package can follow once a second adapter proves the boundary; no repo/package publication occurred here.
+4. Share identical content-addressed model files/fixtures where distribution policy allows. Retain independent private indexes, keys and family/profile data. Common code does not require a shared mutable AI service, profile store or embedding database.
+
+Offline's encrypted paging/revision validation is useful as a storage design reference, and its bounded ZIP reader is already the correct host boundary for imported photos. These should remain app-owned rather than being imported wholesale into Open Photo's filesystem media workflow. The same applies to Open Photo's XMP/source-generation publication protections: share cancellation contracts, retain app-owned commit decisions.
+
+## Compatibility and validation limits
+
+The pure core declares Rust 1.77 and uses no production dependencies; validation uses the installed 1.99.1 workspace toolchain, not a separately installed MSRV toolchain. Offline currently declares Rust 1.77.2. The inspected installed `ort` rc.15 manifest requires Rust 1.92 and `image` 0.25.10 requires 1.88. A full native adapter migration must explicitly align Offline's declared toolchain/dependencies; current shared-core portability is not proof that the full native backend can run on its old minimum toolchain.
+
+The first extraction is not a finished cross-app inference integration. Runtime/session loading, model manifests, active cancellation and resource scheduling remain in Open Photo for the next extraction. Offline's encryption and AI approval gates remain intact. GPU, real-library quality/resource, Windows installer/offline acceptance and authorized exact-head CI remain separate release gates. No push, PR, remote CI or merge is part of this checkpoint.
+
+Final local verification: **five standalone core consumer tests passed**; **857 Open Photo native tests passed, 13 ignored**, no failures (60.53 seconds). The separate native red-image/query comparison passed its unchanged reference tolerance and exact input hashes. A second actual native probe performed six image and nine query encodes across three generated cases; all saved image/query vectors matched the pre-extraction baseline exactly (maximum component delta 0, minimum cosine 1), with identical model/fixture keys. This checks behavior preservation, not cross-build performance or representative accuracy.
+
+Core and app Clippy on all targets with warnings denied, TypeScript `--noEmit`, Rust formatting, PowerShell parsing, version alignment and Git whitespace checks passed. All 68 original mixed-worktree preservation hashes were unchanged. App/workflow versions are 0.56.145; the core has its separate 0.1.0 API version. No frontend source/IPC shape changed, so frontend tests/production build were not repeated. No Offline build/test, personal-library inference or new model download occurred.
+
+Workspace evidence: `audit-output/shared-photo-core-tests-final2-0.56.145.log`, `shared-photo-native-final-0.56.145.log`, `shared-photo-inference-0.56.145.log`, `shared-photo-core-clippy-final-0.56.145.log`, `shared-photo-native-clippy-final-0.56.145.log`, `shared-photo-core-comparison-v1.json` and `offline-shared-ai-audit.json`. Actual inference/profile reports are under the existing D: generated Gemma evaluation root (`results-v1/windows-shared-core-inference-v1.json`, `shared-core-profile-v1` and `shared-core-comparison-v1.json`). Earlier diagnostic/failed-attempt logs remain separate. Source fingerprints for profiling now include the shared package so later comparisons cannot silently omit changed core code.

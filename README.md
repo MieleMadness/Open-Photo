@@ -1,3 +1,7 @@
+## Shared photo-AI foundation — local 0.56.145
+
+Gemma tensor preparation, query formatting and vector normalization now live in the dependency-free `miele-photo-ai-core` package, consumed by Open Photo. Offline's AI code was inspected read-only and its asset-name validation rules reused. See [comparison, migration sequence and validation](docs/SHARED_AI_WITH_OFFLINE.md). Offline integration is the next consumer step; its current runtime/index formats remain unchanged.
+
 ## Generation-fenced Gemma image publication — local 0.56.144
 
 Background photo embeddings now commit only while their AI generation is current. A stale or busy generation rolls back the prepared vector and source-version ledger together; source verification stays outside the control lock. See [scope, tests and remaining publication gates](docs/GEMMA_PUBLICATION_0_56_144.md).

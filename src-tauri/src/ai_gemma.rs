@@ -15,77 +15,20 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) const KEY: &str =
-    "embeddinggemma2-daa72c51243991dfcaf9f9137d2c573d8f7790c0-q8-affine64-v1-512";
-const MAX_PATCHES: usize = 2520;
+use miele_photo_ai_core::{normalize_embedding as normalized, MAX_PATCHES};
+pub(crate) use miele_photo_ai_core::{validate_query, MODEL_KEY as KEY};
 pub(crate) fn key() -> String {
     format!("{KEY}:{}", crate::image_decode::POLICY)
 }
-pub(crate) fn validate_query(text: &str) -> Result<&str, String> {
-    let text = text.trim();
-    if text.is_empty() || text.chars().count() > 500 {
-        return Err("Enter a semantic search phrase of at most 500 characters".into());
-    }
-    Ok(text)
+fn patches(image: image::DynamicImage) -> Result<(Vec<f32>, Vec<i64>, usize), String> {
+    let rgb = image.to_rgb8();
+    let input = miele_photo_ai_core::prepare_rgb(rgb.width(), rgb.height(), rgb.as_raw())?;
+    Ok((
+        input.pixel_values,
+        input.pixel_position_ids,
+        input.soft_tokens,
+    ))
 }
-
-// The pinned JS reference uses a corner-aligned affine bicubic sampler,
-// 64 fractional phases and a zero background, rather than a centered resize.
-fn affine_rgb(image: image::DynamicImage, width: u32, height: u32) -> image::RgbImage {
-    let source = image.to_rgb8();
-    let weights = |coordinate: u32, input: u32, output: u32| {
-        let p = f64::from(coordinate) * f64::from(input) / f64::from(output);
-        let base = p.floor() as i64;
-        let t = ((p - p.floor()) * 64.0).round() / 64.0;
-        let cubic = |x: f64| {
-            let x = x.abs();
-            if x <= 1.0 {
-                1.5 * x.powi(3) - 2.5 * x.powi(2) + 1.0
-            } else if x < 2.0 {
-                -0.5 * x.powi(3) + 2.5 * x.powi(2) - 4.0 * x + 2.0
-            } else {
-                0.0
-            }
-        };
-        (
-            base,
-            [cubic(t + 1.0), cubic(t), cubic(1.0 - t), cubic(2.0 - t)].map(|v| (v * 4096.0) as i64),
-        )
-    };
-    let xs: Vec<_> = (0..width)
-        .map(|x| weights(x, source.width(), width))
-        .collect();
-    let ys: Vec<_> = (0..height)
-        .map(|y| weights(y, source.height(), height))
-        .collect();
-    image::RgbImage::from_fn(width, height, |x, y| {
-        let (sx, wx) = xs[x as usize];
-        let (sy, wy) = ys[y as usize];
-        let mut values = [0i64; 3];
-        for (dy, weight_y) in wy.iter().enumerate() {
-            let mut row = [0i64; 3];
-            for (dx, weight_x) in wx.iter().enumerate() {
-                let px = sx + dx as i64 - 1;
-                let py = sy + dy as i64 - 1;
-                if px >= 0
-                    && py >= 0
-                    && px < i64::from(source.width())
-                    && py < i64::from(source.height())
-                {
-                    let pixel = source.get_pixel(px as u32, py as u32);
-                    for c in 0..3 {
-                        row[c] += i64::from(pixel[c]) * weight_x;
-                    }
-                }
-            }
-            for c in 0..3 {
-                values[c] += ((row[c] + 2048) >> 12) * weight_y;
-            }
-        }
-        image::Rgb(values.map(|v| ((v + 2048) >> 12).clamp(0, 255) as u8))
-    })
-}
-
 pub(crate) struct GemmaSession {
     text: ort::session::Session,
     vision: Option<ort::session::Session>,
@@ -111,74 +54,6 @@ struct ImageProfile {
     preprocessing_and_tensors_ms: u128,
     vision_stage_ms: u128,
     text_stage_ms: u128,
-}
-
-fn normalized(values: &[f32]) -> Result<Vec<f32>, String> {
-    if values.len() != 768 || values.iter().any(|v| !v.is_finite()) {
-        return Err("Gemma returned an invalid embedding".into());
-    }
-    let norm = values[..512]
-        .iter()
-        .map(|v| f64::from(*v).powi(2))
-        .sum::<f64>()
-        .sqrt();
-    if !norm.is_finite() || norm == 0.0 {
-        return Err("Gemma returned an empty embedding".into());
-    }
-    Ok(values[..512]
-        .iter()
-        .map(|v| (f64::from(*v) / norm) as f32)
-        .collect())
-}
-
-/// Full-frame resize/patchification is separate from OpenCLIP's center crop.
-fn patches(image: image::DynamicImage) -> Result<(Vec<f32>, Vec<i64>, usize), String> {
-    let (width, height) = (image.width() as f64, image.height() as f64);
-    if width == 0.0 || height == 0.0 {
-        return Err("Empty Gemma image".into());
-    }
-    let factor = ((MAX_PATCHES * 256) as f64 / (width * height)).sqrt();
-    let mut h = ((factor * height / 48.0).floor() as u32) * 48;
-    let mut w = ((factor * width / 48.0).floor() as u32) * 48;
-    if h == 0 && w == 0 {
-        return Err("Invalid Gemma resize".into());
-    }
-    if h == 0 {
-        h = 48;
-        w = ((width / height).floor() as u32)
-            .saturating_mul(48)
-            .min(13440);
-    } else if w == 0 {
-        w = 48;
-        h = ((height / width).floor() as u32)
-            .saturating_mul(48)
-            .min(13440);
-    }
-    let count = (w / 16) as usize * (h / 16) as usize;
-    if count == 0 || count > MAX_PATCHES {
-        return Err("Gemma image exceeds patch budget".into());
-    }
-    let rgb = affine_rgb(image, w, h);
-    let mut pixels = vec![0f32; MAX_PATCHES * 768];
-    let mut positions = vec![-1i64; MAX_PATCHES * 2];
-    let mut offset = 0;
-    for row in 0..h / 16 {
-        for col in 0..w / 16 {
-            let patch = (row * (w / 16) + col) as usize;
-            positions[patch * 2] = i64::from(col);
-            positions[patch * 2 + 1] = i64::from(row);
-            for dy in 0..16 {
-                for dx in 0..16 {
-                    for c in 0..3 {
-                        pixels[offset] =
-                            f32::from(rgb.get_pixel(col * 16 + dx, row * 16 + dy)[c]) / 255.0;
-                        offset += 1;
-                    }
-                }
-            }
-        }
-    }
-    Ok((pixels, positions, count / 9))
 }
 
 impl GemmaSession {
@@ -301,8 +176,7 @@ impl GemmaSession {
         normalized(values)
     }
     pub(crate) fn query(&mut self, text: &str) -> Result<Vec<f32>, String> {
-        let text = validate_query(text)?;
-        self.embed(&format!("task: search result | query: {text}"), vec![], 0)
+        self.embed(&miele_photo_ai_core::search_query(text)?, vec![], 0)
     }
     pub(crate) fn image(&mut self, image: image::DynamicImage) -> Result<Vec<f32>, String> {
         #[cfg(test)]
@@ -350,9 +224,8 @@ impl GemmaSession {
         Ok(result)
     }
     pub(crate) fn query_token_count(&self, text: &str) -> Result<usize, String> {
-        let text = validate_query(text)?;
         self.tokenizer
-            .encode(format!("task: search result | query: {text}"), true)
+            .encode(miele_photo_ai_core::search_query(text)?, true)
             .map(|e| e.len())
             .map_err(|e| e.to_string())
     }
@@ -391,6 +264,13 @@ pub(crate) fn verify_bundle(root: &Path) -> Result<PathBuf, String> {
     let root = std::path::absolute(root).map_err(|e| e.to_string())?;
     ordinary(&root, false)?;
     let manifest = manifest();
+    if manifest
+        .files
+        .iter()
+        .any(|file| !miele_photo_ai_core::valid_asset_name(&file.path))
+    {
+        return Err("Invalid pinned Gemma artifact name".into());
+    }
     let allowed: std::collections::HashSet<_> =
         manifest.files.iter().map(|f| f.path.as_str()).collect();
     for entry in fs::read_dir(&root).map_err(|e| e.to_string())? {

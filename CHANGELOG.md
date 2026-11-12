@@ -1,3 +1,8 @@
+## 0.56.145 — shared photo-AI core foundation (unreleased)
+
+- Extract Gemma RGB preprocessing, query formatting, vector validation/normalization and model-space constants into the private dependency-free `miele-photo-ai-core` 0.1.0 package; make Open Photo use it and remove the local duplicate numeric implementation.
+- Reuse Offline's canonical model-pack path rules in a shared helper used by the native manifest verifier. Record the read-only Offline runtime/storage comparison, incompatible vector spaces and a versioned native-adapter migration plan. Keep existing caches, source/privacy checks and one-thread execution. Add standalone consumer/golden tests and fingerprint the shared implementation in profiling invocations. See [scope and evidence](docs/SHARED_AI_WITH_OFFLINE.md).
+
 ## 0.56.144 — generation-fenced background Gemma photo publication (unreleased)
 
 - Bind the final background photo-embedding SQLite commit to the AI generation used by pause/exclusion/configuration changes; roll back prepared vectors and source-version ledger changes on invalidation/contention. Keep inference/source hashing outside the control lock and preserve existing verification.

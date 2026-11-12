@@ -4,6 +4,8 @@ This diagnostic follow-up to local 0.56.142 separates costs that were combined i
 
 The current runner has since gained the [schema-2 CPU thread experiment](GEMMA_CPU_THREAD_PROBE.md): three generated cases, memory snapshots and `-IntraThreads 1`, `2` or `4` (default 1). Reproduction commands below now run that expanded workload. The measurements/checks and recorded comparison below describe the original schema-1 red-only experiment; its reports remain unchanged and must not be treated as matched inputs to schema 2.
 
+After the 0.56.145 shared-core extraction, source fingerprints also include the core package/implementation, and the optimized variant additionally requests level 2 for `miele-photo-ai-core`. Historical reports predate that package and retain their original overrides; do not treat new and historical invocation metadata as identical.
+
 ## Reproduce
 
 In the existing Windows Rust/MSVC development environment, set `CARGO_TARGET_DIR`, temporary folders and ORT cache to the selected generated-files locations. Use PowerShell 7. Run the following twice with distinct, new output directories:

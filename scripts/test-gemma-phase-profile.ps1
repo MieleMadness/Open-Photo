@@ -26,11 +26,11 @@ New-Item -ItemType Directory -Path $output | Out-Null
 $arguments=@('test','--offline','--manifest-path',(Join-Path $projectRoot 'src-tauri/Cargo.toml'),'--lib')
 $overrides=@()
 if ($Variant -eq 'optimized-hotpaths-test') {
-    $overrides=@('profile.test.package.open-photo.opt-level=2','profile.test.package.sha2.opt-level=3','profile.test.package.image.opt-level=3','profile.test.package.tokenizers.opt-level=3','profile.test.package.serde_json.opt-level=3')
+    $overrides=@('profile.test.package.open-photo.opt-level=2','profile.test.package.miele-photo-ai-core.opt-level=2','profile.test.package.sha2.opt-level=3','profile.test.package.image.opt-level=3','profile.test.package.tokenizers.opt-level=3','profile.test.package.serde_json.opt-level=3')
     foreach ($item in $overrides) { $arguments+=@('--config',$item) }
 }
 $arguments+=@('ai_gemma::profile_tests::native_cpu_phase_profile','--','--ignored','--exact','--test-threads=1','--nocapture')
-$sources=@('src-tauri/src/ai_gemma.rs','src-tauri/src/ai_gemma_profile_tests.rs','src-tauri/src/ai_gemma_lifetime_tests.rs','src-tauri/src/ai_runtime.rs','src-tauri/Cargo.lock','config/gemma-models.json')
+$sources=@('src-tauri/src/ai_gemma.rs','src-tauri/src/ai_gemma_profile_tests.rs','src-tauri/src/ai_gemma_lifetime_tests.rs','src-tauri/src/ai_runtime.rs','src-tauri/Cargo.lock','config/gemma-models.json','crates/miele-photo-ai-core/Cargo.toml','crates/miele-photo-ai-core/src/lib.rs')
 $hashes=@{}
 foreach ($source in $sources) { $hashes[$source]=(Get-FileHash -LiteralPath (Join-Path $projectRoot $source) -Algorithm SHA256).Hash.ToLowerInvariant() }
 $metadata=[ordered]@{variant=$Variant;intraThreads=$IntraThreads;logicalProcessors=[Environment]::ProcessorCount;cargoArguments=$arguments;configuredOptimizationOverrides=$overrides;sourceSha256=$hashes;bundleDirectory=$bundle;targetDirectory=$env:CARGO_TARGET_DIR;releaseBenchmark=$false;syntheticOnly=$true}

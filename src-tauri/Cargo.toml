@@ -1,6 +1,6 @@
 [package]
 name = "open-photo"
-version = "0.56.144"
+version = "0.56.145"
 description = "Offline-first Windows photo organizer"
 authors = ["Open-Photo contributors"]
 edition = "2021"
@@ -19,6 +19,7 @@ private-vault = []
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+miele-photo-ai-core = { path = "../crates/miele-photo-ai-core", version = "=0.1.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = ["protocol-asset"] }

@@ -1,0 +1,13 @@
+# Miele Photo AI Core — 0.1.0 (private/local)
+
+One dependency-free Rust implementation of the pinned Gemma RGB tensor, query-prefix and 768-to-512 normalization contract. Open Photo consumes it through a Cargo path dependency. Offline adoption is planned; its current MediaPipe/Ollama adapters do not consume this package yet.
+
+The API accepts contiguous **already oriented RGB8 bytes**, not files, ZIP members, URLs or profile IDs. `prepare_rgb(width, height, bytes)` returns padded pixel/position arrays and the image soft-token count. `search_query` applies the validated search prefix. `normalize_embedding` requires this graph's 768 finite values, truncates to 512 and renormalizes. `MODEL_KEY` identifies the pinned conversion/preprocessing/vector space; hosts additionally retain decoder-policy keys. `valid_asset_name` adapts Offline's canonical AI-pack path rules; Open Photo uses it before reading compiled model-manifest entries. It validates naming only, not publisher trust or model authenticity.
+
+Hosts retain media/ZIP validation, stricter size limits, owner checks, decoding/orientation, pinned-model verification, runtime/session ownership, scheduling, cancellation, encrypted/plaintext storage policy and transactional publication. The 50 MP core ceiling does not authorize Offline to relax its 25 MP/4 MiB archive limits. No model is bundled or downloaded by this crate; it performs no filesystem/network/database access.
+
+Run `cargo test --offline --manifest-path crates/miele-photo-ai-core/Cargo.toml`. Only tests depend on SHA-256 tooling to assert the existing independent pixel/position goldens. The library has no production dependencies and declares Rust 1.77 compatibility; validation uses the installed workspace toolchain, not a separate MSRV toolchain.
+
+This is the first extraction, **not a finished shared inference engine**. ONNX loading, tokenization, model manifests and sessions still reside in Open Photo. Extract those behind a host-owned runtime/cancellation interface next; then integrate an Offline native adapter against the exact same version. Do not copy this crate into Offline or point a portable build at a machine-specific sibling path. Use a reviewed pinned dependency at an authorized publication checkpoint. No repository/package is published by this step.
+
+Offline's existing 768-value MediaPipe indexes are not this 512-value ONNX space. Preserve their encrypted data and rebuild into a separately identified space during adapter migration. Never relabel or truncate an existing saved vector to claim compatibility. Application and model redistribution approvals remain app-owned.

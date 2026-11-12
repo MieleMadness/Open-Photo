@@ -1,0 +1,10 @@
+[package]
+name = "miele-photo-ai-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77"
+publish = false
+description = "Shared deterministic Gemma photo tensor and vector contract"
+
+[dev-dependencies]
+sha2 = "0.10"

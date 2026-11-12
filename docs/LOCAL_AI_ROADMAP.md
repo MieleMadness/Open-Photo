@@ -1,3 +1,9 @@
+## Shared Open Photo / Offline AI core — local 0.56.145
+
+Prioritize one common inference implementation before duplicating additional backend work. Open Photo now consumes the dependency-free `miele-photo-ai-core` package for Gemma RGB/query/vector math and shared asset-name rules adapted from Offline. Offline remains on its existing MediaPipe/Ollama paths; its 768-value encrypted indexes cannot be relabeled as native 512-value vectors. See [audited differences and adoption sequence](SHARED_AI_WITH_OFFLINE.md).
+
+Next: extract the native pinned-session/tokenizer/bundle loader behind host-owned runtime/cancellation/resource interfaces, then add Offline's adapter with encrypted-index migration and toolchain acceptance. Finish common AI behavior once; keep app-owned archive/source validation and commit/security policy separate. Pending video/People/OCR publication fences and release gates remain tracked below.
+
 ## Generation-fenced Gemma image publication — local 0.56.144
 
 Background Gemma photo embeddings now prepare vector/version rows together and admit only their final SQLite commit under the current AI generation. Stale/busy control rolls the transaction back; source verification remains outside the control lock. The queue also checks generation before its post-construction running marker. See [scope and verification](GEMMA_PUBLICATION_0_56_144.md). Active operator cancellation, direct entry points, video/People/OCR cache publication and aggregate CPU policy remain outstanding; shipping Gemma stays at one thread.
