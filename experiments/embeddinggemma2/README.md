@@ -1,6 +1,6 @@
 # EmbeddingGemma 2 evaluation branch
 
-Status: isolated evaluator 0.1.1; real CPU text/PNG inference and repeatability passed. See [running instructions](RUNNING.md), [initial evidence](BUILD_0_1.md) and [extended testing](TESTING_0_1_1.md). Production integration and OpenCLIP comparison remain pending.
+Status: isolated evaluator 0.1.2; real CPU text/PNG inference and eight-pass repeatability passed. See [running instructions](RUNNING.md), [initial evidence](BUILD_0_1.md), [extended testing](TESTING_0_1_1.md) and [memory/disposal observations](SOAK_0_1_2.md). Retained memory, production integration and OpenCLIP comparison remain pending.
 
 ## Branch and baseline
 

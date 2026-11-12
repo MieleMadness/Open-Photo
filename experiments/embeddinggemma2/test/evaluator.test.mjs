@@ -8,6 +8,7 @@ import {main} from '../cli.mjs';
 import {createGemmaEncoder} from '../gemma.mjs';
 import {fetchModel} from '../fetch-model.mjs';
 import {makeFixture} from '../make-fixture.mjs';
+import {parseOptions as parseSoakOptions,main as runSoak} from '../repeatability.mjs';
 import {sha,readJson,readBytes,validateLock,verifyBundle,modelSpace,normalize,validateCorpus,corpusFingerprint,buildIndex,evaluate,compare,writeExclusive,pngDimensions,child} from '../core.mjs';
 
 export function png() {
@@ -31,6 +32,21 @@ async function bundle(t) {
 // readJson accepts filesystem paths; convert a file URL for portable fixture loading.
 import {fileURLToPath} from 'node:url';
 const lockFile=fileURLToPath(new URL('../model-lock.json',import.meta.url));
+
+test('real-model soak counts are bounded before any runtime or file access',()=>{
+  const args=['--bundle','b','--runtime','r','--corpus','c','--reference','i','--out','o'];
+  assert.equal(parseSoakOptions(args).passes,2);assert.equal(parseSoakOptions(args).cycles,1);
+  assert.equal(parseSoakOptions([...args,'--passes','6','--cycles','2']).passes,6);
+  for(const extra of [['--passes','0'],['--passes','7'],['--passes','2.5'],['--cycles','3'],['--cycles','-1'],['--passes','2','--passes','3'],['--unknown','1']])assert.throws(()=>parseSoakOptions([...args,...extra]));
+});
+
+test('real-model soak rejects existing results and altered synthetic content before model load',async t=>{
+  const root=await fixture(t),input=path.join(root,'input'),output=path.join(root,'result.json');const c=await makeFixture(input);
+  const args=['--bundle',path.join(root,'absent-bundle'),'--runtime',path.join(root,'absent-runtime'),'--corpus',path.join(input,'corpus.json'),'--reference',path.join(root,'reference.json'),'--out',output];
+  await writeExclusive(output,{preserved:true});await assert.rejects(runSoak(args),/Output exists/);assert.deepEqual(await readJson(output),{preserved:true});
+  await writeExclusive(path.join(root,'reference.json'),{});c.items[0].text='altered';await fs.writeFile(path.join(input,'corpus.json'),JSON.stringify(c));
+  const other=[...args];other[other.length-1]=path.join(root,'new.json');await assert.rejects(runSoak(other),/Only the generated/);await assert.rejects(fs.access(path.join(root,'new.json')),/ENOENT/);
+});
 
 test('pinned candidate lock has immutable revision and exactly text/vision artifacts',async()=>{
   const lock=await readJson(lockFile);validateLock(lock);assert.equal(lock.files.reduce((n,f)=>n+f.bytes,0),541792313);assert.equal(lock.files.some(f=>f.path.includes('audio')),false);

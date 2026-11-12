@@ -54,6 +54,12 @@ node repeatability.mjs --bundle $gemmaBundle --runtime $gemmaRuntime --corpus "$
 
 The v2 output already exists on this machine. See [observed results](TESTING_0_1_1.md).
 
+For bounded memory/disposal observation, use the same command with `--passes 4 --cycles 2`, a fresh output path, and launch Node with `--expose-gc`. Each cycle loads the model, runs the requested six-input passes, disposes it and records process memory before/after optional explicit garbage collection. Passes are limited to 1–6 per cycle and cycles to 1–2. The default remains two passes in one cycle. Schema 2 results retain measurements and first-pass vectors only during execution; other pass vectors are released between iterations. Memory samples are observations, not a leak certification or an operating-system peak.
+
+```powershell
+node --expose-gc repeatability.mjs --bundle $gemmaBundle --runtime $gemmaRuntime --corpus "$gemmaRoot/smoke-input-v1/corpus.json" --reference "$gemmaRoot/results-v1/gemma-index.json" --out "$gemmaRoot/results-v1/soak-v3.json" --passes 4 --cycles 2
+```
+
 ### Cross-model reports
 
 `score` also accepts an imported vector set with the same schema as the generated index, matching corpus fingerprint, document source hashes and query/document IDs. Mark external data as `imported-vectors` and use its own model-space identity. The production OpenCLIP export bridge is not implemented yet; do not substitute invented vectors for an actual baseline run.

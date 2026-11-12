@@ -1,3 +1,9 @@
+## Experiment 0.1.2 — bounded CPU memory/disposal observation (unreleased)
+
+- Extend the synthetic regression runner with bounded pass/load cycles, memory snapshots and optional explicit garbage collection, retaining only the first vector set for drift checks.
+- Add early-rejection and count-bound coverage (28 tests total). Eight real CPU passes across two loads retained identical vectors; model disposal released substantial RSS, but post-GC memory rose across cycles and remains an adoption concern. See [evidence](experiments/embeddinggemma2/SOAK_0_1_2.md).
+- Keep app 0.56.140, media/XMP, OpenCLIP and existing indexes unchanged; no publication or production adoption.
+
 ## Experiment 0.1.1 — synthetic regression testing (unreleased)
 
 - Reject comparison reports without valid model-space identities; add invalid-input, malformed-output and preflight regression coverage (26 tests total).
