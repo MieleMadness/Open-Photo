@@ -1,3 +1,8 @@
+## 0.56.143 — cancel-aware workspace AI admission (unreleased)
+
+- Let queued workspace searches observe cancellation/request replacement at shared and per-window gates; preserve foreground FIFO positions and drop canceled waiters without releasing active work.
+- Replace background FIFO reservation with cancellation-aware retries and recheck search priority at admission. Register searches globally before their per-window scope, retaining permits inside blocking workers. Add seven contention/cancellation/order regressions; retain one-thread Gemma execution and outstanding active-inference/resource gates. See [scope and evidence](docs/AI_ADMISSION_0_56_143.md).
+
 ## 0.56.142 — single-admission native Gemma inference (unreleased)
 
 - Extend the explicit CPU probe to bounded 1/2/4 intra-op threads per session, three generated aspect/pattern cases, vector parity and Windows phase-memory measurements. Keep shipping inference at one thread and preserve full model checks; see [experiment scope](docs/GEMMA_CPU_THREAD_PROBE.md).

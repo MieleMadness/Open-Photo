@@ -3,10 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc, Mutex, OnceLock,
-    },
+    sync::{Arc, Mutex},
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -31,25 +28,6 @@ struct Control {
 }
 #[derive(Clone, Default)]
 pub struct AiIndexState(Arc<Mutex<Control>>);
-static GATE: OnceLock<Arc<tokio::sync::Mutex<()>>> = OnceLock::new();
-static SEARCH_WAITING: AtomicUsize = AtomicUsize::new(0);
-fn gate() -> Arc<tokio::sync::Mutex<()>> {
-    GATE.get_or_init(|| Arc::new(tokio::sync::Mutex::new(())))
-        .clone()
-}
-struct Waiting;
-impl Drop for Waiting {
-    fn drop(&mut self) {
-        SEARCH_WAITING.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-pub(crate) async fn foreground_permit() -> tokio::sync::OwnedMutexGuard<()> {
-    SEARCH_WAITING.fetch_add(1, Ordering::SeqCst);
-    let waiting = Waiting;
-    let permit = gate().lock_owned().await;
-    drop(waiting);
-    permit
-}
 fn db() -> Result<Connection, String> {
     let path = crate::index::database_path()?.with_file_name("ai-work.sqlite");
     let db = Connection::open(path).map_err(|e| e.to_string())?;
@@ -366,14 +344,11 @@ fn run(state: AiIndexState) {
                 control.revision += 1;
                 return Ok(true);
             }
-            // A foreground request gets the next inference slot before another background image.
-            while SEARCH_WAITING.load(Ordering::SeqCst) > 0 {
-                if state.0.lock().unwrap().generation != generation {
-                    return Ok(true);
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            let _permit = gate().blocking_lock_owned();
+            let Some(_permit) = crate::ai_work_gate::background(|| {
+                state.0.lock().map_or(true, |c| c.generation != generation)
+            }) else {
+                return Ok(true);
+            };
             if state.0.lock().unwrap().generation != generation {
                 return Ok(true);
             }

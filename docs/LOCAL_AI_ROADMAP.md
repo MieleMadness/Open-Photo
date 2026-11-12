@@ -1,3 +1,7 @@
+## Cancel-aware workspace AI admission — local 0.56.143
+
+Queued searches now observe cancellation at shared/per-window gates, register global priority before scope admission and retain FIFO positions across timeout polling. Background units retry without reserving a mutex position ahead of registered searches; acquired permits remain owned through worker completion. See [scope and verification](AI_ADMISSION_0_56_143.md). Active ONNX cancellation/publication, other entry points and aggregate CPU/resource policy remain outstanding; shipping Gemma stays at one thread.
+
 ## Single-admission Gemma inference — local 0.56.142
 
 Direct text search and image-indexing entry points now use the model key from their admitted inference session instead of repeating the complete bundle hash before session construction. Each new session still verifies all ten files; no persistent cache is introduced. Input validation and wire compatibility have regression coverage. See [scope and evidence](GEMMA_ADMISSION_0_56_142.md). Persistent reuse, CPU throughput and release resource/quality gates remain outstanding.

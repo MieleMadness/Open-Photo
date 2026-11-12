@@ -1,3 +1,7 @@
+## Cancel-aware workspace AI admission — local 0.56.143
+
+Queued workspace searches can now observe cancellation while waiting, and registered searches take priority over the next background index unit. Permits stay with active workers through completion; active model runs remain non-preemptive and Gemma stays at one thread. See [behavior, tests and remaining gates](docs/AI_ADMISSION_0_56_143.md).
+
 ## Single-admission Gemma inference — local 0.56.142
 
 Direct search and image-indexing startup now use the verified inference session's model key, eliminating a duplicate full-bundle read while retaining complete checks for every new session. Invalid text/device requests fail before model access, and inference response fields stay compatible. See [scope, safeguards and validation](docs/GEMMA_ADMISSION_0_56_142.md).

@@ -9,6 +9,7 @@ mod ai_preprocess;
 mod ai_runtime;
 mod ai_text;
 mod ai_validation;
+mod ai_work_gate;
 mod audio_waveform;
 mod cache_disk;
 #[cfg(test)]

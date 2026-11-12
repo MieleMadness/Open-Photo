@@ -166,9 +166,19 @@ pub async fn search_workspace_evidence(
             ..Default::default()
         });
     };
-    let gate = state.gate.clone();
-    let permit = gate.lock_owned().await;
-    let inference = crate::ai_index::foreground_permit().await;
+    let cancelled = || {
+        requests
+            .lock()
+            .map_or(true, |state| !state.current(&request_id, serial))
+    };
+    let Some((permit, inference)) =
+        crate::ai_work_gate::foreground(state.gate.clone(), cancelled).await
+    else {
+        return Ok(Response {
+            cancelled: true,
+            ..Default::default()
+        });
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
         let _inference = inference;
