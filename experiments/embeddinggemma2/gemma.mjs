@@ -5,6 +5,18 @@ import {readJson, verifyBundle, requireValue, normalize, modelSpace, pngDimensio
 
 export const queryPrefix = encodingPolicy.queryPrefix;
 export const documentPrefix = encodingPolicy.documentPrefix;
+// Processor/model records are flat tensor maps. Deduplicate underlying tensors
+// because a runtime can expose multiple wrappers around the same allocation.
+export function releaseTensors(...records) {
+  const seen=new Set(),errors=[];
+  for(const record of records)for(const tensor of Object.values(record??{})){
+    if(!Array.isArray(tensor?.dims) || typeof tensor.dispose!=='function')continue;
+    const identity=tensor.ort_tensor??tensor;
+    if(seen.has(identity))continue;seen.add(identity);
+    try{tensor.dispose();}catch(error){errors.push(error);}
+  }
+  return errors;
+}
 export function offlinePolicy(api) {
   api.env.allowRemoteModels = false;
   api.env.allowLocalModels = true;
@@ -30,29 +42,42 @@ export async function createGemmaEncoder({lock, bundle, runtime, dimensions = 51
   const config = await api.AutoConfig.from_pretrained(root,options);
   requireValue(config.vision_config, 'Pinned model lacks a vision encoder');
   config.audio_config = null;
-  const processor = await api.AutoProcessor.from_pretrained(root,options);
+  let processor = await api.AutoProcessor.from_pretrained(root,options);
   requireValue(processor.image_processor, 'Pinned processor lacks image processing');
   processor.image_processor.max_soft_tokens = encodingPolicy.visionTokens;
-  const model = await api.AutoModel.from_pretrained(root,{...options,config,device:'cpu',dtype:'q8',session_options:{intraOpNumThreads:1,interOpNumThreads:1}});
-  let disposed = false;
+  let model = await api.AutoModel.from_pretrained(root,{...options,config,device:'cpu',dtype:'q8',session_options:{intraOpNumThreads:1,interOpNumThreads:1}});
+  let disposed = false,disposePromise;
   return {
-    space, dimensions, runtimeProfile:{...lock.runtime,intraOpNumThreads:1,interOpNumThreads:1},
+    space, dimensions, runtimeProfile:{...lock.runtime,intraOpNumThreads:1,interOpNumThreads:1,tensorCleanup:'explicit-v1'},
     async encode(input) {
       requireValue(!disposed,'Encoder is disposed');
-      let tensors;
-      if (input.type === 'image') {
-        requireValue(Buffer.isBuffer(input.bytes) && input.bytes.length <= 16*1024*1024,'Bounded image bytes required');
-        pngDimensions(input.bytes);
-        const image = await api.RawImage.fromBlob(new Blob([input.bytes],{type:'image/png'}));
-        tensors = await processor(null,image);
-      } else {
-        requireValue(['text','query'].includes(input.type) && typeof input.text === 'string' && input.text.trim() && Buffer.byteLength(input.text) <= 4096 && !input.text.includes('\0'), 'Unsupported text input');
-        tensors = await processor([(input.type === 'query' ? queryPrefix : documentPrefix)+input.text]);
-      }
-      const output = (await model(tensors)).sentence_embedding;
-      requireValue(output && output.dims?.length === 2 && output.dims[0] === 1 && output.dims[1] === 768 && output.data?.length === 768,'Unexpected Gemma output tensor');
-      return normalize(Array.from(output.data),dimensions);
+      let tensors,outputs,result,failure;
+      try {
+        if (input.type === 'image') {
+          requireValue(Buffer.isBuffer(input.bytes) && input.bytes.length <= 16*1024*1024,'Bounded image bytes required');
+          pngDimensions(input.bytes);
+          const image = await api.RawImage.fromBlob(new Blob([input.bytes],{type:'image/png'}));
+          tensors = await processor(null,image);
+        } else {
+          requireValue(['text','query'].includes(input.type) && typeof input.text === 'string' && input.text.trim() && Buffer.byteLength(input.text) <= 4096 && !input.text.includes('\0'), 'Unsupported text input');
+          tensors = await processor([(input.type === 'query' ? queryPrefix : documentPrefix)+input.text]);
+        }
+        outputs = await model(tensors);
+        const output = outputs.sentence_embedding;
+        requireValue(output && output.dims?.length === 2 && output.dims[0] === 1 && output.dims[1] === 768 && output.data?.length === 768,'Unexpected Gemma output tensor');
+        // Copy the embedding before releasing every owned input/output tensor,
+        // including unused per-token hidden states and malformed outputs.
+        result = normalize(Array.from(output.data),dimensions);
+      } catch(error) { failure=error; }
+      const errors=releaseTensors(outputs,tensors);
+      if(failure && errors.length)throw new AggregateError([failure,...errors],'Inference and tensor cleanup failed');
+      if(failure)throw failure;
+      if(errors.length)throw new AggregateError(errors,'Tensor cleanup failed');
+      return result;
     },
-    async dispose() { if (!disposed) { disposed = true; await model.dispose(); } },
+    dispose() {
+      disposed=true;
+      return disposePromise??=(async()=>{try{await model.dispose();}finally{model=null;processor=null;}})();
+    },
   };
 }

@@ -1,3 +1,9 @@
+## Experiment 0.1.3 — explicit inference tensor cleanup (unreleased)
+
+- Copy embeddings before releasing owned input/output tensors, including unused hidden-state outputs, on success and failure. Deduplicate wrappers and preserve inference plus cleanup errors.
+- Share the awaited model-disposal promise and clear disposed model/processor references. Add cleanup/error/lifecycle coverage (31 tests total).
+- Repeat the eight-pass, two-load synthetic CPU comparison: vectors remain identical and sampled RSS is lower in this run, but retained memory across loads remains unresolved. See [evidence](experiments/embeddinggemma2/TENSOR_CLEANUP_0_1_3.md). App 0.56.140 and source/index behavior remain unchanged.
+
 ## Experiment 0.1.2 — bounded CPU memory/disposal observation (unreleased)
 
 - Extend the synthetic regression runner with bounded pass/load cycles, memory snapshots and optional explicit garbage collection, retaining only the first vector set for drift checks.

@@ -1,6 +1,6 @@
-## Isolated Gemma evaluator — local experiment 0.1.2
+## Isolated Gemma evaluator — local experiment 0.1.3
 
-The separate Gemma branch includes a pinned offline text/PNG evaluator with identical CPU results across eight passes and two model loads, plus 28 passing tests. Disposal releases substantial memory, but retained memory after reloading remains unresolved. See [memory/disposal evidence](experiments/embeddinggemma2/SOAK_0_1_2.md). OpenCLIP comparison and app integration remain pending; the application stays at 0.56.140.
+The separate Gemma branch now explicitly releases owned inference tensors and shares awaited model disposal, with 31 passing tests. Eight-pass CPU regression retained identical vectors; memory retention after reloading remains unresolved. See [cleanup comparison](experiments/embeddinggemma2/TENSOR_CLEANUP_0_1_3.md). OpenCLIP comparison and app integration remain pending; the application stays at 0.56.140.
 
 ## Native render admission observation — local 0.56.140
 

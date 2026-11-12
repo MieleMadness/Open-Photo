@@ -56,6 +56,8 @@ The v2 output already exists on this machine. See [observed results](TESTING_0_1
 
 For bounded memory/disposal observation, use the same command with `--passes 4 --cycles 2`, a fresh output path, and launch Node with `--expose-gc`. Each cycle loads the model, runs the requested six-input passes, disposes it and records process memory before/after optional explicit garbage collection. Passes are limited to 1–6 per cycle and cycles to 1–2. The default remains two passes in one cycle. Schema 2 results retain measurements and first-pass vectors only during execution; other pass vectors are released between iterations. Memory samples are observations, not a leak certification or an operating-system peak.
 
+Evaluator 0.1.3 explicitly disposes owned input/output tensors after copying each embedding. Runtime profiles record `tensorCleanup: explicit-v1`; this changes resource handling, not model-space identity. The earlier v3 evidence predates that cleanup. Use a new result name when comparing revisions; cleanup failures stop the run and do not publish a successful index.
+
 ```powershell
 node --expose-gc repeatability.mjs --bundle $gemmaBundle --runtime $gemmaRuntime --corpus "$gemmaRoot/smoke-input-v1/corpus.json" --reference "$gemmaRoot/results-v1/gemma-index.json" --out "$gemmaRoot/results-v1/soak-v3.json" --passes 4 --cycles 2
 ```

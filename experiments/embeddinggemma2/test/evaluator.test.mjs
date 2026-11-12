@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {deflateSync} from 'node:zlib';
 import {main} from '../cli.mjs';
-import {createGemmaEncoder} from '../gemma.mjs';
+import {createGemmaEncoder,releaseTensors} from '../gemma.mjs';
 import {fetchModel} from '../fetch-model.mjs';
 import {makeFixture} from '../make-fixture.mjs';
 import {parseOptions as parseSoakOptions,main as runSoak} from '../repeatability.mjs';
@@ -167,4 +167,34 @@ test('bad tensors and invalid image inputs fail without dispatching unsafe image
     await assert.rejects(encoder.encode({type:'query',text:'a'.repeat(4097)}),/text input/);
   } finally {await encoder.dispose();}
   assert.equal(disposals,1);
+});
+
+test('tensor cleanup deduplicates wrappers and attempts all releases after a failure',()=>{
+  let released=0;const identity={},a={dims:[1],ort_tensor:identity,dispose(){released++;}},alias={...a};
+  const errors=releaseTensors({a,alias,b:{dims:[1],dispose(){throw Error('release error');}}},{again:a,c:{dims:[1],dispose(){released++;}}});
+  assert.equal(released,2);assert.equal(errors.length,1);assert.match(errors[0].message,/release error/);
+});
+
+test('encoder copies results and releases inputs plus unused outputs on success and failure',async t=>{
+  const {root,lock}=await bundle(t);let count=0,mode='success';
+  const tensor=(data,dims)=>({data,dims,dispose(){count++;this.data=null;}});
+  const processor=async()=>({input_ids:tensor([1n],[1,1])});processor.image_processor={};
+  const model=async()=>{if(mode==='throws')throw Error('inference error');return {sentence_embedding:tensor(basis(0),mode==='malformed'?[1,512]:[1,768]),last_hidden_state:tensor([2],[1,1,1])};};model.dispose=async()=>{};
+  const api={env:{},AutoConfig:{from_pretrained:async()=>({vision_config:{}})},AutoProcessor:{from_pretrained:async()=>processor},AutoModel:{from_pretrained:async()=>model}};
+  const encoder=await createGemmaEncoder({lock,bundle:root,runtime:'unused'},async()=>api);
+  try{
+    const vector=await encoder.encode({type:'query',text:'cat'});assert.equal(vector[0],1);assert.equal(count,3);
+    mode='malformed';await assert.rejects(encoder.encode({type:'query',text:'cat'}),/output tensor/);assert.equal(count,6);
+    mode='throws';await assert.rejects(encoder.encode({type:'query',text:'cat'}),/inference error/);assert.equal(count,7);
+  }finally{await encoder.dispose();}
+});
+
+test('encoder preserves inference and cleanup errors and shares awaited model disposal',async t=>{
+  const {root,lock}=await bundle(t);let releaseModel;const released=new Promise(resolve=>{releaseModel=resolve;});let disposeCount=0;
+  const processor=async()=>({input_ids:{dims:[1],dispose(){throw Error('cleanup error');}}});processor.image_processor={};
+  const model=async()=>{throw Error('inference error');};model.dispose=async()=>{disposeCount++;await released;};
+  const api={env:{},AutoConfig:{from_pretrained:async()=>({vision_config:{}})},AutoProcessor:{from_pretrained:async()=>processor},AutoModel:{from_pretrained:async()=>model}};
+  const encoder=await createGemmaEncoder({lock,bundle:root,runtime:'unused'},async()=>api);
+  await assert.rejects(encoder.encode({type:'query',text:'cat'}),error=>error instanceof AggregateError && error.errors[0].message==='inference error' && error.errors[1].message==='cleanup error');
+  const a=encoder.dispose(),b=encoder.dispose();assert.equal(a,b);assert.equal(disposeCount,1);releaseModel();await Promise.all([a,b]);await assert.rejects(encoder.encode({type:'query',text:'cat'}),/disposed/);
 });
