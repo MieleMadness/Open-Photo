@@ -92,7 +92,7 @@ The patch cancels unused, unlocked local FileResponse bodies before successful b
 
 ### Cross-model reports
 
-`score` also accepts an imported vector set with the same schema as the generated index, matching corpus fingerprint, document source hashes and query/document IDs. Mark external data as `imported-vectors` and use its own model-space identity. The production OpenCLIP export bridge is not implemented yet; do not substitute invented vectors for an actual baseline run.
+`score` also accepts an imported vector set with the same schema as the generated index, matching corpus fingerprint, document source hashes and query/document IDs. Mark external data as `imported-vectors` and use its own model-space identity. The explicit native fixture export bridge below now supplies a real baseline. Do not substitute invented vectors for an actual baseline run.
 
 Score each model separately against the same judged corpus and top-k, then run:
 
@@ -103,5 +103,23 @@ node cli.mjs compare --baseline OPENCLIP_REPORT.json --candidate GEMMA_REPORT.js
 Metrics are macro-average Recall@k, Hit@k, MRR@k and binary nDCG@k; ranking ties break by ID. Comparison refuses mismatched corpora/judgments/top-k and the same model space. It does not compare incompatible vectors directly. Measurements include load/verification time, per-input encode time and sampled process RSS, not GPU/OS peak memory. Real quality testing, warmed latency, resource budgets, Rust/DirectML support and production integration remain pending.
 
 References: [Google guide](https://developers.googleblog.com/embeddinggemma-2-the-developer-guide/), [conversion interface](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/blob/main/README.md). No benchmark improvement is claimed by this checkpoint.
+
+## Native OpenCLIP fixture export
+
+From the repository root, with the existing Rust/MSVC environment and D: target/temp directories configured, run the ignored diagnostic explicitly. It accepts only the exact generated three-document/three-query smoke contract and sentinel hashes. It uses the existing production Rust model validation, tokenizer, image preprocessing and CPU inference. It does not install models or touch application indexes.
+
+```powershell
+$env:OPENPHOTO_EVAL_FIXTURES = "$gemmaRoot/smoke-input-v1"
+$env:OPENPHOTO_EVAL_MODELS = (Resolve-Path '../cleanup-review-source/src-tauri/resources/ai-models').Path
+$env:OPENPHOTO_EVAL_OUTPUT = "$gemmaRoot/results-v1/NEW-openclip-native.json"
+cargo test --manifest-path src-tauri/Cargo.toml --offline --lib ai_models::evaluation_export::export_synthetic_openclip_vectors -- --ignored --exact --nocapture
+node experiments/embeddinggemma2/openclip-import.mjs --vectors $env:OPENPHOTO_EVAL_OUTPUT --corpus "$gemmaRoot/smoke-input-v1/corpus.json" --out "$gemmaRoot/results-v1/NEW-openclip-index.json"
+node experiments/embeddinggemma2/cli.mjs score --index "$gemmaRoot/results-v1/NEW-openclip-index.json" --corpus "$gemmaRoot/smoke-input-v1/corpus.json" --out "$gemmaRoot/results-v1/NEW-openclip-report.json" --k 1
+node experiments/embeddinggemma2/cli.mjs compare --baseline "$gemmaRoot/results-v1/NEW-openclip-report.json" --candidate "$gemmaRoot/results-v1/gemma-report.json" --out "$gemmaRoot/results-v1/NEW-comparison.json"
+```
+
+The normal checkout supplies read-only existing model assets. The experiment's Tauri checkout lacks generated packaging resources, so this machine's native test process used `TAURI_CONFIG` with empty bundle resources and the existing normal-checkout icon path. This process-only diagnostic override was not saved to repository configuration; it is not installer validation and must not be carried into a release build. The app's version/configuration and release gates remain unchanged.
+
+The raw export contains model hashes, runtime/preprocessing identity, corpus, vectors and preservation observations. Admission checks those contracts and the source/vector fingerprints before creating a common scored index. JSON metadata alone does not certify execution: retain the native test log with the export. Namespace differs from Gemma; vectors are scored separately against matching judgments. Current v7 outputs already exist. See [results and limitations](COMPARISON_0_1_6.md).
 
 The v1 example outputs already exist on this machine. Use new directory/file names for another run. CPU inference uses one intra-op and one inter-op thread.

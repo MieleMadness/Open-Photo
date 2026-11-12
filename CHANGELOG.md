@@ -1,3 +1,9 @@
+## Experiment 0.1.6 — native OpenCLIP comparison bridge (unreleased)
+
+- Add an explicit ignored, test-only fixture exporter using production Rust OpenCLIP tokenization, image preprocessing and CPU inference. Verify models and generated corpus/PNG/XMP before and after; publish only a new result file.
+- Add validated native-vector admission and matched scoring (35 evaluator tests plus the actual native export test pass). Gemma found 3/3 and OpenCLIP 2/3 expected first results on the tiny mixed text/PNG smoke corpus; this is not representative photo quality evidence.
+- Complete a twelve-pass final-candidate run and two fresh-process controls with unchanged vectors and low settled tracked buffers. RSS growth remains unresolved. See [evidence and next priorities](experiments/embeddinggemma2/COMPARISON_0_1_6.md). No app runtime, version or release-gate change.
+
 ## Experiment 0.1.5 — opt-in verified runtime stream cancellation (unreleased)
 
 - Build a separate deterministic runtime overlay from the exact pinned original bundle, verify its manifest/hash before import, and preserve original installed files/default loading. Add explicit candidate selection for diagnostics and encoding.

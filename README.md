@@ -1,6 +1,6 @@
-## Isolated Gemma evaluator — local experiment 0.1.5
+## Isolated Gemma evaluator — local experiment 0.1.6
 
-The separate Gemma branch now offers an opt-in, hash-verified runtime candidate that cancels unused local file streams. All 34 tests pass; final-candidate inference and progress loading passed, with post-GC tracked buffers near 0.22 MB in both cycles. RSS growth, resource acceptance and OpenCLIP comparison remain open. See [candidate evidence](experiments/embeddinggemma2/RUNTIME_CANDIDATE_0_1_5.md). The original runtime remains the default and the application stays at 0.56.140.
+The separate Gemma branch now includes a real Rust OpenCLIP fixture exporter and matched retrieval comparison, plus a twelve-pass final-candidate memory run and fresh-process controls. All 35 evaluator tests and the explicit native export test passed. The three-query smoke comparison is too small for a model-choice conclusion. See [comparison and memory evidence](experiments/embeddinggemma2/COMPARISON_0_1_6.md). Runtime selection stays opt-in; application 0.56.140 and production behavior are unchanged.
 
 ## Native render admission observation — local 0.56.140
 

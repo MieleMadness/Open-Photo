@@ -1,6 +1,6 @@
 # EmbeddingGemma 2 evaluation branch
 
-Status: isolated evaluator 0.1.5; 34 local tests pass. The opt-in [runtime candidate](RUNTIME_CANDIDATE_0_1_5.md) passed loading, inference and progress checks while eliminating the observed tracked-buffer buildup in these controls. Original runtime remains default; RSS growth, resource acceptance, production integration and OpenCLIP comparison remain open. Earlier [inference evidence](BUILD_0_1.md), [repeatability](TESTING_0_1_1.md), [soak](SOAK_0_1_2.md), [cleanup comparison](TENSOR_CLEANUP_0_1_3.md), [loading diagnosis](LOAD_MEMORY_0_1_4.md) and [running instructions](RUNNING.md) remain available.
+Status: isolated evaluator 0.1.6; 35 evaluator tests and the explicit native OpenCLIP exporter passed. A matched three-query comparison and final-candidate twelve-pass/fresh-process controls are recorded in [the latest report](COMPARISON_0_1_6.md). Next is an image-only generated comparison corpus; quality/resource acceptance and production integration remain open. Original runtime stays default. Earlier [inference](BUILD_0_1.md), [repeatability](TESTING_0_1_1.md), [soak](SOAK_0_1_2.md), [cleanup](TENSOR_CLEANUP_0_1_3.md), [loading diagnosis](LOAD_MEMORY_0_1_4.md), [runtime candidate](RUNTIME_CANDIDATE_0_1_5.md) and [instructions](RUNNING.md) remain available.
 
 ## Branch and baseline
 

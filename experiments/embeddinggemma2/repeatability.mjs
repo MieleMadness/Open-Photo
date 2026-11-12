@@ -82,6 +82,7 @@ export async function main(args) {
   await verifyBundle(lock,options.bundle);requireValue(canonical(before)===canonical(await snapshot()),'Fixture changed during inference');
   const result={schema:3,kind:options.mode==='load-only'?'gemma-model-load-observation':'gemma-synthetic-repeatability',mode:options.mode,inferenceValidated:options.mode==='inference',syntheticOnly:true,modelRevision:lock.revision,runtime:runtimeProfile,requestedPassesPerCycle:options.passes,requestedCycles:options.cycles,explicitGc:typeof globalThis.gc==='function',passes,memory,dimensionResults,maxRepeatDelta:options.passes?maxRepeatDelta:null,maxReferenceDelta:options.passes?maxReferenceDelta:null,tolerance:1e-5,fixturesPreserved:true,bundleReverified:true,qualityComparison:false};
   result.settleMilliseconds=options.settleMilliseconds;
+  result.processId=process.pid;
   await writeExclusive(output,result);console.log(JSON.stringify(result));
 }
 if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main(process.argv.slice(2)).catch(error=>{console.error(error.message);process.exitCode=1;});

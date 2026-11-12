@@ -1,5 +1,8 @@
 //! Offline AI model storage. This module never sends data to a network service.
 //! Semantic model slots are validated against one supported OpenCLIP bundle before execution.
+#[cfg(test)]
+#[path = "../../experiments/embeddinggemma2/native_export.rs"]
+mod evaluation_export;
 use crate::image_decode::POLICY;
 use serde::Serialize;
 use sha2::{Digest, Sha256};

@@ -10,6 +10,7 @@ import {fetchModel} from '../fetch-model.mjs';
 import {makeFixture} from '../make-fixture.mjs';
 import {parseOptions as parseSoakOptions,main as runSoak} from '../repeatability.mjs';
 import {patchBundle,patchLocalResponses,verifyCandidate} from '../runtime-candidate.mjs';
+import {importNativeVectors,openclipHashes} from '../openclip-import.mjs';
 import {sha,readJson,readBytes,validateLock,verifyBundle,modelSpace,normalize,validateCorpus,corpusFingerprint,buildIndex,evaluate,compare,writeExclusive,pngDimensions,child} from '../core.mjs';
 
 export function png() {
@@ -33,6 +34,13 @@ async function bundle(t) {
 // readJson accepts filesystem paths; convert a file URL for portable fixture loading.
 import {fileURLToPath} from 'node:url';
 const lockFile=fileURLToPath(new URL('../model-lock.json',import.meta.url));
+
+test('native vector admission preserves distinct model identity and refuses changed contracts',async()=>{
+  const c=corpus(),rows=await buildIndex(c,'.',{encode:async input=>basis(input.text==='cat'?0:1)},{space:'fixture',dimensions:512});
+  const raw={schema:1,kind:'openclip-native-fixture-vectors',syntheticOnly:true,fixturesPreserved:true,modelsReverified:true,corpus:c,modelHashes:openclipHashes,runtime:{package:'ort',version:'2.0.0-rc.15',provider:'cpu',telemetry:false},preprocessing:'production OpenCLIP oriented image preprocessing and 77-token text policy',appVersion:'0.56.140',items:rows.items,queries:rows.queries};
+  const index=importNativeVectors(raw,c);assert.ok(index.space.startsWith('openclip-native-'));assert.equal(evaluate(index,c,1).metrics.hit,1);
+  for(const change of [r=>r.modelHashes={...r.modelHashes,vision:'a'.repeat(64)},r=>r.fixturesPreserved=false,r=>r.corpus.id='other',r=>r.items[0].sourceSha256='b'.repeat(64),r=>r.queries[0].vector[0]=NaN,r=>r.runtime.telemetry=true,r=>r.appVersion='future']){const bad=structuredClone(raw);change(bad);assert.throws(()=>importNativeVectors(bad,c));}
+});
 
 test('runtime candidate rejects unpinned source, ambiguous patches and arbitrary executable paths',async t=>{
   assert.throws(()=>patchBundle(Buffer.from('untrusted code')),/Unsupported original/);
