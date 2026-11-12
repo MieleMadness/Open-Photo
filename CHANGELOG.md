@@ -1,3 +1,9 @@
+## Experiment 0.1.7 — pinned image-only retrieval comparison (unreleased)
+
+- Add eight deterministic color/shape/layout PNGs, a checksum-pinned manifest, generated XMP sentinels and twelve predeclared judged queries. Verify decoded pixels independently of file hashes (37 evaluator tests pass).
+- Extend the ignored native exporter to admit exactly the new image contract or the original smoke contract, verify every PNG/XMP pair and reuse the existing production vision-session API. Production app behavior remains unchanged.
+- Run both real CPU encoders and matched top-1/top-3 scoring: Gemma 12/12 and OpenCLIP 11/12 top-1 hits, both 12/12 top-3 hits. Record group results, the spatial miss and limits; no representative photo-quality or speed claim. See [evidence](experiments/embeddinggemma2/IMAGE_COMPARISON_0_1_7.md).
+
 ## Experiment 0.1.6 — native OpenCLIP comparison bridge (unreleased)
 
 - Add an explicit ignored, test-only fixture exporter using production Rust OpenCLIP tokenization, image preprocessing and CPU inference. Verify models and generated corpus/PNG/XMP before and after; publish only a new result file.

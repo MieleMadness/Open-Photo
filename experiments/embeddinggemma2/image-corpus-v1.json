@@ -1,0 +1,153 @@
+{
+  "schema": 1,
+  "id": "synthetic-images-v1",
+  "items": [
+    {
+      "id": "red-square",
+      "type": "image",
+      "path": "red-square.png",
+      "sha256": "7d4b40ff58cb5b7e65cc230d0c2510bbb456abab7d82f72c78825b9cf82f9cc7"
+    },
+    {
+      "id": "blue-square",
+      "type": "image",
+      "path": "blue-square.png",
+      "sha256": "625df9b8c93cda9bedba50b54de77958c1439b46e58798d20227fbe8a6537929"
+    },
+    {
+      "id": "green-square",
+      "type": "image",
+      "path": "green-square.png",
+      "sha256": "4904db4e8d0473eefe5888e90d2b531507d68fa9ad1a437e1fc134c4ab05378c"
+    },
+    {
+      "id": "yellow-square",
+      "type": "image",
+      "path": "yellow-square.png",
+      "sha256": "04809f63dd99be7c9ebe93627f96aee6cab8a569d200db5ce48606c38b50d2b9"
+    },
+    {
+      "id": "red-circle",
+      "type": "image",
+      "path": "red-circle.png",
+      "sha256": "0f610a09f00ba67453b90224d622f889583c635f68ec2dbc96d7ce647e88a60c"
+    },
+    {
+      "id": "blue-circle",
+      "type": "image",
+      "path": "blue-circle.png",
+      "sha256": "d1224b96f344f2b07654321d960739e70897443dc403f10879d5227f43d1a8c7"
+    },
+    {
+      "id": "red-blue-vertical",
+      "type": "image",
+      "path": "red-blue-vertical.png",
+      "sha256": "df39230da83704751ca126abb0784a62d625a1ce2eed81021521c461b611f932"
+    },
+    {
+      "id": "red-blue-horizontal",
+      "type": "image",
+      "path": "red-blue-horizontal.png",
+      "sha256": "62ed1ec0cd91851db88e00620d101a51fb12db38352ca0ee765cf3502e1a3da4"
+    }
+  ],
+  "queries": [
+    {
+      "id": "red-square-query",
+      "text": "a red square on a white background",
+      "relevant": [
+        "red-square"
+      ],
+      "group": "color"
+    },
+    {
+      "id": "blue-square-query",
+      "text": "a blue square on a white background",
+      "relevant": [
+        "blue-square"
+      ],
+      "group": "color"
+    },
+    {
+      "id": "green-square-query",
+      "text": "a green square on a white background",
+      "relevant": [
+        "green-square"
+      ],
+      "group": "color"
+    },
+    {
+      "id": "yellow-square-query",
+      "text": "a yellow square on a white background",
+      "relevant": [
+        "yellow-square"
+      ],
+      "group": "color"
+    },
+    {
+      "id": "red-circle-query",
+      "text": "a red circle on a white background",
+      "relevant": [
+        "red-circle"
+      ],
+      "group": "shape"
+    },
+    {
+      "id": "blue-circle-query",
+      "text": "a blue circle on a white background",
+      "relevant": [
+        "blue-circle"
+      ],
+      "group": "shape"
+    },
+    {
+      "id": "left-right-query",
+      "text": "red on the left and blue on the right",
+      "relevant": [
+        "red-blue-vertical"
+      ],
+      "group": "spatial"
+    },
+    {
+      "id": "top-bottom-query",
+      "text": "red on top and blue on the bottom",
+      "relevant": [
+        "red-blue-horizontal"
+      ],
+      "group": "spatial"
+    },
+    {
+      "id": "red-not-square-query",
+      "text": "a circle, not a square, colored red",
+      "relevant": [
+        "red-circle"
+      ],
+      "group": "negation"
+    },
+    {
+      "id": "blue-not-red-query",
+      "text": "a circle that is blue rather than red",
+      "relevant": [
+        "blue-circle"
+      ],
+      "group": "negation"
+    },
+    {
+      "id": "green-not-blue-query",
+      "text": "a square that is green instead of blue",
+      "relevant": [
+        "green-square"
+      ],
+      "group": "negation"
+    },
+    {
+      "id": "two-halves-query",
+      "text": "an image divided into red and blue halves",
+      "relevant": [
+        "red-blue-vertical",
+        "red-blue-horizontal"
+      ],
+      "group": "broad"
+    }
+  ]
+}

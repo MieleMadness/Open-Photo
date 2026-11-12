@@ -30,24 +30,36 @@ fn export_synthetic_openclip_vectors() {
     assert!(!output.exists(), "output already exists");
     let source = ordinary(&root.join("corpus.json"), 16 * 1024);
     let corpus: serde_json::Value = serde_json::from_slice(&source).unwrap();
-    let expected = serde_json::json!({"schema":1,"id":"synthetic-smoke-v1","items":[
+    let smoke_expected = serde_json::json!({"schema":1,"id":"synthetic-smoke-v1","items":[
         {"id":"cat","type":"text","text":"A cat sleeping on a sofa."},
         {"id":"dog","type":"text","text":"A dog playing in a park."},
         {"id":"red","type":"image","path":"red.png","sha256":"ca96adb50da6a5f6cbfe03c9c5eb8ad8f1a6c88f526b8a4b9d9d7d3b9ef90157"}],
         "queries":[{"id":"cat-query","text":"a sleeping cat","relevant":["cat"]},
         {"id":"dog-query","text":"a dog outdoors","relevant":["dog"]},
         {"id":"red-query","text":"a completely red square","relevant":["red"]}]});
+    let expected = if corpus["id"] == "synthetic-images-v1" {
+        serde_json::from_str(include_str!("image-corpus-v1.json")).unwrap()
+    } else {
+        smoke_expected
+    };
     assert_eq!(
         corpus, expected,
         "only the exact generated corpus is allowed"
     );
-    let image = ordinary(&root.join("red.png"), 1024 * 1024);
-    assert_eq!(
-        digest(&image),
-        corpus["items"][2]["sha256"].as_str().unwrap()
-    );
-    let xmp = ordinary(&root.join("red.xmp"), 1024);
-    assert_eq!(xmp, b"synthetic unchanged XMP sentinel\n");
+    let mut snapshots = Vec::new();
+    for item in corpus["items"].as_array().unwrap() {
+        if item["type"] != "image" {
+            continue;
+        }
+        let image_path = root.join(item["path"].as_str().unwrap());
+        let image = ordinary(&image_path, 1024 * 1024);
+        assert_eq!(digest(&image), item["sha256"].as_str().unwrap());
+        let xmp_path = image_path.with_extension("xmp");
+        let xmp = ordinary(&xmp_path, 1024);
+        assert_eq!(xmp, b"synthetic unchanged XMP sentinel\n");
+        snapshots.push((image_path, image));
+        snapshots.push((xmp_path, xmp));
+    }
     for name in [
         "semantic.onnx",
         "semantic-text.onnx",
@@ -61,6 +73,7 @@ fn export_synthetic_openclip_vectors() {
     let mut items = Vec::new();
     let mut queries = Vec::new();
     let started = std::time::Instant::now();
+    let mut vision_session = crate::ai_inference::semantic_image_session(Some("cpu")).unwrap();
     for item in corpus["items"].as_array().unwrap() {
         let (values, source_sha) = if item["type"] == "text" {
             let text = item["text"].as_str().unwrap();
@@ -69,13 +82,14 @@ fn export_synthetic_openclip_vectors() {
                 digest(text.as_bytes()),
             )
         } else {
-            let result = crate::ai_inference::run_semantic_image(
-                root.to_string_lossy().into(),
-                root.join("red.png").to_string_lossy().into(),
-                Some("cpu".into()),
+            let image_path = root.join(item["path"].as_str().unwrap());
+            let result = crate::ai_inference::run_semantic_image_with_session(
+                &mut vision_session,
+                &root.to_string_lossy(),
+                &image_path.to_string_lossy(),
             )
             .unwrap();
-            (result.values, digest(&image))
+            (result.values, item["sha256"].as_str().unwrap().to_string())
         };
         assert!(values.len() == 512 && values.iter().all(|v| v.is_finite()));
         items.push(serde_json::json!({"id":item["id"],"vector":values,"sourceSha256":source_sha}));
@@ -89,8 +103,9 @@ fn export_synthetic_openclip_vectors() {
     }
     validate_supported_clip_bundle().unwrap();
     assert_eq!(ordinary(&root.join("corpus.json"), 16 * 1024), source);
-    assert_eq!(ordinary(&root.join("red.png"), 1024 * 1024), image);
-    assert_eq!(ordinary(&root.join("red.xmp"), 1024), xmp);
+    for (path, before) in snapshots {
+        assert_eq!(ordinary(&path, 1024 * 1024), before);
+    }
     let report = serde_json::json!({"schema":1,"kind":"openclip-native-fixture-vectors","syntheticOnly":true,
         "corpus":corpus,"items":items,"queries":queries,"modelHashes":{
         "vision":SUPPORTED_CLIP_VISION_SHA256,"text":SUPPORTED_CLIP_TEXT_SHA256,"tokenizer":SUPPORTED_CLIP_TOKENIZER_SHA256},

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {deflateSync} from 'node:zlib';
+import {deflateSync,inflateSync} from 'node:zlib';
 import {main} from '../cli.mjs';
 import {createGemmaEncoder,releaseTensors} from '../gemma.mjs';
 import {fetchModel} from '../fetch-model.mjs';
@@ -11,6 +11,7 @@ import {makeFixture} from '../make-fixture.mjs';
 import {parseOptions as parseSoakOptions,main as runSoak} from '../repeatability.mjs';
 import {patchBundle,patchLocalResponses,verifyCandidate} from '../runtime-candidate.mjs';
 import {importNativeVectors,openclipHashes} from '../openclip-import.mjs';
+import {imagePng,imageCorpus,makeImageFixtures} from '../image-fixtures.mjs';
 import {sha,readJson,readBytes,validateLock,verifyBundle,modelSpace,normalize,validateCorpus,corpusFingerprint,buildIndex,evaluate,compare,writeExclusive,pngDimensions,child} from '../core.mjs';
 
 export function png() {
@@ -34,6 +35,27 @@ async function bundle(t) {
 // readJson accepts filesystem paths; convert a file URL for portable fixture loading.
 import {fileURLToPath} from 'node:url';
 const lockFile=fileURLToPath(new URL('../model-lock.json',import.meta.url));
+
+test('image-only fixtures match the pinned predeclared contract and preserve existing output',async t=>{
+  const expected=await readJson(fileURLToPath(new URL('../image-corpus-v1.json',import.meta.url))),c=imageCorpus();
+  assert.deepEqual(c,expected);validateCorpus(c);assert.equal(c.items.length,8);assert.equal(c.queries.length,12);assert.ok(c.items.every(i=>i.type==='image'));
+  assert.equal(new Set(c.items.map(i=>i.sha256)).size,8);
+  for(const item of c.items){const bytes=imagePng(item.id);assert.equal(sha(bytes),item.sha256);assert.deepEqual(pngDimensions(bytes),{width:192,height:192});}
+  assert.throws(()=>imagePng('personal-file'),/Unsupported/);
+  const root=await fixture(t),out=path.join(root,'drawings');await makeImageFixtures(out);await assert.rejects(makeImageFixtures(out),/EEXIST/);
+  assert.deepEqual(await readJson(path.join(out,'corpus.json')),expected);for(const item of c.items)assert.equal(await fs.readFile(path.join(out,item.id+'.xmp'),'utf8'),'synthetic unchanged XMP sentinel\n');
+});
+
+test('generated PNG pixels independently match color, shape and spatial judgments',()=>{
+  const pixel=(id,x,y)=>{const png=imagePng(id),length=png.readUInt32BE(33),raw=inflateSync(png.subarray(41,41+length)),offset=y*(192*3+1)+1+x*3;return [...raw.subarray(offset,offset+3)];};
+  for(const [color,rgb] of Object.entries({red:[220,30,30],blue:[30,75,220],green:[25,160,65],yellow:[240,200,25]})){
+    assert.deepEqual(pixel(color+'-square',0,0),[255,255,255]);assert.deepEqual(pixel(color+'-square',96,96),rgb);
+  }
+  assert.deepEqual(pixel('red-square',48,48),[220,30,30]);assert.deepEqual(pixel('red-circle',48,48),[255,255,255]);assert.deepEqual(pixel('red-circle',96,96),[220,30,30]);
+  assert.deepEqual(pixel('blue-circle',96,96),[30,75,220]);
+  assert.deepEqual(pixel('red-blue-vertical',20,170),[220,30,30]);assert.deepEqual(pixel('red-blue-vertical',170,20),[30,75,220]);
+  assert.deepEqual(pixel('red-blue-horizontal',20,20),[220,30,30]);assert.deepEqual(pixel('red-blue-horizontal',20,170),[30,75,220]);
+});
 
 test('native vector admission preserves distinct model identity and refuses changed contracts',async()=>{
   const c=corpus(),rows=await buildIndex(c,'.',{encode:async input=>basis(input.text==='cat'?0:1)},{space:'fixture',dimensions:512});

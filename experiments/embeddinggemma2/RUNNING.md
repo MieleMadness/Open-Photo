@@ -106,7 +106,7 @@ References: [Google guide](https://developers.googleblog.com/embeddinggemma-2-th
 
 ## Native OpenCLIP fixture export
 
-From the repository root, with the existing Rust/MSVC environment and D: target/temp directories configured, run the ignored diagnostic explicitly. It accepts only the exact generated three-document/three-query smoke contract and sentinel hashes. It uses the existing production Rust model validation, tokenizer, image preprocessing and CPU inference. It does not install models or touch application indexes.
+From the repository root, with the existing Rust/MSVC environment and D: target/temp directories configured, run the ignored diagnostic explicitly. It accepts only the two committed generated fixture contracts and their sentinel hashes. It uses the existing production Rust model validation, tokenizer, image preprocessing and CPU inference. It does not install models or touch application indexes.
 
 ```powershell
 $env:OPENPHOTO_EVAL_FIXTURES = "$gemmaRoot/smoke-input-v1"
@@ -121,5 +121,20 @@ node experiments/embeddinggemma2/cli.mjs compare --baseline "$gemmaRoot/results-
 The normal checkout supplies read-only existing model assets. The experiment's Tauri checkout lacks generated packaging resources, so this machine's native test process used `TAURI_CONFIG` with empty bundle resources and the existing normal-checkout icon path. This process-only diagnostic override was not saved to repository configuration; it is not installer validation and must not be carried into a release build. The app's version/configuration and release gates remain unchanged.
 
 The raw export contains model hashes, runtime/preprocessing identity, corpus, vectors and preservation observations. Admission checks those contracts and the source/vector fingerprints before creating a common scored index. JSON metadata alone does not certify execution: retain the native test log with the export. Namespace differs from Gemma; vectors are scored separately against matching judgments. Current v7 outputs already exist. See [results and limitations](COMPARISON_0_1_6.md).
+
+## Image-only generated comparison
+
+From `experiments/embeddinggemma2`, generate the exact versioned contract and encode it:
+
+```powershell
+node image-fixtures.mjs --out "$gemmaRoot/images-input-v1"
+node cli.mjs encode --bundle $gemmaBundle --runtime $gemmaRuntime --runtime-candidate $gemmaCandidate --corpus "$gemmaRoot/images-input-v1/corpus.json" --out "$gemmaRoot/results-v1/NEW-gemma-image-index.json" --dimensions 512
+```
+
+The v1 directory already exists; use fresh output names for another run. The generator verifies every generated hash and query against committed `image-corpus-v1.json` before creating files. It produces eight 192×192 PNG drawings with XMP sentinels, four color queries, two shape queries, two spatial queries, three negation queries and one broad query with two relevant images. No user media, fonts or download is needed.
+
+Run the same ignored native export from the repository root with `OPENPHOTO_EVAL_FIXTURES` pointing at `images-input-v1` and a fresh native output. It now accepts exactly the image manifest or the earlier fixed smoke contract. It verifies every image/sidecar before and after and uses the existing production reusable vision-session API. Text queries still use the existing per-call production tokenizer/session policy. No production inference code changes.
+
+Admit the native export with `openclip-import.mjs`, then score each model separately at **k=1 and k=3** and compare matching-k reports with `cli.mjs compare`. Do not alter judgments after scoring. Current v8 evidence already exists under `results-v1`; see [results](IMAGE_COMPARISON_0_1_7.md). Keep these synthetic diagram results separate from real-photo acceptance and performance benchmarks.
 
 The v1 example outputs already exist on this machine. Use new directory/file names for another run. CPU inference uses one intra-op and one inter-op thread.

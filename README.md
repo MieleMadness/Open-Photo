@@ -1,6 +1,6 @@
-## Isolated Gemma evaluator — local experiment 0.1.6
+## Isolated Gemma evaluator — local experiment 0.1.7
 
-The separate Gemma branch now includes a real Rust OpenCLIP fixture exporter and matched retrieval comparison, plus a twelve-pass final-candidate memory run and fresh-process controls. All 35 evaluator tests and the explicit native export test passed. The three-query smoke comparison is too small for a model-choice conclusion. See [comparison and memory evidence](experiments/embeddinggemma2/COMPARISON_0_1_6.md). Runtime selection stays opt-in; application 0.56.140 and production behavior are unchanged.
+The separate Gemma branch now compares both real encoders on eight pinned generated images and twelve fixed queries. Gemma found an expected image first for 12/12 queries, OpenCLIP for 11/12; both reached 12/12 within the top three. All 37 evaluator tests and the native export test passed. See [image-only evidence and limits](experiments/embeddinggemma2/IMAGE_COMPARISON_0_1_7.md). These drawings do not establish real photo quality; runtime selection stays opt-in and application 0.56.140 is unchanged.
 
 ## Native render admission observation — local 0.56.140
 
