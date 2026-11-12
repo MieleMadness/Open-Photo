@@ -1,5 +1,6 @@
 ## 0.56.142 — single-admission native Gemma inference (unreleased)
 
+- Add test-only phase profiling and an offline runner for ordinary versus selected optimized test paths, with source hashes, new-report guards and unchanged-vector checks. Shipping inference and app version are unchanged by this diagnostic follow-up. See [scope and results](docs/GEMMA_PHASE_PROFILE.md).
 - Remove redundant bundle verification from direct text search, direct image indexing, image batch startup and background image-worker startup by carrying the admitted session's model key. Preserve full pinned-bundle validation for every new session and existing source/publication safeguards.
 - Share text inference/token counting between search and the explicit text command; keep internal model keys out of text/image IPC. Reject invalid input/device preferences before model access and add compatibility/early-rejection regressions. See [scope and validation](docs/GEMMA_ADMISSION_0_56_142.md).
 

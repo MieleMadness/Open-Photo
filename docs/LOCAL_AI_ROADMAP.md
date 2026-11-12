@@ -2,6 +2,8 @@
 
 Direct text search and image-indexing entry points now use the model key from their admitted inference session instead of repeating the complete bundle hash before session construction. Each new session still verifies all ten files; no persistent cache is introduced. Input validation and wire compatibility have regression coverage. See [scope and evidence](GEMMA_ADMISSION_0_56_142.md). Persistent reuse, CPU throughput and release resource/quality gates remain outstanding.
 
+The follow-up [phase probe](GEMMA_PHASE_PROFILE.md) separates verification, graph/tokenizer loading and preprocessing/vision/text stages, comparing ordinary tests with explicitly optimized hot paths before choosing another performance change. These diagnostics do not establish installed release throughput or representative acceptance.
+
 ## Windows EmbeddingGemma 2 adoption — local 0.56.141
 
 The selected semantic backend is now native Rust EmbeddingGemma 2 q8 on CPU. Photo embeddings, text queries and sampled video frames share its versioned 512-dimensional space. The previous OpenCLIP database remains intact; Gemma builds a separate cache, and cleanup observes both. People and OCR retain their existing model/provider policies.

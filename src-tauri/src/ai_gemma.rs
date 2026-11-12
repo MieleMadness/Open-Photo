@@ -3,6 +3,9 @@
 #[cfg(all(test, target_os = "windows"))]
 #[path = "ai_gemma_lifetime_tests.rs"]
 mod lifetime_tests;
+#[cfg(test)]
+#[path = "ai_gemma_profile_tests.rs"]
+mod profile_tests;
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -87,6 +90,27 @@ pub(crate) struct GemmaSession {
     text: ort::session::Session,
     vision: Option<ort::session::Session>,
     tokenizer: tokenizers::Tokenizer,
+    #[cfg(test)]
+    load_profile: LoadProfile,
+    #[cfg(test)]
+    image_profile: Option<ImageProfile>,
+}
+
+#[cfg(test)]
+#[derive(serde::Serialize)]
+struct LoadProfile {
+    bundle_verification_ms: u128,
+    environment_ms: u128,
+    text_graph_ms: u128,
+    vision_graph_ms: u128,
+    tokenizer_ms: u128,
+}
+#[cfg(test)]
+#[derive(serde::Serialize)]
+struct ImageProfile {
+    preprocessing_and_tensors_ms: u128,
+    vision_stage_ms: u128,
+    text_stage_ms: u128,
 }
 
 fn normalized(values: &[f32]) -> Result<Vec<f32>, String> {
@@ -170,8 +194,16 @@ impl GemmaSession {
     }
     fn load(root: &Path, device: Option<&str>, with_vision: bool) -> Result<Self, String> {
         crate::ai_runtime::normalized_device(device)?;
+        #[cfg(test)]
+        let phase = std::time::Instant::now();
         let root = verify_bundle(root)?;
+        #[cfg(test)]
+        let bundle_verification_ms = phase.elapsed().as_millis();
+        #[cfg(test)]
+        let phase = std::time::Instant::now();
         let environment = crate::ai_runtime::environment()?;
+        #[cfg(test)]
+        let environment_ms = phase.elapsed().as_millis();
         // Gemma's GPU provider remains unvalidated; CPU is explicit for both preferences.
         let load = |name: &str| -> Result<ort::session::Session, String> {
             ort::session::Session::builder(&environment)
@@ -181,18 +213,38 @@ impl GemmaSession {
                 .commit_from_file(root.join("onnx").join(name))
                 .map_err(|e| format!("Cannot load Gemma {name}: {e}"))
         };
+        #[cfg(test)]
+        let phase = std::time::Instant::now();
         let text = load("model_quantized.onnx")?;
+        #[cfg(test)]
+        let text_graph_ms = phase.elapsed().as_millis();
+        #[cfg(test)]
+        let phase = std::time::Instant::now();
         let vision = if with_vision {
             Some(load("vision_encoder_quantized.onnx")?)
         } else {
             None
         };
+        #[cfg(test)]
+        let vision_graph_ms = phase.elapsed().as_millis();
+        #[cfg(test)]
+        let phase = std::time::Instant::now();
         let tokenizer = tokenizers::Tokenizer::from_file(root.join("tokenizer.json"))
             .map_err(|e| e.to_string())?;
         Ok(Self {
             text,
             vision,
             tokenizer,
+            #[cfg(test)]
+            load_profile: LoadProfile {
+                bundle_verification_ms,
+                environment_ms,
+                text_graph_ms,
+                vision_graph_ms,
+                tokenizer_ms: phase.elapsed().as_millis(),
+            },
+            #[cfg(test)]
+            image_profile: None,
         })
     }
     fn embed(&mut self, text: &str, features: Vec<f32>, tokens: usize) -> Result<Vec<f32>, String> {
@@ -241,6 +293,8 @@ impl GemmaSession {
         self.embed(&format!("task: search result | query: {text}"), vec![], 0)
     }
     pub(crate) fn image(&mut self, image: image::DynamicImage) -> Result<Vec<f32>, String> {
+        #[cfg(test)]
+        let phase = std::time::Instant::now();
         let (pixels, positions, tokens) = patches(image)?;
         let pixels =
             ort::value::Tensor::from_array(([1, MAX_PATCHES, 768], pixels.into_boxed_slice()))
@@ -248,6 +302,10 @@ impl GemmaSession {
         let positions =
             ort::value::Tensor::from_array(([1, MAX_PATCHES, 2], positions.into_boxed_slice()))
                 .map_err(|e| e.to_string())?;
+        #[cfg(test)]
+        let preprocessing_and_tensors_ms = phase.elapsed().as_millis();
+        #[cfg(test)]
+        let phase = std::time::Instant::now();
         let features = {
             let outputs = self
                 .vision
@@ -260,11 +318,24 @@ impl GemmaSession {
                 .map_err(|e| e.to_string())?;
             values.to_vec()
         };
-        self.embed(
+        #[cfg(test)]
+        let vision_stage_ms = phase.elapsed().as_millis();
+        #[cfg(test)]
+        let phase = std::time::Instant::now();
+        let result = self.embed(
             &format!("<|image>{}<image|>", "<|image|>".repeat(tokens)),
             features,
             tokens,
-        )
+        )?;
+        #[cfg(test)]
+        {
+            self.image_profile = Some(ImageProfile {
+                preprocessing_and_tensors_ms,
+                vision_stage_ms,
+                text_stage_ms: phase.elapsed().as_millis(),
+            });
+        }
+        Ok(result)
     }
     pub(crate) fn query_token_count(&self, text: &str) -> Result<usize, String> {
         let text = validate_query(text)?;
