@@ -1,3 +1,8 @@
+## 0.56.144 — generation-fenced background Gemma photo publication (unreleased)
+
+- Bind the final background photo-embedding SQLite commit to the AI generation used by pause/exclusion/configuration changes; roll back prepared vectors and source-version ledger changes on invalidation/contention. Keep inference/source hashing outside the control lock and preserve existing verification.
+- Fence the queue's running marker after model construction; check background cancellation around processing. Add real-transaction rollback, commit-ordering, source-replacement and poison/failure tests. Direct image/batch, video/People/OCR cache publication and active ONNX cancellation remain outstanding. See [scope and evidence](docs/GEMMA_PUBLICATION_0_56_144.md).
+
 ## 0.56.143 — cancel-aware workspace AI admission (unreleased)
 
 - Let queued workspace searches observe cancellation/request replacement at shared and per-window gates; preserve foreground FIFO positions and drop canceled waiters without releasing active work.

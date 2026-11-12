@@ -28,6 +28,56 @@ struct Control {
 }
 #[derive(Clone, Default)]
 pub struct AiIndexState(Arc<Mutex<Control>>);
+#[derive(Clone)]
+pub(crate) struct GenerationFence {
+    state: AiIndexState,
+    generation: u64,
+}
+impl GenerationFence {
+    fn new(state: &AiIndexState, generation: u64) -> Self {
+        Self {
+            state: state.clone(),
+            generation,
+        }
+    }
+    pub(crate) fn cancelled(&self) -> bool {
+        self.state
+            .0
+            .lock()
+            .map_or(true, |c| c.generation != self.generation)
+    }
+    /// Only the final commit belongs here, never inference or source hashing.
+    /// Contention abandons this prepared publication instead of waiting after verification.
+    pub(crate) fn commit<T>(
+        &self,
+        publish: impl FnOnce() -> Result<T, String>,
+    ) -> Result<Option<T>, String> {
+        let control = match self.state.0.try_lock() {
+            Ok(control) => control,
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
+            Err(std::sync::TryLockError::Poisoned(error)) => return Err(error.to_string()),
+        };
+        if control.generation != self.generation {
+            return Ok(None);
+        }
+        let result = publish();
+        drop(control);
+        result.map(Some)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_generation_fence() -> (GenerationFence, impl Fn() + Send + Sync + Clone) {
+    let state = AiIndexState::default();
+    let fence = GenerationFence::new(&state, 0);
+    (fence, move || {
+        state.0.lock().unwrap().generation += 1;
+    })
+}
+
+#[cfg(test)]
+#[path = "ai_generation_fence_tests.rs"]
+mod fence_tests;
 fn db() -> Result<Connection, String> {
     let path = crate::index::database_path()?.with_file_name("ai-work.sqlite");
     let db = Connection::open(path).map_err(|e| e.to_string())?;
@@ -262,23 +312,29 @@ impl Worker {
             _ => Ok(Self::People(crate::ai_faces::IndexWorker::new(device)?)),
         }
     }
-    fn process(&mut self, j: &Job, cancel: impl Fn() -> bool) -> Result<bool, String> {
+    fn process(&mut self, j: &Job, fence: &GenerationFence) -> Result<bool, String> {
+        if fence.cancelled() {
+            return Ok(false);
+        }
         if j.source_version.is_empty() {
             return Err("Sync the library to upgrade source identities before indexing".into());
         }
         crate::source_version::verify(&j.root, &j.path, &j.source_version)?;
         let result = match self {
-            Self::Semantic(w) => w
-                .process(&j.root, &j.path, j.modified, j.bytes)
-                .map(|_| true),
+            Self::Semantic(w) => w.process(&j.root, &j.path, j.modified, j.bytes, fence),
             Self::Ocr(w) => w
                 .process(&j.root, &j.path, j.modified, j.bytes)
                 .map(|_| true),
             Self::People(w) => w
                 .process(&j.root, &j.path, j.modified, j.bytes)
                 .map(|_| true),
-            Self::Video(w) => w.process(&j.root, &j.path, j.modified, j.bytes, cancel),
+            Self::Video(w) => {
+                w.process(&j.root, &j.path, j.modified, j.bytes, || fence.cancelled())
+            }
         };
+        if fence.cancelled() {
+            return Ok(false);
+        }
         crate::source_version::verify(&j.root, &j.path, &j.source_version)?;
         result
     }
@@ -360,10 +416,11 @@ fn run(state: AiIndexState) {
                 )?);
                 service = job.service.clone();
             }
-            database.execute("UPDATE jobs SET status='running' WHERE workspace=?1 AND root=?2 AND path=?3 AND service=?4",params![config.workspace,job.root,job.path,job.service]).map_err(|e|e.to_string())?;
-            let result = worker.as_mut().unwrap().process(&job, || {
-                state.0.lock().map_or(true, |c| c.generation != generation)
-            });
+            let fence = GenerationFence::new(&state, generation);
+            if fence.commit(||database.execute("UPDATE jobs SET status='running' WHERE workspace=?1 AND root=?2 AND path=?3 AND service=?4",params![config.workspace,job.root,job.path,job.service]).map_err(|e|e.to_string()))?.is_none() {
+                return Ok(true);
+            }
+            let result = worker.as_mut().unwrap().process(&job, &fence);
             // A source unit can finish after pause/exclusion; only its current generation may commit progress.
             finish(
                 &database,

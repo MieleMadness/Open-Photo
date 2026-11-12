@@ -92,11 +92,59 @@ fn store_embedding(
     values: &[f32],
     version: &str,
 ) -> Result<usize, String> {
-    let transaction = db.unchecked_transaction().map_err(|e| e.to_string())?;
-    let db = &transaction;
-    let dimensions = values.len();
-    let vector = encode_f32(values);
-    db.execute(
+    Embedding {
+        root,
+        path,
+        modified_unix,
+        model_key,
+        values,
+        version,
+    }
+    .stage(db)?
+    .commit()
+}
+struct Embedding<'a> {
+    root: &'a str,
+    path: &'a str,
+    modified_unix: i64,
+    model_key: &'a str,
+    values: &'a [f32],
+    version: &'a str,
+}
+struct PreparedEmbedding<'db> {
+    transaction: rusqlite::Transaction<'db>,
+    dimensions: usize,
+}
+#[cfg(test)]
+#[path = "ai_embedding_publication_tests.rs"]
+mod publication_tests;
+impl PreparedEmbedding<'_> {
+    fn commit(self) -> Result<usize, String> {
+        self.transaction.commit().map_err(|e| e.to_string())?;
+        Ok(self.dimensions)
+    }
+    fn commit_if_current(
+        self,
+        fence: &crate::ai_index::GenerationFence,
+    ) -> Result<Option<usize>, String> {
+        fence.commit(|| self.commit())
+    }
+}
+impl Embedding<'_> {
+    fn stage<'db>(&self, db: &'db Connection) -> Result<PreparedEmbedding<'db>, String> {
+        let Self {
+            root,
+            path,
+            modified_unix,
+            model_key,
+            values,
+            version,
+        } = *self;
+        let transaction = db.unchecked_transaction().map_err(|e| e.to_string())?;
+        let db = &transaction;
+        let dimensions = values.len();
+        let vector = encode_f32(values);
+        db.execute(
         "INSERT INTO semantic_embeddings(root,path,modified_unix,model_sha256,dimensions,vector)
          VALUES(?1,?2,?3,?4,?5,?6)
          ON CONFLICT(root,path) DO UPDATE SET
@@ -114,9 +162,12 @@ fn store_embedding(
         ],
     )
     .map_err(|e| e.to_string())?;
-    crate::source_version::publish(db, root, path, version)?;
-    transaction.commit().map_err(|e| e.to_string())?;
-    Ok(dimensions)
+        crate::source_version::publish(db, root, path, version)?;
+        Ok(PreparedEmbedding {
+            transaction,
+            dimensions,
+        })
+    }
 }
 
 #[tauri::command]
@@ -433,25 +484,36 @@ impl IndexWorker {
         path: &str,
         modified: i64,
         bytes: u64,
-    ) -> Result<(), String> {
+        fence: &crate::ai_index::GenerationFence,
+    ) -> Result<bool, String> {
+        if fence.cancelled() {
+            return Ok(false);
+        }
         let version = crate::source_version::capture(root, path)?;
         crate::ai_index::verify_source(root, path, modified, bytes)?;
+        if fence.cancelled() {
+            return Ok(false);
+        }
         if embedding_is_current(&self.db, root, path, modified, &self.key, &version)? {
-            return Ok(());
+            return Ok(true);
         }
         let result =
             crate::ai_inference::run_semantic_image_with_session(&mut self.session, root, path)?;
+        if fence.cancelled() {
+            return Ok(false);
+        }
         crate::ai_index::verify_source(root, path, modified, bytes)?;
-        store_embedding(
-            &self.db,
+        Ok(Embedding {
             root,
             path,
-            modified,
-            &self.key,
-            &result.values,
-            &version,
-        )?;
-        Ok(())
+            modified_unix: modified,
+            model_key: &self.key,
+            values: &result.values,
+            version: &version,
+        }
+        .stage(&self.db)?
+        .commit_if_current(fence)?
+        .is_some())
     }
 }
 

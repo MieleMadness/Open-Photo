@@ -1,3 +1,7 @@
+## Generation-fenced Gemma image publication — local 0.56.144
+
+Background photo embeddings now commit only while their AI generation is current. A stale or busy generation rolls back the prepared vector and source-version ledger together; source verification stays outside the control lock. See [scope, tests and remaining publication gates](docs/GEMMA_PUBLICATION_0_56_144.md).
+
 ## Cancel-aware workspace AI admission — local 0.56.143
 
 Queued workspace searches can now observe cancellation while waiting, and registered searches take priority over the next background index unit. Permits stay with active workers through completion; active model runs remain non-preemptive and Gemma stays at one thread. See [behavior, tests and remaining gates](docs/AI_ADMISSION_0_56_143.md).

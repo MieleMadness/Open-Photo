@@ -1,3 +1,7 @@
+## Generation-fenced Gemma image publication — local 0.56.144
+
+Background Gemma photo embeddings now prepare vector/version rows together and admit only their final SQLite commit under the current AI generation. Stale/busy control rolls the transaction back; source verification remains outside the control lock. The queue also checks generation before its post-construction running marker. See [scope and verification](GEMMA_PUBLICATION_0_56_144.md). Active operator cancellation, direct entry points, video/People/OCR cache publication and aggregate CPU policy remain outstanding; shipping Gemma stays at one thread.
+
 ## Cancel-aware workspace AI admission — local 0.56.143
 
 Queued searches now observe cancellation at shared/per-window gates, register global priority before scope admission and retain FIFO positions across timeout polling. Background units retry without reserving a mutex position ahead of registered searches; acquired permits remain owned through worker completion. See [scope and verification](AI_ADMISSION_0_56_143.md). Active ONNX cancellation/publication, other entry points and aggregate CPU/resource policy remain outstanding; shipping Gemma stays at one thread.
