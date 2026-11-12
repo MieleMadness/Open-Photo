@@ -1,0 +1,8 @@
+{
+  "name": "open-photo-gemma-evaluation",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": { "test": "node --test test/*.test.mjs", "check": "node --check core.mjs && node --check gemma.mjs && node --check cli.mjs && node --check fetch-model.mjs && node --check make-fixture.mjs" },
+  "engines": { "node": ">=22" }
+}

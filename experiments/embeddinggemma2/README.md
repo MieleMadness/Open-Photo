@@ -1,6 +1,6 @@
 # EmbeddingGemma 2 evaluation branch
 
-Status: isolated experiment setup; model integration and benchmarks are not implemented yet.
+Status: isolated evaluator 0.1.0 implemented; real CPU text/PNG inference passed. See [running instructions](RUNNING.md) and [checkpoint evidence](BUILD_0_1.md). Production integration and OpenCLIP comparison remain pending.
 
 ## Branch and baseline
 
@@ -16,7 +16,7 @@ The baseline includes the existing application's history. Commits after this bas
 
 Evaluate `google/embeddinggemma-2` for local image/text semantic retrieval first. Video and audio are later stages. Keep the existing OpenCLIP backend as a comparison and fallback. OCR, face identification, exact-duplicate detection and source-media handling remain separate systems.
 
-References: [Google model card](https://ai.google.dev/gemma/docs/embeddinggemma/model_card_2?hl=en), [developer guide](https://developers.googleblog.com/embeddinggemma-2-the-developer-guide/), [community ONNX conversion](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX). A conversion's availability is not evidence that our Windows runtime supports it correctly. No model revision, conversion, quantization or hash has been accepted yet.
+References: [Google model card](https://ai.google.dev/gemma/docs/embeddinggemma/model_card_2?hl=en), [developer guide](https://developers.googleblog.com/embeddinggemma-2-the-developer-guide/), [community ONNX conversion](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX). A conversion's availability is not evidence that our Windows runtime supports it correctly. The q8 text/vision conversion and runtime are now pinned for evaluation in model-lock.json; production acceptance remains pending.
 
 ## Implementation sequence
 
@@ -26,7 +26,7 @@ References: [Google model card](https://ai.google.dev/gemma/docs/embeddinggemma/
 4. Compare both models on the same explicitly selected, consented fixture collection and judged queries. Measure retrieval quality, indexing throughput, query latency, peak RAM/VRAM, disk usage and CPU fallback. Record device, runtime, precision, preprocessing and corpus/query versions with results. No benchmark result is currently claimed.
 5. Only after evidence supports adoption, add an explicit backend choice and preserve OpenCLIP fallback. Account for model/index work in cleanup freshness and worker guards. Keep sources/XMP read-only and retain all export/no-overwrite safeguards.
 
-Generated models, benchmark indexes, results and build/cache/temp output belong under the user-approved D: generated-files root, in a distinct Gemma experiment subdirectory. Small source files and manifests remain in this checkout. Do not put weights or private photo datasets in Git. Creating this worktree has not downloaded models or copied user media. Any model download and any use of a personal-media evaluation corpus need an explicit, recorded scope before execution.
+Generated models, benchmark indexes, results and build/cache/temp output belong under the user-approved D: generated-files root, in a distinct Gemma experiment subdirectory. Small source files and manifests remain in this checkout. Do not put weights or private photo datasets in Git. The user explicitly approved the pinned 542 MB model download and synthetic CPU smoke test; both completed without using personal media. Any model download and any use of a personal-media evaluation corpus need an explicit, recorded scope before execution.
 
 ## Staying compatible with ongoing development
 
@@ -42,4 +42,4 @@ If this experiment needs newer app APIs, update this experimental branch from th
 4. Reconcile model manifests, provider handling, settings/schema versions, cache/index namespaces, worker observation and cleanup invalidation against the current code. Recompute comparisons when relevant behavior changes.
 5. Run targeted frontend/Rust tests and the applicable broader checks on the combined result. Remote CI, exact-head merge checks and installer/release acceptance apply at an authorized publication checkpoint. A successful evaluation on this old baseline is not verification of the future integration head.
 
-The branch setup changes documentation only. Application/version/workflow files are unchanged from the baseline; no app tests are claimed as newly run. Source media, XMP, normal development, intentionally unmerged drafts and release gates are preserved.
+This checkpoint adds standalone evaluator tooling and documentation. Application/version/workflow files are unchanged from the baseline; no app tests are claimed as newly run. Source media, XMP, normal development, intentionally unmerged drafts and release gates are preserved.

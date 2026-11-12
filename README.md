@@ -1,3 +1,7 @@
+## Isolated Gemma evaluator — local experiment 0.1.0
+
+The separate Gemma branch now includes a pinned offline text/PNG evaluator with verified Windows CPU inference on generated fixtures. OpenCLIP comparison and app integration remain pending. See [evidence and next steps](experiments/embeddinggemma2/BUILD_0_1.md). The application stays at 0.56.140.
+
 ## Native render admission observation — local 0.56.140
 
 Cleanup now observes preview/export admission before validation, workspace/database reads and worker registration. Transition-export tokens follow blocking reads and remain held through worker handoff, including when callers disappear.

@@ -1,0 +1,59 @@
+# Running the isolated AI build
+
+This is an experimental Node/CPU evaluator, not an installed Open Photo backend. Production Rust/frontend, OpenCLIP validation, OCR, face models and existing indexes are unchanged. Use Node 22 or newer. Python is not required.
+
+## Artifact and runtime lock
+
+`model-lock.json` pins the text/vision q8 ONNX conversion at revision `daa72c51243991dfcaf9f9137d2c573d8f7790c0`, its ten file hashes/sizes, preprocessing/tokenizer configuration and Transformers.js 4.3.2. The exact bundle is **541,792,313 bytes**. Audio weights are excluded. The experimental runtime's npm lockfile is in `runtime/package-lock.json`; install it in a separate generated directory, not in the app's dependency tree.
+
+Commands below run from `experiments/embeddinggemma2`. On this machine the installed runtime is:
+
+```powershell
+$gemmaRuntime = 'D:/ChatGPT Files/Open Photo Generated Files/2026-11-09/gemma-evaluation/runtime-4.3.2-v1'
+node cli.mjs runtime --runtime $gemmaRuntime
+node --test test/evaluator.test.mjs
+```
+
+The loader disables remote-model loading, filesystem/browser download caches and JS `fetch`. Model verification precedes runtime loading; audio is disabled in the pinned config. This does not certify native-library telemetry behavior or production Rust/DirectML compatibility. Those audits remain adoption gates.
+
+## Explicit model acquisition
+
+There is no automatic weight download. Only run this after the model download scope is authorized:
+
+```powershell
+$gemmaBundle = 'D:/ChatGPT Files/Open Photo Generated Files/2026-11-09/gemma-evaluation/model-daa72c5-q8-text-vision-v1'
+node fetch-model.mjs --accept-download --out $gemmaBundle
+node cli.mjs verify --bundle $gemmaBundle
+```
+
+The downloader accepts only the locked repository/revision, streams each artifact through size/hash checks and publishes with no-overwrite links. It requires a new directory and does not overwrite/resume an existing bundle. Failed downloads can leave a partial directory; the loader rejects incomplete/unlisted content. No recursive cleanup is automatic. Keep source media and application model directories outside the experiment.
+
+## First real inference smoke test
+
+```powershell
+$gemmaRoot = 'D:/ChatGPT Files/Open Photo Generated Files/2026-11-09/gemma-evaluation'
+node make-fixture.mjs --out "$gemmaRoot/smoke-input-v1"
+New-Item -ItemType Directory -Path "$gemmaRoot/results-v1"
+node cli.mjs encode --bundle $gemmaBundle --runtime $gemmaRuntime --corpus "$gemmaRoot/smoke-input-v1/corpus.json" --out "$gemmaRoot/results-v1/gemma-index.json" --dimensions 512
+node cli.mjs score --index "$gemmaRoot/results-v1/gemma-index.json" --corpus "$gemmaRoot/smoke-input-v1/corpus.json" --out "$gemmaRoot/results-v1/gemma-report.json" --k 1
+```
+
+This generates text plus a red PNG and XMP sentinel. It is a shape/flow smoke test, not evidence that Gemma outperforms OpenCLIP. The evaluator reads bounded source bytes and pins image hashes; PNG header dimensions are bounded before decoding. The initial image adapter accepts PNG fixture copies only. It does not use the application's original-media admission/decoder and should not be pointed at an arbitrary live photo library.
+
+Indexes carry a model-space fingerprint derived from the entire model lock, dimensions, task prefixes and vision-token policy. 256/512/768-dimensional Gemma embeddings are truncated then renormalized. Existing OpenCLIP vectors are never reused in this space. New JSON outputs use exclusive creation and require an existing output parent outside fixture/model/runtime directories. Outputs are private local artifacts containing vectors and IDs; source text is omitted from indexes/reports.
+
+## Comparing models
+
+`score` also accepts an imported vector set with the same schema as the generated index, matching corpus fingerprint, document source hashes and query/document IDs. Mark external data as `imported-vectors` and use its own model-space identity. The production OpenCLIP export bridge is not implemented yet; do not substitute invented vectors for an actual baseline run.
+
+Score each model separately against the same judged corpus and top-k, then run:
+
+```powershell
+node cli.mjs compare --baseline OPENCLIP_REPORT.json --candidate GEMMA_REPORT.json --out NEW_COMPARISON.json
+```
+
+Metrics are macro-average Recall@k, Hit@k, MRR@k and binary nDCG@k; ranking ties break by ID. Comparison refuses mismatched corpora/judgments/top-k and the same model space. It does not compare incompatible vectors directly. Measurements include load/verification time, per-input encode time and sampled process RSS, not GPU/OS peak memory. Real quality testing, warmed latency, resource budgets, Rust/DirectML support and production integration remain pending.
+
+References: [Google guide](https://developers.googleblog.com/embeddinggemma-2-the-developer-guide/), [conversion interface](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/blob/main/README.md). No benchmark improvement is claimed by this checkpoint.
+
+The v1 example outputs already exist on this machine. Use new directory/file names for another run. CPU inference uses one intra-op and one inter-op thread.

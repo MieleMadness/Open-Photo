@@ -1,0 +1,123 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {deflateSync} from 'node:zlib';
+import {main} from '../cli.mjs';
+import {createGemmaEncoder} from '../gemma.mjs';
+import {fetchModel} from '../fetch-model.mjs';
+import {makeFixture} from '../make-fixture.mjs';
+import {sha,readJson,readBytes,validateLock,verifyBundle,modelSpace,normalize,validateCorpus,corpusFingerprint,buildIndex,evaluate,compare,writeExclusive,pngDimensions,child} from '../core.mjs';
+
+export function png() {
+  const chunk=(name,bytes)=>{const tag=Buffer.from(name),content=Buffer.concat([tag,bytes]);let crc=0xffffffff;for(const b of content){crc^=b;for(let n=0;n<8;n++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}const result=Buffer.alloc(bytes.length+12);result.writeUInt32BE(bytes.length);content.copy(result,4);result.writeUInt32BE((crc^0xffffffff)>>>0,result.length-4);return result;};
+  const header=Buffer.alloc(13);header.writeUInt32BE(1,0);header.writeUInt32BE(1,4);header[8]=8;header[9]=2;
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',header),chunk('IDAT',deflateSync(Buffer.from([0,255,0,0]))),chunk('IEND',Buffer.alloc(0))]);
+}
+const basis=(n,length=768)=>Array.from({length},(_,i)=>i===n?1:0);
+const corpus=()=>({schema:1,id:'fixture-v1',items:[{id:'cat',type:'text',text:'cat'},{id:'dog',type:'text',text:'dog'}],queries:[{id:'find-cat',text:'cat',relevant:['cat']},{id:'find-dog',text:'dog',relevant:['dog']}]});
+async function fixture(t) {
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'openphoto-gemma-test-'));
+  t.after(async()=>{assert.equal(path.dirname(root),path.resolve(os.tmpdir()));assert.ok(path.basename(root).startsWith('openphoto-gemma-test-'));await fs.rm(root,{recursive:true,force:true});});
+  return root;
+}
+async function bundle(t) {
+  const parent=await fixture(t),root=path.join(parent,'bundle');await fs.mkdir(root);await fs.mkdir(path.join(root,'onnx'));
+  const lock=structuredClone(await readJson(lockFile));
+  for(const entry of lock.files){const bytes=Buffer.from('synthetic '+entry.path);entry.bytes=bytes.length;entry.sha256=sha(bytes);await fs.writeFile(child(root,entry.path),bytes);}
+  return {parent,root,lock};
+}
+// readJson accepts filesystem paths; convert a file URL for portable fixture loading.
+import {fileURLToPath} from 'node:url';
+const lockFile=fileURLToPath(new URL('../model-lock.json',import.meta.url));
+
+test('pinned candidate lock has immutable revision and exactly text/vision artifacts',async()=>{
+  const lock=await readJson(lockFile);validateLock(lock);assert.equal(lock.files.reduce((n,f)=>n+f.bytes,0),541792313);assert.equal(lock.files.some(f=>f.path.includes('audio')),false);
+});
+test('candidate lock rejects missing/duplicate files and mutable revisions',async()=>{
+  const good=await readJson(lockFile);
+  for(const change of [l=>l.files.pop(),l=>l.files[0]=l.files[1],l=>l.revision='main',l=>l.files[0].sha256='x',l=>l.runtime.device='auto',l=>l.modalities.push('audio')]){const lock=structuredClone(good);change(lock);assert.throws(()=>validateLock(lock));}
+});
+test('relative paths cannot escape through traversal, drives or alternate separators',()=>{
+  for(const name of ['../secret','/absolute','C:/secret','a\\b','a//b','a/./b','x\0y'])assert.throws(()=>child('/fixture',name));
+});
+test('normalization truncates before renormalizing and rejects malformed vectors',()=>{
+  const v=basis(0);v[600]=3;const short=normalize(v,512);assert.equal(short.length,512);assert.equal(short[0],1);
+  for(const values of [Array(768).fill(0),[1],basis(0).map(()=>NaN),basis(0).map(()=>Infinity)])assert.throws(()=>normalize(values,512));
+  assert.throws(()=>normalize(basis(0),128));
+});
+test('model-space identity changes with revision, artifact hashes or dimensions',async()=>{
+  const good=await readJson(lockFile),other=structuredClone(good);other.files[0].sha256='a'.repeat(64);
+  assert.notEqual(modelSpace(good,512),modelSpace(other,512));assert.notEqual(modelSpace(good,512),modelSpace(good,768));
+});
+test('closed bundle verification accepts pinned bytes and rejects corrupt or extra files',async t=>{
+  const {root,lock}=await bundle(t);await verifyBundle(lock,root);await fs.writeFile(path.join(root,'extra.py'),'untrusted');await assert.rejects(verifyBundle(lock,root),/Unlisted/);await fs.unlink(path.join(root,'extra.py'));
+  await fs.writeFile(child(root,lock.files[0].path),Buffer.alloc(lock.files[0].bytes));await assert.rejects(verifyBundle(lock,root),/checksum/);
+});
+test('bundle hash verification rejects hard-linked artifacts without modifying either link',async t=>{
+  const {root,parent,lock}=await bundle(t),file=child(root,lock.files[0].path);const before=await fs.readFile(file);await fs.link(file,path.join(parent,'alias'));await assert.rejects(verifyBundle(lock,root),/linked|ordinary/i);assert.deepEqual(await fs.readFile(file),before);
+});
+test('input byte limits and no-overwrite output preserve originals and sentinels',async t=>{
+  const root=await fixture(t),file=path.join(root,'record.json');await writeExclusive(file,{original:true});const before=await fs.readFile(file);await assert.rejects(writeExclusive(file,{original:false}),/EEXIST/);assert.deepEqual(await fs.readFile(file),before);await assert.rejects(readBytes(file,2),/budget/);
+});
+test('corpus rejects duplicate IDs, unknown judgments, empty relevance and network image paths',()=>{
+  for(const change of [c=>c.items.push(c.items[0]),c=>c.queries[0].relevant=['unknown'],c=>c.queries[0].relevant=[],c=>c.queries[0].text='',c=>c.items[0]={id:'cat',type:'image',path:'https://example.com/image.png',sha256:'a'.repeat(64)}]){const c=corpus();change(c);assert.throws(()=>validateCorpus(c));}
+});
+test('image corpus fingerprint follows source hashes rather than local fixture locations',()=>{
+  const a=corpus();a.items[0]={id:'cat',type:'image',path:'one.png',sha256:'a'.repeat(64)};const b=structuredClone(a);b.items[0].path='other.png';assert.equal(corpusFingerprint(a),corpusFingerprint(b));b.items[0].sha256='b'.repeat(64);assert.notEqual(corpusFingerprint(a),corpusFingerprint(b));
+});
+test('PNG dimensions are checked before decoder dispatch',()=>{
+  const bytes=png();assert.deepEqual(pngDimensions(bytes),{width:1,height:1});const large=Buffer.from(bytes);large.writeUInt32BE(20001,16);assert.throws(()=>pngDimensions(large),/budget/);assert.throws(()=>pngDimensions(Buffer.from('not png')));
+});
+test('indexing hashes PNG fixture bytes and preserves image/XMP contents',async t=>{
+  const root=await fixture(t),bytes=png(),c=corpus();await fs.writeFile(path.join(root,'photo.png'),bytes);await fs.writeFile(path.join(root,'photo.xmp'),'preserved');c.items[0]={id:'cat',type:'image',path:'photo.png',sha256:sha(bytes)};
+  const index=await buildIndex(c,root,{encode:async input=>basis(input.type==='image'||input.text==='cat'?0:1)},{space:'fixture',dimensions:512,provenance:'synthetic-test'});assert.equal(index.items[0].sourceSha256,sha(bytes));assert.deepEqual(await fs.readFile(path.join(root,'photo.png')),bytes);assert.equal(await fs.readFile(path.join(root,'photo.xmp'),'utf8'),'preserved');
+  c.items[0].sha256='a'.repeat(64);await assert.rejects(buildIndex(c,root,{encode:async()=>basis(0)},{space:'fixture',dimensions:512}),/checksum/);
+});
+test('judged metrics recover known rankings and compare independent model spaces',async()=>{
+  const c=corpus(),index=await buildIndex(c,'.',{encode:async input=>basis(input.text==='cat'?0:1)},{space:'candidate',dimensions:512,provenance:'synthetic-test'}),candidate=evaluate(index,c,1);assert.deepEqual(candidate.metrics,{recall:1,hit:1,mrr:1,ndcg:1});
+  const other=structuredClone(index);other.space='baseline';other.queries.forEach(q=>q.vector=q.vector.map(v=>-v));const baseline=evaluate(other,c,1);assert.equal(baseline.metrics.hit,0);assert.equal(compare(baseline,candidate).delta.hit,1);
+});
+test('binary recall and truncated reciprocal rank handle multiple relevant results',async()=>{
+  const c=corpus();c.queries=[{id:'all',text:'all',relevant:['cat','dog']}];const index=await buildIndex(c,'.',{encode:async()=>basis(0)},{space:'ties',dimensions:512,provenance:'synthetic-test'});const report=evaluate(index,c,1);assert.equal(report.metrics.recall,0.5);assert.equal(report.perQuery[0].ranking[0].id,'cat');assert.equal(report.metrics.mrr,1);
+});
+test('scoring rejects mismatched corpora, dimensions, vector IDs and source fingerprints',async()=>{
+  const c=corpus(),index=await buildIndex(c,'.',{encode:async()=>basis(0)},{space:'fixture',dimensions:512,provenance:'synthetic-test'});
+  for(const change of [i=>i.corpusFingerprint='bad',i=>i.items[0].id='other',i=>i.items[0].sourceSha256='a'.repeat(64),i=>i.items[0].vector.pop(),i=>i.queries.push(i.queries[0])]){const bad=structuredClone(index);change(bad);assert.throws(()=>evaluate(bad,c));}
+  assert.throws(()=>evaluate(index,c,0));
+});
+test('comparison rejects mismatched judgments/top-k and same-space self comparison',async()=>{
+  const c=corpus(),index=await buildIndex(c,'.',{encode:async()=>basis(0)},{space:'fixture',dimensions:512,provenance:'synthetic-test'}),report=evaluate(index,c);assert.throws(()=>compare(report,report));
+  for(const change of [r=>r.k=1,r=>r.corpusFingerprint='a'.repeat(64),r=>r.metrics.hit=NaN,r=>r.queryCount=42]){const other=structuredClone(report);other.space='other';change(other);assert.throws(()=>compare(report,other));}
+});
+test('Gemma adapter uses offline CPU q8, disables audio, prefixes text and renormalizes outputs',async t=>{
+  const {root,lock}=await bundle(t),calls=[];let disposed=0;const processor=async(...args)=>{calls.push(args);return {};};processor.image_processor={};const model=async()=>({sentence_embedding:{dims:[1,768],data:new Float32Array(basis(0))}});model.dispose=async()=>{disposed++;};
+  const api={env:{},AutoConfig:{from_pretrained:async()=>({vision_config:{},audio_config:{}})},AutoProcessor:{from_pretrained:async()=>processor},AutoModel:{from_pretrained:async(_,options)=>{assert.equal(options.config.audio_config,null);assert.equal(options.device,'cpu');assert.equal(options.dtype,'q8');assert.equal(options.local_files_only,true);assert.deepEqual(options.session_options,{intraOpNumThreads:1,interOpNumThreads:1});return model;}},RawImage:{fromBlob:async blob=>{assert.equal(blob.type,'image/png');return 'decoded fixture';}}};
+  const encoder=await createGemmaEncoder({lock,bundle:root,runtime:'unused',dimensions:512},async()=>api);assert.equal(api.env.allowRemoteModels,false);assert.equal(processor.image_processor.max_soft_tokens,280);
+  assert.equal((await encoder.encode({type:'query',text:'cat'})).length,512);await encoder.encode({type:'text',text:'cat'});await encoder.encode({type:'image',bytes:png()});assert.deepEqual(calls[0],[['task: search result | query: cat']]);assert.deepEqual(calls[1],[['title: none | text: cat']]);assert.deepEqual(calls[2],[null,'decoded fixture']);await encoder.dispose();await encoder.dispose();assert.equal(disposed,1);await assert.rejects(encoder.encode({type:'query',text:'cat'}),/disposed/);
+});
+test('artifact failure prevents loading executable runtime code',async t=>{
+  const {root,lock}=await bundle(t);await fs.unlink(child(root,lock.files[0].path));let called=false;await assert.rejects(createGemmaEncoder({lock,bundle:root,runtime:'unused'},async()=>{called=true;}));assert.equal(called,false);
+});
+test('downloader verifies pinned files and refuses an existing output directory',async t=>{
+  const {parent,root,lock}=await bundle(t),out=path.join(parent,'download');let requests=0;
+  await fetchModel(lock,out,async url=>{requests++;assert.ok(url.includes('/'+lock.revision+'/'));const entry=lock.files.find(e=>url.endsWith('/'+e.path));return new Response(await fs.readFile(child(root,entry.path)));});assert.equal(requests,10);await verifyBundle(lock,out);
+  await assert.rejects(fetchModel(lock,out,async()=>{throw Error('must not fetch');}),/EEXIST/);
+});
+test('downloader rejects corruption before publishing an artifact',async t=>{
+  const {parent,lock}=await bundle(t),out=path.join(parent,'failed');await assert.rejects(fetchModel(lock,out,async()=>new Response('bad bytes')),/integrity/);assert.deepEqual(await fs.readdir(out),[]);
+});
+test('CLI rejects missing/duplicate/unknown arguments and source-directory output',async t=>{
+  for(const args of [['unknown'],['score'],['verify','--bundle','x','--bundle','y'],['verify','--remote','yes']])await assert.rejects(main(args));
+  const root=await fixture(t);await assert.rejects(main(['encode','--bundle',path.join(root,'models'),'--runtime',path.join(root,'runtime'),'--corpus',path.join(root,'corpus.json'),'--out',path.join(root,'report.json')]),/outside/);
+});
+test('synthetic smoke corpus is reproducible and cannot replace an existing directory',async t=>{
+  const root=await fixture(t),input=path.join(root,'input');const c=await makeFixture(input);validateCorpus(c);assert.equal(c.items[2].sha256,sha(await readBytes(path.join(input,'red.png'),1024*1024)));assert.deepEqual(pngDimensions(await readBytes(path.join(input,'red.png'),1024*1024)),{width:64,height:64});await assert.rejects(makeFixture(input),/EEXIST/);
+});
+test('CLI scores and compares complete vector files while preserving fixture inputs',async t=>{
+  const root=await fixture(t),input=path.join(root,'input'),output=path.join(root,'output');await fs.mkdir(input);await fs.mkdir(output);const c=corpus(),corpusFile=path.join(input,'corpus.json');await writeExclusive(corpusFile,c);
+  const index=await buildIndex(c,input,{encode:async value=>basis(value.text==='cat'?0:1)},{space:'candidate',dimensions:512,provenance:'synthetic-test'}),indexFile=path.join(output,'index.json');await writeExclusive(indexFile,index);
+  const candidateFile=path.join(output,'candidate.json');await main(['score','--index',indexFile,'--corpus',corpusFile,'--out',candidateFile,'--k','1']);const baseline=await readJson(candidateFile);baseline.space='baseline';await writeExclusive(path.join(output,'baseline.json'),baseline);
+  await main(['compare','--baseline',path.join(output,'baseline.json'),'--candidate',candidateFile,'--out',path.join(output,'comparison.json')]);assert.equal((await readJson(path.join(output,'comparison.json'))).delta.hit,0);await assert.rejects(main(['score','--index',indexFile,'--corpus',corpusFile,'--out',candidateFile]),/EEXIST/);assert.deepEqual(await readJson(corpusFile),c);
+});

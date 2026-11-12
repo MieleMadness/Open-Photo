@@ -1,3 +1,9 @@
+## Experiment 0.1.0 — isolated EmbeddingGemma 2 evaluator (unreleased)
+
+- Add pinned text/vision artifacts and CPU runtime, offline encoding, separate model-space indexes, judged retrieval reports and comparison validation.
+- Add bounded synthetic PNG fixtures, integrity/no-overwrite checks and 23 local tests; verify real text/PNG inference after the authorized download. See [evidence](experiments/embeddinggemma2/BUILD_0_1.md).
+- Keep application 0.56.140, OpenCLIP, source media/XMP and existing indexes unchanged. Production integration and baseline quality comparison remain pending.
+
 ## 0.56.140 — local native render admission observation (unreleased)
 
 - Observe audited preview/export entry points before admission validation and workspace/database reads, maintaining overlap through worker registration.
