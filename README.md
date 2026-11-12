@@ -1,6 +1,6 @@
-## Isolated Gemma evaluator — local experiment 0.1.4
+## Isolated Gemma evaluator — local experiment 0.1.5
 
-The separate Gemma branch now isolates loading from inference and records bounded settling observations, with 32 passing tests. A pinned-runtime probe reproduced eager file reads; most tracked buffers in the load-only control were collected after reads settled. See [loading-memory diagnosis](experiments/embeddinggemma2/LOAD_MEMORY_0_1_4.md). Runtime remediation, memory acceptance, OpenCLIP comparison and app integration remain pending; the application stays at 0.56.140.
+The separate Gemma branch now offers an opt-in, hash-verified runtime candidate that cancels unused local file streams. All 34 tests pass; final-candidate inference and progress loading passed, with post-GC tracked buffers near 0.22 MB in both cycles. RSS growth, resource acceptance and OpenCLIP comparison remain open. See [candidate evidence](experiments/embeddinggemma2/RUNTIME_CANDIDATE_0_1_5.md). The original runtime remains the default and the application stays at 0.56.140.
 
 ## Native render admission observation — local 0.56.140
 

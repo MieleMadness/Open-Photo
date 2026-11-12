@@ -9,6 +9,7 @@ import {createGemmaEncoder,releaseTensors} from '../gemma.mjs';
 import {fetchModel} from '../fetch-model.mjs';
 import {makeFixture} from '../make-fixture.mjs';
 import {parseOptions as parseSoakOptions,main as runSoak} from '../repeatability.mjs';
+import {patchBundle,patchLocalResponses,verifyCandidate} from '../runtime-candidate.mjs';
 import {sha,readJson,readBytes,validateLock,verifyBundle,modelSpace,normalize,validateCorpus,corpusFingerprint,buildIndex,evaluate,compare,writeExclusive,pngDimensions,child} from '../core.mjs';
 
 export function png() {
@@ -32,6 +33,42 @@ async function bundle(t) {
 // readJson accepts filesystem paths; convert a file URL for portable fixture loading.
 import {fileURLToPath} from 'node:url';
 const lockFile=fileURLToPath(new URL('../model-lock.json',import.meta.url));
+
+test('runtime candidate rejects unpinned source, ambiguous patches and arbitrary executable paths',async t=>{
+  assert.throws(()=>patchBundle(Buffer.from('untrusted code')),/Unsupported original/);
+  assert.throws(()=>patchLocalResponses('missing target'),/not unique/);
+  const root=await fixture(t);await assert.rejects(verifyCandidate(root,path.join(root,'arbitrary')),/dedicated/);
+});
+
+test('runtime candidate awaits cancellation on buffer, direct-path and cached-path returns',async()=>{
+  const body=`  if (result) {
+    if (!apis.IS_NODE_ENV && return_path) {
+      throw new Error("Cannot return path in a browser environment.");
+    }
+    return result;
+  }
+  if (response instanceof FileResponse) {
+    return response.filePath;
+  }
+  const cachedResponse = await cache2?.match(cacheKey);
+  if (cachedResponse instanceof FileResponse) {
+    return cachedResponse.filePath;
+  } else if (cachedResponse instanceof Response) {
+    return new Uint8Array(await cachedResponse.arrayBuffer());
+  } else if (typeof cachedResponse === "string") {
+    return cachedResponse;
+  }`;
+  const patched=patchLocalResponses(body);assert.throws(()=>patchLocalResponses(body+body),/not unique/);assert.throws(()=>patchLocalResponses(patched),/not unique/);
+  const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
+  const run=new AsyncFunction('response','result','cache2','FileResponse',`const apis={IS_NODE_ENV:true},return_path=true,cacheKey='fixture';\n${patched}`);
+  let cancelled=0;class FileResponse{constructor(){this.filePath='fixture.onnx';this.body={cancel:async()=>{await Promise.resolve();cancelled++;}};}}
+  const buffer=new Uint8Array([1]);assert.equal(await run(new FileResponse(),buffer,null,FileResponse),buffer);assert.equal(cancelled,1);
+  assert.equal(await run(new FileResponse(),null,null,FileResponse),'fixture.onnx');assert.equal(cancelled,2);
+  assert.equal(await run(null,null,{match:async()=>new FileResponse()},FileResponse),'fixture.onnx');assert.equal(cancelled,3);
+  const bad=new FileResponse();bad.body.cancel=async()=>{throw Error('cancel failed');};await assert.rejects(run(bad,null,null,FileResponse),/cancel failed/);
+  const consumed=new FileResponse();consumed.body=new ReadableStream({start(controller){controller.close();}});const reader=consumed.body.getReader();await reader.read();
+  assert.equal(consumed.body.locked,true);assert.equal(await run(consumed,buffer,null,FileResponse),buffer);assert.equal(cancelled,3);reader.releaseLock();
+});
 
 test('real-model soak counts are bounded before any runtime or file access',()=>{
   const args=['--bundle','b','--runtime','r','--corpus','c','--reference','i','--out','o'];

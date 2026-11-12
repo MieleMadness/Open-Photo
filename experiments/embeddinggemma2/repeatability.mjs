@@ -8,7 +8,7 @@ import {readJson,readBytes,sha,requireValue,canonical,buildIndex,evaluate,normal
 
 export function parseOptions(args) {
   const options={};
-  for(let i=0;i<args.length;i+=2){const key=args[i]?.slice(2);requireValue(args[i]?.startsWith('--') && ['bundle','runtime','corpus','reference','out','passes','cycles','mode','settle-ms'].includes(key) && !options[key] && args[i+1] && !args[i+1].startsWith('--'),'Invalid smoke-test option');options[key]=args[i+1];}
+  for(let i=0;i<args.length;i+=2){const key=args[i]?.slice(2);requireValue(args[i]?.startsWith('--') && ['bundle','runtime','corpus','reference','out','passes','cycles','mode','settle-ms','runtime-candidate'].includes(key) && !options[key] && args[i+1] && !args[i+1].startsWith('--'),'Invalid smoke-test option');options[key]=args[i+1];}
   requireValue(['bundle','runtime','corpus','reference','out'].every(k=>options[k]),'Required: --bundle --runtime --corpus --reference --out');
   options.mode??='inference';
   requireValue(['inference','load-only'].includes(options.mode),'Unsupported observation mode');
@@ -45,7 +45,7 @@ export async function main(args) {
   const sample=(stage,cycle,pass)=>memory.push({stage,cycle,...(pass===undefined?{}:{pass}),...process.memoryUsage()});
   for(let cycle=1;cycle<=options.cycles;cycle++){
     sample('before-load',cycle);
-    let encoder=await createGemmaEncoder({lock,bundle:options.bundle,runtime:options.runtime,dimensions:768});
+    let encoder=await createGemmaEncoder({lock,bundle:options.bundle,runtime:options.runtime,dimensions:768,candidate:options['runtime-candidate']});
     runtimeProfile=encoder.runtimeProfile;sample('after-load',cycle);
     try{
       for(let pass=1;pass<=options.passes;pass++){

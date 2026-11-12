@@ -1,3 +1,9 @@
+## Experiment 0.1.5 — opt-in verified runtime stream cancellation (unreleased)
+
+- Build a separate deterministic runtime overlay from the exact pinned original bundle, verify its manifest/hash before import, and preserve original installed files/default loading. Add explicit candidate selection for diagnostics and encoding.
+- Cancel unused unlocked local response bodies on successful buffer/path returns; preserve streams already consumed through progress readers. Add hash/patch/selection/cancellation coverage (34 tests total).
+- Verify final candidate with two load-only cycles, four real synthetic inference passes across two loads and progress-callback loading. Vectors remain unchanged and post-GC tracked buffers stay near 0.22 MB; RSS growth and full resource acceptance remain unresolved. See [evidence](experiments/embeddinggemma2/RUNTIME_CANDIDATE_0_1_5.md).
+
 ## Experiment 0.1.4 — loading-memory isolation (unreleased)
 
 - Add bounded load-only and settling modes with schema 3 evidence that explicitly distinguishes no-inference controls from retrieval validation. Add option-bound coverage (32 passing tests).

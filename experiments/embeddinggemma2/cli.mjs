@@ -3,11 +3,12 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {readJson,validateLock,validateCorpus,verifyBundle,buildIndex,evaluate,compare,writeExclusive,requireValue} from './core.mjs';
 import {createGemmaEncoder,installedRuntime} from './gemma.mjs';
+import {candidateId} from './runtime-candidate.mjs';
 
 const help = `Offline EmbeddingGemma 2 evaluator (experimental, no automatic downloads)
   verify --bundle DIR [--lock FILE]
-  runtime --runtime DIR [--lock FILE]
-  encode --bundle DIR --runtime DIR --corpus FILE --out NEW.json [--dimensions 512] [--lock FILE]
+  runtime --runtime DIR [--lock FILE] [--runtime-candidate DIR]
+  encode --bundle DIR --runtime DIR --corpus FILE --out NEW.json [--dimensions 512] [--lock FILE] [--runtime-candidate DIR]
   score --index FILE --corpus FILE --out NEW.json [--k 10]
   compare --baseline FILE --candidate FILE --out NEW.json
 Runtime and model installation are separate steps. Output parents must exist.
@@ -17,7 +18,7 @@ export async function main(args) {
   const [command,...flags] = args;
   if (!command || command === '--help') { console.log(help); return; }
   requireValue(['verify','runtime','encode','score','compare'].includes(command),'Unknown command');
-  const allowed = {verify:['bundle','lock'],runtime:['runtime','lock'],encode:['bundle','runtime','corpus','out','dimensions','lock'],score:['index','corpus','out','k'],compare:['baseline','candidate','out']}[command];
+  const allowed = {verify:['bundle','lock'],runtime:['runtime','lock','runtime-candidate'],encode:['bundle','runtime','corpus','out','dimensions','lock','runtime-candidate'],score:['index','corpus','out','k'],compare:['baseline','candidate','out']}[command];
   const options = {};
   for (let i=0;i<flags.length;i+=2) {
     const key = flags[i]?.slice(2);
@@ -44,10 +45,10 @@ export async function main(args) {
     const lockPath = options.lock ?? fileURLToPath(new URL('./model-lock.json',import.meta.url));
     const lock = validateLock(await readJson(lockPath,1024*1024));
     if (command === 'runtime') {
-      const api=await installedRuntime(options.runtime,lock);requireValue(typeof api.EmbeddingGemma2Model==='function' && api.env.allowRemoteModels===false,'Missing Gemma model or offline configuration');
+      const api=await installedRuntime(options.runtime,lock,options['runtime-candidate']);requireValue(typeof api.EmbeddingGemma2Model==='function' && api.env.allowRemoteModels===false,'Missing Gemma model or offline configuration');
       let blocked=false;try{await fetch('https://example.invalid/offline-probe');}catch(error){blocked=error.message==='Network requests are disabled in the offline evaluator';}
       requireValue(blocked,'JS network gate is unavailable');
-      console.log(JSON.stringify({runtime:lock.runtime,gemmaClass:true,remoteModels:false,jsFetchBlocked:true,nativeTelemetryAudit:'pending'}));return;
+      console.log(JSON.stringify({runtime:lock.runtime,runtimeCandidate:options['runtime-candidate']?candidateId:null,gemmaClass:true,remoteModels:false,jsFetchBlocked:true,nativeTelemetryAudit:'pending'}));return;
     }
     if (command === 'verify') {
       await verifyBundle(lock,options.bundle);console.log(JSON.stringify({verified:true,model:lock.modelId,revision:lock.revision,weightsDownloaded:false}));return;
@@ -55,7 +56,7 @@ export async function main(args) {
     const corpus = await readJson(options.corpus,1024*1024);
     validateCorpus(corpus);
     const started = performance.now();
-    const encoder = await createGemmaEncoder({lock,bundle:options.bundle,runtime:options.runtime,dimensions:options.dimensions ? Number(options.dimensions) : 512});
+    const encoder = await createGemmaEncoder({lock,bundle:options.bundle,runtime:options.runtime,candidate:options['runtime-candidate'],dimensions:options.dimensions ? Number(options.dimensions) : 512});
     try {
       const loadMilliseconds = performance.now()-started;
       const index = await buildIndex(corpus,path.dirname(path.resolve(options.corpus)),encoder,{space:encoder.space,dimensions:encoder.dimensions});

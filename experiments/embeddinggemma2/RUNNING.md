@@ -75,6 +75,21 @@ node probe-file-response.mjs --runtime $gemmaRuntime --out "$gemmaRoot/file-resp
 
 These v5 outputs already exist. Choose new names for reruns. The narrow probe verifies the installed FileResponse source hash before importing it, creates one 8 MiB generated binary, observes two eager reads with no acquired stream readers, cancels both queues and restores its process-local instrumentation. It never edits installed runtime code. See [results and limits](LOAD_MEMORY_0_1_4.md).
 
+### Explicit runtime candidate
+
+The default still loads the original npm bundle. To build the separate local file-stream cancellation candidate from its exact supported original hash:
+
+```powershell
+node runtime-candidate.mjs --runtime $gemmaRuntime
+$gemmaCandidate = "$gemmaRuntime/candidates/openphoto-file-response-cancel-v2"
+node cli.mjs runtime --runtime $gemmaRuntime --runtime-candidate $gemmaCandidate
+node --expose-gc repeatability.mjs --bundle $gemmaBundle --runtime $gemmaRuntime --runtime-candidate $gemmaCandidate --corpus "$gemmaRoot/smoke-input-v1/corpus.json" --reference "$gemmaRoot/results-v1/gemma-index.json" --out "$gemmaRoot/results-v1/NEW-candidate.json" --passes 2 --cycles 2
+```
+
+The builder's fixed candidate directory already exists on this machine. It refuses to overwrite it. No original installed file is modified and no package/model download occurs. Candidate bytes and manifest must exactly match the deterministic three-site patch of the pinned CJS source. Verification precedes import; arbitrary paths, changed source, changed manifests and changed candidate bundles are rejected. `encode` also accepts `--runtime-candidate DIR`. Runtime profiles record the candidate identity separately; model-space settings remain unchanged.
+
+The patch cancels unused, unlocked local FileResponse bodies before successful buffer/direct-path/cached-path returns. Streams already locked by a completed progress reader are left alone. Native runtime and ONNX code are not changed. This is an experimental overlay, not a new official runtime release or production approval.
+
 ### Cross-model reports
 
 `score` also accepts an imported vector set with the same schema as the generated index, matching corpus fingerprint, document source hashes and query/document IDs. Mark external data as `imported-vectors` and use its own model-space identity. The production OpenCLIP export bridge is not implemented yet; do not substitute invented vectors for an actual baseline run.

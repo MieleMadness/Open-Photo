@@ -1,6 +1,6 @@
 # EmbeddingGemma 2 evaluation branch
 
-Status: isolated evaluator 0.1.4; 32 local tests pass. Load-only and bounded settling controls identified eager local-file reads in the pinned runtime; see [loading-memory diagnosis](LOAD_MEMORY_0_1_4.md). Earlier [inference evidence](BUILD_0_1.md), [repeatability](TESTING_0_1_1.md), [soak](SOAK_0_1_2.md), [cleanup comparison](TENSOR_CLEANUP_0_1_3.md) and [running instructions](RUNNING.md) remain available. Runtime remediation, resource acceptance, production integration and OpenCLIP comparison remain pending.
+Status: isolated evaluator 0.1.5; 34 local tests pass. The opt-in [runtime candidate](RUNTIME_CANDIDATE_0_1_5.md) passed loading, inference and progress checks while eliminating the observed tracked-buffer buildup in these controls. Original runtime remains default; RSS growth, resource acceptance, production integration and OpenCLIP comparison remain open. Earlier [inference evidence](BUILD_0_1.md), [repeatability](TESTING_0_1_1.md), [soak](SOAK_0_1_2.md), [cleanup comparison](TENSOR_CLEANUP_0_1_3.md), [loading diagnosis](LOAD_MEMORY_0_1_4.md) and [running instructions](RUNNING.md) remain available.
 
 ## Branch and baseline
 
