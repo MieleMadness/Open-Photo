@@ -2520,6 +2520,18 @@ name = "miele-photo-ai-core"
 version = "0.1.0"
 
 [[package]]
+name = "miele-photo-ai-native"
+version = "0.1.0"
+dependencies = [
+ "miele-photo-ai-core",
+ "ort",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokenizers",
+]
+
+[[package]]
 name = "mime"
 version = "0.3.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3131,13 +3143,14 @@ dependencies = [
 
 [[package]]
 name = "open-photo"
-version = "0.56.145"
+version = "0.56.146"
 dependencies = [
  "base64 0.22.1",
  "dirs 5.0.1",
  "image",
  "kamadak-exif",
  "miele-photo-ai-core",
+ "miele-photo-ai-native",
  "nom-exif",
  "notify",
  "opener",

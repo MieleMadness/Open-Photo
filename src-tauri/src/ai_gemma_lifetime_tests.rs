@@ -135,7 +135,7 @@ fn native_cpu_reuse_and_reload() {
         );
         let load = Instant::now();
         let mut session = GemmaSession::new_query(&root, Some("cpu")).unwrap();
-        assert!(session.vision.is_none());
+        assert!(!session.inner.has_vision());
         steps.push(serde_json::json!({"phase":"query-session-load", "cycle":cycle,"milliseconds":load.elapsed().as_millis(),"memory":memory()}));
         for (index, query) in queries.iter().enumerate() {
             let start = Instant::now();

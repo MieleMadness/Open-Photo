@@ -1,0 +1,19 @@
+[package]
+name = "miele-photo-ai-native"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.92"
+publish = false
+description = "Shared pinned native Gemma CPU sessions with host-owned runtime"
+
+[features]
+default = []
+diagnostics = []
+
+[dependencies]
+miele-photo-ai-core = { path = "../miele-photo-ai-core", version = "=0.1.0" }
+ort = { version = "=2.0.0-rc.15", features = ["directml"] }
+tokenizers = { version = "=0.23.2", default-features = false, features = ["onig"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"

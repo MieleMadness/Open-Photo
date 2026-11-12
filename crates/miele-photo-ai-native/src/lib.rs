@@ -1,0 +1,384 @@
+//! Shared Windows-native Gemma CPU backend. Hosts own decoding, runtime lifetime and publication.
+use miele_photo_ai_core::{normalize_embedding as normalized, MAX_PATCHES};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+};
+pub const PINNED_MANIFEST_JSON: &str = include_str!("../models/gemma-models.json");
+
+/// Cooperative host checks. Graph calls themselves remain non-preemptive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Checkpoint {
+    VerifyBundle,
+    ArtifactRead,
+    LoadEnvironment,
+    LoadText,
+    LoadVision,
+    LoadTokenizer,
+    Ready,
+    Query,
+    QueryFinished,
+    PrepareImage,
+    Vision,
+    VisionFinished,
+    ImageText,
+    ImageFinished,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SessionOptions {
+    with_vision: bool,
+    intra_threads: usize,
+}
+impl SessionOptions {
+    pub fn new(with_vision: bool, intra_threads: usize) -> Result<Self, String> {
+        if !matches!(intra_threads, 1 | 2 | 4) {
+            return Err("Gemma supports only 1, 2 or 4 intra-op threads".into());
+        }
+        Ok(Self {
+            with_vision,
+            intra_threads,
+        })
+    }
+}
+pub struct Session {
+    text: ort::session::Session,
+    vision: Option<ort::session::Session>,
+    tokenizer: tokenizers::Tokenizer,
+    #[cfg(feature = "diagnostics")]
+    load_profile: LoadProfile,
+    #[cfg(feature = "diagnostics")]
+    image_profile: Option<ImageProfile>,
+}
+
+#[cfg(feature = "diagnostics")]
+#[derive(serde::Serialize)]
+pub struct LoadProfile {
+    bundle_verification_ms: u128,
+    environment_ms: u128,
+    text_graph_ms: u128,
+    vision_graph_ms: u128,
+    tokenizer_ms: u128,
+}
+#[cfg(feature = "diagnostics")]
+#[derive(serde::Serialize)]
+pub struct ImageProfile {
+    preprocessing_and_tensors_ms: u128,
+    vision_stage_ms: u128,
+    text_stage_ms: u128,
+}
+
+impl Session {
+    /// Full pin verification precedes the host environment callback and every graph load.
+    pub fn load(
+        root: &Path,
+        options: SessionOptions,
+        environment: impl FnOnce() -> Result<ort::environment::Environment, String>,
+    ) -> Result<Self, String> {
+        Self::load_checked(root, options, environment, |_| Ok(()))
+    }
+    pub fn load_checked(
+        root: &Path,
+        options: SessionOptions,
+        environment: impl FnOnce() -> Result<ort::environment::Environment, String>,
+        mut check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        #[cfg(feature = "diagnostics")]
+        let phase = std::time::Instant::now();
+        let root = verify_bundle_checked(root, &mut check)?;
+        #[cfg(feature = "diagnostics")]
+        let bundle_verification_ms = phase.elapsed().as_millis();
+        #[cfg(feature = "diagnostics")]
+        let phase = std::time::Instant::now();
+        check(Checkpoint::LoadEnvironment)?;
+        let environment = environment()?;
+        #[cfg(feature = "diagnostics")]
+        let environment_ms = phase.elapsed().as_millis();
+        let load = |name: &str| -> Result<ort::session::Session, String> {
+            ort::session::Session::builder(&environment)
+                .map_err(|e| e.to_string())?
+                .with_no_environment_execution_providers()
+                .map_err(|e| e.to_string())?
+                .with_intra_threads(options.intra_threads)
+                .map_err(|e| e.to_string())?
+                .commit_from_file(root.join("onnx").join(name))
+                .map_err(|e| format!("Cannot load Gemma {name}: {e}"))
+        };
+        #[cfg(feature = "diagnostics")]
+        let phase = std::time::Instant::now();
+        check(Checkpoint::LoadText)?;
+        let text = load("model_quantized.onnx")?;
+        #[cfg(feature = "diagnostics")]
+        let text_graph_ms = phase.elapsed().as_millis();
+        #[cfg(feature = "diagnostics")]
+        let phase = std::time::Instant::now();
+        let vision = if options.with_vision {
+            check(Checkpoint::LoadVision)?;
+            Some(load("vision_encoder_quantized.onnx")?)
+        } else {
+            None
+        };
+        #[cfg(feature = "diagnostics")]
+        let vision_graph_ms = phase.elapsed().as_millis();
+        #[cfg(feature = "diagnostics")]
+        let phase = std::time::Instant::now();
+        check(Checkpoint::LoadTokenizer)?;
+        let tokenizer = tokenizers::Tokenizer::from_file(root.join("tokenizer.json"))
+            .map_err(|e| e.to_string())?;
+        check(Checkpoint::Ready)?;
+        Ok(Self {
+            text,
+            vision,
+            tokenizer,
+            #[cfg(feature = "diagnostics")]
+            load_profile: LoadProfile {
+                bundle_verification_ms,
+                environment_ms,
+                text_graph_ms,
+                vision_graph_ms,
+                tokenizer_ms: phase.elapsed().as_millis(),
+            },
+            #[cfg(feature = "diagnostics")]
+            image_profile: None,
+        })
+    }
+    pub fn has_vision(&self) -> bool {
+        self.vision.is_some()
+    }
+    #[cfg(feature = "diagnostics")]
+    pub fn tokenizer(&self) -> &tokenizers::Tokenizer {
+        &self.tokenizer
+    }
+    #[cfg(feature = "diagnostics")]
+    pub fn load_profile(&self) -> &LoadProfile {
+        &self.load_profile
+    }
+    #[cfg(feature = "diagnostics")]
+    pub fn image_profile(&self) -> Option<&ImageProfile> {
+        self.image_profile.as_ref()
+    }
+    fn embed(&mut self, text: &str, features: Vec<f32>, tokens: usize) -> Result<Vec<f32>, String> {
+        let encoding = self
+            .tokenizer
+            .encode(text, true)
+            .map_err(|e| e.to_string())?;
+        let ids: Vec<i64> = encoding.get_ids().iter().map(|id| i64::from(*id)).collect();
+        if ids.is_empty() || ids.len() > 4096 || features.len() != tokens * 512 {
+            return Err("Invalid Gemma input contract".into());
+        }
+        let image_id = self
+            .tokenizer
+            .token_to_id("<|image|>")
+            .ok_or("Gemma image token missing")?;
+        if encoding
+            .get_ids()
+            .iter()
+            .filter(|id| **id == image_id)
+            .count()
+            != tokens
+        {
+            return Err("Gemma image token/feature mismatch".into());
+        }
+        let tensor = |shape: Vec<usize>, values: Vec<f32>| {
+            ort::value::Tensor::from_array((shape, values.into_boxed_slice()))
+                .map_err(|e| e.to_string())
+        };
+        let input_ids =
+            ort::value::Tensor::from_array(([1, ids.len()], ids.clone().into_boxed_slice()))
+                .map_err(|e| e.to_string())?;
+        let attention = ort::value::Tensor::from_array((
+            [1, ids.len()],
+            vec![1i64; ids.len()].into_boxed_slice(),
+        ))
+        .map_err(|e| e.to_string())?;
+        let outputs=self.text.run(ort::inputs!["input_ids"=>input_ids,"attention_mask"=>attention,
+            "image_features"=>tensor(vec![tokens,512],features)?,"video_features"=>tensor(vec![0,512],vec![])?,"audio_features"=>tensor(vec![0,512],vec![])?]).map_err(|e|e.to_string())?;
+        let (_, values) = outputs["sentence_embedding"]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| e.to_string())?;
+        normalized(values)
+    }
+    pub fn query(&mut self, text: &str) -> Result<Vec<f32>, String> {
+        self.query_checked(text, |_| Ok(()))
+    }
+    pub fn query_checked(
+        &mut self,
+        text: &str,
+        mut check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<Vec<f32>, String> {
+        check(Checkpoint::Query)?;
+        let result = self.embed(&miele_photo_ai_core::search_query(text)?, vec![], 0)?;
+        check(Checkpoint::QueryFinished)?;
+        Ok(result)
+    }
+    pub fn image_rgb(&mut self, width: u32, height: u32, rgb: &[u8]) -> Result<Vec<f32>, String> {
+        self.image_rgb_checked(width, height, rgb, |_| Ok(()))
+    }
+    pub fn image_rgb_checked(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgb: &[u8],
+        mut check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<Vec<f32>, String> {
+        check(Checkpoint::PrepareImage)?;
+        #[cfg(feature = "diagnostics")]
+        let phase = std::time::Instant::now();
+        let input = miele_photo_ai_core::prepare_rgb(width, height, rgb)?;
+        let (pixels, positions, tokens) = (
+            input.pixel_values,
+            input.pixel_position_ids,
+            input.soft_tokens,
+        );
+        let pixels =
+            ort::value::Tensor::from_array(([1, MAX_PATCHES, 768], pixels.into_boxed_slice()))
+                .map_err(|e| e.to_string())?;
+        let positions =
+            ort::value::Tensor::from_array(([1, MAX_PATCHES, 2], positions.into_boxed_slice()))
+                .map_err(|e| e.to_string())?;
+        #[cfg(feature = "diagnostics")]
+        let preprocessing_and_tensors_ms = phase.elapsed().as_millis();
+        #[cfg(feature = "diagnostics")]
+        let phase = std::time::Instant::now();
+        let features = {
+            check(Checkpoint::Vision)?;
+            let outputs = self
+                .vision
+                .as_mut()
+                .ok_or("Gemma image session is unavailable")?
+                .run(ort::inputs!["pixel_values"=>pixels,"pixel_position_ids"=>positions])
+                .map_err(|e| e.to_string())?;
+            let (_, values) = outputs["image_features"]
+                .try_extract_tensor::<f32>()
+                .map_err(|e| e.to_string())?;
+            values.to_vec()
+        };
+        check(Checkpoint::VisionFinished)?;
+        #[cfg(feature = "diagnostics")]
+        let vision_stage_ms = phase.elapsed().as_millis();
+        #[cfg(feature = "diagnostics")]
+        let phase = std::time::Instant::now();
+        check(Checkpoint::ImageText)?;
+        let result = self.embed(
+            &format!("<|image>{}<image|>", "<|image|>".repeat(tokens)),
+            features,
+            tokens,
+        )?;
+        check(Checkpoint::ImageFinished)?;
+        #[cfg(feature = "diagnostics")]
+        {
+            self.image_profile = Some(ImageProfile {
+                preprocessing_and_tensors_ms,
+                vision_stage_ms,
+                text_stage_ms: phase.elapsed().as_millis(),
+            });
+        }
+        Ok(result)
+    }
+    pub fn query_token_count(&self, text: &str) -> Result<usize, String> {
+        self.tokenizer
+            .encode(miele_photo_ai_core::search_query(text)?, true)
+            .map(|e| e.len())
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Artifact {
+    pub path: String,
+    pub bytes: u64,
+    pub sha256: String,
+}
+#[derive(Deserialize)]
+pub struct Manifest {
+    pub files: Vec<Artifact>,
+}
+
+pub fn pinned_manifest() -> Manifest {
+    serde_json::from_str(PINNED_MANIFEST_JSON).expect("compiled Gemma manifest")
+}
+
+fn ordinary(path: &Path, file: bool) -> Result<(), String> {
+    for (index, ancestor) in path.ancestors().enumerate() {
+        let metadata = fs::symlink_metadata(ancestor).map_err(|e| e.to_string())?;
+        if metadata.file_type().is_symlink()
+            || (index == 0 && file && !metadata.is_file())
+            || ((index != 0 || !file) && !metadata.is_dir())
+        {
+            return Err("Gemma requires ordinary local paths".into());
+        }
+    }
+    Ok(())
+}
+
+pub fn verify_bundle(root: &Path) -> Result<PathBuf, String> {
+    verify_bundle_checked(root, |_| Ok(()))
+}
+pub fn verify_bundle_checked(
+    root: &Path,
+    mut check: impl FnMut(Checkpoint) -> Result<(), String>,
+) -> Result<PathBuf, String> {
+    check(Checkpoint::VerifyBundle)?;
+    let root = std::path::absolute(root).map_err(|e| e.to_string())?;
+    ordinary(&root, false)?;
+    let manifest = pinned_manifest();
+    if manifest
+        .files
+        .iter()
+        .any(|file| !miele_photo_ai_core::valid_asset_name(&file.path))
+    {
+        return Err("Invalid pinned Gemma artifact name".into());
+    }
+    let allowed: std::collections::HashSet<_> =
+        manifest.files.iter().map(|f| f.path.as_str()).collect();
+    for entry in fs::read_dir(&root).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let ty = entry.file_type().map_err(|e| e.to_string())?;
+        if ty.is_dir() && name == "onnx" {
+            for child in fs::read_dir(entry.path()).map_err(|e| e.to_string())? {
+                let child = child.map_err(|e| e.to_string())?;
+                let name = format!("onnx/{}", child.file_name().to_string_lossy());
+                if !child.file_type().map_err(|e| e.to_string())?.is_file()
+                    || !allowed.contains(name.as_str())
+                {
+                    return Err("Unlisted Gemma bundle artifact".into());
+                }
+            }
+        } else if !ty.is_file() || !allowed.contains(name.as_str()) {
+            return Err("Unlisted Gemma bundle artifact".into());
+        }
+    }
+    for entry in &manifest.files {
+        check(Checkpoint::ArtifactRead)?;
+        let path = root.join(&entry.path);
+        ordinary(&path, true)?;
+        let mut file = fs::File::open(&path).map_err(|e| e.to_string())?;
+        if file.metadata().map_err(|e| e.to_string())?.len() != entry.bytes {
+            return Err(format!("Gemma artifact size mismatch: {}", entry.path));
+        }
+        let mut hash = Sha256::new();
+        let mut buffer = [0u8; 65536];
+        let mut bytes = 0u64;
+        loop {
+            check(Checkpoint::ArtifactRead)?;
+            let count = file.read(&mut buffer).map_err(|e| e.to_string())?;
+            check(Checkpoint::ArtifactRead)?;
+            if count == 0 {
+                break;
+            }
+            bytes += count as u64;
+            if bytes > entry.bytes {
+                return Err("Gemma artifact changed during verification".into());
+            }
+            hash.update(&buffer[..count]);
+        }
+        if bytes != entry.bytes || format!("{:x}", hash.finalize()) != entry.sha256 {
+            return Err(format!("Gemma artifact checksum mismatch: {}", entry.path));
+        }
+    }
+    Ok(root)
+}

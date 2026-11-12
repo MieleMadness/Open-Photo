@@ -84,14 +84,14 @@ fn native_cpu_phase_profile() {
     let mut steps = vec![serde_json::json!({"phase":"before-load","memory":memory()})];
     let start = Instant::now();
     let mut session = GemmaSession::load_with_threads(&root, Some("cpu"), true, threads).unwrap();
-    steps.push(serde_json::json!({"phase":"image-session-load","milliseconds":start.elapsed().as_millis(),"stages":session.load_profile,"memory":memory()}));
+    steps.push(serde_json::json!({"phase":"image-session-load","milliseconds":start.elapsed().as_millis(),"stages":session.inner.load_profile(),"memory":memory()}));
     let mut images = Vec::<Vec<f32>>::new();
     let mut queries = Vec::<Vec<f32>>::new();
     for pass in 0..2 {
         for (index, description) in descriptions.iter().enumerate() {
             let start = Instant::now();
             let image = session.image(fixture(index)).unwrap();
-            steps.push(serde_json::json!({"phase":"image","pass":pass,"fixture":index,"milliseconds":start.elapsed().as_millis(),"stages":session.image_profile,"memory":memory()}));
+            steps.push(serde_json::json!({"phase":"image","pass":pass,"fixture":index,"milliseconds":start.elapsed().as_millis(),"stages":session.inner.image_profile(),"memory":memory()}));
             let start = Instant::now();
             let query = session.query(description).unwrap();
             steps.push(serde_json::json!({"phase":"query","pass":pass,"fixture":index,"milliseconds":start.elapsed().as_millis(),"memory":memory()}));
@@ -103,8 +103,8 @@ fn native_cpu_phase_profile() {
     steps.push(serde_json::json!({"phase":"image-session-dropped","memory":memory()}));
     let start = Instant::now();
     let mut session = GemmaSession::load_with_threads(&root, Some("cpu"), false, threads).unwrap();
-    assert!(session.vision.is_none());
-    steps.push(serde_json::json!({"phase":"query-session-load","milliseconds":start.elapsed().as_millis(),"stages":session.load_profile,"memory":memory()}));
+    assert!(!session.inner.has_vision());
+    steps.push(serde_json::json!({"phase":"query-session-load","milliseconds":start.elapsed().as_millis(),"stages":session.inner.load_profile(),"memory":memory()}));
     for (index, description) in descriptions.iter().enumerate() {
         let start = Instant::now();
         queries.push(session.query(description).unwrap());

@@ -1,8 +1,14 @@
+## Shared native AI backend — local 0.56.146
+
+Open Photo now consumes `miele-photo-ai-native` 0.1.0 for pinned bundle verification, tokenization and CPU inference over the shared numeric core. The package accepts a host runtime and offers cooperative load/graph-boundary callbacks; active operators remain non-preemptive. See [scope and evidence](SHARED_NATIVE_AI_0_56_146.md).
+
+Next: wire host generation/cancellation into the checked API, settle aggregate resource policy, then connect Offline through a pinned native adapter with encrypted-index migration and independent acceptance. Offline's toolchain declaration was updated separately; its backend remains unchanged. Keep the 512-versus-768 representative quality comparison and installed release gates open.
+
 ## Shared Open Photo / Offline AI core — local 0.56.145
 
 Prioritize one common inference implementation before duplicating additional backend work. Open Photo now consumes the dependency-free `miele-photo-ai-core` package for Gemma RGB/query/vector math and shared asset-name rules adapted from Offline. Offline remains on its existing MediaPipe/Ollama paths; its 768-value encrypted indexes cannot be relabeled as native 512-value vectors. See [audited differences and adoption sequence](SHARED_AI_WITH_OFFLINE.md).
 
-Next: extract the native pinned-session/tokenizer/bundle loader behind host-owned runtime/cancellation/resource interfaces, then add Offline's adapter with encrypted-index migration and toolchain acceptance. Finish common AI behavior once; keep app-owned archive/source validation and commit/security policy separate. Pending video/People/OCR publication fences and release gates remain tracked below.
+The subsequent 0.56.146 checkpoint extracts the native pinned-session/tokenizer/bundle loader. Finish common cancellation/resource behavior before adding Offline's adapter. Keep app-owned archive/source validation and commit/security policy separate. Pending video/People/OCR publication fences and release gates remain tracked below.
 
 ## Generation-fenced Gemma image publication — local 0.56.144
 

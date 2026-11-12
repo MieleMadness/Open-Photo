@@ -1,25 +1,25 @@
-//! Pinned Gemma bundle admission for the Windows semantic-backend migration.
-//! No network access, source-media writes or legacy-index reuse.
+//! Open Photo policy adapter over the shared native Gemma backend.
 #[cfg(all(test, target_os = "windows"))]
 #[path = "ai_gemma_lifetime_tests.rs"]
 mod lifetime_tests;
 #[cfg(test)]
 #[path = "ai_gemma_profile_tests.rs"]
 mod profile_tests;
-
-use serde::Deserialize;
-use sha2::{Digest, Sha256};
-use std::{
-    fs,
-    io::Read,
-    path::{Path, PathBuf},
-};
-
-use miele_photo_ai_core::{normalize_embedding as normalized, MAX_PATCHES};
+#[cfg(test)]
+use miele_photo_ai_core::normalize_embedding as normalized;
 pub(crate) use miele_photo_ai_core::{validate_query, MODEL_KEY as KEY};
+#[cfg(test)]
+use miele_photo_ai_native::pinned_manifest as manifest;
+pub(crate) use miele_photo_ai_native::verify_bundle;
+#[cfg(test)]
+use sha2::{Digest, Sha256};
+use std::path::Path;
+#[cfg(test)]
+use std::{fs, path::PathBuf};
 pub(crate) fn key() -> String {
     format!("{KEY}:{}", crate::image_decode::POLICY)
 }
+#[cfg(test)]
 fn patches(image: image::DynamicImage) -> Result<(Vec<f32>, Vec<i64>, usize), String> {
     let rgb = image.to_rgb8();
     let input = miele_photo_ai_core::prepare_rgb(rgb.width(), rgb.height(), rgb.as_raw())?;
@@ -30,298 +30,114 @@ fn patches(image: image::DynamicImage) -> Result<(Vec<f32>, Vec<i64>, usize), St
     ))
 }
 pub(crate) struct GemmaSession {
-    text: ort::session::Session,
-    vision: Option<ort::session::Session>,
-    tokenizer: tokenizers::Tokenizer,
-    #[cfg(test)]
-    load_profile: LoadProfile,
-    #[cfg(test)]
-    image_profile: Option<ImageProfile>,
+    inner: miele_photo_ai_native::Session,
 }
-
-#[cfg(test)]
-#[derive(serde::Serialize)]
-struct LoadProfile {
-    bundle_verification_ms: u128,
-    environment_ms: u128,
-    text_graph_ms: u128,
-    vision_graph_ms: u128,
-    tokenizer_ms: u128,
-}
-#[cfg(test)]
-#[derive(serde::Serialize)]
-struct ImageProfile {
-    preprocessing_and_tensors_ms: u128,
-    vision_stage_ms: u128,
-    text_stage_ms: u128,
-}
-
 impl GemmaSession {
-    /// Only constructed after complete pinned-bundle verification succeeds.
     pub(crate) fn model_key(&self) -> String {
         key()
     }
     pub(crate) fn new(root: &Path, device: Option<&str>) -> Result<Self, String> {
-        Self::load(root, device, true)
+        Self::load_with_threads(root, device, true, 1)
     }
     pub(crate) fn new_query(root: &Path, device: Option<&str>) -> Result<Self, String> {
-        Self::load(root, device, false)
+        Self::load_with_threads(root, device, false, 1)
     }
-    fn load(root: &Path, device: Option<&str>, with_vision: bool) -> Result<Self, String> {
-        Self::load_with_threads(root, device, with_vision, 1)
-    }
-    // Private construction path for bounded, object-scoped diagnostics. Public app paths use one.
     fn load_with_threads(
         root: &Path,
         device: Option<&str>,
         with_vision: bool,
-        intra_threads: usize,
+        threads: usize,
     ) -> Result<Self, String> {
-        if !matches!(intra_threads, 1 | 2 | 4) {
-            return Err("Gemma thread probe supports only 1, 2 or 4 intra-op threads".into());
-        }
+        let options = miele_photo_ai_native::SessionOptions::new(with_vision, threads)?;
         crate::ai_runtime::normalized_device(device)?;
-        #[cfg(test)]
-        let phase = std::time::Instant::now();
-        let root = verify_bundle(root)?;
-        #[cfg(test)]
-        let bundle_verification_ms = phase.elapsed().as_millis();
-        #[cfg(test)]
-        let phase = std::time::Instant::now();
-        let environment = crate::ai_runtime::environment()?;
-        #[cfg(test)]
-        let environment_ms = phase.elapsed().as_millis();
-        // Gemma's GPU provider remains unvalidated; CPU is explicit for both preferences.
-        let load = |name: &str| -> Result<ort::session::Session, String> {
-            ort::session::Session::builder(&environment)
-                .map_err(|e| e.to_string())?
-                .with_intra_threads(intra_threads)
-                .map_err(|e| e.to_string())?
-                .commit_from_file(root.join("onnx").join(name))
-                .map_err(|e| format!("Cannot load Gemma {name}: {e}"))
-        };
-        #[cfg(test)]
-        let phase = std::time::Instant::now();
-        let text = load("model_quantized.onnx")?;
-        #[cfg(test)]
-        let text_graph_ms = phase.elapsed().as_millis();
-        #[cfg(test)]
-        let phase = std::time::Instant::now();
-        let vision = if with_vision {
-            Some(load("vision_encoder_quantized.onnx")?)
-        } else {
-            None
-        };
-        #[cfg(test)]
-        let vision_graph_ms = phase.elapsed().as_millis();
-        #[cfg(test)]
-        let phase = std::time::Instant::now();
-        let tokenizer = tokenizers::Tokenizer::from_file(root.join("tokenizer.json"))
-            .map_err(|e| e.to_string())?;
         Ok(Self {
-            text,
-            vision,
-            tokenizer,
-            #[cfg(test)]
-            load_profile: LoadProfile {
-                bundle_verification_ms,
-                environment_ms,
-                text_graph_ms,
-                vision_graph_ms,
-                tokenizer_ms: phase.elapsed().as_millis(),
-            },
-            #[cfg(test)]
-            image_profile: None,
+            inner: miele_photo_ai_native::Session::load(
+                root,
+                options,
+                crate::ai_runtime::environment,
+            )?,
         })
     }
-    fn embed(&mut self, text: &str, features: Vec<f32>, tokens: usize) -> Result<Vec<f32>, String> {
-        let encoding = self
-            .tokenizer
-            .encode(text, true)
-            .map_err(|e| e.to_string())?;
-        let ids: Vec<i64> = encoding.get_ids().iter().map(|id| i64::from(*id)).collect();
-        if ids.is_empty() || ids.len() > 4096 || features.len() != tokens * 512 {
-            return Err("Invalid Gemma input contract".into());
-        }
-        let image_id = self
-            .tokenizer
-            .token_to_id("<|image|>")
-            .ok_or("Gemma image token missing")?;
-        if encoding
-            .get_ids()
-            .iter()
-            .filter(|id| **id == image_id)
-            .count()
-            != tokens
-        {
-            return Err("Gemma image token/feature mismatch".into());
-        }
-        let tensor = |shape: Vec<usize>, values: Vec<f32>| {
-            ort::value::Tensor::from_array((shape, values.into_boxed_slice()))
-                .map_err(|e| e.to_string())
-        };
-        let input_ids =
-            ort::value::Tensor::from_array(([1, ids.len()], ids.clone().into_boxed_slice()))
-                .map_err(|e| e.to_string())?;
-        let attention = ort::value::Tensor::from_array((
-            [1, ids.len()],
-            vec![1i64; ids.len()].into_boxed_slice(),
-        ))
-        .map_err(|e| e.to_string())?;
-        let outputs=self.text.run(ort::inputs!["input_ids"=>input_ids,"attention_mask"=>attention,
-            "image_features"=>tensor(vec![tokens,512],features)?,"video_features"=>tensor(vec![0,512],vec![])?,"audio_features"=>tensor(vec![0,512],vec![])?]).map_err(|e|e.to_string())?;
-        let (_, values) = outputs["sentence_embedding"]
-            .try_extract_tensor::<f32>()
-            .map_err(|e| e.to_string())?;
-        normalized(values)
-    }
     pub(crate) fn query(&mut self, text: &str) -> Result<Vec<f32>, String> {
-        self.embed(&miele_photo_ai_core::search_query(text)?, vec![], 0)
-    }
-    pub(crate) fn image(&mut self, image: image::DynamicImage) -> Result<Vec<f32>, String> {
-        #[cfg(test)]
-        let phase = std::time::Instant::now();
-        let (pixels, positions, tokens) = patches(image)?;
-        let pixels =
-            ort::value::Tensor::from_array(([1, MAX_PATCHES, 768], pixels.into_boxed_slice()))
-                .map_err(|e| e.to_string())?;
-        let positions =
-            ort::value::Tensor::from_array(([1, MAX_PATCHES, 2], positions.into_boxed_slice()))
-                .map_err(|e| e.to_string())?;
-        #[cfg(test)]
-        let preprocessing_and_tensors_ms = phase.elapsed().as_millis();
-        #[cfg(test)]
-        let phase = std::time::Instant::now();
-        let features = {
-            let outputs = self
-                .vision
-                .as_mut()
-                .ok_or("Gemma image session is unavailable")?
-                .run(ort::inputs!["pixel_values"=>pixels,"pixel_position_ids"=>positions])
-                .map_err(|e| e.to_string())?;
-            let (_, values) = outputs["image_features"]
-                .try_extract_tensor::<f32>()
-                .map_err(|e| e.to_string())?;
-            values.to_vec()
-        };
-        #[cfg(test)]
-        let vision_stage_ms = phase.elapsed().as_millis();
-        #[cfg(test)]
-        let phase = std::time::Instant::now();
-        let result = self.embed(
-            &format!("<|image>{}<image|>", "<|image|>".repeat(tokens)),
-            features,
-            tokens,
-        )?;
-        #[cfg(test)]
-        {
-            self.image_profile = Some(ImageProfile {
-                preprocessing_and_tensors_ms,
-                vision_stage_ms,
-                text_stage_ms: phase.elapsed().as_millis(),
-            });
-        }
-        Ok(result)
+        self.inner.query(text)
     }
     pub(crate) fn query_token_count(&self, text: &str) -> Result<usize, String> {
-        self.tokenizer
-            .encode(miele_photo_ai_core::search_query(text)?, true)
-            .map(|e| e.len())
-            .map_err(|e| e.to_string())
+        self.inner.query_token_count(text)
+    }
+    pub(crate) fn image(&mut self, image: image::DynamicImage) -> Result<Vec<f32>, String> {
+        let rgb = image.to_rgb8();
+        self.inner
+            .image_rgb(rgb.width(), rgb.height(), rgb.as_raw())
     }
 }
-
-#[derive(Deserialize)]
-struct Artifact {
-    path: String,
-    bytes: u64,
-    sha256: String,
-}
-#[derive(Deserialize)]
-struct Manifest {
-    files: Vec<Artifact>,
-}
-
-fn manifest() -> Manifest {
-    serde_json::from_str(include_str!("../../config/gemma-models.json"))
-        .expect("compiled Gemma manifest")
-}
-
-fn ordinary(path: &Path, file: bool) -> Result<(), String> {
-    for (index, ancestor) in path.ancestors().enumerate() {
-        let metadata = fs::symlink_metadata(ancestor).map_err(|e| e.to_string())?;
-        if metadata.file_type().is_symlink()
-            || (index == 0 && file && !metadata.is_file())
-            || ((index != 0 || !file) && !metadata.is_dir())
-        {
-            return Err("Gemma requires ordinary local paths".into());
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn verify_bundle(root: &Path) -> Result<PathBuf, String> {
-    let root = std::path::absolute(root).map_err(|e| e.to_string())?;
-    ordinary(&root, false)?;
-    let manifest = manifest();
-    if manifest
-        .files
-        .iter()
-        .any(|file| !miele_photo_ai_core::valid_asset_name(&file.path))
-    {
-        return Err("Invalid pinned Gemma artifact name".into());
-    }
-    let allowed: std::collections::HashSet<_> =
-        manifest.files.iter().map(|f| f.path.as_str()).collect();
-    for entry in fs::read_dir(&root).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let ty = entry.file_type().map_err(|e| e.to_string())?;
-        if ty.is_dir() && name == "onnx" {
-            for child in fs::read_dir(entry.path()).map_err(|e| e.to_string())? {
-                let child = child.map_err(|e| e.to_string())?;
-                let name = format!("onnx/{}", child.file_name().to_string_lossy());
-                if !child.file_type().map_err(|e| e.to_string())?.is_file()
-                    || !allowed.contains(name.as_str())
-                {
-                    return Err("Unlisted Gemma bundle artifact".into());
-                }
-            }
-        } else if !ty.is_file() || !allowed.contains(name.as_str()) {
-            return Err("Unlisted Gemma bundle artifact".into());
-        }
-    }
-    for entry in &manifest.files {
-        let path = root.join(&entry.path);
-        ordinary(&path, true)?;
-        let mut file = fs::File::open(&path).map_err(|e| e.to_string())?;
-        if file.metadata().map_err(|e| e.to_string())?.len() != entry.bytes {
-            return Err(format!("Gemma artifact size mismatch: {}", entry.path));
-        }
-        let mut hash = Sha256::new();
-        let mut buffer = [0u8; 65536];
-        let mut bytes = 0u64;
-        loop {
-            let count = file.read(&mut buffer).map_err(|e| e.to_string())?;
-            if count == 0 {
-                break;
-            }
-            bytes += count as u64;
-            if bytes > entry.bytes {
-                return Err("Gemma artifact changed during verification".into());
-            }
-            hash.update(&buffer[..count]);
-        }
-        if bytes != entry.bytes || format!("{:x}", hash.finalize()) != entry.sha256 {
-            return Err(format!("Gemma artifact checksum mismatch: {}", entry.path));
-        }
-    }
-    Ok(root)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires the pinned local bundle; generated RGB only"]
+    fn shared_native_checkpoint_cancellation_preserves_session_reuse() {
+        use miele_photo_ai_native::Checkpoint;
+        let root = PathBuf::from(std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").expect("bundle"));
+        let output = PathBuf::from(
+            std::env::var_os("OPENPHOTO_GEMMA_CHECKPOINT_OUTPUT").expect("new report"),
+        );
+        let mut session = GemmaSession::new(&root, Some("cpu")).unwrap();
+        let rgb = [255, 0, 0].repeat(64 * 64);
+        let mut image_points = Vec::new();
+        let error = session
+            .inner
+            .image_rgb_checked(64, 64, &rgb, |point| {
+                image_points.push(point);
+                if point == Checkpoint::VisionFinished {
+                    Err("synthetic image cancellation".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .unwrap_err();
+        assert_eq!(error, "synthetic image cancellation");
+        assert!(!image_points.contains(&Checkpoint::ImageText));
+        let mut query_points = Vec::new();
+        let error = session
+            .inner
+            .query_checked("red square", |point| {
+                query_points.push(point);
+                if point == Checkpoint::QueryFinished {
+                    Err("synthetic query cancellation".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .unwrap_err();
+        assert_eq!(error, "synthetic query cancellation");
+        let image = session.inner.image_rgb(64, 64, &rgb).unwrap();
+        let query = session.query("red square").unwrap();
+        for vector in [&image, &query] {
+            assert_eq!(vector.len(), 512);
+            let norm = vector
+                .iter()
+                .map(|v| f64::from(*v).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            assert!((norm - 1.).abs() < 1e-5);
+        }
+        let report = serde_json::json!({
+            "syntheticOnly": true, "activeGraphTermination": false,
+            "imageCheckpoints": format!("{image_points:?}"),
+            "queryCheckpoints": format!("{query_points:?}"),
+            "imageTextSkipped": true, "sessionReused": true,
+            "dimensions": image.len(), "modelKey": session.model_key()
+        });
+        use std::io::Write;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output)
+            .unwrap();
+        file.write_all(&serde_json::to_vec_pretty(&report).unwrap())
+            .unwrap();
+        file.sync_all().unwrap();
+    }
     #[test]
     fn query_bounds_and_invalid_bundles_fail_without_changing_inputs() {
         assert_eq!(validate_query("  red photo  ").unwrap(), "red photo");
@@ -399,7 +215,8 @@ mod tests {
         ))
         .unwrap();
         let ids = session
-            .tokenizer
+            .inner
+            .tokenizer()
             .encode(
                 format!("<|image>{}<image|>", "<|image|>".repeat(tokens)),
                 true,

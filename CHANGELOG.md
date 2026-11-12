@@ -1,3 +1,8 @@
+## 0.56.146 — shared native photo-AI backend (unreleased)
+
+- Extract pinned Gemma bundle verification, manifest, tokenizer and CPU graph sessions into private `miele-photo-ai-native` 0.1.0; consume it through Open Photo's decoding/runtime adapter and remove the duplicate implementation.
+- Add cooperative load/inference checkpoints and generated-only cancellation/reuse coverage. Retain model pins, 512-value space, one-thread shipping policy, app-owned source/generation/publication guards and existing caches. Offline adoption and app wiring of the new checkpoint callbacks remain pending. See [scope and evidence](docs/SHARED_NATIVE_AI_0_56_146.md).
+
 ## 0.56.145 — shared photo-AI core foundation (unreleased)
 
 - Extract Gemma RGB preprocessing, query formatting, vector validation/normalization and model-space constants into the private dependency-free `miele-photo-ai-core` 0.1.0 package; make Open Photo use it and remove the local duplicate numeric implementation.

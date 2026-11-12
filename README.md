@@ -1,3 +1,7 @@
+## Shared native photo-AI backend — local 0.56.146
+
+Open Photo now consumes the private `miele-photo-ai-native` package for pinned Gemma bundle verification, tokenization and CPU sessions. It uses the shared numeric core and a host-supplied runtime, with cooperative cancellation hooks. Open Photo keeps media decoding, source/generation checks and database publication. Offline integration remains pending; shipping vectors remain 512 values and inference stays at one thread. See [scope and verification](docs/SHARED_NATIVE_AI_0_56_146.md).
+
 ## Shared photo-AI foundation — local 0.56.145
 
 Gemma tensor preparation, query formatting and vector normalization now live in the dependency-free `miele-photo-ai-core` package, consumed by Open Photo. Offline's AI code was inspected read-only and its asset-name validation rules reused. See [comparison, migration sequence and validation](docs/SHARED_AI_WITH_OFFLINE.md). Offline integration is the next consumer step; its current runtime/index formats remain unchanged.
