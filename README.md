@@ -4,6 +4,8 @@ Direct search and image-indexing startup now use the verified inference session'
 
 Test-only [phase profiling](docs/GEMMA_PHASE_PROFILE.md) separates bundle verification, graph/tokenizer startup and vision/text inference. The runner records build overrides and source hashes; selected optimized test paths are not a release benchmark.
 
+The [bounded CPU thread probe](docs/GEMMA_CPU_THREAD_PROBE.md) extends that diagnostic to generated square/landscape/portrait fixtures at 1, 2 and 4 intra-op threads per session. Shipping inference remains at one thread pending parity and resource acceptance.
+
 ## EmbeddingGemma 2 Windows search — local 0.56.141
 
 Photo search, text queries and video-frame indexing now use the pinned EmbeddingGemma 2 text/vision models through the native Rust CPU backend. People and OCR keep their existing models. Gemma uses a separate search database, preserving previous OpenCLIP data; cleanup review observes both stores.

@@ -2,7 +2,7 @@
 use super::*;
 use std::{io::Write, time::Instant};
 
-fn memory() -> serde_json::Value {
+pub(super) fn memory() -> serde_json::Value {
     use windows_sys::Win32::System::ProcessStatus::{
         GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
     };

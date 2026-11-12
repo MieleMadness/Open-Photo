@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$BundleDirectory,
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
-    [ValidateSet('ordinary-test','optimized-hotpaths-test')][string]$Variant='ordinary-test'
+    [ValidateSet('ordinary-test','optimized-hotpaths-test')][string]$Variant='ordinary-test',
+    [ValidateSet(1,2,4)][int]$IntraThreads=1
 )
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path $PSScriptRoot
@@ -29,18 +30,20 @@ if ($Variant -eq 'optimized-hotpaths-test') {
     foreach ($item in $overrides) { $arguments+=@('--config',$item) }
 }
 $arguments+=@('ai_gemma::profile_tests::native_cpu_phase_profile','--','--ignored','--exact','--test-threads=1','--nocapture')
-$sources=@('src-tauri/src/ai_gemma.rs','src-tauri/src/ai_gemma_profile_tests.rs','src-tauri/src/ai_runtime.rs','src-tauri/Cargo.lock','config/gemma-models.json')
+$sources=@('src-tauri/src/ai_gemma.rs','src-tauri/src/ai_gemma_profile_tests.rs','src-tauri/src/ai_gemma_lifetime_tests.rs','src-tauri/src/ai_runtime.rs','src-tauri/Cargo.lock','config/gemma-models.json')
 $hashes=@{}
 foreach ($source in $sources) { $hashes[$source]=(Get-FileHash -LiteralPath (Join-Path $projectRoot $source) -Algorithm SHA256).Hash.ToLowerInvariant() }
-$metadata=[ordered]@{variant=$Variant;cargoArguments=$arguments;configuredOptimizationOverrides=$overrides;sourceSha256=$hashes;bundleDirectory=$bundle;targetDirectory=$env:CARGO_TARGET_DIR;releaseBenchmark=$false;syntheticOnly=$true}
+$metadata=[ordered]@{variant=$Variant;intraThreads=$IntraThreads;logicalProcessors=[Environment]::ProcessorCount;cargoArguments=$arguments;configuredOptimizationOverrides=$overrides;sourceSha256=$hashes;bundleDirectory=$bundle;targetDirectory=$env:CARGO_TARGET_DIR;releaseBenchmark=$false;syntheticOnly=$true}
 $metadata | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $output 'invocation.json') -Encoding utf8
 $previousBundle=$env:OPENPHOTO_GEMMA_BUNDLE
 $previousOutput=$env:OPENPHOTO_GEMMA_PHASE_OUTPUT
 $previousLabel=$env:OPENPHOTO_GEMMA_PROFILE_LABEL
+$previousThreads=$env:OPENPHOTO_GEMMA_PROFILE_THREADS
 try {
     $env:OPENPHOTO_GEMMA_BUNDLE=$bundle
     $env:OPENPHOTO_GEMMA_PHASE_OUTPUT=Join-Path $output 'phase-profile.json'
     $env:OPENPHOTO_GEMMA_PROFILE_LABEL=$Variant
+    $env:OPENPHOTO_GEMMA_PROFILE_THREADS=[string]$IntraThreads
     & cargo @arguments 2>&1 | Tee-Object -FilePath (Join-Path $output 'test.log')
     if ($LASTEXITCODE -ne 0) { throw "Native phase probe failed: $LASTEXITCODE" }
     if (!(Test-Path -LiteralPath $env:OPENPHOTO_GEMMA_PHASE_OUTPUT)) { throw 'Native probe did not publish its report.' }
@@ -48,4 +51,5 @@ try {
     $env:OPENPHOTO_GEMMA_BUNDLE=$previousBundle
     $env:OPENPHOTO_GEMMA_PHASE_OUTPUT=$previousOutput
     $env:OPENPHOTO_GEMMA_PROFILE_LABEL=$previousLabel
+    $env:OPENPHOTO_GEMMA_PROFILE_THREADS=$previousThreads
 }

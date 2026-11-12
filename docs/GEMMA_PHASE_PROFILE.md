@@ -2,6 +2,8 @@
 
 This diagnostic follow-up to local 0.56.142 separates costs that were combined in the earlier reuse/reload measurements. It does not change shipping inference, model pins, the decoder policy, provider selection, databases or public command responses. All clocks, timing fields and the explicit profiling test are compiled only under `cfg(test)`. The app version remains 0.56.142.
 
+The current runner has since gained the [schema-2 CPU thread experiment](GEMMA_CPU_THREAD_PROBE.md): three generated cases, memory snapshots and `-IntraThreads 1`, `2` or `4` (default 1). Reproduction commands below now run that expanded workload. The measurements/checks and recorded comparison below describe the original schema-1 red-only experiment; its reports remain unchanged and must not be treated as matched inputs to schema 2.
+
 ## Reproduce
 
 In the existing Windows Rust/MSVC development environment, set `CARGO_TARGET_DIR`, temporary folders and ORT cache to the selected generated-files locations. Use PowerShell 7. Run the following twice with distinct, new output directories:
@@ -22,7 +24,7 @@ The runner uses Cargo offline and requires already available model weights/depen
 
 The ordinary variant inherits the local test profile. The hot-path variant explicitly overrides the app package to optimization level 2, and `sha2`, `image`, `tokenizers` and `serde_json` to level 3. Other packages/profile settings remain inherited. Debug assertions remain enabled. This is a controlled diagnostic comparison of selected optimized paths, **not a complete release build or installed-app benchmark**. Native ONNX Runtime comes from the existing dependency in both runs.
 
-## Measurements and checks
+## Original schema-1 measurements and checks
 
 The probe creates an image/text session, runs two generated red-square image/text passes, drops it, then creates a text-only session and repeats the query. It records:
 

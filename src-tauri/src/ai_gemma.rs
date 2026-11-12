@@ -193,6 +193,18 @@ impl GemmaSession {
         Self::load(root, device, false)
     }
     fn load(root: &Path, device: Option<&str>, with_vision: bool) -> Result<Self, String> {
+        Self::load_with_threads(root, device, with_vision, 1)
+    }
+    // Private construction path for bounded, object-scoped diagnostics. Public app paths use one.
+    fn load_with_threads(
+        root: &Path,
+        device: Option<&str>,
+        with_vision: bool,
+        intra_threads: usize,
+    ) -> Result<Self, String> {
+        if !matches!(intra_threads, 1 | 2 | 4) {
+            return Err("Gemma thread probe supports only 1, 2 or 4 intra-op threads".into());
+        }
         crate::ai_runtime::normalized_device(device)?;
         #[cfg(test)]
         let phase = std::time::Instant::now();
@@ -208,7 +220,7 @@ impl GemmaSession {
         let load = |name: &str| -> Result<ort::session::Session, String> {
             ort::session::Session::builder(&environment)
                 .map_err(|e| e.to_string())?
-                .with_intra_threads(1)
+                .with_intra_threads(intra_threads)
                 .map_err(|e| e.to_string())?
                 .commit_from_file(root.join("onnx").join(name))
                 .map_err(|e| format!("Cannot load Gemma {name}: {e}"))

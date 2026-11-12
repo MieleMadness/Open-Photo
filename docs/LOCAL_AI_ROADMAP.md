@@ -4,6 +4,8 @@ Direct text search and image-indexing entry points now use the model key from th
 
 The follow-up [phase probe](GEMMA_PHASE_PROFILE.md) separates verification, graph/tokenizer loading and preprocessing/vision/text stages, comparing ordinary tests with explicitly optimized hot paths before choosing another performance change. These diagnostics do not establish installed release throughput or representative acceptance.
 
+The [CPU thread experiment](GEMMA_CPU_THREAD_PROBE.md) passed at 1/2/4 intra-op threads per graph session across three generated cases, with exact saved-vector parity. Mean image time was 13.418/9.503/5.851 seconds and observed process peak working set remained about 948–950 MiB. Shipping constructors stay at one thread; bounded foreground/background scheduling, pool behavior, cancellation and release resource/quality acceptance remain outstanding before adopting the faster candidate.
+
 ## Windows EmbeddingGemma 2 adoption — local 0.56.141
 
 The selected semantic backend is now native Rust EmbeddingGemma 2 q8 on CPU. Photo embeddings, text queries and sampled video frames share its versioned 512-dimensional space. The previous OpenCLIP database remains intact; Gemma builds a separate cache, and cleanup observes both. People and OCR retain their existing model/provider policies.

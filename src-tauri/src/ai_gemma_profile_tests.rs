@@ -2,6 +2,53 @@
 use super::*;
 use std::{io::Write, time::Instant};
 
+fn memory() -> serde_json::Value {
+    #[cfg(windows)]
+    {
+        super::lifetime_tests::memory()
+    }
+    #[cfg(not(windows))]
+    {
+        serde_json::Value::Null
+    }
+}
+
+fn fixture(index: usize) -> image::DynamicImage {
+    let (width, height) = [(64, 64), (240, 80), (48, 192)][index];
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(
+        width,
+        height,
+        |x, y| match index {
+            0 => image::Rgb([255, 0, 0]),
+            1 => image::Rgb([
+                (x * 255 / (width - 1)) as u8,
+                (y * 255 / (height - 1)) as u8,
+                64,
+            ]),
+            _ => image::Rgb(if (x / 8 + y / 8) % 2 == 0 {
+                [255; 3]
+            } else {
+                [0; 3]
+            }),
+        },
+    ))
+}
+
+#[test]
+fn unsupported_thread_counts_fail_before_model_access() {
+    for count in [0, 3, 5, usize::MAX] {
+        assert!(GemmaSession::load_with_threads(
+            Path::new("unused-model-path"),
+            Some("cpu"),
+            true,
+            count
+        )
+        .err()
+        .unwrap()
+        .contains("1, 2 or 4"));
+    }
+}
+
 #[test]
 #[ignore = "explicit generated-only phase probe with an existing pinned bundle and new output path"]
 fn native_cpu_phase_profile() {
@@ -24,42 +71,50 @@ fn native_cpu_phase_profile() {
         label.as_str(),
         "ordinary-test" | "optimized-hotpaths-test"
     ));
-    let start = Instant::now();
-    let mut session = GemmaSession::new(&root, Some("cpu")).unwrap();
-    let mut steps = vec![
-        serde_json::json!({"phase":"image-session-load","milliseconds":start.elapsed().as_millis(),"stages":session.load_profile}),
+    let threads: usize = std::env::var("OPENPHOTO_GEMMA_PROFILE_THREADS")
+        .unwrap_or_else(|_| "1".into())
+        .parse()
+        .unwrap();
+    assert!(matches!(threads, 1 | 2 | 4));
+    let descriptions = [
+        "a completely red square",
+        "a colorful gradient landscape",
+        "a black and white checkerboard",
     ];
+    let mut steps = vec![serde_json::json!({"phase":"before-load","memory":memory()})];
+    let start = Instant::now();
+    let mut session = GemmaSession::load_with_threads(&root, Some("cpu"), true, threads).unwrap();
+    steps.push(serde_json::json!({"phase":"image-session-load","milliseconds":start.elapsed().as_millis(),"stages":session.load_profile,"memory":memory()}));
     let mut images = Vec::<Vec<f32>>::new();
     let mut queries = Vec::<Vec<f32>>::new();
     for pass in 0..2 {
-        let start = Instant::now();
-        let image = session
-            .image(image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
-                64,
-                64,
-                image::Rgb([255, 0, 0]),
-            )))
-            .unwrap();
-        steps.push(serde_json::json!({"phase":"image","pass":pass,"milliseconds":start.elapsed().as_millis(),"stages":session.image_profile}));
-        let start = Instant::now();
-        let query = session.query("a completely red square").unwrap();
-        steps.push(serde_json::json!({"phase":"query","pass":pass,"milliseconds":start.elapsed().as_millis()}));
-        images.push(image);
-        queries.push(query);
+        for (index, description) in descriptions.iter().enumerate() {
+            let start = Instant::now();
+            let image = session.image(fixture(index)).unwrap();
+            steps.push(serde_json::json!({"phase":"image","pass":pass,"fixture":index,"milliseconds":start.elapsed().as_millis(),"stages":session.image_profile,"memory":memory()}));
+            let start = Instant::now();
+            let query = session.query(description).unwrap();
+            steps.push(serde_json::json!({"phase":"query","pass":pass,"fixture":index,"milliseconds":start.elapsed().as_millis(),"memory":memory()}));
+            images.push(image);
+            queries.push(query);
+        }
     }
     drop(session);
+    steps.push(serde_json::json!({"phase":"image-session-dropped","memory":memory()}));
     let start = Instant::now();
-    let mut session = GemmaSession::new_query(&root, Some("cpu")).unwrap();
+    let mut session = GemmaSession::load_with_threads(&root, Some("cpu"), false, threads).unwrap();
     assert!(session.vision.is_none());
-    steps.push(serde_json::json!({"phase":"query-session-load","milliseconds":start.elapsed().as_millis(),"stages":session.load_profile}));
-    let start = Instant::now();
-    queries.push(session.query("a completely red square").unwrap());
-    steps
-        .push(serde_json::json!({"phase":"query-only","milliseconds":start.elapsed().as_millis()}));
+    steps.push(serde_json::json!({"phase":"query-session-load","milliseconds":start.elapsed().as_millis(),"stages":session.load_profile,"memory":memory()}));
+    for (index, description) in descriptions.iter().enumerate() {
+        let start = Instant::now();
+        queries.push(session.query(description).unwrap());
+        steps.push(serde_json::json!({"phase":"query-only","fixture":index,"milliseconds":start.elapsed().as_millis(),"memory":memory()}));
+    }
     drop(session);
+    steps.push(serde_json::json!({"phase":"query-session-dropped","memory":memory()}));
     let mut max_delta = 0f32;
     for vectors in [&images, &queries] {
-        for vector in vectors {
+        for (index, vector) in vectors.iter().enumerate() {
             assert_eq!(vector.len(), 512);
             assert!(vector.iter().all(|v| v.is_finite()));
             let norm = vector
@@ -68,14 +123,18 @@ fn native_cpu_phase_profile() {
                 .sum::<f64>()
                 .sqrt();
             assert!((norm - 1.).abs() < 1e-5);
-            for (a, b) in vector.iter().zip(&vectors[0]) {
+            for (a, b) in vector.iter().zip(&vectors[index % 3]) {
                 max_delta = max_delta.max((a - b).abs());
             }
         }
     }
     assert!(max_delta < 1e-5);
     verify_bundle(&root).unwrap();
-    let report = serde_json::json!({"schema":1,"kind":"native-gemma-phase-profile","appVersion":env!("CARGO_PKG_VERSION"),"buildLabel":label,"debugAssertions":cfg!(debug_assertions),"key":key(),"device":"cpu","intraThreads":1,"syntheticOnly":true,"imageEncodes":2,"queryEncodes":3,"maxRepeatDelta":max_delta,"tolerance":1e-5,"image":images[0],"query":queries[0],"steps":steps,"bundleReverified":true,"releaseBenchmark":false,"resourceAcceptance":"unresolved"});
+    let cases:Vec<_>=(0..3).map(|index| {
+        let image=fixture(index).to_rgb8();
+        serde_json::json!({"index":index,"width":image.width(),"height":image.height(),"rgbSha256":format!("{:x}",Sha256::digest(image.as_raw())),"image":images[index],"query":queries[index]})
+    }).collect();
+    let report = serde_json::json!({"schema":2,"kind":"native-gemma-phase-profile","appVersion":env!("CARGO_PKG_VERSION"),"buildLabel":label,"debugAssertions":cfg!(debug_assertions),"key":key(),"device":"cpu","intraThreads":threads,"syntheticOnly":true,"imageEncodes":6,"queryEncodes":9,"maxRepeatDelta":max_delta,"tolerance":1e-5,"image":images[0],"query":queries[0],"cases":cases,"steps":steps,"bundleReverified":true,"releaseBenchmark":false,"resourceAcceptance":"unresolved","memoryScope":"Whole test process: phase snapshots and OS cumulative peak working set, not allocation ownership or leak freedom."});
     file.write_all(&serde_json::to_vec_pretty(&report).unwrap())
         .unwrap();
     file.sync_all().unwrap();
