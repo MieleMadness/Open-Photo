@@ -290,10 +290,7 @@ fn semantic_from(
     vector: &[f32],
     cancelled: impl Fn() -> bool,
 ) -> Result<Batch, String> {
-    let key = format!(
-        "openclip-vit-b32-oriented-v2:{}",
-        crate::ai_models::SUPPORTED_CLIP_VISION_SHA256
-    );
+    let key = crate::ai_gemma::key();
     let mut statement=db.prepare("SELECT a.root,a.path,a.modified_unix,a.vector FROM semantic_embeddings a JOIN visible_media m ON m.root=a.root AND m.path=a.path AND m.modified_unix=a.modified_unix JOIN ai_source_versions sv ON sv.root=a.root AND sv.path=a.path AND sv.version=m.source_version WHERE a.root IN (SELECT value FROM json_each(?1)) AND a.model_sha256=?2 AND a.dimensions=512 AND length(a.vector)=2048 ORDER BY a.root,a.path LIMIT ?3").map_err(|e|e.to_string())?;
     let rows = statement
         .query_map(
@@ -582,10 +579,7 @@ mod tests {
     #[test]
     fn semantic_candidates_are_ranked_across_allowed_roots_with_one_query_vector() {
         let db = db();
-        let key = format!(
-            "openclip-vit-b32-oriented-v2:{}",
-            crate::ai_models::SUPPORTED_CLIP_VISION_SHA256
-        );
+        let key = crate::ai_gemma::key();
         let same = vector(1.0, 512);
         let opposite = vector(-1.0, 512);
         for (root, path, blob, model) in [

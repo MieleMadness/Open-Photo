@@ -16,8 +16,8 @@ pub(crate) fn database() -> Result<Connection, String> {
         .ok_or("Windows local data directory unavailable")?
         .join("Open-Photo");
     std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-    let connection =
-        Connection::open(directory.join("ai-embeddings.sqlite")).map_err(|e| e.to_string())?;
+    let connection = Connection::open(directory.join("ai-embeddings-gemma2.sqlite"))
+        .map_err(|e| e.to_string())?;
     connection
         .busy_timeout(std::time::Duration::from_secs(5))
         .map_err(|e| e.to_string())?;
@@ -129,7 +129,7 @@ pub fn ai_index_semantic_image(
     let source = crate::safe_media_path(&root, &path)?;
     let version = crate::source_version::capture(&root, &path)?;
     let modified_unix = modified_unix(&source)?;
-    let model_key = crate::ai_models::validate_supported_clip_vision()?;
+    let model_key = crate::ai_models::validate_semantic_bundle()?;
     let result = crate::ai_inference::run_semantic_image(root.clone(), path.clone(), device)?;
     let db = database()?;
     store_embedding(
@@ -157,7 +157,7 @@ fn index_semantic_batch_blocking(
     paths: Vec<String>,
     device: Option<String>,
 ) -> Result<BatchEmbeddingResult, String> {
-    let model_key = crate::ai_models::validate_supported_clip_vision()?;
+    let model_key = crate::ai_models::validate_semantic_bundle()?;
     let db = database()?;
     let mut session = crate::ai_inference::semantic_image_session(device.as_deref())?;
     let mut result = BatchEmbeddingResult {
@@ -292,7 +292,7 @@ pub fn ai_find_similar_by_photo(
     crate::ai_index::require_allowed(&root, std::slice::from_ref(&path))?;
     let excluded = crate::ai_index::active_exclusions()?;
     let limit = limit.clamp(1, 100);
-    let current_sha = crate::ai_models::validate_supported_clip_vision()?;
+    let current_sha = crate::ai_models::validate_semantic_bundle()?;
     let db = database()?;
     crate::search_providers::attach_current(&db, &crate::index::current_database_path()?)?;
     crate::search_providers::prepare_scope(&db, &excluded)?;
@@ -346,7 +346,7 @@ pub fn ai_search_semantic_text(
     device: Option<String>,
 ) -> Result<Vec<SemanticMatch>, String> {
     let excluded = crate::ai_index::active_exclusions()?;
-    let current_key = crate::ai_models::validate_supported_clip_bundle()?;
+    let current_key = crate::ai_models::validate_semantic_bundle()?;
     let query_vector = crate::ai_text::run_semantic_text(&query, device.as_deref())?;
     let db = database()?;
     crate::search_providers::attach_current(&db, &crate::index::current_database_path()?)?;
@@ -384,7 +384,7 @@ pub fn ai_search_semantic_text(
 
 #[tauri::command]
 pub fn ai_embedding_status(root: String) -> Result<EmbeddingStatus, String> {
-    let current_key = crate::ai_models::validate_supported_clip_vision()?;
+    let current_key = crate::ai_models::validate_semantic_bundle()?;
     let current_sha = crate::ai_models::installed_model_sha256("semantic")?;
     let db = database()?;
     crate::search_providers::attach_current(&db, &crate::index::current_database_path()?)?;
@@ -414,13 +414,13 @@ pub fn ai_embedding_status(root: String) -> Result<EmbeddingStatus, String> {
 pub(crate) struct IndexWorker {
     db: Connection,
     key: String,
-    session: ort::session::Session,
+    session: crate::ai_gemma::GemmaSession,
 }
 impl IndexWorker {
     pub(crate) fn new(device: &str) -> Result<Self, String> {
         Ok(Self {
             db: database()?,
-            key: crate::ai_models::validate_supported_clip_vision()?,
+            key: crate::ai_models::validate_semantic_bundle()?,
             session: crate::ai_inference::semantic_image_session(Some(device))?,
         })
     }

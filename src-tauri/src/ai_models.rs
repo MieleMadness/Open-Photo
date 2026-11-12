@@ -1,5 +1,5 @@
 //! Offline AI model storage. This module never sends data to a network service.
-//! Semantic model slots are validated against one supported OpenCLIP bundle before execution.
+//! Semantic model slots require the complete pinned EmbeddingGemma 2 bundle.
 use crate::image_decode::POLICY;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -21,12 +21,12 @@ fn bundled_directory() -> PathBuf {
 }
 
 const MAX_MODEL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-pub(crate) const SUPPORTED_CLIP_VISION_SHA256: &str =
-    "7e14f76233d0c840c0621b1ef68f5877efe9357850782b1bbaf0c01693f73b43";
-pub(crate) const SUPPORTED_CLIP_TEXT_SHA256: &str =
-    "252b86e0ef1fc95b22cfd52fbf647142727fdbecc152556ffe0fba0b10a80370";
-pub(crate) const SUPPORTED_CLIP_TOKENIZER_SHA256: &str =
-    "b556ac8c99757ffb677208af34bc8c6721572114111a6e0aaf5fa69ff0b8d842";
+pub(crate) const SUPPORTED_GEMMA_VISION_SHA256: &str =
+    "bb0de2df53a2448a32dc7908a187c168c8afd514d4d6f674f7f46024875fa4e3";
+pub(crate) const SUPPORTED_GEMMA_TEXT_SHA256: &str =
+    "d06edd601f851c633a2519304cbeb8dc6170d7ceb61b436625c17fb9b6e74953";
+pub(crate) const SUPPORTED_GEMMA_TOKENIZER_SHA256: &str =
+    "4d777ef5bdc1aa36227abdfb77c3e49e7b9c892d16e1b6bda41c393504828be4";
 pub(crate) const SUPPORTED_YUNET_SHA256: &str =
     "ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0";
 pub(crate) const SUPPORTED_SFACE_SHA256: &str =
@@ -46,9 +46,9 @@ pub(crate) fn model_directory() -> Result<PathBuf, String> {
 }
 pub(crate) fn model_name(kind: &str) -> Result<&'static str, String> {
     match kind {
-        "semantic" => Ok("semantic.onnx"),
-        "semantic_text" => Ok("semantic-text.onnx"),
-        "semantic_tokenizer" => Ok("semantic-tokenizer.json"),
+        "semantic" => Ok("gemma2/onnx/vision_encoder_quantized.onnx"),
+        "semantic_text" => Ok("gemma2/onnx/model_quantized.onnx"),
+        "semantic_tokenizer" => Ok("gemma2/tokenizer.json"),
         "faces" => Ok("faces-yunet.onnx"),
         "face_embedder" => Ok("faces-sface.onnx"),
         "ocr" => Ok("ocr-detector.onnx"),
@@ -68,9 +68,9 @@ pub struct ModelInfo {
 
 pub(crate) fn supported_sha256(kind: &str) -> Result<&'static str, String> {
     match kind {
-        "semantic" => Ok(SUPPORTED_CLIP_VISION_SHA256),
-        "semantic_text" => Ok(SUPPORTED_CLIP_TEXT_SHA256),
-        "semantic_tokenizer" => Ok(SUPPORTED_CLIP_TOKENIZER_SHA256),
+        "semantic" => Ok(SUPPORTED_GEMMA_VISION_SHA256),
+        "semantic_text" => Ok(SUPPORTED_GEMMA_TEXT_SHA256),
+        "semantic_tokenizer" => Ok(SUPPORTED_GEMMA_TOKENIZER_SHA256),
         "faces" => Ok(SUPPORTED_YUNET_SHA256),
         "face_embedder" => Ok(SUPPORTED_SFACE_SHA256),
         "ocr" => Ok(SUPPORTED_OCR_DETECTOR_SHA256),
@@ -121,30 +121,17 @@ pub(crate) fn installed_model_sha256(kind: &str) -> Result<String, String> {
     fingerprint(&path).map(|(_, sha)| sha)
 }
 
-pub(crate) fn validate_supported_clip_bundle() -> Result<String, String> {
-    let vision = installed_model_sha256("semantic")?;
-    let text = installed_model_sha256("semantic_text")?;
-    let tokenizer = installed_model_sha256("semantic_tokenizer")?;
-    if vision != SUPPORTED_CLIP_VISION_SHA256
-        || text != SUPPORTED_CLIP_TEXT_SHA256
-        || tokenizer != SUPPORTED_CLIP_TOKENIZER_SHA256
-    {
-        return Err(
-            "Semantic search requires the supported OpenCLIP ViT-B/32 vision model, text model, and tokenizer bundle"
-                .into(),
-        );
+pub(crate) fn gemma_bundle_directory() -> Result<PathBuf, String> {
+    let bundled = bundled_directory().join("gemma2");
+    if bundled.is_dir() {
+        Ok(bundled)
+    } else {
+        Ok(model_directory()?.join("gemma2"))
     }
-    Ok(format!("openclip-vit-b32-oriented-v2:{vision}"))
 }
-
-pub(crate) fn validate_supported_clip_vision() -> Result<String, String> {
-    let vision = installed_model_sha256("semantic")?;
-    if vision != SUPPORTED_CLIP_VISION_SHA256 {
-        return Err(
-            "Semantic image indexing requires the supported OpenCLIP ViT-B/32 vision model".into(),
-        );
-    }
-    Ok(format!("openclip-vit-b32-oriented-v2:{vision}"))
+pub(crate) fn validate_semantic_bundle() -> Result<String, String> {
+    crate::ai_gemma::verify_bundle(&gemma_bundle_directory()?)?;
+    Ok(crate::ai_gemma::key())
 }
 
 pub(crate) fn validate_supported_ocr_bundle() -> Result<(String, String), String> {
@@ -178,6 +165,7 @@ pub(crate) fn validate_supported_face_bundle() -> Result<(String, String), Strin
 }
 
 pub(crate) fn model_inventory() -> Result<Vec<ModelInfo>, String> {
+    let gemma_ready = crate::ai_gemma::verify_bundle(&gemma_bundle_directory()?).is_ok();
     [
         "semantic",
         "semantic_text",
@@ -202,7 +190,8 @@ pub(crate) fn model_inventory() -> Result<Vec<ModelInfo>, String> {
         }
         let (bytes, sha) = fingerprint(&file)?;
         let expected = supported_sha256(kind)?;
-        let compatible = sha.eq_ignore_ascii_case(expected);
+        let compatible =
+            sha.eq_ignore_ascii_case(expected) && (!kind.starts_with("semantic") || gemma_ready);
         Ok(ModelInfo {
             kind: (*kind).into(),
             installed: true,
@@ -226,6 +215,9 @@ pub fn ai_import_model(
     path: String,
     expected_sha256: String,
 ) -> Result<ModelInfo, String> {
+    if kind.starts_with("semantic") {
+        return Err("Gemma search requires the complete verified bundled model set; repair or reinstall Open-Photo".into());
+    }
     let name = model_name(&kind)?;
     if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("A 64-character SHA-256 checksum is required to verify a model".into());
@@ -262,8 +254,7 @@ pub fn ai_import_model(
                 "The OCR recognizer slot only accepts the pinned PP-OCRv4 English mobile recognizer"
                     .into()
             }
-            _ => "This semantic slot only accepts the supported OpenCLIP ViT-B/32 bundle asset"
-                .into(),
+            _ => "This slot only accepts the pinned bundled model asset".into(),
         });
     }
     if !sha.eq_ignore_ascii_case(&expected_sha256) {

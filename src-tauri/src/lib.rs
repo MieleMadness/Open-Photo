@@ -1,5 +1,6 @@
 mod ai_embeddings;
 mod ai_faces;
+mod ai_gemma;
 mod ai_index;
 mod ai_inference;
 mod ai_models;

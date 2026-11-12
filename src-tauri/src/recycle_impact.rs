@@ -641,6 +641,7 @@ pub(crate) struct Stores<'a> {
     pub(crate) projects: Option<&'a Connection>,
     pub(crate) ai_work: Option<&'a Connection>,
     pub(crate) image_cache: Option<&'a Connection>,
+    pub(crate) gemma_cache: Option<&'a Connection>,
     pub(crate) ocr_cache: Option<&'a Connection>,
     pub(crate) people_cache: Option<&'a Connection>,
 }
@@ -700,6 +701,16 @@ pub(crate) fn scan_with_stores(
     } else {
         scan.record(b"unavailable")?;
         scan.note("Image/video search cache store is unavailable; saved embeddings, video index/frame work and source-version bindings were not checked");
+    }
+    scan.record(b"Gemma image search cache")?;
+    if let Some(cache) = stores.gemma_cache {
+        let tx = cache
+            .unchecked_transaction()
+            .map_err(|_| "Gemma search cache snapshot is unavailable")?;
+        scan.image_cache_references(&tx)?;
+    } else {
+        scan.record(b"unavailable")?;
+        scan.note("Gemma image/video cache store is unavailable; its saved embeddings and source-version bindings were not checked");
     }
     scan.record(b"OCR cache")?;
     if let Some(cache) = stores.ocr_cache {

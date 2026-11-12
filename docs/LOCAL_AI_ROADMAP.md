@@ -1,3 +1,9 @@
+## Windows EmbeddingGemma 2 adoption — local 0.56.141
+
+The selected semantic backend is now native Rust EmbeddingGemma 2 q8 on CPU. Photo embeddings, text queries and sampled video frames share its versioned 512-dimensional space. The previous OpenCLIP database remains intact; Gemma builds a separate cache, and cleanup observes both. People and OCR retain their existing model/provider policies.
+
+The former experiment branch was archived and deleted at the user's request. Native model loading, generated text/image equivalence and the complete staged AI bundle passed local checks. See [implementation evidence](WINDOWS_GEMMA2_0_56_141.md). Remaining gates are representative quality/resource validation, Gemma GPU parity, exact-head remote CI at an authorized checkpoint, and near-V1 Windows installer/installed-app acceptance. The model decision does not waive these gates.
+
 ## Native render admission observation — local 0.56.140
 
 Cleanup now observes preview/export admission before validation, workspace/database reads and worker registration. Transition-export tokens follow blocking reads and remain held through worker handoff, including when callers disappear.
@@ -270,10 +276,10 @@ Decode keyframes with a supported media backend (FFmpeg licensing review and shi
 
 ### Implemented
 - Exact SHA-256 duplicates and local visual near-duplicate review.
-- Supported OpenCLIP ViT-B/32 image + text inference.
+- Native CPU EmbeddingGemma 2 q8 image/text inference with a separate versioned cache; previous OpenCLIP data is preserved.
 - Persistent semantic image embeddings and natural-language search.
 - Incremental/full-library AI indexing with stale-embedding skips.
-- Windows DirectML-first execution in Automatic mode with CPU fallback.
+- People/OCR retain DirectML-first Automatic execution with CPU fallback; Gemma semantic inference currently uses CPU only.
 - Bounded frontend AI batches with visible progress and safe cancellation between batches.
 - Installer-bundled, checksum-verified local model storage and an AI on/off switch.
 - Backend-derived compatibility metadata and Settings readiness states for Semantic Search, People and OCR.
@@ -288,6 +294,6 @@ Decode keyframes with a supported media backend (FFmpeg licensing review and shi
 - Validate PP-OCR accuracy and region post-processing on screenshots, signs, receipts and document photos; expand languages only with separately pinned contracts.
 - Validate DirectML results against CPU within documented similarity tolerances on representative Windows hardware.
 - Add pause/resume and persistent resumable queues if long-running indexing moves beyond the current bounded cancel-between-batches design.
-- Exercise the exact supported OpenCLIP bundle end-to-end on representative libraries before calling semantic search production-ready.
+- Exercise the exact pinned Gemma bundle on representative authorized libraries and validate resource budgets before calling the new semantic backend production-ready.
 
 The old architecture-only status below has been superseded by the implemented milestones above.

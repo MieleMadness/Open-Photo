@@ -976,6 +976,7 @@ pub async fn review_library_recycle(
         let projects = readonly(&directory.join("video-projects.sqlite")).ok();
         let ai_work = readonly(&directory.join("ai-work.sqlite")).ok();
         let image_cache = readonly(&directory.join("ai-embeddings.sqlite")).ok();
+        let gemma_cache = readonly(&directory.join("ai-embeddings-gemma2.sqlite")).ok();
         let ocr_cache = readonly(&directory.join("ai-ocr.sqlite")).ok();
         let people_cache = readonly(&directory.join("ai-faces.sqlite")).ok();
         let (impact, stamp) = crate::recycle_impact::scan_with_stores(
@@ -984,6 +985,7 @@ pub async fn review_library_recycle(
                 projects: projects.as_ref(),
                 ai_work: ai_work.as_ref(),
                 image_cache: image_cache.as_ref(),
+                gemma_cache: gemma_cache.as_ref(),
                 ocr_cache: ocr_cache.as_ref(),
                 people_cache: people_cache.as_ref(),
             },
@@ -998,6 +1000,7 @@ pub async fn review_library_recycle(
         let fresh_projects = readonly(&directory.join("video-projects.sqlite")).ok();
         let fresh_ai_work = readonly(&directory.join("ai-work.sqlite")).ok();
         let fresh_image_cache = readonly(&directory.join("ai-embeddings.sqlite")).ok();
+        let fresh_gemma_cache = readonly(&directory.join("ai-embeddings-gemma2.sqlite")).ok();
         let fresh_ocr_cache = readonly(&directory.join("ai-ocr.sqlite")).ok();
         let fresh_people_cache = readonly(&directory.join("ai-faces.sqlite")).ok();
         let (_, fresh_stamp) = crate::recycle_impact::scan_with_stores(
@@ -1006,6 +1009,7 @@ pub async fn review_library_recycle(
                 projects: fresh_projects.as_ref(),
                 ai_work: fresh_ai_work.as_ref(),
                 image_cache: fresh_image_cache.as_ref(),
+                gemma_cache: fresh_gemma_cache.as_ref(),
                 ocr_cache: fresh_ocr_cache.as_ref(),
                 people_cache: fresh_people_cache.as_ref(),
             },

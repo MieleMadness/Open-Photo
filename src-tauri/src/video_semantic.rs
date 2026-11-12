@@ -1,5 +1,5 @@
 //! Bounded, resumable frame embeddings. Staged frames are invisible until a whole video commits.
-use crate::{ai_embeddings, ai_inference, ai_preprocess, video_engine, video_probe};
+use crate::{ai_embeddings, ai_inference, video_engine, video_probe};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::{
     ffi::{OsStr, OsString},
@@ -10,7 +10,7 @@ pub(crate) fn key() -> String {
     format!(
         "video-samples-v1:{}:{}:{}",
         crate::image_decode::POLICY,
-        crate::ai_models::SUPPORTED_CLIP_VISION_SHA256,
+        crate::ai_gemma::KEY,
         video_engine::VERSION
     )
 }
@@ -167,7 +167,7 @@ struct Plan {
 }
 pub(crate) struct IndexWorker {
     db: Connection,
-    session: ort::session::Session,
+    session: crate::ai_gemma::GemmaSession,
     engine: PathBuf,
     plan: Option<Plan>,
 }
@@ -285,8 +285,7 @@ impl IndexWorker {
         let vector = if duplicate {
             None
         } else {
-            let values = ai_preprocess::clip_tensor(image)?;
-            let result = ai_inference::run_semantic_tensor(&mut self.session, values)?;
+            let result = ai_inference::run_semantic_dynamic(&mut self.session, image)?;
             Some(
                 result
                     .values

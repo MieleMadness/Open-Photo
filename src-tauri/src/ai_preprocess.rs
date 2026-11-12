@@ -1,4 +1,4 @@
-//! Read-only OpenCLIP image preprocessing for local semantic inference.
+//! Retained read-only OpenCLIP tensor diagnostic. Active search uses `ai_gemma`.
 use base64::Engine;
 use image::GenericImageView;
 use serde::Serialize;

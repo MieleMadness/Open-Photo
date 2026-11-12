@@ -1,3 +1,9 @@
+## EmbeddingGemma 2 Windows search — local 0.56.141
+
+Photo search, text queries and video-frame indexing now use the pinned EmbeddingGemma 2 text/vision models through the native Rust CPU backend. People and OCR keep their existing models. Gemma uses a separate search database, preserving previous OpenCLIP data; cleanup review observes both stores.
+
+The experiment branch was archived and removed, and this work continues from verified Windows 0.56.140. See [migration, verification and remaining release gates](docs/WINDOWS_GEMMA2_0_56_141.md). GPU validation, representative-library checks and installer acceptance remain outstanding.
+
 ## Native render admission observation — local 0.56.140
 
 Cleanup now observes preview/export admission before validation, workspace/database reads and worker registration. Transition-export tokens follow blocking reads and remain held through worker handoff, including when callers disappear.

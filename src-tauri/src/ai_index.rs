@@ -171,7 +171,7 @@ fn model(service: &str) -> String {
     use crate::ai_models::*;
     match service {
         "video" => crate::video_semantic::key(),
-        "semantic" => format!("openclip-vit-b32-oriented-v2:{SUPPORTED_CLIP_VISION_SHA256}"),
+        "semantic" => crate::ai_gemma::key(),
         "ocr" => format!(
             "{}:{SUPPORTED_OCR_DETECTOR_SHA256}:{SUPPORTED_OCR_RECOGNIZER_SHA256}",
             crate::image_decode::POLICY
@@ -259,7 +259,7 @@ fn next(db: &Connection, workspace: &str) -> Result<Option<Job>, String> {
     db.query_row("SELECT root,path,modified,bytes,service,model,source_version FROM jobs WHERE workspace=?1 AND status='pending' ORDER BY CASE service WHEN 'semantic' THEN 0 WHEN 'ocr' THEN 1 ELSE 2 END,root,path LIMIT 1",[workspace],|r|Ok(Job{root:r.get(0)?,path:r.get(1)?,modified:r.get(2)?,bytes:r.get(3)?,service:r.get(4)?,model:r.get(5)?,source_version:r.get(6)?})).optional().map_err(|e|e.to_string())
 }
 enum Worker {
-    Semantic(crate::ai_embeddings::IndexWorker),
+    Semantic(Box<crate::ai_embeddings::IndexWorker>),
     Ocr(crate::ai_ocr::IndexWorker),
     People(crate::ai_faces::IndexWorker),
     Video(Box<crate::video_semantic::IndexWorker>),
@@ -277,9 +277,9 @@ impl Worker {
                     engine.ok_or("Video engine unavailable")?,
                 )?,
             ))),
-            "semantic" => Ok(Self::Semantic(crate::ai_embeddings::IndexWorker::new(
-                device,
-            )?)),
+            "semantic" => Ok(Self::Semantic(Box::new(
+                crate::ai_embeddings::IndexWorker::new(device)?,
+            ))),
             "ocr" => Ok(Self::Ocr(crate::ai_ocr::IndexWorker::new(device)?)),
             _ => Ok(Self::People(crate::ai_faces::IndexWorker::new(device)?)),
         }

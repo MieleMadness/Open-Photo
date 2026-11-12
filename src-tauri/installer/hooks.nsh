@@ -39,6 +39,7 @@
     !insertmacro OpenPhotoDeleteDatabase "media-index.sqlite"
     !insertmacro OpenPhotoDeleteDatabase "video-projects.sqlite"
     !insertmacro OpenPhotoDeleteDatabase "ai-embeddings.sqlite"
+    !insertmacro OpenPhotoDeleteDatabase "ai-embeddings-gemma2.sqlite"
     !insertmacro OpenPhotoDeleteDatabase "ai-faces.sqlite"
     !insertmacro OpenPhotoDeleteDatabase "ai-ocr.sqlite"
     !insertmacro OpenPhotoDeleteDatabase "ai-work.sqlite"

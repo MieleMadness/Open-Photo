@@ -490,4 +490,49 @@ mod tests {
             assert_eq!(result.unwrap_err(), "cancelled fixture");
         }
     }
+
+    #[test]
+    fn legacy_and_gemma_cache_changes_are_observed_without_mutating_either_store() {
+        let settings = settings();
+        let legacy = cache();
+        let gemma = cache();
+        embedding(&legacy, ROOT, &selection()[0].path);
+        embedding(&gemma, ROOT, &selection()[0].path);
+        let review = || {
+            scan_with_stores(
+                &settings,
+                Stores {
+                    image_cache: Some(&legacy),
+                    gemma_cache: Some(&gemma),
+                    ..Stores::default()
+                },
+                &selection(),
+                &[None],
+                &|| Ok(()),
+            )
+            .unwrap()
+        };
+        let stamp = review().1;
+        let legacy_changes = legacy.total_changes();
+        let gemma_changes = gemma.total_changes();
+        review();
+        assert_eq!(legacy.total_changes(), legacy_changes);
+        assert_eq!(gemma.total_changes(), gemma_changes);
+        gemma
+            .execute(
+                "UPDATE semantic_embeddings SET model_sha256='gemma-changed'",
+                [],
+            )
+            .unwrap();
+        assert_ne!(stamp, review().1);
+        assert_eq!(legacy.total_changes(), legacy_changes);
+        let stamp = review().1;
+        legacy
+            .execute(
+                "UPDATE semantic_embeddings SET model_sha256='legacy-changed'",
+                [],
+            )
+            .unwrap();
+        assert_ne!(stamp, review().1);
+    }
 }
