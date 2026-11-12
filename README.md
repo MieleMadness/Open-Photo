@@ -4,6 +4,8 @@ Photo search, text queries and video-frame indexing now use the pinned Embedding
 
 The experiment branch was archived and removed, and this work continues from verified Windows 0.56.140. See [migration, verification and remaining release gates](docs/WINDOWS_GEMMA2_0_56_141.md). GPU validation, representative-library checks and installer acceptance remain outstanding.
 
+Native CPU follow-up diagnostics now cover generated image/text session reuse, reloads and Windows process memory. See [reproduction steps and acceptance limits](docs/GEMMA_NATIVE_LIFETIME_VALIDATION.md).
+
 ## Native render admission observation — local 0.56.140
 
 Cleanup now observes preview/export admission before validation, workspace/database reads and worker registration. Transition-export tokens follow blocking reads and remain held through worker handoff, including when callers disappear.

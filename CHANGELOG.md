@@ -1,5 +1,6 @@
 ## 0.56.141 — native Windows EmbeddingGemma 2 semantic backend (unreleased)
 
+- Add an explicit generated-only native CPU reuse/reload probe with per-phase timing, Windows process memory, fixture/vector fingerprints and no-overwrite reports. This test-only follow-up does not change app behavior or establish resource/quality acceptance. See [diagnostic scope](docs/GEMMA_NATIVE_LIFETIME_VALIDATION.md).
 - Replace active OpenCLIP image/text search and sampled-video embeddings with pinned EmbeddingGemma 2 q8 inference in Rust, using CPU execution, matching image preprocessing and normalized 512-value embeddings. Keep People/OCR models unchanged.
 - Store Gemma vectors in a separate database and version image/video/model keys without rewriting the previous OpenCLIP index. Observe both cache stores in cleanup's read-only endpoint checks; register the new private database for existing explicit app-data deletion flows.
 - Require the complete ten-file Gemma bundle for readiness, stage fourteen total AI artifacts from verified local sources in offline mode, and include Apache-2.0 model notices. Update settings copy and aligned app/workflow versions.

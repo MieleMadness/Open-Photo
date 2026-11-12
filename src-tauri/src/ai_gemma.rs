@@ -1,5 +1,9 @@
 //! Pinned Gemma bundle admission for the Windows semantic-backend migration.
 //! No network access, source-media writes or legacy-index reuse.
+#[cfg(all(test, target_os = "windows"))]
+#[path = "ai_gemma_lifetime_tests.rs"]
+mod lifetime_tests;
+
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{

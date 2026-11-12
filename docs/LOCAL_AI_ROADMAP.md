@@ -4,6 +4,8 @@ The selected semantic backend is now native Rust EmbeddingGemma 2 q8 on CPU. Pho
 
 The former experiment branch was archived and deleted at the user's request. Native model loading, generated text/image equivalence and the complete staged AI bundle passed local checks. See [implementation evidence](WINDOWS_GEMMA2_0_56_141.md). Remaining gates are representative quality/resource validation, Gemma GPU parity, exact-head remote CI at an authorized checkpoint, and near-V1 Windows installer/installed-app acceptance. The model decision does not waive these gates.
 
+The next native resource diagnostic exercises repeated generated images/queries across image/text and text-only session lifetimes, recording timings and Windows memory without opening app databases or personal media. See [bounded reuse/reload scope and evidence](GEMMA_NATIVE_LIFETIME_VALIDATION.md); production budgets and long-running behavior remain unresolved.
+
 ## Native render admission observation — local 0.56.140
 
 Cleanup now observes preview/export admission before validation, workspace/database reads and worker registration. Transition-export tokens follow blocking reads and remain held through worker handoff, including when callers disappear.
