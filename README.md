@@ -1,3 +1,7 @@
+## Generation-fenced OCR publication — local 0.56.151
+
+Background OCR now admits its final text/regions/source-version transaction under the current indexing generation. Obsolete or busy control rolls back the replacement and leaves the job pending, preserving previous recognized text and region data. Direct OCR batches keep their existing behavior. See [scope and verification](docs/OCR_PUBLICATION_0_56_151.md).
+
 ## Video Gemma cancellation checkpoints — local 0.56.150
 
 Sampled-video workers now pass their generation fence into Gemma loading and frame inference, with checks before source access and around probe/decode/staging work. Cancellation after vision skips the following text graph; final searchable-cache publication keeps its existing fence. Active ONNX calls remain non-preemptive. See [scope and verification](docs/VIDEO_GEMMA_CHECKPOINTS_0_56_150.md).

@@ -406,15 +406,60 @@ fn store_result(
     regions: &[OcrRegion],
     version: &str,
 ) -> Result<(), String> {
-    let transaction = db.unchecked_transaction().map_err(|e| e.to_string())?;
-    let db = &transaction;
-    let text = regions
-        .iter()
-        .map(|region| region.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let regions_json = serde_json::to_string(regions).map_err(|e| e.to_string())?;
-    db.execute(
+    OcrPublication {
+        root,
+        path,
+        modified,
+        detector_key,
+        recognizer_key,
+        regions,
+        version,
+    }
+    .stage(db)?
+    .commit()
+}
+struct OcrPublication<'a> {
+    root: &'a str,
+    path: &'a str,
+    modified: i64,
+    detector_key: &'a str,
+    recognizer_key: &'a str,
+    regions: &'a [OcrRegion],
+    version: &'a str,
+}
+struct PreparedOcrPublication<'db> {
+    transaction: rusqlite::Transaction<'db>,
+}
+impl PreparedOcrPublication<'_> {
+    fn commit(self) -> Result<(), String> {
+        self.transaction.commit().map_err(|e| e.to_string())
+    }
+    fn commit_if_current(self, fence: &crate::ai_index::GenerationFence) -> Result<bool, String> {
+        fence
+            .commit(|| self.commit())
+            .map(|result| result.is_some())
+    }
+}
+impl OcrPublication<'_> {
+    fn stage<'db>(&self, db: &'db Connection) -> Result<PreparedOcrPublication<'db>, String> {
+        let Self {
+            root,
+            path,
+            modified,
+            detector_key,
+            recognizer_key,
+            regions,
+            version,
+        } = *self;
+        let transaction = db.unchecked_transaction().map_err(|e| e.to_string())?;
+        let db = &transaction;
+        let text = regions
+            .iter()
+            .map(|region| region.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let regions_json = serde_json::to_string(regions).map_err(|e| e.to_string())?;
+        db.execute(
         "INSERT INTO ocr_index(root,path,modified_unix,detector_key,recognizer_key,text,regions_json)
          VALUES(?1,?2,?3,?4,?5,?6,?7)
          ON CONFLICT(root,path) DO UPDATE SET
@@ -434,10 +479,13 @@ fn store_result(
         ],
     )
     .map_err(|e| e.to_string())?;
-    crate::source_version::publish(db, root, path, version)?;
-    transaction.commit().map_err(|e| e.to_string())?;
-    Ok(())
+        crate::source_version::publish(db, root, path, version)?;
+        Ok(PreparedOcrPublication { transaction })
+    }
 }
+#[cfg(test)]
+#[path = "ai_ocr_publication_tests.rs"]
+mod publication_tests;
 
 fn index_batch_blocking(
     root: String,
@@ -669,7 +717,11 @@ impl IndexWorker {
         path: &str,
         modified: i64,
         bytes: u64,
-    ) -> Result<(), String> {
+        fence: &crate::ai_index::GenerationFence,
+    ) -> Result<bool, String> {
+        if fence.cancelled() {
+            return Ok(false);
+        }
         let version = crate::source_version::capture(root, path)?;
         crate::ai_index::verify_source(root, path, modified, bytes)?;
         if index_is_current(
@@ -681,23 +733,27 @@ impl IndexWorker {
             &self.second_key,
             &version,
         )? {
-            return Ok(());
+            return Ok(true);
         }
         let (processed, records) = process_photo(&mut self.first, &mut self.second, root, path)?;
+        if fence.cancelled() {
+            return Ok(false);
+        }
         crate::ai_index::verify_source(root, path, modified, bytes)?;
         if processed != modified {
             return Err("The source changed during indexing; Sync the library again".into());
         }
-        store_result(
-            &self.db,
+        OcrPublication {
             root,
             path,
             modified,
-            &self.first_key,
-            &self.second_key,
-            &records,
-            &version,
-        )
+            detector_key: &self.first_key,
+            recognizer_key: &self.second_key,
+            regions: &records,
+            version: &version,
+        }
+        .stage(&self.db)?
+        .commit_if_current(fence)
     }
 }
 

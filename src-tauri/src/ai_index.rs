@@ -336,9 +336,7 @@ impl Worker {
         crate::source_version::verify(&j.root, &j.path, &j.source_version)?;
         let result = match self {
             Self::Semantic(w) => w.process(&j.root, &j.path, j.modified, j.bytes, fence),
-            Self::Ocr(w) => w
-                .process(&j.root, &j.path, j.modified, j.bytes)
-                .map(|_| true),
+            Self::Ocr(w) => w.process(&j.root, &j.path, j.modified, j.bytes, fence),
             Self::People(w) => w
                 .process(&j.root, &j.path, j.modified, j.bytes)
                 .map(|_| true),

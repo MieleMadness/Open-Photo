@@ -1,8 +1,14 @@
+## Generation-fenced background OCR publication — local 0.56.151
+
+Background OCR now gates its final text/regions/model-keys/source-ledger transaction under the indexing generation. Stale/busy control rolls it back and leaves pending work; source verification remains outside the control lock and direct/batch behavior stays unchanged. See [scope and verification](OCR_PUBLICATION_0_56_151.md).
+
+Next: fence background People publication, then review remaining direct/batch admission and OCR/People cancellation. Aggregate CPU/host thread-pool policy, Offline native-adapter adoption, representative 512/768 quality and installed release gates remain open.
+
 ## Sampled-video Gemma cancellation — local 0.56.150
 
 Video construction and frame inference now use generation-aware shared Gemma callbacks. A single fence drives admission, existing FFmpeg cancellation and final publication; checks also surround source/probe/decode/deduplication/staging work. Active graph calls and source hashing remain non-preemptive. See [scope and verification](VIDEO_GEMMA_CHECKPOINTS_0_56_150.md).
 
-Next: review direct/batch admission and People/OCR publication, then settle aggregate CPU/host thread-pool policy before Offline native-adapter adoption. Intermediate staging is still cooperatively checked rather than atomically generation-fenced. Representative 512/768 quality and installed release gates remain open.
+The subsequent 0.56.151 checkpoint fences background OCR publication. People publication and remaining direct/batch admission remain next, followed by aggregate CPU/host thread-pool policy before Offline native-adapter adoption. Intermediate video staging is still cooperatively checked rather than atomically generation-fenced. Representative 512/768 quality and installed release gates remain open.
 
 ## Generation-fenced sampled-video publication — local 0.56.149
 

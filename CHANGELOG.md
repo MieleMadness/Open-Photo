@@ -1,3 +1,8 @@
+## 0.56.151 — generation-fenced background OCR publication (unreleased)
+
+- Prepare OCR text, region JSON, detector/recognizer keys and source-version ledger in one transaction; gate the background worker's final commit on its current indexing generation. Preserve the old result on invalidation, contention or commit failure, and return incomplete work for retry rather than marking it indexed.
+- Preserve direct/batch publication, source verification, OCR models and serialization. Add real-SQLite stale/busy/success/failure/source-replacement and valid-empty-result coverage. See [scope and evidence](docs/OCR_PUBLICATION_0_56_151.md).
+
 ## 0.56.150 — sampled-video Gemma cancellation checkpoints (unreleased)
 
 - Use the video worker's generation fence for model admission, bounded verification reads, shared frame-inference boundaries and existing FFmpeg cancellation. Reject obsolete work before engine/source access and check around probe, decode, deduplication and staging operations.
