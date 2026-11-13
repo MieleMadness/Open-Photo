@@ -1,3 +1,7 @@
+## Foreground Gemma search cancellation — local 0.56.148
+
+Workspace semantic search now checks cancellation/request replacement during pinned-model loading and around the query graph. An observed stale request skips semantic index lookup and returns the existing canceled response. Active ONNX calls remain non-preemptive, and inference permits remain held until the worker exits. See [scope and verification](docs/GEMMA_SEARCH_CHECKPOINTS_0_56_148.md).
+
 ## Background Gemma cancellation checkpoints — local 0.56.147
 
 Background photo indexing now passes its generation fence into shared Gemma loading and image inference. Pause/exclusion/configuration changes can stop verification or skip later graph stages; active ONNX calls and source decoding remain non-preemptive. The existing final database commit fence remains in place. See [scope and verification](docs/GEMMA_GENERATION_CHECKPOINTS_0_56_147.md).

@@ -7,6 +7,20 @@ use std::{
 
 pub(crate) const MAX_SCAN: usize = 50_000;
 pub(crate) const MAX_MATCHES: usize = 4096;
+fn semantic_batch(
+    cancelled: impl Fn() -> bool,
+    infer: impl FnOnce() -> Result<Vec<f32>, String>,
+    lookup: impl FnOnce(&[f32]) -> Result<Batch, String>,
+) -> Result<Batch, String> {
+    if cancelled() {
+        return Err("Workspace search cancelled".into());
+    }
+    let vector = infer()?;
+    if cancelled() {
+        return Err("Workspace search cancelled".into());
+    }
+    lookup(&vector)
+}
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
@@ -232,16 +246,27 @@ pub async fn search_workspace_evidence(
         }
         if include_semantic && !query.trim().is_empty() {
             // Inference validates the pinned bundle once, rather than repeating it for every root.
-            let result =
-                crate::ai_text::run_semantic_text(&query, device.as_deref()).and_then(|inferred| {
-                    crate::search_providers::semantic(
-                        &roots,
-                        &inferred.values,
-                        &excluded,
-                        cancelled,
-                    )
-                });
+            let result = semantic_batch(
+                cancelled,
+                || {
+                    crate::ai_text::run_semantic_text_checked(&query, device.as_deref(), |_| {
+                        if cancelled() {
+                            Err("Workspace search cancelled".into())
+                        } else {
+                            Ok(())
+                        }
+                    })
+                    .map(|inferred| inferred.values)
+                },
+                |vector| crate::search_providers::semantic(&roots, vector, &excluded, cancelled),
+            );
             append(&mut response, "Image content search", result);
+        }
+        if cancelled() {
+            return Ok(Response {
+                cancelled: true,
+                ..Default::default()
+            });
         }
         let latest_excluded = crate::ai_index::exclusions(&workspace_id)?;
         response
@@ -262,6 +287,58 @@ pub async fn search_workspace_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancelled_or_replaced_query_cannot_start_semantic_lookup() {
+        assert!(semantic_batch(
+            || true,
+            || panic!("cancelled inference"),
+            |_| panic!("cancelled lookup")
+        )
+        .is_err());
+        for replacement in [None, Some("new"), Some("old")] {
+            let requests = Mutex::new(Requests::default());
+            let serial = requests.lock().unwrap().begin("old").unwrap();
+            let cancelled = || !requests.lock().unwrap().current("old", serial);
+            let result = semantic_batch(
+                cancelled,
+                || {
+                    let mut state = requests.lock().unwrap();
+                    if let Some(id) = replacement {
+                        state.begin(id);
+                    } else {
+                        state.cancel("old");
+                    }
+                    Ok(vec![1.; 512])
+                },
+                |_| panic!("obsolete query reached indexes"),
+            );
+            assert_eq!(result.err().unwrap(), "Workspace search cancelled");
+        }
+    }
+    #[test]
+    fn current_semantic_query_reaches_lookup_and_inference_failure_does_not() {
+        let result = semantic_batch(
+            || false,
+            || Ok(vec![0.25; 512]),
+            |vector| {
+                assert_eq!(vector, &[0.25; 512]);
+                Ok(Batch {
+                    truncated: true,
+                    ..Default::default()
+                })
+            },
+        )
+        .unwrap();
+        assert!(result.truncated);
+        let error = semantic_batch(
+            || false,
+            || Err("model failure".into()),
+            |_| panic!("failed inference reached lookup"),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error, "model failure");
+    }
     #[test]
     fn request_contract_matches_the_frontend_and_rejects_unknown_fields() {
         let value = serde_json::json!({"requestId":"search-id","workspaceId":"workspace","query":"burger","terms":["burger"],"personQuery":"","includeAi":true,"includeSemantic":false,"device":"cpu"});

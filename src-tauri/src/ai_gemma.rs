@@ -43,8 +43,16 @@ impl GemmaSession {
     pub(crate) fn new(root: &Path, device: Option<&str>) -> Result<Self, String> {
         Self::load_with_threads(root, device, true, 1)
     }
+    #[cfg(test)]
     pub(crate) fn new_query(root: &Path, device: Option<&str>) -> Result<Self, String> {
         Self::load_with_threads(root, device, false, 1)
+    }
+    pub(crate) fn new_query_checked(
+        root: &Path,
+        device: Option<&str>,
+        check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        Self::load_checked(root, device, false, 1, check)
     }
     pub(crate) fn new_checked(
         root: &Path,
@@ -79,8 +87,16 @@ impl GemmaSession {
             )?,
         })
     }
+    #[cfg(test)]
     pub(crate) fn query(&mut self, text: &str) -> Result<Vec<f32>, String> {
         self.inner.query(text)
+    }
+    pub(crate) fn query_checked(
+        &mut self,
+        text: &str,
+        check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<Vec<f32>, String> {
+        self.inner.query_checked(text, check)
     }
     pub(crate) fn query_token_count(&self, text: &str) -> Result<usize, String> {
         self.inner.query_token_count(text)

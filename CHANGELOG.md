@@ -1,3 +1,8 @@
+## 0.56.148 — foreground Gemma search checkpoints (unreleased)
+
+- Pass workspace request cancellation/replacement checks into shared Gemma query-only loading, bounded artifact reads and query graph boundaries. Discard a completed vector when canceled, check again before semantic lookup and return the existing canceled response before the final exclusions query when cancellation is observed.
+- Preserve validation, token counts, response shapes, admission ownership, one-thread CPU execution and the 512-value model space. Add request-serial/early-cancellation regressions and generated-only text loading/query cancellation acceptance. See [scope and evidence](docs/GEMMA_SEARCH_CHECKPOINTS_0_56_148.md).
+
 ## 0.56.147 — background Gemma generation checkpoints (unreleased)
 
 - Wire background photo-indexing generations into the shared Gemma loader, bounded artifact reads and image graph boundaries. Check before/after source decoding and before opening the worker's cache database after loading; skip remaining work when a generation becomes obsolete.

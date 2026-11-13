@@ -1,8 +1,14 @@
+## Foreground Gemma search checkpoints — local 0.56.148
+
+Workspace semantic search now connects request cancellation/replacement to shared query loading/read/graph callbacks, checks before semantic index lookup and retains its existing canceled response and permit ownership. Active ONNX calls and provider setup remain non-preemptive. See [scope and verification](GEMMA_SEARCH_CHECKPOINTS_0_56_148.md).
+
+Next: review remaining direct/batch/video admission paths, settle aggregate CPU and host thread-pool policy, then integrate Offline through a pinned native adapter while preserving encrypted/index-space boundaries. Representative 512/768 retrieval quality, remaining publication fences and installed release gates stay open.
+
 ## Background Gemma generation checkpoints — local 0.56.147
 
 Background photo indexing now uses shared loader/read/graph checkpoints with its existing generation fence, checks around decoding and retains transactional final publication. Active ONNX calls, decoding and source hashing remain non-preemptive. See [scope and evidence](GEMMA_GENERATION_CHECKPOINTS_0_56_147.md).
 
-Next: extend cooperative cancellation to foreground query and other admission paths, settle aggregate CPU/host thread-pool policy, then integrate Offline through a reviewed pinned native adapter. Direct/video/People/OCR publication review, representative 512/768 quality and installed release gates remain open.
+The subsequent 0.56.148 checkpoint extends cooperative cancellation to workspace foreground query. Other admission paths and aggregate CPU/host thread-pool policy remain next, followed by Offline's reviewed pinned native adapter. Direct/video/People/OCR publication review, representative 512/768 quality and installed release gates remain open.
 
 ## Shared native AI backend — local 0.56.146
 
