@@ -34,6 +34,11 @@ pub(crate) struct GenerationFence {
     generation: u64,
 }
 impl GenerationFence {
+    #[cfg(test)]
+    pub(crate) fn with_test_control_lock<T>(&self, action: impl FnOnce() -> T) -> T {
+        let _control = self.state.0.lock().unwrap();
+        action()
+    }
     fn new(state: &AiIndexState, generation: u64) -> Self {
         Self {
             state: state.clone(),
@@ -336,9 +341,14 @@ impl Worker {
             Self::People(w) => w
                 .process(&j.root, &j.path, j.modified, j.bytes)
                 .map(|_| true),
-            Self::Video(w) => {
-                w.process(&j.root, &j.path, j.modified, j.bytes, || fence.cancelled())
-            }
+            Self::Video(w) => w.process(
+                &j.root,
+                &j.path,
+                j.modified,
+                j.bytes,
+                || fence.cancelled(),
+                fence,
+            ),
         };
         if fence.cancelled() {
             return Ok(false);

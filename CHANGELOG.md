@@ -1,3 +1,8 @@
+## 0.56.149 — generation-fenced sampled-video publication (unreleased)
+
+- Bind both final sampled-video publication paths to the existing background generation fence. Prepare searchable frames, video state, source-version ledger and staging cleanup together; commit only under the current generation, rolling back on invalidation, control contention or SQLite failure.
+- Retain source verification outside the control lock, invisible resumable staging, prior cached data, model keys and CPU settings. Add real-transaction cancellation/contention/failure/source-replacement tests and retain generated-video inference/resume acceptance. See [scope and evidence](docs/VIDEO_PUBLICATION_0_56_149.md).
+
 ## 0.56.148 — foreground Gemma search checkpoints (unreleased)
 
 - Pass workspace request cancellation/replacement checks into shared Gemma query-only loading, bounded artifact reads and query graph boundaries. Discard a completed vector when canceled, check again before semantic lookup and return the existing canceled response before the final exclusions query when cancellation is observed.

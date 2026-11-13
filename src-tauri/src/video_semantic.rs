@@ -189,10 +189,19 @@ impl IndexWorker {
         modified: i64,
         bytes: u64,
         cancel: impl Fn() -> bool,
+        fence: &crate::ai_index::GenerationFence,
     ) -> Result<bool, String> {
         crate::ai_index::verify_source(root, path, modified, bytes)?;
         let version = crate::source_version::capture(root, path)?;
         let model = key();
+        let publication = VideoPublication {
+            root,
+            path,
+            modified,
+            bytes,
+            model: &model,
+            version: &version,
+        };
         let current:bool=self.db.query_row("SELECT EXISTS(SELECT 1 FROM video_index_state WHERE root=?1 AND path=?2 AND modified=?3 AND bytes=?4 AND model=?5)",params![root,path,modified,bytes,model],|r|r.get(0)).map_err(|e|e.to_string())?;
         if current && crate::source_version::matches(&self.db, root, path, &version)? {
             return Ok(true);
@@ -251,7 +260,7 @@ impl IndexWorker {
             .map_or(0, |i| i + 1);
         let plan = self.plan.as_ref().unwrap();
         if next >= plan.positions.len() {
-            return self.publish(root, path, modified, bytes, &model, &version);
+            return publication.stage(&mut self.db)?.commit_if_current(fence);
         }
         let seconds = plan.positions[next];
         let source = crate::media_stream::validated_video(root, path)?;
@@ -301,22 +310,42 @@ impl IndexWorker {
         crate::source_version::verify(root, path, &version)?;
         self.db.execute("INSERT OR REPLACE INTO video_frame_work VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",params![root,path,modified,bytes,model,next,seconds,sig.0 as i64,sig.1[0],sig.1[1],sig.1[2],vector]).map_err(|e|e.to_string())?;
         if next + 1 == plan.positions.len() {
-            self.publish(root, path, modified, bytes, &model, &version)
+            publication.stage(&mut self.db)?.commit_if_current(fence)
         } else {
             Ok(false)
         }
     }
-    fn publish(
-        &mut self,
-        root: &str,
-        path: &str,
-        modified: i64,
-        bytes: u64,
-        model: &str,
-        version: &str,
-    ) -> Result<bool, String> {
+}
+struct VideoPublication<'a> {
+    root: &'a str,
+    path: &'a str,
+    modified: i64,
+    bytes: u64,
+    model: &'a str,
+    version: &'a str,
+}
+struct PreparedVideoPublication<'db> {
+    transaction: rusqlite::Transaction<'db>,
+}
+impl PreparedVideoPublication<'_> {
+    fn commit_if_current(self, fence: &crate::ai_index::GenerationFence) -> Result<bool, String> {
+        fence
+            .commit(|| self.transaction.commit().map_err(|e| e.to_string()))
+            .map(|result| result.is_some())
+    }
+}
+impl VideoPublication<'_> {
+    fn stage<'db>(&self, db: &'db mut Connection) -> Result<PreparedVideoPublication<'db>, String> {
+        let Self {
+            root,
+            path,
+            modified,
+            bytes,
+            model,
+            version,
+        } = *self;
         crate::ai_index::verify_source(root, path, modified, bytes)?;
-        let tx = self.db.transaction().map_err(|e| e.to_string())?;
+        let tx = db.transaction().map_err(|e| e.to_string())?;
         tx.execute(
             "DELETE FROM video_frames WHERE root=?1 AND path=?2",
             params![root, path],
@@ -337,10 +366,12 @@ impl IndexWorker {
         )
         .map_err(|e| e.to_string())?;
         crate::source_version::publish(&tx, root, path, version)?;
-        tx.commit().map_err(|e| e.to_string())?;
-        Ok(true)
+        Ok(PreparedVideoPublication { transaction: tx })
     }
 }
+#[cfg(test)]
+#[path = "video_semantic_publication_tests.rs"]
+mod publication_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -418,11 +449,12 @@ mod tests {
             engine: engine.clone(),
             plan: None,
         };
+        let (fence, _invalidate) = crate::ai_index::test_generation_fence();
         assert!(!worker
-            .process(root, path, modified, bytes, || false)
+            .process(root, path, modified, bytes, || false, &fence)
             .unwrap());
         assert!(worker
-            .process(root, path, modified, bytes, || true)
+            .process(root, path, modified, bytes, || true, &fence)
             .is_err());
         assert_eq!(
             worker
@@ -444,7 +476,7 @@ mod tests {
         let mut complete = false;
         for _ in 0..3 {
             if worker
-                .process(root, path, modified, bytes, || false)
+                .process(root, path, modified, bytes, || false, &fence)
                 .unwrap()
             {
                 complete = true;

@@ -1,3 +1,9 @@
+## Generation-fenced sampled-video publication — local 0.56.149
+
+Both final sampled-video cache-publication paths now admit their SQLite commit under the background indexing generation. Stale/busy control or commit failure rolls back searchable frames, video state, source-version ledger and staging cleanup together. Existing source checks stay outside the control lock; invisible staging remains resumable. See [scope and verification](VIDEO_PUBLICATION_0_56_149.md).
+
+Next: review video loader/inference cancellation and remaining direct/batch/People/OCR admission/publication, then settle aggregate CPU/host thread-pool policy before Offline native-adapter adoption. Representative 512/768 quality and installed release gates remain open.
+
 ## Foreground Gemma search checkpoints — local 0.56.148
 
 Workspace semantic search now connects request cancellation/replacement to shared query loading/read/graph callbacks, checks before semantic index lookup and retains its existing canceled response and permit ownership. Active ONNX calls and provider setup remain non-preemptive. See [scope and verification](GEMMA_SEARCH_CHECKPOINTS_0_56_148.md).
