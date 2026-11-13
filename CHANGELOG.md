@@ -1,5 +1,6 @@
 # 0.56.4 — Shared AI validation adoption
 
+- Follow-up acceptance: run the explicit real bundled-model CPU test with generated images, and extend it to verify shared model-pair identity/scoring, unit normalization and repeat text consistency. All seven cached public assets verify; face/OCR smoke checks and source preservation pass. This test-only follow-up does not change the executable or establish GPU, accuracy or cross-app equivalence acceptance.
 - Vendor the reviewed portable `local-ai-contract` snapshot from Offline with source-commit and per-file SHA-256 provenance. Add a fingerprint check and standalone crate tests to on-demand native validation.
 - Route semantic text and image outputs through common finite/nonzero/exact-dimension validation. Accumulate normalization in float64 to prevent float32 overflow for large finite tensors.
 - Preserve existing model pins, prompts, image preprocessing, device policy, index formats and storage. The shared asset verifier and model-space identity are not activated here; Open Photo's 2 GiB loading policy is unchanged.

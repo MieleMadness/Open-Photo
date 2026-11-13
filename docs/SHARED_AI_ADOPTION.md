@@ -1,5 +1,13 @@
 # Shared AI validation — 0.56.4
 
+## Live CPU acceptance — November 13, 2026
+
+The explicit ignored bundled-model test now passes with all seven cached, pinned public assets and generated images. It exercises semantic text/image inference through the adopted validator, face detection/embedding and OCR, and verifies that the generated source image is unchanged. The strengthened test constructs the shared model-pair identity from the verified text/vision/tokenizer pins, checks unit-norm outputs, scores a real text/image pair with the shared similarity API, and verifies repeated text similarity above 0.999. Clippy with warnings denied passes. No new downloads or private photo fixtures were used.
+
+Run explicitly with `cargo test --manifest-path src-tauri/Cargo.toml --locked --offline ai_models::tests::bundled_ai_models_acceptance -- --ignored --exact --nocapture`. `OPENPHOTO_AI_BUNDLE_DIRECTORY` selects the already prepared asset directory; `OPENPHOTO_AI_ACCEPTANCE_OUTPUT` optionally writes a new JSON report and refuses overwrite. Both runs passed: the original acceptance and its strengthened identity/scoring follow-up. Ordinary unit tests keep this expensive model check opt-in. App binaries/version are unchanged by this test-only update; frontend and normal native suites were not repeated.
+
+The test's preprocessing identity labels the current Open Photo pipeline for smoke acceptance; it does not migrate production cache identity. Actual CPU outputs are verified, but this is not a recognition/retrieval accuracy benchmark, GPU/fallback verification, file-picker/UI acceptance or proof of cross-app output/index equivalence. Production shared identity/scoring adoption and matched-fixture comparison between apps remain pending.
+
 Open Photo now uses a versioned vendored snapshot of Offline's portable Rust contract (`42a9e94`). The files are byte-for-byte copies; `vendor/local-ai-contract/PROVENANCE.json` records their source and SHA-256 digests. `scripts/check-shared-ai.ps1` verifies the snapshot without requiring another checkout or network access. Updates must be reviewed, copied from the canonical source, recorded in provenance and tested; the verifier is a drift check, not a signature or independent trust source.
 
 The path dependency is internal to this repository. No machine-specific path, new GitHub repository, submodule or remote fetch is required. The crate's `sha2` dependency is already used by this app. Rust 1.92 is now the declared minimum; exact-minimum testing remains separate from the installed compiler.

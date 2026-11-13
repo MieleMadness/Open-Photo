@@ -363,12 +363,46 @@ mod tests {
         let text = crate::ai_text::run_semantic_text("a red photograph", Some("cpu")).unwrap();
         assert_eq!(text.len(), 512);
         assert!(text.iter().all(|v| v.is_finite()));
+        let preprocessing_revision = "openphoto-openclip-oriented-v2";
+        let space = local_ai_contract::EmbeddingSpace::from_model_pair(
+            SUPPORTED_CLIP_TEXT_SHA256,
+            SUPPORTED_CLIP_VISION_SHA256,
+            SUPPORTED_CLIP_TOKENIZER_SHA256,
+            preprocessing_revision,
+            512,
+        )
+        .unwrap();
+        let image_vector: Vec<f64> = vision
+            .values
+            .iter()
+            .map(|value| f64::from(*value))
+            .collect();
+        let text_vector: Vec<f64> = text.iter().map(|value| f64::from(*value)).collect();
+        for vector in [&image_vector, &text_vector] {
+            let norm = vector.iter().map(|value| value * value).sum::<f64>().sqrt();
+            assert!((norm - 1.0).abs() < 1e-5);
+        }
+        let cross_modal_similarity = space
+            .similarity(&text_vector, &space, &image_vector)
+            .unwrap();
+        assert!(cross_modal_similarity.is_finite());
+        assert!((-1.0..=1.0).contains(&cross_modal_similarity));
+        let repeated_text =
+            crate::ai_text::run_semantic_text("a red photograph", Some("cpu")).unwrap();
+        let repeated_vector: Vec<f64> = repeated_text
+            .iter()
+            .map(|value| f64::from(*value))
+            .collect();
+        let repeat_similarity = space
+            .similarity(&text_vector, &space, &repeated_vector)
+            .unwrap();
+        assert!(repeat_similarity > 0.999);
         crate::ai_faces::bundled_inference_acceptance().unwrap();
         crate::ai_ocr::bundled_inference_acceptance().unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), before);
         if let Some(output) = std::env::var_os("OPENPHOTO_AI_ACCEPTANCE_OUTPUT") {
             use std::io::Write;
-            let report = serde_json::json!({"app_version":env!("CARGO_PKG_VERSION"),"models_verified":7,"provider":"cpu","semantic_image":true,"semantic_text":true,"face_detector":true,"face_embedder":true,"ocr_detector":true,"ocr_recognizer":true,"source_unchanged":true,"scope":"Synthetic inference with bundled assets; not accuracy or GPU acceptance"});
+            let report = serde_json::json!({"app_version":env!("CARGO_PKG_VERSION"),"models_verified":7,"provider":"cpu","semantic_image":true,"semantic_text":true,"face_detector":true,"face_embedder":true,"ocr_detector":true,"ocr_recognizer":true,"source_unchanged":true,"shared_model_pair_identity":true,"preprocessing_revision":preprocessing_revision,"text_sha256":SUPPORTED_CLIP_TEXT_SHA256,"vision_sha256":SUPPORTED_CLIP_VISION_SHA256,"tokenizer_sha256":SUPPORTED_CLIP_TOKENIZER_SHA256,"normalized_outputs":true,"cross_modal_similarity":cross_modal_similarity,"repeat_text_similarity":repeat_similarity,"scope":"Synthetic inference with bundled assets; not accuracy, GPU or cross-app equivalence acceptance"});
             let mut f = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
