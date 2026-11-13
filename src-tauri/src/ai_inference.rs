@@ -43,14 +43,7 @@ pub(crate) fn run_semantic_image_with_session(
     if data.len() != 512 {
         return Err("Supported OpenCLIP vision model must return a 512-value embedding".into());
     }
-    let mut values = data.to_vec();
-    let norm = values.iter().map(|value| value * value).sum::<f32>().sqrt();
-    if norm == 0.0 {
-        return Err("Semantic model returned a zero embedding".into());
-    }
-    for value in &mut values {
-        *value /= norm;
-    }
+    let values = crate::ai_runtime::normalize_semantic_embedding(data)?;
     Ok(InferenceResult {
         output_shape: shape.iter().copied().collect(),
         values,

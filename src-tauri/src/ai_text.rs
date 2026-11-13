@@ -78,14 +78,7 @@ pub(crate) fn run_semantic_text(query: &str, device: Option<&str>) -> Result<Vec
         return Err("Supported OpenCLIP text model must return a 512-value embedding".into());
     }
 
-    let mut values = data.to_vec();
-    let norm = values.iter().map(|value| value * value).sum::<f32>().sqrt();
-    if norm == 0.0 {
-        return Err("Semantic text model returned a zero embedding".into());
-    }
-    for value in &mut values {
-        *value /= norm;
-    }
+    let values = crate::ai_runtime::normalize_semantic_embedding(data)?;
     Ok(values)
 }
 

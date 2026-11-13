@@ -1,0 +1,11 @@
+# Shared AI validation — 0.56.4
+
+Open Photo now uses a versioned vendored snapshot of Offline's portable Rust contract (`42a9e94`). The files are byte-for-byte copies; `vendor/local-ai-contract/PROVENANCE.json` records their source and SHA-256 digests. `scripts/check-shared-ai.ps1` verifies the snapshot without requiring another checkout or network access. Updates must be reviewed, copied from the canonical source, recorded in provenance and tested; the verifier is a drift check, not a signature or independent trust source.
+
+The path dependency is internal to this repository. No machine-specific path, new GitHub repository, submodule or remote fetch is required. The crate's `sha2` dependency is already used by this app. Rust 1.92 is now the declared minimum; exact-minimum testing remains separate from the installed compiler.
+
+Semantic text and image inference pass their 512-value outputs through `ai_runtime::normalize_semantic_embedding`, which uses shared validation to reject nonfinite, zero and wrong-length vectors. Norm accumulation is float64, avoiding overflow/underflow for finite float32 inputs. Originals are not mutated. A native regression exercises invalid and extreme values. Existing text/image model pins, preprocessing, runtime provider policy and index formats remain intact; no private storage is shared with Offline.
+
+This adopts vector validation, not shared model loading or interchangeable indexes. The shared verifier's 1 GiB asset ceiling differs from this app's 2 GiB limit, and the applications' YuNet pins differ. Do not substitute their loaders blindly. Actual shared model identity, scoring and common text/image inference acceptance remain future work. No private photo or archive fixtures were introduced.
+
+Validation: nine vendored crate tests, 115 native tests (six optional tests ignored), 78 frontend tests, TypeScript, production frontend build, rustfmt, Clippy with warnings denied, and the native Windows debug app build pass locally. Vendored fingerprints match. The vendored README preserves upstream snapshot context; this document describes current Open Photo adoption. No remote CI, installer/release build, live bundled-model acceptance or recognition-accuracy claim is included in these results.

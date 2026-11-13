@@ -5,6 +5,13 @@ use ort::session::builder::SessionBuilder;
 use serde::Serialize;
 use std::sync::OnceLock;
 
+pub(crate) fn normalize_semantic_embedding(data: &[f32]) -> Result<Vec<f32>, String> {
+    let values: Vec<f64> = data.iter().map(|value| f64::from(*value)).collect();
+    local_ai_contract::validate_vector(&values, 512).map_err(|error| error.to_string())?;
+    let norm = values.iter().map(|value| value * value).sum::<f64>().sqrt();
+    Ok(values.iter().map(|value| (value / norm) as f32).collect())
+}
+
 pub(crate) fn environment() -> Result<ort::environment::Environment, String> {
     // ORT rc.15 permits one environment per process, including after a session
     // drops. Keep it alive and share it across images, text, People, and OCR.
@@ -67,6 +74,22 @@ pub fn ai_runtime_status() -> AiRuntimeStatus {
 #[cfg(test)]
 mod tests {
     use super::normalized_device;
+    #[test]
+    fn semantic_outputs_reject_invalid_values_and_normalize_large_finite_values() {
+        for bad in [
+            vec![0.0; 512],
+            vec![f32::NAN; 512],
+            vec![f32::INFINITY; 512],
+            vec![1.0; 511],
+        ] {
+            assert!(super::normalize_semantic_embedding(&bad).is_err());
+        }
+        let input = vec![f32::MAX; 512];
+        let output = super::normalize_semantic_embedding(&input).unwrap();
+        assert!(output.iter().all(|value| value.is_finite() && *value > 0.0));
+        assert!((output.iter().map(|value| value * value).sum::<f32>() - 1.0).abs() < 1e-5);
+        assert!(input.iter().all(|value| *value == f32::MAX));
+    }
     #[test]
     fn inference_environment_is_reusable_and_shared_across_threads() {
         let threads: Vec<_> = (0..4)

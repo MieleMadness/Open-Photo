@@ -1,0 +1,12 @@
+[package]
+name = "local-ai-contract"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.92"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+sha2 = "0.10"

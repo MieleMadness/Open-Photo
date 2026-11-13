@@ -63,6 +63,8 @@ jobs:
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-shared-ai.ps1
+      - run: cargo test --manifest-path vendor/local-ai-contract/Cargo.toml
 
   windows:
     name: Build on Windows

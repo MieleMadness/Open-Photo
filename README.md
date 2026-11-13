@@ -1,4 +1,4 @@
-> Development update: **0.56.3** starts Phase 7 with **Video projects**: a saved multi-video media bin, source previews, duplicate detection, project-file import/copy, and per-video relinking. Existing single-video editing/export remains available in the Library. Timeline assembly and combined export are the next milestones.
+> Development update: **0.56.4** adopts shared AI output validation for semantic text/image inference and hardens normalization. See [shared AI adoption](docs/SHARED_AI_ADOPTION.md). Phase 7 multi-video project work remains available; timeline assembly and combined export are pending.
 
 
 # Open-Photo
@@ -544,7 +544,7 @@ Workspace activation now clears the prior library’s scan summary and invalidat
 
 Generated video exports and compatible previews now include regular H.264 keyframes so long recordings can seek without decoding from the beginning. Original source files remain unchanged.
 
-### Multi-video project media bin in 0.56.3
+### Multi-video project media bin in 0.56.4
 
 Open **Video projects**, choose a library folder, then **New multi-video project…** and select short videos inside that folder. Add up to 50 distinct source videos, select a source to preview it, rename/autosave the project, reopen a saved project, save a portable project copy, or relink an original with identical contents. Removing a video from a project keeps the source file unchanged. Files from subfolders are supported; sources from unrelated library roots are not combined in this first milestone.
 

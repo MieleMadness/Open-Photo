@@ -1,3 +1,10 @@
+# 0.56.4 — Shared AI validation adoption
+
+- Vendor the reviewed portable `local-ai-contract` snapshot from Offline with source-commit and per-file SHA-256 provenance. Add a fingerprint check and standalone crate tests to on-demand native validation.
+- Route semantic text and image outputs through common finite/nonzero/exact-dimension validation. Accumulate normalization in float64 to prevent float32 overflow for large finite tensors.
+- Preserve existing model pins, prompts, image preprocessing, device policy, index formats and storage. The shared asset verifier and model-space identity are not activated here; Open Photo's 2 GiB loading policy is unchanged.
+- Add native regression coverage for NaN, infinity, zero and wrong-size outputs, large finite values and input preservation.
+
 # 0.56.3 — Phase 7 multi-video project media bin
 
 - Add Video projects with folder-scoped multi-video drafts, multi-file import, a selectable media bin, original-source previews, and duplicate detection by verified content hash.
