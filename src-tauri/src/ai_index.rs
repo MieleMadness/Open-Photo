@@ -316,6 +316,7 @@ impl Worker {
                 crate::video_semantic::IndexWorker::new(
                     device,
                     engine.ok_or("Video engine unavailable")?,
+                    fence,
                 )?,
             ))),
             "semantic" => Ok(Self::Semantic(Box::new(
@@ -341,14 +342,7 @@ impl Worker {
             Self::People(w) => w
                 .process(&j.root, &j.path, j.modified, j.bytes)
                 .map(|_| true),
-            Self::Video(w) => w.process(
-                &j.root,
-                &j.path,
-                j.modified,
-                j.bytes,
-                || fence.cancelled(),
-                fence,
-            ),
+            Self::Video(w) => w.process(&j.root, &j.path, j.modified, j.bytes, fence),
         };
         if fence.cancelled() {
             return Ok(false);

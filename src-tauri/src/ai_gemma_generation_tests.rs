@@ -34,15 +34,15 @@ fn background_generation_cancels_loading_and_image_stages() {
         image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(64, 64, image::Rgb([255, 0, 0])))
     };
     let mut points = Vec::new();
-    let error = session
-        .image_checked(image(), |point| {
-            points.push(point);
-            if point == Checkpoint::VisionFinished {
-                invalidate();
-            }
-            fence.check()
-        })
-        .unwrap_err();
+    let error = crate::ai_inference::run_semantic_dynamic_checked(&mut session, image(), |point| {
+        points.push(point);
+        if point == Checkpoint::VisionFinished {
+            invalidate();
+        }
+        fence.check()
+    })
+    .err()
+    .unwrap();
     assert_eq!(error, "AI indexing generation cancelled");
     assert!(!points.contains(&Checkpoint::ImageText));
     assert!(fence
@@ -74,6 +74,7 @@ fn background_generation_cancels_loading_and_image_stages() {
     assert!(max_delta < 1e-7);
     let report = serde_json::json!({
         "appVersion": env!("CARGO_PKG_VERSION"), "syntheticOnly": true,
+        "dynamicFrameAdapter": true,
         "loadCheckpoints": format!("{load_points:?}"),
         "imageCheckpoints": format!("{points:?}"),
         "cancelledBeforeEnvironment": true, "imageTextSkipped": true,

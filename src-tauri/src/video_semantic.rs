@@ -172,11 +172,18 @@ pub(crate) struct IndexWorker {
     plan: Option<Plan>,
 }
 impl IndexWorker {
-    pub(crate) fn new(device: &str, engine: PathBuf) -> Result<Self, String> {
+    pub(crate) fn new(
+        device: &str,
+        engine: PathBuf,
+        fence: &crate::ai_index::GenerationFence,
+    ) -> Result<Self, String> {
+        fence.check()?;
         video_engine::tool(&engine, "ffmpeg")?;
+        let session = ai_inference::semantic_image_session_checked(Some(device), || fence.check())?;
+        fence.check()?;
         Ok(Self {
             db: ai_embeddings::database()?,
-            session: ai_inference::semantic_image_session(Some(device))?,
+            session,
             engine,
             plan: None,
         })
@@ -188,11 +195,13 @@ impl IndexWorker {
         path: &str,
         modified: i64,
         bytes: u64,
-        cancel: impl Fn() -> bool,
         fence: &crate::ai_index::GenerationFence,
     ) -> Result<bool, String> {
+        fence.check()?;
+        let cancel = || fence.cancelled();
         crate::ai_index::verify_source(root, path, modified, bytes)?;
         let version = crate::source_version::capture(root, path)?;
+        fence.check()?;
         let model = key();
         let publication = VideoPublication {
             root,
@@ -223,6 +232,7 @@ impl IndexWorker {
             )
             .map_err(|e| e.to_string())?;
             tx.execute("INSERT INTO ai_staged_versions VALUES(?1,?2,?3) ON CONFLICT(root,path) DO UPDATE SET version=excluded.version", params![root,path,version]).map_err(|e| e.to_string())?;
+            fence.check()?;
             tx.commit().map_err(|e| e.to_string())?;
         }
         if !self.plan.as_ref().is_some_and(|p| {
@@ -233,7 +243,8 @@ impl IndexWorker {
                 && p.version == version
         }) {
             let source = crate::media_stream::validated_video(root, path)?;
-            let info = video_probe::probe(&self.engine, &source, &cancel)?;
+            let info = video_probe::probe(&self.engine, &source, cancel)?;
+            fence.check()?;
             if info.hdr {
                 return Err("HDR video content indexing needs tested tone mapping".into());
             }
@@ -248,6 +259,7 @@ impl IndexWorker {
                 positions,
             });
         }
+        fence.check()?;
         self.db.execute("DELETE FROM video_frame_work WHERE root=?1 AND path=?2 AND (modified!=?3 OR bytes!=?4 OR model!=?5)",params![root,path,modified,bytes,model]).map_err(|e|e.to_string())?;
         let next = self
             .db
@@ -269,8 +281,9 @@ impl IndexWorker {
             &source,
             plan.info.video_stream,
             seconds,
-            &cancel,
+            cancel,
         )?;
+        fence.check()?;
         let sig = signature(&image);
         let duplicate = {
             let mut stmt=self.db.prepare("SELECT hash,r,g,b FROM video_frame_work WHERE root=?1 AND path=?2 AND vector IS NOT NULL").map_err(|e|e.to_string())?;
@@ -284,6 +297,7 @@ impl IndexWorker {
                 .map_err(|e| e.to_string())?;
             let mut found = false;
             for row in rows {
+                fence.check()?;
                 if similar(sig, row.map_err(|e| e.to_string())?) {
                     found = true;
                     break;
@@ -294,7 +308,10 @@ impl IndexWorker {
         let vector = if duplicate {
             None
         } else {
-            let result = ai_inference::run_semantic_dynamic(&mut self.session, image)?;
+            let result =
+                ai_inference::run_semantic_dynamic_checked(&mut self.session, image, |_| {
+                    fence.check()
+                })?;
             Some(
                 result
                     .values
@@ -303,11 +320,10 @@ impl IndexWorker {
                     .collect::<Vec<_>>(),
             )
         };
-        if cancel() {
-            return Err("Video indexing cancelled".into());
-        }
+        fence.check()?;
         crate::ai_index::verify_source(root, path, modified, bytes)?;
         crate::source_version::verify(root, path, &version)?;
+        fence.check()?;
         self.db.execute("INSERT OR REPLACE INTO video_frame_work VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",params![root,path,modified,bytes,model,next,seconds,sig.0 as i64,sig.1[0],sig.1[1],sig.1[2],vector]).map_err(|e|e.to_string())?;
         if next + 1 == plan.positions.len() {
             publication.stage(&mut self.db)?.commit_if_current(fence)
@@ -375,6 +391,15 @@ mod publication_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancelled_video_worker_stops_before_engine_models_or_database() {
+        let (fence, invalidate) = crate::ai_index::test_generation_fence();
+        invalidate();
+        let error = IndexWorker::new("cpu", PathBuf::from("unavailable-engine"), &fence)
+            .err()
+            .unwrap();
+        assert_eq!(error, "AI indexing generation cancelled");
+    }
     fn fixture() -> (PathBuf, PathBuf, PathBuf) {
         let engine = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/video-engine");
         let folder =
@@ -449,13 +474,21 @@ mod tests {
             engine: engine.clone(),
             plan: None,
         };
-        let (fence, _invalidate) = crate::ai_index::test_generation_fence();
-        assert!(!worker
-            .process(root, path, modified, bytes, || false, &fence)
-            .unwrap());
-        assert!(worker
-            .process(root, path, modified, bytes, || true, &fence)
-            .is_err());
+        let (fence, invalidate) = crate::ai_index::test_generation_fence();
+        assert!(!worker.process(root, path, modified, bytes, &fence).unwrap());
+        invalidate();
+        assert_eq!(
+            worker
+                .process(
+                    "unavailable-root",
+                    "unavailable.mp4",
+                    modified,
+                    bytes,
+                    &fence
+                )
+                .unwrap_err(),
+            "AI indexing generation cancelled"
+        );
         assert_eq!(
             worker
                 .db
@@ -474,11 +507,9 @@ mod tests {
             plan: None,
         };
         let mut complete = false;
+        let (fence, _invalidate) = crate::ai_index::test_generation_fence();
         for _ in 0..3 {
-            if worker
-                .process(root, path, modified, bytes, || false, &fence)
-                .unwrap()
-            {
+            if worker.process(root, path, modified, bytes, &fence).unwrap() {
                 complete = true;
                 break;
             }

@@ -1,8 +1,14 @@
+## Sampled-video Gemma cancellation — local 0.56.150
+
+Video construction and frame inference now use generation-aware shared Gemma callbacks. A single fence drives admission, existing FFmpeg cancellation and final publication; checks also surround source/probe/decode/deduplication/staging work. Active graph calls and source hashing remain non-preemptive. See [scope and verification](VIDEO_GEMMA_CHECKPOINTS_0_56_150.md).
+
+Next: review direct/batch admission and People/OCR publication, then settle aggregate CPU/host thread-pool policy before Offline native-adapter adoption. Intermediate staging is still cooperatively checked rather than atomically generation-fenced. Representative 512/768 quality and installed release gates remain open.
+
 ## Generation-fenced sampled-video publication — local 0.56.149
 
 Both final sampled-video cache-publication paths now admit their SQLite commit under the background indexing generation. Stale/busy control or commit failure rolls back searchable frames, video state, source-version ledger and staging cleanup together. Existing source checks stay outside the control lock; invisible staging remains resumable. See [scope and verification](VIDEO_PUBLICATION_0_56_149.md).
 
-Next: review video loader/inference cancellation and remaining direct/batch/People/OCR admission/publication, then settle aggregate CPU/host thread-pool policy before Offline native-adapter adoption. Representative 512/768 quality and installed release gates remain open.
+The subsequent 0.56.150 checkpoint connects video loader/inference cancellation. Remaining direct/batch/People/OCR admission/publication and aggregate CPU/host thread-pool policy remain next before Offline native-adapter adoption. Representative 512/768 quality and installed release gates remain open.
 
 ## Foreground Gemma search checkpoints — local 0.56.148
 

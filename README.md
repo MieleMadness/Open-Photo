@@ -1,3 +1,7 @@
+## Video Gemma cancellation checkpoints — local 0.56.150
+
+Sampled-video workers now pass their generation fence into Gemma loading and frame inference, with checks before source access and around probe/decode/staging work. Cancellation after vision skips the following text graph; final searchable-cache publication keeps its existing fence. Active ONNX calls remain non-preemptive. See [scope and verification](docs/VIDEO_GEMMA_CHECKPOINTS_0_56_150.md).
+
 ## Generation-fenced video publication — local 0.56.149
 
 Sampled-video embeddings now admit their final searchable-cache transaction under the background indexing generation. An obsolete or busy generation rolls back frame replacement, video state, source-version publication and staging cleanup together, leaving the prior cache and resumable staging intact. See [scope and verification](docs/VIDEO_PUBLICATION_0_56_149.md).

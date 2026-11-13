@@ -1,3 +1,8 @@
+## 0.56.150 — sampled-video Gemma cancellation checkpoints (unreleased)
+
+- Use the video worker's generation fence for model admission, bounded verification reads, shared frame-inference boundaries and existing FFmpeg cancellation. Reject obsolete work before engine/source access and check around probe, decode, deduplication and staging operations.
+- Share the checked dynamic-image adapter between background photos and video frames. Preserve final generation-fenced publication, resumable staging, one-thread CPU execution and the same vector space. Extend generated cancellation/resume acceptance. See [scope and evidence](docs/VIDEO_GEMMA_CHECKPOINTS_0_56_150.md).
+
 ## 0.56.149 — generation-fenced sampled-video publication (unreleased)
 
 - Bind both final sampled-video publication paths to the existing background generation fence. Prepare searchable frames, video state, source-version ledger and staging cleanup together; commit only under the current generation, rolling back on invalidation, control contention or SQLite failure.
