@@ -1,5 +1,7 @@
 # Isolated Windows QA profiles
 
+The 0.56.13 follow-up extends the same generated-photo wrapper to CPU/automatic indexing and text retrieval. Both pass through the staged executable; see [provider verification](AI_PROVIDER_VERIFICATION.md) for exact results, separate ORT vision-provider attribution and remaining GPU/failure-recovery gates. The 0.56.12 record below remains the original isolation checkpoint.
+
 Development 0.56.12 adds an explicit disposable QA launch mode. Set `OPENPHOTO_QA_PROFILE_DIRECTORY` to an absolute, nonexistent directory whose parent already exists. Do not use this mode for personal libraries. Every launch requires a new directory; existing destinations, relative paths, parent traversal and setup failures stop startup with exit code 1. No normal-profile fallback is attempted.
 
 The selected directory contains:

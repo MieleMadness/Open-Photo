@@ -46,6 +46,9 @@ try{
     if(dimensions!==512)throw Error('Unexpected semantic dimensions');
     const hits=await invoke('ai_search_semantic_text',{root,query:'a colorful gradient',limit:5,device:'cpu'});
     if(hits.length!==1||hits[0].path!==path||!Number.isFinite(hits[0].score))throw Error('CPU semantic retrieval mismatch');
+    const automaticDimensions=await invoke('ai_index_semantic_image',{root,path,device:'auto'});
+    const automaticHits=await invoke('ai_search_semantic_text',{root,query:'a colorful gradient',limit:5,device:'auto'});
+    if(automaticDimensions!==512||automaticHits.length!==1||automaticHits[0].path!==path||!Number.isFinite(automaticHits[0].score)||Math.abs(automaticHits[0].score-hits[0].score)>=0.005)throw Error('Automatic/CPU semantic retrieval disagreement');
     const status=await invoke('ai_embedding_status',{root});
     if(status.indexed!==1||status.stale!==0)throw Error('Semantic database routing mismatch');
     const faces=await invoke('ai_face_index_status',{roots:[root]});
@@ -57,7 +60,7 @@ try{
     for(const [key,value] of Object.entries({'openphoto.workspaces':JSON.stringify([workspace]),'openphoto.activeWorkspace':workspace.id,'openphoto.ai.device':'cpu'}))await invoke('save_user_data',{key,value});
     const saved=await invoke('load_user_data',{legacy:{}});
     if(saved['openphoto.activeWorkspace']!==workspace.id)throw Error('Settings persistence failed');
-    return {cpuSemanticSearch:true,dimensions,score:hits[0].score,scan:true,preview:true,emptyFaceOcrVideoStores:true,customModelStoreEmpty:true,settingsPersistence:true,updatesDisabled:true};
+    return {cpuSemanticSearch:true,automaticSemanticSearch:true,dimensions,score:hits[0].score,automaticScore:automaticHits[0].score,scan:true,preview:true,emptyFaceOcrVideoStores:true,customModelStoreEmpty:true,settingsPersistence:true,updatesDisabled:true};
   })()`);
   await call('Page.reload');
   let gallery=false;
@@ -72,7 +75,7 @@ try{
   await sleep(200);
   const screenshot=await call('Page.captureScreenshot',{format:'png'});
   fs.writeFileSync(path.join(profile,'synthetic-gallery.png'),Buffer.from(screenshot.data,'base64'),{flag:'wx'});
-  const report={...result,packagedWebView2:true,galleryAfterReload:true,routedDatabases:6,previewCacheIsolated:true,webviewDirectoryPopulated:true,sourceUnchanged:true,scope:'Synthetic single-photo CPU smoke, not accuracy, GPU, private-data security or full UI acceptance'};
+  const report={...result,packagedWebView2:true,galleryAfterReload:true,routedDatabases:6,previewCacheIsolated:true,webviewDirectoryPopulated:true,sourceUnchanged:true,scope:'Synthetic single-photo CPU/automatic smoke; provider attribution requires separate ORT profiles; not accuracy, private-data security or full UI acceptance'};
   fs.writeFileSync(path.join(profile,'acceptance.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});
   console.log(JSON.stringify(report));
 }finally{socket.close();}

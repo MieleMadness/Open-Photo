@@ -1,4 +1,8 @@
-# Shared AI adoption — 0.56.12
+# Shared AI adoption — 0.56.13
+
+## DirectML options and actual provider execution
+
+Automatic session setup now disables memory patterns and parallel execution as required by DirectML. Explicit optimized synthetic acceptance confirms mixed DirectML/CPU vision execution (336/104 profiled node events), CPU/automatic semantic-vector consistency and CPU-only execution after deliberate invalid-adapter registration failure. See [provider verification](AI_PROVIDER_VERIFICATION.md) for scope and evidence. Provider availability alone is not acceleration evidence. The common setup serves semantic, face and OCR sessions, but live DirectML face/OCR acceptance and CPU retry after later execution failures remain separate work. Shared contract, pins, preprocessing and valid index identity are unchanged; Offline's runtime and encrypted storage are unchanged.
 
 ## Isolated native search acceptance
 

@@ -1,3 +1,10 @@
+# 0.56.13 — DirectML session configuration and provider verification
+
+- Explicitly disable memory patterns and parallel execution when preparing DirectML automatic sessions, as required by the provider. Preserve CPU-specific session defaults and model/index identity.
+- Add opt-in optimized synthetic acceptance comparing CPU/automatic semantic image and text outputs. Finalize ORT vision profiles to identify actual executed-node providers rather than infer acceleration from provider availability.
+- Exercise failed DirectML registration with an invalid adapter and verify CPU execution/output consistency. This does not promise retry after later session or inference failures.
+- Extend packaged WebView2 QA to index/search in automatic mode and compare its synthetic retrieval score with CPU. See `docs/AI_PROVIDER_VERIFICATION.md` for scope and reproducible commands.
+
 # 0.56.12 — Disposable native QA profiles
 
 - Add an opt-in, Windows-only fresh QA directory covering native settings/indexes/video drafts/custom models, preview cache, Tauri directories and an explicitly isolated InPrivate WebView2 session. Keep existing normal-profile locations.

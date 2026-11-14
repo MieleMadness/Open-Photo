@@ -1,5 +1,9 @@
 # Local AI search, duplicate detection and GPU acceleration
 
+## Provider execution follow-up — 0.56.13
+
+Automatic sessions now explicitly use DirectML-compatible memory/sequential options. Optimized synthetic semantic acceptance records actual DirectML and CPU vision-node execution, CPU/automatic vector consistency and CPU fallback after deliberate provider-registration failure. See [provider verification](AI_PROVIDER_VERIFICATION.md) for exact results and reproducible profiling. This partially closes the GPU acceptance gate for semantic vision on this machine; text provider attribution, face/OCR GPU execution, other hardware, throughput, low-memory pressure and retry after later session/inference failures remain open.
+
 ## Native QA isolation follow-up — 0.56.12
 
 Disposable Windows QA profiles now route settings, media/AI indexes, video drafts, custom models, previews and WebView2 away from the normal library. Reusable synthetic acceptance covers the CPU search pipeline and persisted gallery reload; see [QA profiles](QA_PROFILES.md). This enables controlled own-app testing without treating profile selection as encryption or a security boundary. Broader retrieval/recognition accuracy fixtures, GPU/fallback acceptance, low-memory measurements and matched-fixture cross-app equivalence remain separate work. Offline's protected family storage must remain encrypted and separate.

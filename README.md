@@ -1,4 +1,4 @@
-> Development update: **0.56.12** adds disposable Windows QA profiles for native settings, indexes, previews and WebView2. Existing valid 0.56.5+ semantic indexes remain usable. See [QA profiles](docs/QA_PROFILES.md) and [shared AI adoption](docs/SHARED_AI_ADOPTION.md).
+> Development update: **0.56.13** sets the session options required by DirectML automatic processing and adds explicit CPU/automatic provider profiling with generated input. Existing valid 0.56.5+ semantic indexes remain usable. See [provider verification](docs/AI_PROVIDER_VERIFICATION.md), [QA profiles](docs/QA_PROFILES.md) and [shared AI adoption](docs/SHARED_AI_ADOPTION.md).
 
 
 # Open-Photo

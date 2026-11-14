@@ -49,11 +49,25 @@ pub(crate) fn configure_session(
 ) -> Result<SessionBuilder, String> {
     match normalized_device(device)? {
         "cpu" => Ok(builder),
-        "auto" => builder
-            .with_execution_providers([DirectML::default().build().fail_silently()])
-            .map_err(|e| format!("Unable to configure DirectML execution provider: {e}")),
+        "auto" => configure_directml(builder, DirectML::default().build().fail_silently()),
         _ => unreachable!(),
     }
+}
+
+fn configure_directml(
+    builder: SessionBuilder,
+    provider: ort::ep::ExecutionProviderDispatch,
+) -> Result<SessionBuilder, String> {
+    // DirectML requires memory patterns disabled and sequential execution.
+    // fail_silently handles registration failure, not invalid session options.
+    let builder = builder
+        .with_memory_pattern(false)
+        .map_err(|e| format!("Unable to disable DirectML memory patterns: {e}"))?
+        .with_parallel_execution(false)
+        .map_err(|e| format!("Unable to select DirectML sequential execution: {e}"))?;
+    builder
+        .with_execution_providers([provider])
+        .map_err(|e| format!("Unable to configure DirectML execution provider: {e}"))
 }
 
 pub(crate) fn directml_available() -> bool {
@@ -74,6 +88,137 @@ pub fn ai_runtime_status() -> AiRuntimeStatus {
 #[cfg(test)]
 mod tests {
     use super::normalized_device;
+
+    #[test]
+    #[ignore = "explicit synthetic CPU/automatic inference with cached public models and ORT profiles"]
+    fn automatic_semantic_provider_acceptance() {
+        use std::collections::BTreeMap;
+        use std::io::Write;
+        if let Some(directory) = std::env::var_os("OPENPHOTO_AI_BUNDLE_DIRECTORY") {
+            crate::ai_models::configure_bundled_directory(directory.into());
+        }
+        // Require bundled assets explicitly; never probe a user's custom-model store.
+        let directory = std::env::var_os("OPENPHOTO_AI_BUNDLE_DIRECTORY")
+            .expect("Supply the prepared public model directory");
+        for name in [
+            "semantic.onnx",
+            "semantic-text.onnx",
+            "semantic-tokenizer.json",
+        ] {
+            assert!(std::path::Path::new(&directory).join(name).is_file());
+        }
+        let output = std::path::PathBuf::from(
+            std::env::var_os("OPENPHOTO_AI_PROVIDER_OUTPUT")
+                .expect("Supply a new evidence directory with an existing parent"),
+        );
+        std::fs::create_dir(&output).unwrap();
+        let source = output.join("generated-gradient.png");
+        image::RgbImage::from_fn(64, 48, |x, y| {
+            image::Rgb([(x * 4) as u8, (y * 5) as u8, 120])
+        })
+        .save(&source)
+        .unwrap();
+        let original = std::fs::read(&source).unwrap();
+        let root = output.to_str().unwrap();
+        let path = source.to_str().unwrap();
+        let environment = super::environment().unwrap();
+        let model = crate::ai_models::verified_model_bytes("semantic").unwrap();
+        let mut images = Vec::new();
+        let mut texts = Vec::new();
+        let mut providers = BTreeMap::new();
+        // An invalid adapter must fail registration when errors are requested.
+        assert!(super::configure_directml(
+            ort::session::Session::builder(&environment).unwrap(),
+            super::DirectML::default()
+                .with_device_id(-1)
+                .build()
+                .error_on_failure(),
+        )
+        .is_err());
+        for device in ["cpu", "auto", "registration_failure"] {
+            let builder = ort::session::Session::builder(&environment)
+                .unwrap()
+                .with_profiling(output.join(format!("{device}-vision")))
+                .unwrap();
+            let mut builder = if device == "registration_failure" {
+                super::configure_directml(
+                    builder,
+                    super::DirectML::default()
+                        .with_device_id(-1)
+                        .build()
+                        .fail_silently(),
+                )
+                .unwrap()
+            } else {
+                super::configure_session(builder, Some(device)).unwrap()
+            };
+            let mut session = builder.commit_from_memory(&model).unwrap();
+            let result =
+                crate::ai_inference::run_semantic_image_with_session(&mut session, root, path)
+                    .unwrap();
+            let profile = session.end_profiling().unwrap();
+            let events: Vec<serde_json::Value> =
+                serde_json::from_slice(&std::fs::read(profile).unwrap()).unwrap();
+            let mut counts = BTreeMap::<String, usize>::new();
+            for event in events {
+                if event["cat"] == "Node" {
+                    if let Some(provider) = event["args"]["provider"].as_str() {
+                        *counts.entry(provider.to_owned()).or_default() += 1;
+                    }
+                }
+            }
+            assert!(!counts.is_empty(), "Profiling must identify executed nodes");
+            assert!(counts.keys().all(|name| matches!(
+                name.as_str(),
+                "CPUExecutionProvider" | "DmlExecutionProvider"
+            )));
+            if device != "auto" {
+                assert_eq!(
+                    counts.keys().collect::<Vec<_>>(),
+                    vec!["CPUExecutionProvider"]
+                );
+            }
+            providers.insert(device, counts);
+            images.push(result.values);
+            drop(session);
+            if device != "registration_failure" {
+                texts.push(
+                    crate::ai_text::run_semantic_text("a colorful gradient", Some(device)).unwrap(),
+                );
+            }
+        }
+        let space = crate::ai_models::semantic_embedding_space().unwrap();
+        let cosine = |left: &[f32], right: &[f32]| {
+            let left: Vec<f64> = left.iter().map(|v| f64::from(*v)).collect();
+            let right: Vec<f64> = right.iter().map(|v| f64::from(*v)).collect();
+            space.similarity(&left, &space, &right).unwrap()
+        };
+        let image_similarity = cosine(&images[0], &images[1]);
+        let text_similarity = cosine(&texts[0], &texts[1]);
+        assert!(image_similarity > 0.999);
+        assert!(text_similarity > 0.999);
+        let fallback_similarity = cosine(&images[0], &images[2]);
+        assert!(fallback_similarity > 0.999);
+        let cpu_score = cosine(&images[0], &texts[0]);
+        let automatic_score = cosine(&images[1], &texts[1]);
+        assert!((cpu_score - automatic_score).abs() < 0.005);
+        assert_eq!(std::fs::read(&source).unwrap(), original);
+        let report = serde_json::json!({
+            "app_version":env!("CARGO_PKG_VERSION"), "debug_assertions":cfg!(debug_assertions),
+            "vision_executed_node_providers":providers, "image_cpu_auto_similarity":image_similarity,
+            "text_cpu_auto_similarity":text_similarity, "cpu_score":cpu_score, "automatic_score":automatic_score,
+            "registration_failure_cpu_similarity":fallback_similarity,
+            "source_unchanged":true, "provider_api_available":super::directml_available(),
+            "scope":"Synthetic CPU/automatic/registration-fallback comparison; profiles cover vision only; not accuracy, full GPU coverage or recovery after session/inference failure"
+        });
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output.join("acceptance.json"))
+            .unwrap();
+        file.write_all(&serde_json::to_vec_pretty(&report).unwrap())
+            .unwrap();
+    }
     #[test]
     fn semantic_outputs_reject_invalid_values_and_normalize_large_finite_values() {
         for bad in [
