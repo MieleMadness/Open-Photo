@@ -1,5 +1,9 @@
 # Local AI search, duplicate detection and GPU acceleration
 
+## Native QA isolation follow-up — 0.56.12
+
+Disposable Windows QA profiles now route settings, media/AI indexes, video drafts, custom models, previews and WebView2 away from the normal library. Reusable synthetic acceptance covers the CPU search pipeline and persisted gallery reload; see [QA profiles](QA_PROFILES.md). This enables controlled own-app testing without treating profile selection as encryption or a security boundary. Broader retrieval/recognition accuracy fixtures, GPU/fallback acceptance, low-memory measurements and matched-fixture cross-app equivalence remain separate work. Offline's protected family storage must remain encrypted and separate.
+
 ## User goals
 - Find media by phrases such as "red shirt", "sunset on the beach" or a person's name.
 - Detect byte-identical duplicates and visually similar photos/videos.

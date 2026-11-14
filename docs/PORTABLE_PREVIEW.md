@@ -1,5 +1,7 @@
 # Local Windows portable preview
 
+For development 0.56.12 and later, [isolated QA profiles](QA_PROFILES.md) provide a separate native/browser test launch. The 0.56.9 results below remain a historical checkpoint; normal launches still use the existing profile.
+
 The unsigned 0.56.9 preview is a local QA artifact, not a published release or installer. Keep the entire folder together. It includes the executable, native DLLs, `bundled-ai/` and `video-engine/`. Windows WebView2 is still required. The executable uses the normal Open Photo application profile; this folder does not provide profile isolation.
 
 ## Build and stage

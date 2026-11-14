@@ -48,10 +48,7 @@ pub(crate) const SUPPORTED_OCR_RECOGNIZER_SHA256: &str =
     "e8770c967605983d1570cdf5352041dfb68fa0c21664f49f47b155abd3e0e318";
 
 pub(crate) fn model_directory() -> Result<PathBuf, String> {
-    let dir = dirs::data_local_dir()
-        .ok_or("Local application data folder unavailable")?
-        .join("Open-Photo")
-        .join("ai-models");
+    let dir = crate::profile::data_directory()?.join("ai-models");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
 }

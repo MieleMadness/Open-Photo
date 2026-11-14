@@ -14,6 +14,7 @@ mod image_decode;
 mod index;
 mod media_jobs;
 mod media_stream;
+mod profile;
 mod safe_output;
 mod similar;
 mod user_data;
@@ -1050,8 +1051,9 @@ struct UpdaterChannelStatus {
 #[tauri::command]
 fn updater_channel_status() -> UpdaterChannelStatus {
     UpdaterChannelStatus {
-        enabled: option_env!("OPENPHOTO_UPDATER_PUBLIC_KEY")
-            .is_some_and(|key| !key.trim().is_empty()),
+        enabled: !profile::isolated()
+            && option_env!("OPENPHOTO_UPDATER_PUBLIC_KEY")
+                .is_some_and(|key| !key.trim().is_empty()),
         policy: "major-only",
     }
 }
@@ -1130,6 +1132,11 @@ fn open_video(root: String, path: String) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let mut context = tauri::generate_context!();
+    if let Err(error) = profile::configure(&mut context) {
+        eprintln!("Unable to configure application profile: {error}");
+        std::process::exit(1);
+    }
     let updater = tauri_plugin_updater::Builder::new()
         .pubkey(option_env!("OPENPHOTO_UPDATER_PUBLIC_KEY").unwrap_or(""))
         .default_version_comparator(|current, release| {
@@ -1150,6 +1157,7 @@ pub fn run() {
                 app.path().resource_dir()?.join("bundled-ai")
             };
             ai_models::configure_bundled_directory(directory);
+            profile::create_qa_windows(app)?;
             Ok(())
         })
         .plugin(tauri_plugin_dialog::init())
@@ -1235,7 +1243,7 @@ pub fn run() {
             watch::set_watched_folders,
             similar::find_similar_photos
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running Open-Photo");
 }
 

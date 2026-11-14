@@ -369,9 +369,7 @@ fn initialize(db: &Connection) -> Result<(), String> {
     tx.commit().map_err(|e| e.to_string())
 }
 pub(crate) fn database() -> Result<Connection, String> {
-    let dir = dirs::data_local_dir()
-        .ok_or("Local project storage unavailable")?
-        .join("Open-Photo");
+    let dir = crate::profile::data_directory()?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let db = Connection::open(dir.join("video-projects.sqlite")).map_err(|e| e.to_string())?;
     initialize(&db)?;

@@ -3,9 +3,7 @@ use rusqlite::{params, Connection};
 use std::collections::BTreeMap;
 
 fn database() -> Result<Connection, String> {
-    let directory = dirs::data_local_dir()
-        .ok_or("Local data directory unavailable")?
-        .join("Open-Photo");
+    let directory = crate::profile::data_directory()?;
     std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
     let db = Connection::open(directory.join("user-data.sqlite")).map_err(|e| e.to_string())?;
     db.busy_timeout(std::time::Duration::from_secs(5))

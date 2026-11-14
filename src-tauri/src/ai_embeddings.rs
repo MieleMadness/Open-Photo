@@ -12,9 +12,7 @@ pub struct EmbeddingStatus {
 }
 
 fn database() -> Result<Connection, String> {
-    let directory = dirs::data_local_dir()
-        .ok_or("Windows local data directory unavailable")?
-        .join("Open-Photo");
+    let directory = crate::profile::data_directory()?;
     std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
     let connection =
         Connection::open(directory.join("ai-embeddings.sqlite")).map_err(|e| e.to_string())?;

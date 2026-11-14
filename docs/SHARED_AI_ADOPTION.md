@@ -1,4 +1,8 @@
-# Shared AI adoption — 0.56.9
+# Shared AI adoption — 0.56.12
+
+## Isolated native search acceptance
+
+Development 0.56.12 adds fresh Windows QA profiles for native storage, preview caches, Tauri directories and explicitly built InPrivate WebView2 windows. The staged release now passes actual packaged-WebView2 settings/scan/preview checks, CPU semantic image indexing/text retrieval, all six database paths and persisted synthetic-gallery reload. Profile reuse and browser storage conflicts reject with exit 1. See [QA profiles](QA_PROFILES.md) for reproducible checks, the failed window-config isolation gate and correction, and remaining scope. Normal storage locations and valid semantic indexes remain compatible; no private storage is shared with Offline. This does not establish GPU behavior, accuracy, low-memory performance or cross-app equivalence.
 
 ## Local release follow-up
 

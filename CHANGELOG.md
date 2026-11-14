@@ -1,3 +1,10 @@
+# 0.56.12 — Disposable native QA profiles
+
+- Add an opt-in, Windows-only fresh QA directory covering native settings/indexes/video drafts/custom models, preview cache, Tauri directories and an explicitly isolated InPrivate WebView2 session. Keep existing normal-profile locations.
+- Refuse existing or invalid destinations and conflicting browser-data overrides before opening a window. Stop on setup errors; disable updates during QA.
+- Add reusable synthetic-image native acceptance for settings, scanning, previews, CPU semantic indexing/search, database routing and persisted gallery reload. Verify actual rejection of profile reuse and browser-profile conflicts.
+- Correct the failed 0.56.10 GUI gate: the installed runtime omitted the browser directory during window-config conversion. Use the direct window builder. Correct the subsequent strict-lint failure under 0.56.12; neither rejected candidate was published. See `docs/QA_PROFILES.md` for scope and limitations.
+
 # 0.56.9 — Load exact verified AI bytes
 
 - QA follow-up: verify the normal local Windows release build, audit an unsigned portable preview against pinned model/video assets and native runtime metadata, and pass optimized CPU acceptance using its staged models. Add a reusable PowerShell 7 resource checker and document remaining GUI/GPU/low-memory gates in `docs/PORTABLE_PREVIEW.md`. Runtime source/version are unchanged by this follow-up.

@@ -9,7 +9,7 @@ const MAX_DISK_ITEMS: usize = 256;
 const MAX_CACHED_BYTES: usize = 8 * 1024 * 1024;
 
 fn directory() -> Option<PathBuf> {
-    let path = dirs::cache_dir()?.join("Open-Photo").join("previews-v1");
+    let path = crate::profile::cache_directory()?.join("previews-v1");
     fs::create_dir_all(&path).ok()?;
     Some(path)
 }

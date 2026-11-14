@@ -1,4 +1,4 @@
-> Development update: **0.56.9** loads AI models and tokenizer data from exact verified bytes, closing the previous check-then-reopen gap. Existing valid 0.56.5+ semantic indexes remain usable. See [shared AI adoption](docs/SHARED_AI_ADOPTION.md).
+> Development update: **0.56.12** adds disposable Windows QA profiles for native settings, indexes, previews and WebView2. Existing valid 0.56.5+ semantic indexes remain usable. See [QA profiles](docs/QA_PROFILES.md) and [shared AI adoption](docs/SHARED_AI_ADOPTION.md).
 
 
 # Open-Photo
