@@ -1,4 +1,14 @@
-# Shared AI adoption — 0.56.5
+# Shared AI adoption — 0.56.7
+
+## Production shared ranking
+
+Photo similarity and text-to-photo search now use the shared model-aware similarity implementation. Database queries first select only the current complete model-space revision, and the scorer independently checks that revision against the approved space before comparing exact-dimension vectors. Invalid, zero and nonfinite values reject before result sorting. Max-based scaling avoids overflow/underflow for extreme finite values and returns bounded finite cosine scores.
+
+This reuses the 0.56.5 identity; current valid 0.56.5 indexes do not need another rebuild for this ranking-only change. Older vision-only indexes still need reindexing as described below. No model, prompt, embedding output, asset-loading policy, schema or private-data storage change is introduced. Open Photo adopts production shared scoring here; Offline's scorer is unchanged, so cross-app output/index interchangeability is not implied.
+
+The first locked native command detected the unsynchronized version in Cargo.lock before running tests. Metadata was corrected under patch 0.56.7; no dependency checks were bypassed.
+
+Final 0.56.7 verification passes 117 native tests (six optional ignored), 78 frontend tests, TypeScript/production frontend build, rustfmt, strict Clippy, snapshot fingerprints and native Windows debug build. Explicit real CPU acceptance also passes with seven cached public assets and generated images: the exact production scoring helper agrees with shared similarity within 1e-6, output norms/repeat consistency remain valid, and face/OCR/source-preservation checks pass. No private fixture, download, remote CI or installer/release build was involved. The ten shared-library tests were not repeated for this app-only adapter change; their snapshot is unchanged. GPU/fallback, accuracy, full search-UI acceptance and cross-app output equivalence remain separate verification gates.
 
 ## Production semantic cache identity
 

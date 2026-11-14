@@ -225,22 +225,21 @@ fn decode_f32(bytes: &[u8]) -> Result<Vec<f32>, String> {
         .collect())
 }
 
-fn cosine_similarity(left: &[f32], right: &[f32]) -> Result<f32, String> {
-    if left.len() != right.len() || left.is_empty() {
-        return Err("Embedding dimensions do not match".into());
+pub(crate) fn score_current_embeddings(
+    space: &local_ai_contract::EmbeddingSpace,
+    revision: &str,
+    left: &[f32],
+    right: &[f32],
+) -> Result<f32, String> {
+    if space.revision() != revision {
+        return Err("Semantic embedding-space identity changed. Reindex before searching.".into());
     }
-    let mut dot = 0.0_f32;
-    let mut left_norm = 0.0_f32;
-    let mut right_norm = 0.0_f32;
-    for (a, b) in left.iter().zip(right.iter()) {
-        dot += a * b;
-        left_norm += a * a;
-        right_norm += b * b;
-    }
-    if left_norm == 0.0 || right_norm == 0.0 {
-        return Err("Cannot compare zero-length embedding vectors".into());
-    }
-    Ok(dot / (left_norm.sqrt() * right_norm.sqrt()))
+    let left: Vec<f64> = left.iter().map(|value| f64::from(*value)).collect();
+    let right: Vec<f64> = right.iter().map(|value| f64::from(*value)).collect();
+    space
+        .similarity(&left, space, &right)
+        .map(|score| score as f32)
+        .map_err(|error| error.to_string())
 }
 
 #[derive(Serialize)]
@@ -257,6 +256,7 @@ pub fn ai_find_similar_by_photo(
 ) -> Result<Vec<SemanticMatch>, String> {
     let limit = limit.clamp(1, 100);
     let current_sha = crate::ai_models::validate_supported_clip_vision()?;
+    let space = crate::ai_models::semantic_embedding_space()?;
     let db = database()?;
     let query_blob: Vec<u8> = db
         .query_row(
@@ -289,7 +289,7 @@ pub fn ai_find_similar_by_photo(
         }
         matches.push(SemanticMatch {
             path: candidate_path,
-            score: cosine_similarity(&query, &candidate)?,
+            score: score_current_embeddings(&space, &current_sha, &query, &candidate)?,
         });
     }
     matches.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -305,6 +305,7 @@ pub fn ai_search_semantic_text(
     device: Option<String>,
 ) -> Result<Vec<SemanticMatch>, String> {
     let current_key = crate::ai_models::validate_supported_clip_bundle()?;
+    let space = crate::ai_models::semantic_embedding_space()?;
     let query_vector = crate::ai_text::run_semantic_text(&query, device.as_deref())?;
     let db = database()?;
     let mut statement = db
@@ -327,7 +328,7 @@ pub fn ai_search_semantic_text(
         }
         matches.push(SemanticMatch {
             path: candidate_path,
-            score: cosine_similarity(&query_vector, &candidate)?,
+            score: score_current_embeddings(&space, &current_key, &query_vector, &candidate)?,
         });
     }
     matches.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -363,7 +364,7 @@ pub fn ai_embedding_status(root: String) -> Result<EmbeddingStatus, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cosine_similarity, decode_f32, encode_f32};
+    use super::{decode_f32, encode_f32, score_current_embeddings};
 
     #[test]
     fn legacy_identity_is_stale_until_explicit_reindex() {
@@ -402,10 +403,37 @@ mod tests {
 
     #[test]
     fn cosine_similarity_ranks_identical_vectors_highest() {
-        let identical = cosine_similarity(&[1.0, 0.0], &[1.0, 0.0]).unwrap();
-        let orthogonal = cosine_similarity(&[1.0, 0.0], &[0.0, 1.0]).unwrap();
+        let space = crate::ai_models::semantic_embedding_space().unwrap();
+        let mut left = vec![0.0; 512];
+        left[0] = 1.0;
+        let mut right = vec![0.0; 512];
+        right[1] = 1.0;
+        let identical = score_current_embeddings(&space, &space.revision(), &left, &left).unwrap();
+        let orthogonal =
+            score_current_embeddings(&space, &space.revision(), &left, &right).unwrap();
         assert!(identical > orthogonal);
         assert!((identical - 1.0).abs() < 0.0001);
+    }
+    #[test]
+    fn shared_ranking_rejects_stale_keys_and_invalid_vectors_and_handles_extremes() {
+        let space = crate::ai_models::semantic_embedding_space().unwrap();
+        let vector = vec![f32::MAX; 512];
+        assert!(score_current_embeddings(&space, "legacy-model-key", &vector, &vector).is_err());
+        for bad in [
+            vec![f32::NAN; 512],
+            vec![f32::INFINITY; 512],
+            vec![0.0; 512],
+            vec![1.0; 511],
+        ] {
+            assert!(score_current_embeddings(&space, &space.revision(), &vector, &bad).is_err());
+            assert!(score_current_embeddings(&space, &space.revision(), &bad, &vector).is_err());
+        }
+        assert!(
+            (score_current_embeddings(&space, &space.revision(), &vector, &vector).unwrap() - 1.0)
+                .abs()
+                < 1e-6
+        );
+        assert!(vector.iter().all(|value| *value == f32::MAX));
     }
 
     #[test]

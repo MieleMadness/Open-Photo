@@ -1,4 +1,4 @@
-> Development update: **0.56.5** uses complete shared model identities for semantic indexing and queries. **Reindex existing semantic entries after updating**; original photos and stored rows are preserved. See [shared AI adoption](docs/SHARED_AI_ADOPTION.md).
+> Development update: **0.56.7** uses shared model-aware scoring for photo similarity and text-to-photo search. Existing valid 0.56.5 indexes remain usable; older semantic entries require reindexing. See [shared AI adoption](docs/SHARED_AI_ADOPTION.md).
 
 
 # Open-Photo

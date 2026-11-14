@@ -1,3 +1,13 @@
+# 0.56.7 — Synchronize scoring-update lockfile
+
+- Synchronize the app version and Cargo lockfile after the first locked native gate rejected the pending version update. Verify the shared-scoring change with the corrected development patch.
+
+# 0.56.6 — Shared semantic ranking
+
+- Route photo similarity and text-to-photo ranking through the shared model-aware scorer after current-revision database filtering. Require the production model-space revision and exact supported vector dimensions.
+- Reject nonfinite, zero and incompatible vectors before ranking; avoid overflow/underflow using the shared stable cosine implementation. Preserve model pins, current index identity, source images and database schema.
+- Add native ranking regressions for stale keys, invalid vectors, extreme finite values, known directions and input preservation. Explicit real-model acceptance now checks the production ranking helper too.
+
 # 0.56.5 — Complete semantic cache identity
 
 - Use the shared model-space revision for semantic image indexing and text queries. The key now covers the ordered text/vision pair, tokenizer, preprocessing revision and dimensions rather than vision weights alone.
