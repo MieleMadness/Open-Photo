@@ -1,8 +1,14 @@
+## Generation-fenced background People cache publication — local 0.56.152
+
+Background face-cache commits now use the indexing generation for embeddings, index state and source ledger together. Refused commits roll back and leave work pending; reviewed identity/assignment tables and grouping operations are unchanged. See [scope and verification](PEOPLE_PUBLICATION_0_56_152.md).
+
+Next: review direct/batch admission and OCR/People model-loading/per-region cancellation, then settle aggregate CPU/host thread-pool policy before Offline native-adapter adoption. Separate People grouping writes and intermediate video staging are outside these final-cache fences. Representative 512/768 quality and installed release gates remain open.
+
 ## Generation-fenced background OCR publication — local 0.56.151
 
 Background OCR now gates its final text/regions/model-keys/source-ledger transaction under the indexing generation. Stale/busy control rolls it back and leaves pending work; source verification remains outside the control lock and direct/batch behavior stays unchanged. See [scope and verification](OCR_PUBLICATION_0_56_151.md).
 
-Next: fence background People publication, then review remaining direct/batch admission and OCR/People cancellation. Aggregate CPU/host thread-pool policy, Offline native-adapter adoption, representative 512/768 quality and installed release gates remain open.
+The subsequent 0.56.152 checkpoint fences background People face-cache publication. Remaining direct/batch admission and OCR/People cancellation remain next. Aggregate CPU/host thread-pool policy, Offline native-adapter adoption, representative 512/768 quality and installed release gates remain open.
 
 ## Sampled-video Gemma cancellation — local 0.56.150
 

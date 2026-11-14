@@ -1,3 +1,8 @@
+## 0.56.152 — generation-fenced background People cache publication (unreleased)
+
+- Prepare face embedding replacement, index state and source-version ledger as one transaction; gate the background worker's final commit on its indexing generation. Refused publication rolls back and leaves work pending for retry.
+- Preserve reviewed person IDs/names/face assignments, separate grouping behavior, direct/batch publication, source verification, models and serialization. Add real-SQLite stale/busy/success/failure/source-replacement and no-face-result regressions. See [scope and evidence](docs/PEOPLE_PUBLICATION_0_56_152.md).
+
 ## 0.56.151 — generation-fenced background OCR publication (unreleased)
 
 - Prepare OCR text, region JSON, detector/recognizer keys and source-version ledger in one transaction; gate the background worker's final commit on its current indexing generation. Preserve the old result on invalidation, contention or commit failure, and return incomplete work for retry rather than marking it indexed.

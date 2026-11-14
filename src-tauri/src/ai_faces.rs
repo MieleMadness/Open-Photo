@@ -595,40 +595,85 @@ fn store_faces(
     faces: &[FaceRecord],
     version: &str,
 ) -> Result<(), String> {
-    let transaction = db.transaction().map_err(|e| e.to_string())?;
-    transaction
-        .execute(
-            "DELETE FROM face_embeddings WHERE root=?1 AND path=?2",
-            params![root, path],
-        )
-        .map_err(|e| e.to_string())?;
-    for (face_index, face) in faces.iter().enumerate() {
+    FacePublication {
+        root,
+        path,
+        modified,
+        detector_key,
+        embedder_key,
+        faces,
+        version,
+    }
+    .stage(db)?
+    .commit()
+}
+struct FacePublication<'a> {
+    root: &'a str,
+    path: &'a str,
+    modified: i64,
+    detector_key: &'a str,
+    embedder_key: &'a str,
+    faces: &'a [FaceRecord],
+    version: &'a str,
+}
+struct PreparedFacePublication<'db> {
+    transaction: rusqlite::Transaction<'db>,
+}
+impl PreparedFacePublication<'_> {
+    fn commit(self) -> Result<(), String> {
+        self.transaction.commit().map_err(|e| e.to_string())
+    }
+    fn commit_if_current(self, fence: &crate::ai_index::GenerationFence) -> Result<bool, String> {
+        fence
+            .commit(|| self.commit())
+            .map(|result| result.is_some())
+    }
+}
+impl FacePublication<'_> {
+    fn stage<'db>(&self, db: &'db mut Connection) -> Result<PreparedFacePublication<'db>, String> {
+        let Self {
+            root,
+            path,
+            modified,
+            detector_key,
+            embedder_key,
+            faces,
+            version,
+        } = *self;
+        let transaction = db.transaction().map_err(|e| e.to_string())?;
         transaction
             .execute(
-                "INSERT INTO face_embeddings(
+                "DELETE FROM face_embeddings WHERE root=?1 AND path=?2",
+                params![root, path],
+            )
+            .map_err(|e| e.to_string())?;
+        for (face_index, face) in faces.iter().enumerate() {
+            transaction
+                .execute(
+                    "INSERT INTO face_embeddings(
                     root,path,face_index,modified_unix,detector_key,embedder_key,
                     x,y,width,height,score,landmarks,dimensions,vector
                  ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
-                params![
-                    root,
-                    path,
-                    face_index as i64,
-                    modified,
-                    detector_key,
-                    embedder_key,
-                    face.detection.x,
-                    face.detection.y,
-                    face.detection.width,
-                    face.detection.height,
-                    face.detection.score,
-                    encode_f32(&face.detection.landmarks),
-                    face.embedding.len() as i64,
-                    encode_f32(&face.embedding)
-                ],
-            )
-            .map_err(|e| e.to_string())?;
-    }
-    transaction
+                    params![
+                        root,
+                        path,
+                        face_index as i64,
+                        modified,
+                        detector_key,
+                        embedder_key,
+                        face.detection.x,
+                        face.detection.y,
+                        face.detection.width,
+                        face.detection.height,
+                        face.detection.score,
+                        encode_f32(&face.detection.landmarks),
+                        face.embedding.len() as i64,
+                        encode_f32(&face.embedding)
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        transaction
         .execute(
             "INSERT INTO face_index_state(root,path,modified_unix,detector_key,embedder_key,faces)
              VALUES(?1,?2,?3,?4,?5,?6)
@@ -647,9 +692,13 @@ fn store_faces(
             ],
         )
         .map_err(|e| e.to_string())?;
-    crate::source_version::publish(&transaction, root, path, version)?;
-    transaction.commit().map_err(|e| e.to_string())
+        crate::source_version::publish(&transaction, root, path, version)?;
+        Ok(PreparedFacePublication { transaction })
+    }
 }
+#[cfg(test)]
+#[path = "ai_face_publication_tests.rs"]
+mod publication_tests;
 
 fn index_batch_blocking(
     root: String,
@@ -1061,7 +1110,11 @@ impl IndexWorker {
         path: &str,
         modified: i64,
         bytes: u64,
-    ) -> Result<(), String> {
+        fence: &crate::ai_index::GenerationFence,
+    ) -> Result<bool, String> {
+        if fence.cancelled() {
+            return Ok(false);
+        }
         let version = crate::source_version::capture(root, path)?;
         crate::ai_index::verify_source(root, path, modified, bytes)?;
         if index_state_is_current(
@@ -1073,23 +1126,27 @@ impl IndexWorker {
             &self.second_key,
             &version,
         )? {
-            return Ok(());
+            return Ok(true);
         }
         let (processed, records) = process_image(&mut self.first, &mut self.second, root, path)?;
+        if fence.cancelled() {
+            return Ok(false);
+        }
         crate::ai_index::verify_source(root, path, modified, bytes)?;
         if processed != modified {
             return Err("The source changed during indexing; Sync the library again".into());
         }
-        store_faces(
-            &mut self.db,
+        FacePublication {
             root,
             path,
             modified,
-            &self.first_key,
-            &self.second_key,
-            &records,
-            &version,
-        )
+            detector_key: &self.first_key,
+            embedder_key: &self.second_key,
+            faces: &records,
+            version: &version,
+        }
+        .stage(&mut self.db)?
+        .commit_if_current(fence)
     }
 }
 

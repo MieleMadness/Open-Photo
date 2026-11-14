@@ -337,9 +337,7 @@ impl Worker {
         let result = match self {
             Self::Semantic(w) => w.process(&j.root, &j.path, j.modified, j.bytes, fence),
             Self::Ocr(w) => w.process(&j.root, &j.path, j.modified, j.bytes, fence),
-            Self::People(w) => w
-                .process(&j.root, &j.path, j.modified, j.bytes)
-                .map(|_| true),
+            Self::People(w) => w.process(&j.root, &j.path, j.modified, j.bytes, fence),
             Self::Video(w) => w.process(&j.root, &j.path, j.modified, j.bytes, fence),
         };
         if fence.cancelled() {

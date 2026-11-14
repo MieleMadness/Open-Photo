@@ -1,0 +1,255 @@
+use super::*;
+
+fn face(index: usize) -> FaceRecord {
+    let mut embedding = vec![0.; 128];
+    embedding[index] = 1.;
+    FaceRecord {
+        detection: FaceDetection {
+            x: 10. + index as f32,
+            y: 5.,
+            width: 15.,
+            height: 20.,
+            score: 0.9,
+            landmarks: [index as f32; 10],
+        },
+        embedding,
+    }
+}
+fn embedding_snapshot(db: &Connection) -> String {
+    db.query_row("SELECT json_group_array(json_array(face_index,modified_unix,detector_key,embedder_key,x,y,width,height,score,hex(landmarks),dimensions,hex(vector))) FROM (SELECT * FROM face_embeddings ORDER BY root,path,face_index)",[],|r|r.get(0)).unwrap()
+}
+struct Fixture {
+    directory: std::path::PathBuf,
+    root: String,
+    path: String,
+    old_version: String,
+    version: String,
+    old_embeddings: String,
+    reviewed_key: String,
+    records: Vec<FaceRecord>,
+    db: Connection,
+}
+impl Fixture {
+    fn new() -> Self {
+        let directory = std::env::temp_dir().join(format!(
+            "openphoto-people-publication-{}",
+            crate::video_project::id()
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        let source = directory.join("synthetic.jpg");
+        std::fs::write(&source, b"old face source").unwrap();
+        let root = directory.to_string_lossy().into_owned();
+        let path = source.to_string_lossy().into_owned();
+        let old_version = crate::source_version::capture(&root, &path).unwrap();
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE models(key TEXT PRIMARY KEY); INSERT INTO models VALUES('old'),('new'); CREATE TABLE face_index_state(root TEXT,path TEXT,modified_unix INTEGER,detector_key TEXT,embedder_key TEXT REFERENCES models(key) DEFERRABLE INITIALLY DEFERRED,faces INTEGER,PRIMARY KEY(root,path)); CREATE TABLE face_embeddings(root TEXT,path TEXT,face_index INTEGER,modified_unix INTEGER,detector_key TEXT,embedder_key TEXT,x REAL,y REAL,width REAL,height REAL,score REAL,landmarks BLOB,dimensions INTEGER,vector BLOB,PRIMARY KEY(root,path,face_index)); CREATE TABLE people(id TEXT PRIMARY KEY,name TEXT); CREATE TABLE person_faces(face_key TEXT PRIMARY KEY,person_id TEXT REFERENCES people(id)); INSERT INTO people VALUES('reviewed-id','Reviewed 世界');").unwrap();
+        crate::source_version::initialize(&db).unwrap();
+        let old_records = [face(0)];
+        store_faces(
+            &mut db,
+            &root,
+            &path,
+            10,
+            "old-detector",
+            "old",
+            &old_records,
+            &old_version,
+        )
+        .unwrap();
+        let reviewed_key = face_key("old", &encode_f32(&old_records[0].embedding));
+        db.execute(
+            "INSERT INTO person_faces VALUES(?1,'reviewed-id')",
+            [&reviewed_key],
+        )
+        .unwrap();
+        let old_embeddings = embedding_snapshot(&db);
+        std::fs::write(&source, b"new face source").unwrap();
+        let version = crate::source_version::capture(&root, &path).unwrap();
+        assert_ne!(old_version, version);
+        Self {
+            directory,
+            root,
+            path,
+            old_version,
+            version,
+            old_embeddings,
+            reviewed_key,
+            records: vec![face(1), face(2)],
+            db,
+        }
+    }
+    fn stage(&mut self) -> Result<PreparedFacePublication<'_>, String> {
+        FacePublication {
+            root: &self.root,
+            path: &self.path,
+            modified: 20,
+            detector_key: "new-detector",
+            embedder_key: "new",
+            faces: &self.records,
+            version: &self.version,
+        }
+        .stage(&mut self.db)
+    }
+    fn assert_reviewed_identity_preserved(&self) {
+        assert_eq!(
+            person_for_face(&self.db, &self.reviewed_key).unwrap(),
+            Some(("reviewed-id".into(), "Reviewed 世界".into()))
+        );
+        let people: i64 = self
+            .db
+            .query_row("SELECT COUNT(*) FROM people", [], |r| r.get(0))
+            .unwrap();
+        let assignments: i64 = self
+            .db
+            .query_row("SELECT COUNT(*) FROM person_faces", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!((people, assignments), (1, 1));
+    }
+    fn assert_preserved(&self) {
+        assert_eq!(embedding_snapshot(&self.db), self.old_embeddings);
+        let state: (i64, String, String, i64) = self
+            .db
+            .query_row(
+                "SELECT modified_unix,detector_key,embedder_key,faces FROM face_index_state",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(state, (10, "old-detector".into(), "old".into(), 1));
+        assert!(crate::source_version::matches(
+            &self.db,
+            &self.root,
+            &self.path,
+            &self.old_version
+        )
+        .unwrap());
+        assert!(self.db.is_autocommit());
+        self.assert_reviewed_identity_preserved();
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        std::fs::remove_file(&self.path).unwrap();
+        std::fs::remove_dir(&self.directory).unwrap();
+    }
+}
+
+#[test]
+fn obsolete_people_publication_preserves_embeddings_state_ledger_and_reviewed_identity() {
+    let mut fixture = Fixture::new();
+    let (fence, invalidate) = crate::ai_index::test_generation_fence();
+    let prepared = fixture.stage().unwrap();
+    invalidate();
+    assert!(!prepared.commit_if_current(&fence).unwrap());
+    fixture.assert_preserved();
+    assert_eq!(std::fs::read(&fixture.path).unwrap(), b"new face source");
+}
+
+#[test]
+fn busy_people_publication_rolls_back_for_retry() {
+    let mut fixture = Fixture::new();
+    let (fence, _invalidate) = crate::ai_index::test_generation_fence();
+    let prepared = fixture.stage().unwrap();
+    assert!(!fence
+        .with_test_control_lock(|| prepared.commit_if_current(&fence))
+        .unwrap());
+    fixture.assert_preserved();
+}
+
+#[test]
+fn current_people_publication_commits_all_faces_and_ledger_without_regrouping() {
+    let mut fixture = Fixture::new();
+    let (fence, _invalidate) = crate::ai_index::test_generation_fence();
+    assert!(fixture.stage().unwrap().commit_if_current(&fence).unwrap());
+    let state: (i64, String, String, i64) = fixture
+        .db
+        .query_row(
+            "SELECT modified_unix,detector_key,embedder_key,faces FROM face_index_state",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(state, (20, "new-detector".into(), "new".into(), 2));
+    let mut statement = fixture.db.prepare("SELECT face_index,dimensions,vector,landmarks FROM face_embeddings ORDER BY face_index").unwrap();
+    let rows: Vec<(i64, i64, Vec<u8>, Vec<u8>)> = statement
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    for (index, (face_index, dimensions, vector, landmarks)) in rows.iter().enumerate() {
+        assert_eq!((*face_index, *dimensions), (index as i64, 128));
+        assert_eq!(*vector, encode_f32(&fixture.records[index].embedding));
+        assert_eq!(
+            *landmarks,
+            encode_f32(&fixture.records[index].detection.landmarks)
+        );
+    }
+    assert!(crate::source_version::matches(
+        &fixture.db,
+        &fixture.root,
+        &fixture.path,
+        &fixture.version
+    )
+    .unwrap());
+    fixture.assert_reviewed_identity_preserved();
+    assert_eq!(std::fs::read(&fixture.path).unwrap(), b"new face source");
+}
+
+#[test]
+fn failed_people_commit_rolls_back_and_releases_generation_control() {
+    let mut fixture = Fixture::new();
+    fixture
+        .db
+        .execute("DELETE FROM models WHERE key='new'", [])
+        .unwrap();
+    let (fence, invalidate) = crate::ai_index::test_generation_fence();
+    assert!(fixture.stage().unwrap().commit_if_current(&fence).is_err());
+    fixture.assert_preserved();
+    invalidate();
+    assert!(fence.cancelled());
+}
+
+#[test]
+fn same_size_and_timestamp_replacement_refuses_people_publication() {
+    let mut fixture = Fixture::new();
+    let time = std::fs::metadata(&fixture.path)
+        .unwrap()
+        .modified()
+        .unwrap();
+    std::fs::write(&fixture.path, b"bad face source").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&fixture.path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(time))
+        .unwrap();
+    assert!(fixture.stage().is_err());
+    fixture.assert_preserved();
+    assert_eq!(std::fs::read(&fixture.path).unwrap(), b"bad face source");
+}
+
+#[test]
+fn valid_no_face_result_clears_cache_but_preserves_reviewed_identity() {
+    let mut fixture = Fixture::new();
+    fixture.records.clear();
+    let (fence, _invalidate) = crate::ai_index::test_generation_fence();
+    assert!(fixture.stage().unwrap().commit_if_current(&fence).unwrap());
+    let faces: i64 = fixture
+        .db
+        .query_row("SELECT COUNT(*) FROM face_embeddings", [], |r| r.get(0))
+        .unwrap();
+    let state: i64 = fixture
+        .db
+        .query_row("SELECT faces FROM face_index_state", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!((faces, state), (0, 0));
+    assert!(crate::source_version::matches(
+        &fixture.db,
+        &fixture.root,
+        &fixture.path,
+        &fixture.version
+    )
+    .unwrap());
+    fixture.assert_reviewed_identity_preserved();
+}

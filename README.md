@@ -1,3 +1,7 @@
+## Generation-fenced People cache publication — local 0.56.152
+
+Background People indexing now admits its final face-cache transaction under the current indexing generation. Obsolete/busy control rolls back embeddings, index state and source-version publication together, leaving work pending. Reviewed identities and grouping tables are untouched. See [scope and verification](docs/PEOPLE_PUBLICATION_0_56_152.md).
+
 ## Generation-fenced OCR publication — local 0.56.151
 
 Background OCR now admits its final text/regions/source-version transaction under the current indexing generation. Obsolete or busy control rolls back the replacement and leaves the job pending, preserving previous recognized text and region data. Direct OCR batches keep their existing behavior. See [scope and verification](docs/OCR_PUBLICATION_0_56_151.md).
