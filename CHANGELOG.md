@@ -1,5 +1,7 @@
 # 0.56.9 — Load exact verified AI bytes
 
+- QA follow-up: verify the normal local Windows release build, audit an unsigned portable preview against pinned model/video assets and native runtime metadata, and pass optimized CPU acceptance using its staged models. Add a reusable PowerShell 7 resource checker and document remaining GUI/GPU/low-memory gates in `docs/PORTABLE_PREVIEW.md`. Runtime source/version are unchanged by this follow-up.
+
 - Read model/tokenizer assets through a single read-only handle, reject unsupported/empty content and approved-hash mismatches, reserve bounded memory fallibly, and reverify the copied bytes.
 - On Windows, deny writes/deletion while verifying/copying. Load semantic, face and OCR ONNX sessions with `commit_from_memory` and parse tokenizer bytes directly, closing the previous check-then-reopen path gap.
 - Drop temporary model buffers after session creation. Preserve existing pins, 2 GiB policy, preprocessing, model-space identity, valid index compatibility and source-photo handling.

@@ -1,5 +1,11 @@
 # Shared AI adoption — 0.56.9
 
+## Local release follow-up
+
+The normal Windows release build now passes locally. An unsigned portable preview has been staged and audited: seven pinned models, eleven native DLLs and nine video binaries, with required notices. The new PowerShell 7 checker rejects unexpected root DLLs and checks video binaries against the pinned original ZIP. Optimized CPU acceptance passes using those staged models, with `debug_assertions: false` recorded in the test report. See [portable preview verification](PORTABLE_PREVIEW.md) for reproducible steps, executable digest and scope. These QA/test-only changes do not change the app version or runtime source.
+
+The app GUI was not launched because startup restores the existing native profile; WebView2 data isolation alone is insufficient. The release-mode test uses synthetic input and does not prove staged-executable GUI behavior. GPU, low-memory performance, accuracy and matched-fixture cross-app equivalence remain pending. No installer, signing, download, publication or remote workflow was involved in this follow-up.
+
 ## Exact verified-byte loading
 
 All semantic, face and OCR ONNX sessions now use the standard owned-session `commit_from_memory` API, and tokenizer parsing uses `from_bytes`. `verified_model_bytes` reads from one read-only file handle, requires a regular file, hashes under the existing 2 GiB ceiling and compares the reviewed slot pin before allocation. It rewinds that same handle, fallibly reserves bounded capacity, reads at most the observed size plus one byte and rechecks the copied buffer. Windows sharing denies writes/deletion during verification/copy; the copied bytes are independently pinned on every platform. Changing or replacing the path afterward cannot change the owned buffer loaded by the parser/runtime.
