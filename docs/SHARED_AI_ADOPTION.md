@@ -1,4 +1,8 @@
-# Shared AI adoption — 0.56.14
+# Shared AI adoption — 0.56.15
+
+## Semantic execution recovery
+
+Returned automatic semantic image/text execution errors now get at most one fresh CPU rebuild/replay through a recoverable session. Model pins are reverified when rebuilding, prepared pixels/tokens are reused, and image batches remain on the recovered CPU session. Decode/output/normalization errors do not retry; failed CPU recovery cannot loop. Model identity, preprocessing, source preservation, per-photo database writes and Offline's encrypted family storage are unchanged. See [provider verification](AI_PROVIDER_VERIFICATION.md) for controlled-fault tests, unchanged batch-boundary cancellation and outstanding face/OCR, driver-loss, low-memory and accuracy gates.
 
 ## CPU initialization recovery
 

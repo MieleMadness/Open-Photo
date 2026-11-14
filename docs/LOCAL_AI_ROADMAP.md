@@ -1,5 +1,9 @@
 # Local AI search, duplicate detection and GPU acceleration
 
+## Semantic execution recovery — 0.56.15
+
+Semantic image/text execution now permits one CPU rebuild/replay after a returned automatic runtime error, with reverified models and identical prepared inputs. A recovered image batch keeps its CPU session; validation errors, explicit CPU errors and subsequent CPU errors cannot cause repeated rebuilds. Source/database behavior and frontend batch-boundary cancellation are preserved. Face/OCR execution recovery, real driver/device loss or hangs, low-memory pressure, accuracy and cross-app equivalence remain separate gates. See [provider verification](AI_PROVIDER_VERIFICATION.md) for controlled-fault testing and limits.
+
 ## Initialization recovery follow-up — 0.56.14
 
 All semantic, face and OCR model sessions share a verified-byte factory with one fresh CPU retry after automatic session initialization fails. Verification/contract errors stay outside retry, explicit CPU mode attempts once, and double failure preserves both causes. The optional provider test now covers an injected initialization failure followed by real CPU inference. This advances the session-creation recovery gate; failures during inference, device loss, low-memory pressure, face/OCR DirectML acceptance and accuracy remain separate work. See [provider verification](AI_PROVIDER_VERIFICATION.md).

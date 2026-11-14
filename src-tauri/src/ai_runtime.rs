@@ -60,6 +60,13 @@ pub(crate) fn model_session(
     kind: &str,
     device: Option<&str>,
 ) -> Result<ort::session::Session, String> {
+    model_session_outcome(kind, device).map(|(session, _)| session)
+}
+
+fn model_session_outcome(
+    kind: &str,
+    device: Option<&str>,
+) -> Result<(ort::session::Session, bool), String> {
     let device = normalized_device(device)?;
     let model = crate::ai_models::verified_model_bytes(kind)?;
     let environment = environment()?;
@@ -68,8 +75,92 @@ pub(crate) fn model_session(
         let mut builder = configure_session(builder, Some(selected))?;
         builder
             .commit_from_memory(&model)
+            .map(|session| (session, selected == "cpu"))
             .map_err(|e| e.to_string())
     })
+}
+
+pub(crate) enum InferenceFailure {
+    Run(String),
+    Other(String),
+}
+
+impl From<String> for InferenceFailure {
+    fn from(error: String) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl std::fmt::Display for InferenceFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Run(error) | Self::Other(error) => f.write_str(error),
+        }
+    }
+}
+
+struct InferenceState<S> {
+    session: Option<S>,
+    may_recover: bool,
+}
+
+impl<S> InferenceState<S> {
+    fn infer<T>(
+        &mut self,
+        mut attempt: impl FnMut(&mut S) -> Result<T, InferenceFailure>,
+        rebuild_cpu: impl FnOnce() -> Result<S, String>,
+    ) -> Result<T, String> {
+        let first = attempt(
+            self.session
+                .as_mut()
+                .ok_or("AI session unavailable after failed CPU recovery")?,
+        );
+        match first {
+            Ok(value) => Ok(value),
+            Err(InferenceFailure::Run(first)) if self.may_recover => {
+                self.may_recover = false;
+                // Release the failed session before loading another model/session.
+                drop(self.session.take());
+                let cpu = rebuild_cpu().map_err(|error| format!("Automatic inference failed: {first}; CPU recovery initialization failed: {error}"))?;
+                self.session = Some(cpu);
+                attempt(self.session.as_mut().unwrap()).map_err(|error| {
+                    format!(
+                        "Automatic inference failed: {first}; CPU inference retry failed: {error}"
+                    )
+                })
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    }
+}
+
+pub(crate) struct RecoverableSession {
+    kind: &'static str,
+    state: InferenceState<ort::session::Session>,
+}
+
+impl RecoverableSession {
+    pub(crate) fn new(kind: &'static str, device: Option<&str>) -> Result<Self, String> {
+        let (session, cpu) = model_session_outcome(kind, device)?;
+        Ok(Self {
+            kind,
+            state: InferenceState {
+                session: Some(session),
+                may_recover: !cpu,
+            },
+        })
+    }
+
+    pub(crate) fn infer<T>(
+        &mut self,
+        attempt: impl FnMut(&mut ort::session::Session) -> Result<T, InferenceFailure>,
+    ) -> Result<T, String> {
+        let kind = self.kind;
+        // Reverify the approved slot when rebuilding, without retaining a large
+        // second model buffer for the lifetime of an indexing batch.
+        self.state
+            .infer(attempt, || model_session(kind, Some("cpu")))
+    }
 }
 
 fn session_attempts<T>(
@@ -120,6 +211,134 @@ pub fn ai_runtime_status() -> AiRuntimeStatus {
 #[cfg(test)]
 mod tests {
     use super::normalized_device;
+
+    #[test]
+    fn inference_recovery_drops_failed_session_and_stays_on_cpu() {
+        use std::{cell::Cell, rc::Rc};
+        struct FakeSession {
+            cpu: bool,
+            dropped: Rc<Cell<bool>>,
+        }
+        impl Drop for FakeSession {
+            fn drop(&mut self) {
+                if !self.cpu {
+                    self.dropped.set(true);
+                }
+            }
+        }
+        let dropped = Rc::new(Cell::new(false));
+        let mut state = super::InferenceState {
+            session: Some(FakeSession {
+                cpu: false,
+                dropped: dropped.clone(),
+            }),
+            may_recover: true,
+        };
+        let mut attempts = 0;
+        let value = state
+            .infer(
+                |session| {
+                    attempts += 1;
+                    if session.cpu {
+                        Ok(512)
+                    } else {
+                        Err(super::InferenceFailure::Run("device lost".into()))
+                    }
+                },
+                || {
+                    assert!(
+                        dropped.get(),
+                        "Failed GPU session must be dropped before CPU allocation"
+                    );
+                    Ok(FakeSession {
+                        cpu: true,
+                        dropped: dropped.clone(),
+                    })
+                },
+            )
+            .unwrap();
+        assert_eq!(value, 512);
+        assert_eq!(attempts, 2);
+        assert!(!state.may_recover);
+        assert!(state
+            .infer(
+                |session| Ok(session.cpu),
+                || panic!("Must retain CPU session for later images")
+            )
+            .unwrap());
+        assert_eq!(
+            state
+                .infer::<()>(
+                    |_| Err(super::InferenceFailure::Run("CPU failed".into())),
+                    || panic!("No repeated CPU rebuild")
+                )
+                .unwrap_err(),
+            "CPU failed"
+        );
+    }
+
+    #[test]
+    fn cpu_inference_and_non_execution_failures_do_not_retry() {
+        for (may_recover, failure) in [
+            (false, super::InferenceFailure::Run("CPU error".into())),
+            (
+                true,
+                super::InferenceFailure::Other("Invalid output".into()),
+            ),
+        ] {
+            let mut state = super::InferenceState {
+                session: Some(1),
+                may_recover,
+            };
+            let mut failure = Some(failure);
+            assert!(state
+                .infer::<()>(
+                    |_| Err(failure.take().unwrap()),
+                    || panic!("This failure must not rebuild")
+                )
+                .is_err());
+            assert!(state.session.is_some());
+            assert_eq!(state.may_recover, may_recover);
+        }
+    }
+
+    #[test]
+    fn failed_cpu_recovery_preserves_errors_and_does_not_loop() {
+        let mut state = super::InferenceState {
+            session: Some(1),
+            may_recover: true,
+        };
+        let error = state
+            .infer::<()>(
+                |_| Err(super::InferenceFailure::Run("GPU failed".into())),
+                || Err("Model verification failed".into()),
+            )
+            .unwrap_err();
+        assert!(error.contains("GPU failed") && error.contains("Model verification failed"));
+        assert!(state.session.is_none());
+        assert!(state
+            .infer::<()>(
+                |_| panic!("Failed state cannot execute"),
+                || panic!("Failed state cannot rebuild")
+            )
+            .is_err());
+        let mut state = super::InferenceState {
+            session: Some(false),
+            may_recover: true,
+        };
+        let error = state
+            .infer::<()>(
+                |cpu| {
+                    Err(super::InferenceFailure::Run(
+                        if *cpu { "CPU failed" } else { "GPU failed" }.into(),
+                    ))
+                },
+                || Ok(true),
+            )
+            .unwrap_err();
+        assert!(error.contains("GPU failed") && error.contains("CPU failed"));
+        assert!(!state.may_recover);
+    }
 
     #[test]
     fn automatic_initialization_retries_cpu_once_and_preserves_both_errors() {
@@ -311,6 +530,30 @@ mod tests {
         let cpu_score = cosine(&images[0], &texts[0]);
         let automatic_score = cosine(&images[1], &texts[1]);
         assert!((cpu_score - automatic_score).abs() < 0.005);
+        let mut recovery = super::RecoverableSession::new("semantic", Some("auto")).unwrap();
+        let mut inject = true;
+        let recovered = recovery
+            .infer(|session| {
+                if inject {
+                    inject = false;
+                    return Err(super::InferenceFailure::Run(
+                        "Injected execution failure".into(),
+                    ));
+                }
+                crate::ai_inference::run_semantic_image_with_session(session, root, path)
+                    .map_err(super::InferenceFailure::Other)
+            })
+            .unwrap();
+        assert!(!recovery.state.may_recover);
+        let execution_recovery_similarity = cosine(&images[0], &recovered.values);
+        assert!(execution_recovery_similarity > 0.999);
+        let following = recovery
+            .infer(|session| {
+                crate::ai_inference::run_semantic_image_with_session(session, root, path)
+                    .map_err(super::InferenceFailure::Other)
+            })
+            .unwrap();
+        assert!(cosine(&images[0], &following.values) > 0.999);
         assert_eq!(std::fs::read(&source).unwrap(), original);
         let report = serde_json::json!({
             "app_version":env!("CARGO_PKG_VERSION"), "debug_assertions":cfg!(debug_assertions),
@@ -318,8 +561,10 @@ mod tests {
             "text_cpu_auto_similarity":text_similarity, "cpu_score":cpu_score, "automatic_score":automatic_score,
             "registration_failure_cpu_similarity":fallback_similarity,
             "session_creation_failure_cpu_similarity":initialization_fallback_similarity,
+            "execution_failure_cpu_similarity":execution_recovery_similarity,
+            "following_image_uses_recovered_session":true,
             "source_unchanged":true, "provider_api_available":super::directml_available(),
-            "scope":"Synthetic CPU/automatic/registration/initialization-fallback comparison; initialization fault is injected; profiles cover vision only; not accuracy, full GPU coverage or recovery after inference failure"
+            "scope":"Synthetic semantic recovery; initialization/execution faults injected at shared boundaries; provider profiles cover baseline vision cases only; not accuracy, hardware device loss or face/OCR execution recovery"
         });
         let mut file = std::fs::OpenOptions::new()
             .write(true)

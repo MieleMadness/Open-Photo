@@ -30,16 +30,18 @@ const pixels=Buffer.alloc(48*(1+64*3));for(let y=0;y<48;y++)for(let x=0;x<64;x++
 const png=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),chunk('IDAT',deflateSync(pixels)),chunk('IEND',Buffer.alloc(0))]);
 const root=path.join(profile,'synthetic-library'),source=path.join(root,'qa-gradient.png');
 fs.mkdirSync(root);fs.writeFileSync(source,png,{flag:'wx'});
+const batchSource=path.join(root,'qa-batch.png');
+fs.writeFileSync(batchSource,png,{flag:'wx'});
 try{
   // Wait for React to finish initial settings hydration/default writes.
   for(let n=0;n<100;n++){if(await evaluate(`Boolean(document.querySelector('main')&&window.__TAURI_INTERNALS__)`))break;await sleep(100);}
   const result=await evaluate(`(async()=>{
-    const invoke=window.__TAURI_INTERNALS__.invoke,root=${JSON.stringify(root)},path=${JSON.stringify(source)};
+    const invoke=window.__TAURI_INTERNALS__.invoke,root=${JSON.stringify(root)},path=${JSON.stringify(source)},batchPath=${JSON.stringify(batchSource)};
     const before=await invoke('load_user_data',{legacy:{}});
     if(JSON.parse(before['openphoto.workspaces']||'[]').length)throw Error('Expected an empty isolated workspace');
     if((await invoke('updater_channel_status')).enabled)throw Error('Updates must be disabled in QA');
     const scan=await invoke('scan_indexed',{root});
-    if(scan.photos.length!==1||scan.photos[0].path!==path||scan.incomplete)throw Error('Synthetic scan mismatch');
+    if(scan.photos.length!==2||!scan.photos.some(photo=>photo.path===path)||!scan.photos.some(photo=>photo.path===batchPath)||scan.incomplete)throw Error('Synthetic scan mismatch');
     const preview=await invoke('preview_image',{root,path,maxEdge:64});
     if(!preview.length)throw Error('Preview missing');
     const dimensions=await invoke('ai_index_semantic_image',{root,path,device:'cpu'});
@@ -51,6 +53,9 @@ try{
     if(automaticDimensions!==512||automaticHits.length!==1||automaticHits[0].path!==path||!Number.isFinite(automaticHits[0].score)||Math.abs(automaticHits[0].score-hits[0].score)>=0.005)throw Error('Automatic/CPU semantic retrieval disagreement');
     const status=await invoke('ai_embedding_status',{root});
     if(status.indexed!==1||status.stale!==0)throw Error('Semantic database routing mismatch');
+    const batch=await invoke('ai_index_semantic_batch',{root,paths:[batchPath,batchPath],device:'auto'});
+    if(batch.requested!==2||batch.indexed!==1||batch.skipped!==1||batch.failed!==0)throw Error('Semantic batch duplicate handling mismatch');
+    if((await invoke('ai_embedding_status',{root})).indexed!==2)throw Error('Batch must store exactly one new embedding');
     const faces=await invoke('ai_face_index_status',{roots:[root]});
     if(faces.faces!==0||faces.indexed_images!==0)throw Error('Face store must start empty');
     if((await invoke('ai_search_ocr',{roots:[root],query:'synthetic',limit:5})).length)throw Error('OCR store must start empty');
@@ -60,7 +65,7 @@ try{
     for(const [key,value] of Object.entries({'openphoto.workspaces':JSON.stringify([workspace]),'openphoto.activeWorkspace':workspace.id,'openphoto.ai.device':'cpu'}))await invoke('save_user_data',{key,value});
     const saved=await invoke('load_user_data',{legacy:{}});
     if(saved['openphoto.activeWorkspace']!==workspace.id)throw Error('Settings persistence failed');
-    return {cpuSemanticSearch:true,automaticSemanticSearch:true,dimensions,score:hits[0].score,automaticScore:automaticHits[0].score,scan:true,preview:true,emptyFaceOcrVideoStores:true,customModelStoreEmpty:true,settingsPersistence:true,updatesDisabled:true};
+    return {cpuSemanticSearch:true,automaticSemanticSearch:true,batchIndexed:batch.indexed,batchSkipped:batch.skipped,dimensions,score:hits[0].score,automaticScore:automaticHits[0].score,scan:true,preview:true,emptyFaceOcrVideoStores:true,customModelStoreEmpty:true,settingsPersistence:true,updatesDisabled:true};
   })()`);
   await call('Page.reload');
   let gallery=false;
@@ -71,6 +76,7 @@ try{
   assert.ok(fs.readdirSync(path.join(profile,'cache','previews-v1')).some(name=>name.endsWith('.png')));
   assert.ok(fs.readdirSync(path.join(profile,'webview')).length>0);
   assert.equal(hash(fs.readFileSync(source)),hash(png),'Generated source unchanged');
+  assert.equal(hash(fs.readFileSync(batchSource)),hash(png),'Generated batch source unchanged');
   await evaluate(`document.querySelector('img[alt="qa-gradient.png"]')?.scrollIntoView({block:'center'})`);
   await sleep(200);
   const screenshot=await call('Page.captureScreenshot',{format:'png'});

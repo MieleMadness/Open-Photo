@@ -36,46 +36,60 @@ pub(crate) fn run_semantic_text(query: &str, device: Option<&str>) -> Result<Vec
     ids.resize(CLIP_SEQUENCE_LENGTH, CLIP_PAD_EOS_ID);
     attention_mask.resize(CLIP_SEQUENCE_LENGTH, 0);
 
-    let mut session = crate::ai_runtime::model_session("semantic_text", device)
+    let mut session = crate::ai_runtime::RecoverableSession::new("semantic_text", device)
         .map_err(|e| format!("Cannot load semantic text ONNX model: {e}"))?;
-    let has_input_ids = session
-        .inputs()
-        .iter()
-        .any(|input| input.name() == "input_ids");
-    let has_attention_mask = session
-        .inputs()
-        .iter()
-        .any(|input| input.name() == "attention_mask");
-    if !has_input_ids || !has_attention_mask {
-        return Err("Supported semantic text model inputs are missing".into());
-    }
+    session.infer(|session| {
+        let has_input_ids = session
+            .inputs()
+            .iter()
+            .any(|input| input.name() == "input_ids");
+        let has_attention_mask = session
+            .inputs()
+            .iter()
+            .any(|input| input.name() == "attention_mask");
+        if !has_input_ids || !has_attention_mask {
+            return Err(crate::ai_runtime::InferenceFailure::Other(
+                "Supported semantic text model inputs are missing".into(),
+            ));
+        }
 
-    let ids_tensor =
-        ort::value::Tensor::from_array(([1usize, CLIP_SEQUENCE_LENGTH], ids.into_boxed_slice()))
-            .map_err(|e| e.to_string())?;
-    let mask_tensor = ort::value::Tensor::from_array((
-        [1usize, CLIP_SEQUENCE_LENGTH],
-        attention_mask.into_boxed_slice(),
-    ))
-    .map_err(|e| e.to_string())?;
-    let outputs = session
-        .run(ort::inputs![
-            "input_ids" => ids_tensor,
-            "attention_mask" => mask_tensor
-        ])
-        .map_err(|e| format!("Semantic text inference failed: {e}"))?;
-    if outputs.len() == 0 {
-        return Err("Semantic text model returned no outputs".into());
-    }
-    let (_, data) = outputs[0]
-        .try_extract_tensor::<f32>()
-        .map_err(|e| format!("Semantic text output is not a float tensor: {e}"))?;
-    if data.len() != 512 {
-        return Err("Supported OpenCLIP text model must return a 512-value embedding".into());
-    }
+        let ids_tensor = ort::value::Tensor::from_array((
+            [1usize, CLIP_SEQUENCE_LENGTH],
+            ids.clone().into_boxed_slice(),
+        ))
+        .map_err(|e| e.to_string())?;
+        let mask_tensor = ort::value::Tensor::from_array((
+            [1usize, CLIP_SEQUENCE_LENGTH],
+            attention_mask.clone().into_boxed_slice(),
+        ))
+        .map_err(|e| e.to_string())?;
+        let outputs = session
+            .run(ort::inputs![
+                "input_ids" => ids_tensor,
+                "attention_mask" => mask_tensor
+            ])
+            .map_err(|e| {
+                crate::ai_runtime::InferenceFailure::Run(format!(
+                    "Semantic text inference failed: {e}"
+                ))
+            })?;
+        if outputs.len() == 0 {
+            return Err(crate::ai_runtime::InferenceFailure::Other(
+                "Semantic text model returned no outputs".into(),
+            ));
+        }
+        let (_, data) = outputs[0]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| format!("Semantic text output is not a float tensor: {e}"))?;
+        if data.len() != 512 {
+            return Err(crate::ai_runtime::InferenceFailure::Other(
+                "Supported OpenCLIP text model must return a 512-value embedding".into(),
+            ));
+        }
 
-    let values = crate::ai_runtime::normalize_semantic_embedding(data)?;
-    Ok(values)
+        let values = crate::ai_runtime::normalize_semantic_embedding(data)?;
+        Ok(values)
+    })
 }
 
 #[tauri::command]

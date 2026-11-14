@@ -1,3 +1,10 @@
+# 0.56.15 — Semantic execution recovery
+
+- Retry a returned automatic semantic image/text `Session::run` error once on a fresh CPU session. Drop the failed session before loading/reverifying the approved model slot; retain the recovered CPU session for subsequent images in the native batch.
+- Prepare pixels/tokens once and replay identical inputs. Do not retry hash, decoding, tensor allocation, output-contract or normalization errors. Explicit CPU/known CPU-initialization-fallback sessions do not rebuild on execution failure.
+- Preserve both automatic and CPU recovery errors, avoid repeated rebuild loops, and only store an embedding after valid inference succeeds. Existing batch cancellation remains between frontend batches; in-flight ONNX execution is not made interruptible.
+- Add drop-order/error-classification/state regressions, controlled-fault recovery with real CPU vision inference, and packaged duplicate-path batch verification. Face/OCR execution recovery, real driver-loss/hang behavior, low-memory pressure and accuracy remain separate work.
+
 # 0.56.14 — Bounded CPU initialization recovery
 
 - Route all six semantic, face and OCR model sessions through one verified-byte loader. If automatic session configuration/initialization fails, create one fresh CPU session using the same owned, approved model bytes.

@@ -172,7 +172,7 @@ fn index_semantic_batch_blocking(
             }
         }
 
-        match crate::ai_inference::run_semantic_image_with_session(&mut session, &root, &path) {
+        match crate::ai_inference::run_semantic_image_recoverable(&mut session, &root, &path) {
             Ok(inference) => {
                 if let Err(error) = store_embedding(
                     &db,
