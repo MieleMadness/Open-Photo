@@ -72,6 +72,17 @@ fn hash(value: &str) -> bool {
 }
 
 impl EmbeddingSpace {
+    /// Stable, bounded cache identity covering every compatibility field.
+    pub fn revision(&self) -> String {
+        let mut digest = Sha256::new();
+        digest.update(b"local-ai-contract.embedding-space.v1\0");
+        digest.update(self.bundle_sha256.as_bytes());
+        digest.update(self.tokenizer_sha256.as_bytes());
+        digest.update((self.preprocessing_revision.len() as u32).to_le_bytes());
+        digest.update(self.preprocessing_revision.as_bytes());
+        digest.update((self.dimensions as u64).to_le_bytes());
+        format!("local-ai-space-v1:{:x}", digest.finalize())
+    }
     /// Derive a pair identity from ordered, independently reviewed asset pins.
     /// This does not read or verify the assets; adapters must call verify_asset.
     pub fn from_model_pair(
@@ -179,6 +190,21 @@ impl EmbeddingSpace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cache_revision_is_stable_bounded_and_covers_all_identity_fields() {
+        let original = space('a', 'b', "fixture-v1", 512);
+        assert_eq!(original.revision(), original.clone().revision());
+        assert!(original.revision().starts_with("local-ai-space-v1:"));
+        assert!(original.revision().len() < 200);
+        for changed in [
+            space('c', 'b', "fixture-v1", 512),
+            space('a', 'c', "fixture-v1", 512),
+            space('a', 'b', "fixture-v2", 512),
+            space('a', 'b', "fixture-v1", 768),
+        ] {
+            assert_ne!(original.revision(), changed.revision());
+        }
+    }
     #[test]
     fn model_pair_identity_is_deterministic_ordered_and_preprocessing_bound() {
         let text = "a".repeat(64);

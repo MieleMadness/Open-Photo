@@ -21,6 +21,18 @@ fn bundled_directory() -> PathBuf {
 }
 
 const MAX_MODEL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub(crate) const CLIP_PREPROCESSING_REVISION: &str = "openphoto-openclip-oriented-v2-l2f64-v1";
+
+pub(crate) fn semantic_embedding_space() -> Result<local_ai_contract::EmbeddingSpace, String> {
+    local_ai_contract::EmbeddingSpace::from_model_pair(
+        SUPPORTED_CLIP_TEXT_SHA256,
+        SUPPORTED_CLIP_VISION_SHA256,
+        SUPPORTED_CLIP_TOKENIZER_SHA256,
+        CLIP_PREPROCESSING_REVISION,
+        512,
+    )
+    .map_err(|error| error.to_string())
+}
 pub(crate) const SUPPORTED_CLIP_VISION_SHA256: &str =
     "7e14f76233d0c840c0621b1ef68f5877efe9357850782b1bbaf0c01693f73b43";
 pub(crate) const SUPPORTED_CLIP_TEXT_SHA256: &str =
@@ -134,7 +146,7 @@ pub(crate) fn validate_supported_clip_bundle() -> Result<String, String> {
                 .into(),
         );
     }
-    Ok(format!("openclip-vit-b32-oriented-v2:{vision}"))
+    Ok(semantic_embedding_space()?.revision())
 }
 
 pub(crate) fn validate_supported_clip_vision() -> Result<String, String> {
@@ -144,7 +156,7 @@ pub(crate) fn validate_supported_clip_vision() -> Result<String, String> {
             "Semantic image indexing requires the supported OpenCLIP ViT-B/32 vision model".into(),
         );
     }
-    Ok(format!("openclip-vit-b32-oriented-v2:{vision}"))
+    Ok(semantic_embedding_space()?.revision())
 }
 
 pub(crate) fn validate_supported_ocr_bundle() -> Result<(String, String), String> {
@@ -363,15 +375,10 @@ mod tests {
         let text = crate::ai_text::run_semantic_text("a red photograph", Some("cpu")).unwrap();
         assert_eq!(text.len(), 512);
         assert!(text.iter().all(|v| v.is_finite()));
-        let preprocessing_revision = "openphoto-openclip-oriented-v2";
-        let space = local_ai_contract::EmbeddingSpace::from_model_pair(
-            SUPPORTED_CLIP_TEXT_SHA256,
-            SUPPORTED_CLIP_VISION_SHA256,
-            SUPPORTED_CLIP_TOKENIZER_SHA256,
-            preprocessing_revision,
-            512,
-        )
-        .unwrap();
+        let preprocessing_revision = CLIP_PREPROCESSING_REVISION;
+        let space = semantic_embedding_space().unwrap();
+        assert_eq!(validate_supported_clip_bundle().unwrap(), space.revision());
+        assert_eq!(validate_supported_clip_vision().unwrap(), space.revision());
         let image_vector: Vec<f64> = vision
             .values
             .iter()
@@ -402,7 +409,7 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), before);
         if let Some(output) = std::env::var_os("OPENPHOTO_AI_ACCEPTANCE_OUTPUT") {
             use std::io::Write;
-            let report = serde_json::json!({"app_version":env!("CARGO_PKG_VERSION"),"models_verified":7,"provider":"cpu","semantic_image":true,"semantic_text":true,"face_detector":true,"face_embedder":true,"ocr_detector":true,"ocr_recognizer":true,"source_unchanged":true,"shared_model_pair_identity":true,"preprocessing_revision":preprocessing_revision,"text_sha256":SUPPORTED_CLIP_TEXT_SHA256,"vision_sha256":SUPPORTED_CLIP_VISION_SHA256,"tokenizer_sha256":SUPPORTED_CLIP_TOKENIZER_SHA256,"normalized_outputs":true,"cross_modal_similarity":cross_modal_similarity,"repeat_text_similarity":repeat_similarity,"scope":"Synthetic inference with bundled assets; not accuracy, GPU or cross-app equivalence acceptance"});
+            let report = serde_json::json!({"app_version":env!("CARGO_PKG_VERSION"),"models_verified":7,"provider":"cpu","semantic_image":true,"semantic_text":true,"face_detector":true,"face_embedder":true,"ocr_detector":true,"ocr_recognizer":true,"source_unchanged":true,"shared_model_pair_identity":true,"cache_revision":space.revision(),"preprocessing_revision":preprocessing_revision,"text_sha256":SUPPORTED_CLIP_TEXT_SHA256,"vision_sha256":SUPPORTED_CLIP_VISION_SHA256,"tokenizer_sha256":SUPPORTED_CLIP_TOKENIZER_SHA256,"normalized_outputs":true,"cross_modal_similarity":cross_modal_similarity,"repeat_text_similarity":repeat_similarity,"scope":"Synthetic inference with bundled assets; not accuracy, GPU or cross-app equivalence acceptance"});
             let mut f = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)

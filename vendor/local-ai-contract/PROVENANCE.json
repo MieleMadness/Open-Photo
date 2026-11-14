@@ -1,18 +1,18 @@
 {
   "source": "MieleMadness/offline",
-  "commit": "42a9e94",
+  "commit": "97c726aa780133aec0abecd983e163a45cfe2954",
   "files": [
     {
       "path": "Cargo.toml",
-      "sha256": "fd98959babe7cc5faac50332c49e1c1a8d205f322179d342526569681bdef66b"
+      "sha256": "a7f728bee7747c8f4aa816b1a546fcb8e1a74c12d1fa16ebfc10318171f07998"
     },
     {
       "path": "README.md",
-      "sha256": "5be207351286cafb6522a38952b3eca99f3f4ef236b439b62b579163af2e514c"
+      "sha256": "d9c00445e8c3e17ef7205815c55256e6a43234653b2f376ec16701cc1912d1d5"
     },
     {
       "path": "src/lib.rs",
-      "sha256": "9befce52d1670418f58575080f4e1641c8bab9dd0d3e9e2999992b315e93d63b"
+      "sha256": "9892dfd774d00934cac157f48d9755aeb370252543553a35970ac91d5b08ed5d"
     }
   ]
 }

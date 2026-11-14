@@ -366,6 +366,41 @@ mod tests {
     use super::{cosine_similarity, decode_f32, encode_f32};
 
     #[test]
+    fn legacy_identity_is_stale_until_explicit_reindex() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE semantic_embeddings(root TEXT, path TEXT, modified_unix INTEGER,
+            model_sha256 TEXT, dimensions INTEGER, vector BLOB, PRIMARY KEY(root,path));",
+        )
+        .unwrap();
+        let legacy = format!(
+            "openclip-vit-b32-oriented-v2:{}",
+            crate::ai_models::SUPPORTED_CLIP_VISION_SHA256
+        );
+        let current = crate::ai_models::semantic_embedding_space()
+            .unwrap()
+            .revision();
+        assert_ne!(legacy, current);
+        let values = vec![1.0; 512];
+        super::store_embedding(&db, "fictional-root", "synthetic.png", 1, &legacy, &values)
+            .unwrap();
+        assert!(
+            super::embedding_is_current(&db, "fictional-root", "synthetic.png", 1, &legacy)
+                .unwrap()
+        );
+        assert!(
+            !super::embedding_is_current(&db, "fictional-root", "synthetic.png", 1, &current)
+                .unwrap()
+        );
+        super::store_embedding(&db, "fictional-root", "synthetic.png", 1, &current, &values)
+            .unwrap();
+        assert!(
+            super::embedding_is_current(&db, "fictional-root", "synthetic.png", 1, &current)
+                .unwrap()
+        );
+    }
+
+    #[test]
     fn cosine_similarity_ranks_identical_vectors_highest() {
         let identical = cosine_similarity(&[1.0, 0.0], &[1.0, 0.0]).unwrap();
         let orthogonal = cosine_similarity(&[1.0, 0.0], &[0.0, 1.0]).unwrap();

@@ -1,3 +1,10 @@
+# 0.56.5 — Complete semantic cache identity
+
+- Use the shared model-space revision for semantic image indexing and text queries. The key now covers the ordered text/vision pair, tokenizer, preprocessing revision and dimensions rather than vision weights alone.
+- Treat prior semantic index entries as stale until reindexed. Existing database rows and original photos are preserved; no model download or schema migration is required.
+- Update the reviewed shared snapshot to 0.1.1, record provenance and add in-memory SQLite coverage for stale rejection and replacement by a newly indexed entry.
+- Extend explicit CPU acceptance to assert that production text/image model-validation paths return the same complete revision.
+
 # 0.56.4 — Shared AI validation adoption
 
 - Follow-up acceptance: run the explicit real bundled-model CPU test with generated images, and extend it to verify shared model-pair identity/scoring, unit normalization and repeat text consistency. All seven cached public assets verify; face/OCR smoke checks and source preservation pass. This test-only follow-up does not change the executable or establish GPU, accuracy or cross-app equivalence acceptance.
