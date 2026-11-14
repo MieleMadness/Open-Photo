@@ -1,3 +1,10 @@
+# 0.56.9 — Load exact verified AI bytes
+
+- Read model/tokenizer assets through a single read-only handle, reject unsupported/empty content and approved-hash mismatches, reserve bounded memory fallibly, and reverify the copied bytes.
+- On Windows, deny writes/deletion while verifying/copying. Load semantic, face and OCR ONNX sessions with `commit_from_memory` and parse tokenizer bytes directly, closing the previous check-then-reopen path gap.
+- Drop temporary model buffers after session creation. Preserve existing pins, 2 GiB policy, preprocessing, model-space identity, valid index compatibility and source-photo handling.
+- Add a synthetic regression proving an already verified copy survives later file changes while corrupt and empty assets reject.
+
 # 0.56.8 — Shared bounded model fingerprints
 
 - Replace the duplicate model-file hashing loop with shared streaming asset fingerprints, preserving Open Photo's explicit 2 GiB ceiling and all existing approved-pin comparisons.

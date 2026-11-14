@@ -4,7 +4,7 @@ use crate::image_decode::POLICY;
 use serde::Serialize;
 use std::{
     fs,
-    io::Write,
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::OnceLock,
 };
@@ -95,6 +95,44 @@ fn fingerprint(path: &Path) -> Result<(u64, String), String> {
     let observed = local_ai_contract::fingerprint_asset(file, MAX_MODEL_BYTES)
         .map_err(|error| error.to_string())?;
     Ok((observed.bytes, observed.sha256))
+}
+
+fn read_verified_asset(path: &Path, expected_sha256: &str) -> Result<Vec<u8>, String> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(1); // FILE_SHARE_READ: no writes/deletion during verification/copy.
+    }
+    let mut file = options.open(path).map_err(|e| e.to_string())?;
+    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err("AI assets must be regular files".into());
+    }
+    let observed = local_ai_contract::fingerprint_asset(&mut file, MAX_MODEL_BYTES)
+        .map_err(|error| error.to_string())?;
+    if observed.sha256 != expected_sha256 {
+        return Err("AI asset failed approved checksum verification".into());
+    }
+    file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact((observed.bytes + 1) as usize)
+        .map_err(|_| "Not enough memory to load the verified AI asset".to_string())?;
+    file.take(observed.bytes + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    let copied = local_ai_contract::fingerprint_asset(bytes.as_slice(), MAX_MODEL_BYTES)
+        .map_err(|error| error.to_string())?;
+    if copied.bytes != observed.bytes || copied.sha256 != expected_sha256 {
+        return Err("AI asset changed during verified loading".into());
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn verified_model_bytes(kind: &str) -> Result<Vec<u8>, String> {
+    let expected = supported_sha256(kind)?;
+    read_verified_asset(&installed_model_path(kind)?, expected)
 }
 fn model_candidate(kind: &str) -> Result<PathBuf, String> {
     let bundled = bundled_directory().join(model_name(kind)?);
@@ -442,6 +480,28 @@ mod tests {
         ));
         fs::write(&path, []).unwrap();
         assert!(fingerprint(&path).is_err());
+        fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn verified_asset_copy_survives_later_path_changes_and_rejects_corruption() {
+        let path = std::env::temp_dir().join(format!(
+            "openphoto-verified-{}.onnx",
+            crate::video_project::id()
+        ));
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        file.write_all(b"abc").unwrap();
+        drop(file);
+        let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let bytes = read_verified_asset(&path, digest).unwrap();
+        fs::write(&path, b"xyz").unwrap();
+        assert_eq!(bytes, b"abc");
+        assert!(read_verified_asset(&path, digest).is_err());
+        fs::write(&path, []).unwrap();
+        assert!(read_verified_asset(&path, digest).is_err());
         fs::remove_file(path).unwrap();
     }
 }

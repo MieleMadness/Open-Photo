@@ -20,8 +20,9 @@ pub(crate) fn run_semantic_text(query: &str, device: Option<&str>) -> Result<Vec
     }
 
     crate::ai_models::validate_supported_clip_bundle()?;
-    let tokenizer_path = crate::ai_models::installed_model_path("semantic_tokenizer")?;
-    let tokenizer = tokenizers::Tokenizer::from_file(tokenizer_path).map_err(|e| e.to_string())?;
+    let tokenizer_bytes = crate::ai_models::verified_model_bytes("semantic_tokenizer")?;
+    let tokenizer =
+        tokenizers::Tokenizer::from_bytes(tokenizer_bytes).map_err(|e| e.to_string())?;
     let encoding = tokenizer
         .encode(query, true)
         .map_err(|e| format!("Cannot tokenize semantic query: {e}"))?;
@@ -36,12 +37,13 @@ pub(crate) fn run_semantic_text(query: &str, device: Option<&str>) -> Result<Vec
     attention_mask.resize(CLIP_SEQUENCE_LENGTH, 0);
 
     let environment = crate::ai_runtime::environment()?;
-    let model = crate::ai_models::installed_model_path("semantic_text")?;
+    let model = crate::ai_models::verified_model_bytes("semantic_text")?;
     let builder = ort::session::Session::builder(&environment).map_err(|e| e.to_string())?;
     let mut builder = crate::ai_runtime::configure_session(builder, device)?;
     let mut session = builder
-        .commit_from_file(&model)
+        .commit_from_memory(&model)
         .map_err(|e| format!("Cannot load semantic text ONNX model: {e}"))?;
+    drop(model);
     let has_input_ids = session
         .inputs()
         .iter()
@@ -87,7 +89,7 @@ pub fn ai_run_semantic_text(
     query: String,
     device: Option<String>,
 ) -> Result<TextInferenceResult, String> {
-    let token_count = tokenizers::Tokenizer::from_file(crate::ai_models::installed_model_path(
+    let token_count = tokenizers::Tokenizer::from_bytes(crate::ai_models::verified_model_bytes(
         "semantic_tokenizer",
     )?)
     .map_err(|e| e.to_string())?
