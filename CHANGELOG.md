@@ -1,3 +1,10 @@
+# 0.56.14 — Bounded CPU initialization recovery
+
+- Route all six semantic, face and OCR model sessions through one verified-byte loader. If automatic session configuration/initialization fails, create one fresh CPU session using the same owned, approved model bytes.
+- Keep hash/bundle/input-output checks outside retry. Explicit CPU mode never retries; invalid device preferences reject before model loading. Preserve both initialization errors if the CPU retry also fails.
+- Add bounded-retry regressions and extend optional provider acceptance with an injected initialization failure followed by real profiled CPU inference. Preserve model pins, preprocessing, source files and valid semantic index compatibility.
+- This handles initialization failure. Device loss or failure during an already running inference still propagates and requires separate recovery work.
+
 # 0.56.13 — DirectML session configuration and provider verification
 
 - Explicitly disable memory patterns and parallel execution when preparing DirectML automatic sessions, as required by the provider. Preserve CPU-specific session defaults and model/index identity.

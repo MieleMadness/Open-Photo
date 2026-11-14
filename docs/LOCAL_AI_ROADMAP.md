@@ -1,5 +1,9 @@
 # Local AI search, duplicate detection and GPU acceleration
 
+## Initialization recovery follow-up — 0.56.14
+
+All semantic, face and OCR model sessions share a verified-byte factory with one fresh CPU retry after automatic session initialization fails. Verification/contract errors stay outside retry, explicit CPU mode attempts once, and double failure preserves both causes. The optional provider test now covers an injected initialization failure followed by real CPU inference. This advances the session-creation recovery gate; failures during inference, device loss, low-memory pressure, face/OCR DirectML acceptance and accuracy remain separate work. See [provider verification](AI_PROVIDER_VERIFICATION.md).
+
 ## Provider execution follow-up — 0.56.13
 
 Automatic sessions now explicitly use DirectML-compatible memory/sequential options. Optimized synthetic semantic acceptance records actual DirectML and CPU vision-node execution, CPU/automatic vector consistency and CPU fallback after deliberate provider-registration failure. See [provider verification](AI_PROVIDER_VERIFICATION.md) for exact results and reproducible profiling. This partially closes the GPU acceptance gate for semantic vision on this machine; text provider attribution, face/OCR GPU execution, other hardware, throughput, low-memory pressure and retry after later session/inference failures remain open.

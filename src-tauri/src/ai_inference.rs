@@ -10,14 +10,8 @@ pub struct InferenceResult {
 
 pub(crate) fn semantic_image_session(device: Option<&str>) -> Result<Session, String> {
     crate::ai_models::validate_supported_clip_vision()?;
-    let model = crate::ai_models::verified_model_bytes("semantic")?;
-    let environment = crate::ai_runtime::environment()?;
-    let builder = Session::builder(&environment).map_err(|e| e.to_string())?;
-    let mut builder = crate::ai_runtime::configure_session(builder, device)?;
-    let session = builder
-        .commit_from_memory(&model)
+    let session = crate::ai_runtime::model_session("semantic", device)
         .map_err(|e| format!("Cannot load semantic ONNX model: {e}"))?;
-    drop(model);
     if session.inputs().len() != 1 {
         return Err("Semantic model must expose exactly one image input".into());
     }

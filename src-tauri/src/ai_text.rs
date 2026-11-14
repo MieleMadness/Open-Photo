@@ -36,14 +36,8 @@ pub(crate) fn run_semantic_text(query: &str, device: Option<&str>) -> Result<Vec
     ids.resize(CLIP_SEQUENCE_LENGTH, CLIP_PAD_EOS_ID);
     attention_mask.resize(CLIP_SEQUENCE_LENGTH, 0);
 
-    let environment = crate::ai_runtime::environment()?;
-    let model = crate::ai_models::verified_model_bytes("semantic_text")?;
-    let builder = ort::session::Session::builder(&environment).map_err(|e| e.to_string())?;
-    let mut builder = crate::ai_runtime::configure_session(builder, device)?;
-    let mut session = builder
-        .commit_from_memory(&model)
+    let mut session = crate::ai_runtime::model_session("semantic_text", device)
         .map_err(|e| format!("Cannot load semantic text ONNX model: {e}"))?;
-    drop(model);
     let has_input_ids = session
         .inputs()
         .iter()

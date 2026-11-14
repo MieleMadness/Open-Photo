@@ -54,6 +54,38 @@ pub(crate) fn configure_session(
     }
 }
 
+/// Verify once, then reuse the same owned bytes for at most two fresh sessions.
+/// Model hash, bundle and input/output contract failures are not retry triggers.
+pub(crate) fn model_session(
+    kind: &str,
+    device: Option<&str>,
+) -> Result<ort::session::Session, String> {
+    let device = normalized_device(device)?;
+    let model = crate::ai_models::verified_model_bytes(kind)?;
+    let environment = environment()?;
+    session_attempts(Some(device), |selected| {
+        let builder = ort::session::Session::builder(&environment).map_err(|e| e.to_string())?;
+        let mut builder = configure_session(builder, Some(selected))?;
+        builder
+            .commit_from_memory(&model)
+            .map_err(|e| e.to_string())
+    })
+}
+
+fn session_attempts<T>(
+    device: Option<&str>,
+    mut attempt: impl FnMut(&str) -> Result<T, String>,
+) -> Result<T, String> {
+    let selected = normalized_device(device)?;
+    match attempt(selected) {
+        Ok(session) => Ok(session),
+        Err(first) if selected == "auto" => attempt("cpu").map_err(|cpu| {
+            format!("Automatic session initialization failed: {first}; CPU retry failed: {cpu}")
+        }),
+        Err(error) => Err(error),
+    }
+}
+
 fn configure_directml(
     builder: SessionBuilder,
     provider: ort::ep::ExecutionProviderDispatch,
@@ -88,6 +120,55 @@ pub fn ai_runtime_status() -> AiRuntimeStatus {
 #[cfg(test)]
 mod tests {
     use super::normalized_device;
+
+    #[test]
+    fn automatic_initialization_retries_cpu_once_and_preserves_both_errors() {
+        let mut modes = Vec::new();
+        let recovered = super::session_attempts(None, |mode| {
+            modes.push(mode.to_owned());
+            if mode == "auto" {
+                Err("device unavailable".into())
+            } else {
+                Ok(42)
+            }
+        })
+        .unwrap();
+        assert_eq!(recovered, 42);
+        assert_eq!(modes, ["auto", "cpu"]);
+        let mut calls = 0;
+        let error = super::session_attempts::<()>(Some("auto"), |mode| {
+            calls += 1;
+            Err(format!("{mode} failed"))
+        })
+        .unwrap_err();
+        assert_eq!(calls, 2);
+        assert!(error.contains("auto failed") && error.contains("cpu failed"));
+    }
+
+    #[test]
+    fn successful_auto_and_explicit_cpu_never_retry_and_invalid_preference_never_attempts() {
+        let mut calls = 0;
+        super::session_attempts(Some("auto"), |_| {
+            calls += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(calls, 1);
+        calls = 0;
+        assert!(super::session_attempts::<()>(Some("cpu"), |_| {
+            calls += 1;
+            Err("CPU error".into())
+        })
+        .is_err());
+        assert_eq!(calls, 1);
+        calls = 0;
+        assert!(super::session_attempts::<()>(Some("cuda"), |_| {
+            calls += 1;
+            Ok(())
+        })
+        .is_err());
+        assert_eq!(calls, 0);
+    }
 
     #[test]
     #[ignore = "explicit synthetic CPU/automatic inference with cached public models and ORT profiles"]
@@ -135,24 +216,50 @@ mod tests {
                 .error_on_failure(),
         )
         .is_err());
-        for device in ["cpu", "auto", "registration_failure"] {
+        for device in [
+            "cpu",
+            "auto",
+            "registration_failure",
+            "session_creation_failure",
+        ] {
             let builder = ort::session::Session::builder(&environment)
                 .unwrap()
                 .with_profiling(output.join(format!("{device}-vision")))
                 .unwrap();
-            let mut builder = if device == "registration_failure" {
-                super::configure_directml(
-                    builder,
-                    super::DirectML::default()
-                        .with_device_id(-1)
-                        .build()
-                        .fail_silently(),
-                )
-                .unwrap()
+            let mut session = if device == "session_creation_failure" {
+                let mut modes = Vec::new();
+                let session = super::session_attempts(Some("auto"), |selected| {
+                    modes.push(selected.to_owned());
+                    if selected == "auto" {
+                        return Err("Injected automatic session initialization failure".into());
+                    }
+                    let builder = ort::session::Session::builder(&environment)
+                        .map_err(|e| e.to_string())?
+                        .with_profiling(output.join("session_creation_failure-vision"))
+                        .map_err(|e| e.to_string())?;
+                    let mut builder = super::configure_session(builder, Some(selected))?;
+                    builder
+                        .commit_from_memory(&model)
+                        .map_err(|e| e.to_string())
+                })
+                .unwrap();
+                assert_eq!(modes, ["auto", "cpu"]);
+                session
             } else {
-                super::configure_session(builder, Some(device)).unwrap()
+                let mut builder = if device == "registration_failure" {
+                    super::configure_directml(
+                        builder,
+                        super::DirectML::default()
+                            .with_device_id(-1)
+                            .build()
+                            .fail_silently(),
+                    )
+                    .unwrap()
+                } else {
+                    super::configure_session(builder, Some(device)).unwrap()
+                };
+                builder.commit_from_memory(&model).unwrap()
             };
-            let mut session = builder.commit_from_memory(&model).unwrap();
             let result =
                 crate::ai_inference::run_semantic_image_with_session(&mut session, root, path)
                     .unwrap();
@@ -181,7 +288,7 @@ mod tests {
             providers.insert(device, counts);
             images.push(result.values);
             drop(session);
-            if device != "registration_failure" {
+            if matches!(device, "cpu" | "auto") {
                 texts.push(
                     crate::ai_text::run_semantic_text("a colorful gradient", Some(device)).unwrap(),
                 );
@@ -199,6 +306,8 @@ mod tests {
         assert!(text_similarity > 0.999);
         let fallback_similarity = cosine(&images[0], &images[2]);
         assert!(fallback_similarity > 0.999);
+        let initialization_fallback_similarity = cosine(&images[0], &images[3]);
+        assert!(initialization_fallback_similarity > 0.999);
         let cpu_score = cosine(&images[0], &texts[0]);
         let automatic_score = cosine(&images[1], &texts[1]);
         assert!((cpu_score - automatic_score).abs() < 0.005);
@@ -208,8 +317,9 @@ mod tests {
             "vision_executed_node_providers":providers, "image_cpu_auto_similarity":image_similarity,
             "text_cpu_auto_similarity":text_similarity, "cpu_score":cpu_score, "automatic_score":automatic_score,
             "registration_failure_cpu_similarity":fallback_similarity,
+            "session_creation_failure_cpu_similarity":initialization_fallback_similarity,
             "source_unchanged":true, "provider_api_available":super::directml_available(),
-            "scope":"Synthetic CPU/automatic/registration-fallback comparison; profiles cover vision only; not accuracy, full GPU coverage or recovery after session/inference failure"
+            "scope":"Synthetic CPU/automatic/registration/initialization-fallback comparison; initialization fault is injected; profiles cover vision only; not accuracy, full GPU coverage or recovery after inference failure"
         });
         let mut file = std::fs::OpenOptions::new()
             .write(true)

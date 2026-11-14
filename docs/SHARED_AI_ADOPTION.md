@@ -1,4 +1,8 @@
-# Shared AI adoption — 0.56.13
+# Shared AI adoption — 0.56.14
+
+## CPU initialization recovery
+
+All six Open Photo ONNX model loaders now share one factory that verifies owned model bytes before attempting initialization. Automatic configuration/creation failure gets one fresh CPU attempt from the same immutable buffer; explicit CPU mode attempts once. Hash/bundle checks and post-load model contracts are outside retry, and double failure retains both causes. No asset reopen, new model, index revision or protected-storage change is introduced. See [provider verification](AI_PROVIDER_VERIFICATION.md) for the controlled fault test and scope. This does not retry failures during inference or change Offline's runtime/encrypted family data.
 
 ## DirectML options and actual provider execution
 

@@ -181,16 +181,9 @@ fn cosine_similarity(left: &[f32], right: &[f32]) -> f32 {
 
 fn face_sessions(device: Option<&str>) -> Result<(Session, Session, String, String), String> {
     let (detector_key, embedder_key) = crate::ai_models::validate_supported_face_bundle()?;
-    let environment = crate::ai_runtime::environment()?;
 
-    let detector_bytes = crate::ai_models::verified_model_bytes("faces")?;
-    let detector_builder = Session::builder(&environment).map_err(|e| e.to_string())?;
-    let mut detector_builder = crate::ai_runtime::configure_session(detector_builder, device)?;
-    let detector = detector_builder
-        .commit_from_memory(&detector_bytes)
+    let detector = crate::ai_runtime::model_session("faces", device)
         .map_err(|e| format!("Cannot load YuNet face detector: {e}"))?;
-
-    drop(detector_bytes);
     if detector.inputs().len() != 1 || detector.outputs().len() != 12 {
         return Err("Supported YuNet detector must expose one input and 12 output heads".into());
     }
@@ -208,13 +201,8 @@ fn face_sessions(device: Option<&str>) -> Result<(Session, Session, String, Stri
         }
     }
 
-    let embedder_bytes = crate::ai_models::verified_model_bytes("face_embedder")?;
-    let embedder_builder = Session::builder(&environment).map_err(|e| e.to_string())?;
-    let mut embedder_builder = crate::ai_runtime::configure_session(embedder_builder, device)?;
-    let embedder = embedder_builder
-        .commit_from_memory(&embedder_bytes)
+    let embedder = crate::ai_runtime::model_session("face_embedder", device)
         .map_err(|e| format!("Cannot load SFace embedder: {e}"))?;
-    drop(embedder_bytes);
     if embedder.inputs().len() != 1 || embedder.outputs().len() != 1 {
         return Err("Supported SFace embedder must expose one input and one output".into());
     }

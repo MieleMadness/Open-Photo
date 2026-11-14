@@ -87,26 +87,15 @@ fn modified_unix(path: &Path) -> Result<i64, String> {
 
 fn sessions(device: Option<&str>) -> Result<(Session, Session, String, String), String> {
     let (detector_key, recognizer_key) = crate::ai_models::validate_supported_ocr_bundle()?;
-    let environment = crate::ai_runtime::environment()?;
 
-    let detector_bytes = crate::ai_models::verified_model_bytes("ocr")?;
-    let detector_builder = Session::builder(&environment).map_err(|e| e.to_string())?;
-    let mut detector_builder = crate::ai_runtime::configure_session(detector_builder, device)?;
-    let detector = detector_builder
-        .commit_from_memory(&detector_bytes)
+    let detector = crate::ai_runtime::model_session("ocr", device)
         .map_err(|e| format!("Cannot load PP-OCR detector: {e}"))?;
-    drop(detector_bytes);
     if detector.inputs().len() != 1 || detector.outputs().len() != 1 {
         return Err("Supported OCR detector must expose one input and one output".into());
     }
 
-    let recognizer_bytes = crate::ai_models::verified_model_bytes("ocr_recognizer")?;
-    let recognizer_builder = Session::builder(&environment).map_err(|e| e.to_string())?;
-    let mut recognizer_builder = crate::ai_runtime::configure_session(recognizer_builder, device)?;
-    let recognizer = recognizer_builder
-        .commit_from_memory(&recognizer_bytes)
+    let recognizer = crate::ai_runtime::model_session("ocr_recognizer", device)
         .map_err(|e| format!("Cannot load PP-OCR recognizer: {e}"))?;
-    drop(recognizer_bytes);
     if recognizer.inputs().len() != 1 || recognizer.outputs().len() != 1 {
         return Err("Supported OCR recognizer must expose one input and one output".into());
     }
