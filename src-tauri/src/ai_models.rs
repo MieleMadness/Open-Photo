@@ -2,10 +2,9 @@
 //! Semantic model slots are validated against one supported OpenCLIP bundle before execution.
 use crate::image_decode::POLICY;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{Read, Write},
+    io::Write,
     path::{Path, PathBuf},
     sync::OnceLock,
 };
@@ -92,25 +91,10 @@ pub(crate) fn supported_sha256(kind: &str) -> Result<&'static str, String> {
 }
 
 fn fingerprint(path: &Path) -> Result<(u64, String), String> {
-    let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut hash = Sha256::new();
-    let mut bytes = 0_u64;
-    let mut block = [0_u8; 65536];
-    loop {
-        let read = file.read(&mut block).map_err(|e| e.to_string())?;
-        if read == 0 {
-            break;
-        }
-        bytes += read as u64;
-        if bytes > MAX_MODEL_BYTES {
-            return Err("Model exceeds the 2 GB size limit".into());
-        }
-        hash.update(&block[..read]);
-    }
-    if bytes == 0 {
-        return Err("Empty model file".into());
-    }
-    Ok((bytes, format!("{:x}", hash.finalize())))
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let observed = local_ai_contract::fingerprint_asset(file, MAX_MODEL_BYTES)
+        .map_err(|error| error.to_string())?;
+    Ok((observed.bytes, observed.sha256))
 }
 fn model_candidate(kind: &str) -> Result<PathBuf, String> {
     let bundled = bundled_directory().join(model_name(kind)?);

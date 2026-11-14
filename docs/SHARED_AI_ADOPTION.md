@@ -1,4 +1,12 @@
-# Shared AI adoption — 0.56.7
+# Shared AI adoption — 0.56.8
+
+## Shared model fingerprints
+
+Open Photo's existing `fingerprint` adapter now calls contract 0.1.2 `fingerprint_asset` with its existing explicit 2 GiB ceiling. The reviewed snapshot is from Offline commit `649e885bd5728ad5f55341ebf509c561ab43a6a3`. Nonempty streams are hashed in bounded chunks; reads stop at the host limit plus one byte and read errors reject. Returned byte counts/digests continue through the same supported-model and installation checks. This preserves Open Photo's policy without widening Offline's exact-pin verifier, which still caps assets at 1 GiB.
+
+A fingerprint is an observation, not approval: expected hashes must still come from reviewed metadata. This adapter does not fix the existing verify-then-reopen boundary in path-based ORT loading; loading the same verified bytes or protected held file remains separate work. No model, index revision, schema, source-photo handling or private storage changes. Existing valid 0.56.5+ semantic indexes remain usable; no redownload is required.
+
+0.56.8 checks pass: eleven vendored tests, 117 Open Photo native tests (six optional ignored), 78 frontend tests, TypeScript/production frontend build, rustfmt, strict Clippy, reviewed snapshot fingerprints and a Windows native debug build. Explicit real CPU acceptance passes with seven cached public assets and generated images, including shared identity/scoring and source preservation. Canonical library tests and Offline's 53 native tests also pass after the common hashing refactor (two optional Ollama tests ignored). No downloads, private fixtures, remote workflows, installer/release builds or new accuracy/GPU/cross-app equivalence claims are included.
 
 ## Production shared ranking
 

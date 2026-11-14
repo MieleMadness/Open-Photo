@@ -4,18 +4,23 @@
 use sha2::{Digest, Sha256};
 use std::io::Read;
 
-/// Verify a bounded asset stream without choosing paths or performing network I/O.
-/// The expected digest must come from independently reviewed, pinned metadata.
-/// Adapters must load these same verified bytes/held file, not reopen a mutable path.
-pub fn verify_asset(
-    mut reader: impl Read,
-    expected_sha256: &str,
-    expected_bytes: u64,
-) -> Result<(), &'static str> {
-    if !hash(expected_sha256) || expected_bytes == 0 || expected_bytes > 1024 * 1024 * 1024 {
-        return Err("Invalid pinned AI asset metadata");
+/// Observed asset metadata; callers must compare it with reviewed pins.
+#[derive(Debug, PartialEq, Eq)]
+pub struct AssetFingerprint {
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+/// Hash a nonempty stream under the host's explicit ceiling, at most 2 GiB.
+/// The returned digest is observational, not proof of provenance or approval.
+pub fn fingerprint_asset(
+    reader: impl Read,
+    max_bytes: u64,
+) -> Result<AssetFingerprint, &'static str> {
+    if max_bytes == 0 || max_bytes > 2 * 1024 * 1024 * 1024 {
+        return Err("Invalid AI asset size ceiling");
     }
-    let mut limited = (&mut reader).take(expected_bytes + 1);
+    let mut limited = reader.take(max_bytes + 1);
     let mut buffer = [0_u8; 32 * 1024];
     let mut digest = Sha256::new();
     let mut total = 0_u64;
@@ -31,14 +36,34 @@ pub fn verify_asset(
             break;
         }
         total += count as u64;
-        if total > expected_bytes {
+        if total > max_bytes {
             buffer.fill(0);
-            return Err("AI asset exceeds pinned size");
+            return Err("AI asset exceeds size ceiling");
         }
         digest.update(&buffer[..count]);
     }
     buffer.fill(0);
-    if total != expected_bytes || format!("{:x}", digest.finalize()) != expected_sha256 {
+    if total == 0 {
+        return Err("Empty AI asset");
+    }
+    Ok(AssetFingerprint {
+        bytes: total,
+        sha256: format!("{:x}", digest.finalize()),
+    })
+}
+
+/// Verify exact pinned bytes. The pin must come from reviewed metadata.
+/// Load the same verified bytes/held file; do not reopen a mutable path.
+pub fn verify_asset(
+    reader: impl Read,
+    expected_sha256: &str,
+    expected_bytes: u64,
+) -> Result<(), &'static str> {
+    if !hash(expected_sha256) || expected_bytes == 0 || expected_bytes > 1024 * 1024 * 1024 {
+        return Err("Invalid pinned AI asset metadata");
+    }
+    let fingerprint = fingerprint_asset(reader, expected_bytes)?;
+    if fingerprint.bytes != expected_bytes || fingerprint.sha256 != expected_sha256 {
         return Err("AI asset integrity verification failed");
     }
     Ok(())
@@ -190,6 +215,21 @@ impl EmbeddingSpace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fingerprints_preserve_host_limits_and_stop_at_one_extra_byte() {
+        let bytes = b"synthetic-model";
+        let result = fingerprint_asset(&bytes[..], 15).unwrap();
+        assert_eq!(result.bytes, 15);
+        assert_eq!(result.sha256, format!("{:x}", Sha256::digest(bytes)));
+        let mut cursor = std::io::Cursor::new(b"oversized-asset");
+        assert!(fingerprint_asset(&mut cursor, 3).is_err());
+        assert_eq!(cursor.position(), 4);
+        assert!(fingerprint_asset(&b""[..], 10).is_err());
+        assert!(fingerprint_asset(&b"x"[..], 2 * 1024 * 1024 * 1024).is_ok());
+        for limit in [0, 2 * 1024 * 1024 * 1024 + 1] {
+            assert!(fingerprint_asset(&b"x"[..], limit).is_err());
+        }
+    }
     #[test]
     fn cache_revision_is_stable_bounded_and_covers_all_identity_fields() {
         let original = space('a', 'b', "fixture-v1", 512);

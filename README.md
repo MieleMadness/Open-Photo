@@ -1,4 +1,4 @@
-> Development update: **0.56.7** uses shared model-aware scoring for photo similarity and text-to-photo search. Existing valid 0.56.5 indexes remain usable; older semantic entries require reindexing. See [shared AI adoption](docs/SHARED_AI_ADOPTION.md).
+> Development update: **0.56.8** adopts shared bounded model fingerprinting while preserving the existing model pins and 2 GiB size policy. Valid 0.56.5+ semantic indexes remain usable. See [shared AI adoption](docs/SHARED_AI_ADOPTION.md).
 
 
 # Open-Photo

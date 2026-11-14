@@ -1,3 +1,9 @@
+# 0.56.8 — Shared bounded model fingerprints
+
+- Replace the duplicate model-file hashing loop with shared streaming asset fingerprints, preserving Open Photo's explicit 2 GiB ceiling and all existing approved-pin comparisons.
+- Update the reviewed shared snapshot to 0.1.2. Offline's exact-pin verifier retains its 1 GiB policy and uses the same streaming core; oversized reads stop after at most one extra byte.
+- Preserve model pins, preprocessing, scoring/cache identity, index compatibility and private storage. Fingerprinting remains distinct from model approval and does not itself bind an ORT path reopen to previously verified bytes.
+
 # 0.56.7 — Synchronize scoring-update lockfile
 
 - Synchronize the app version and Cargo lockfile after the first locked native gate rejected the pending version update. Verify the shared-scoring change with the corrected development patch.
