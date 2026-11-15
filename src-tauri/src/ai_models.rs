@@ -674,6 +674,76 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "explicit generated OCR rotation diagnostics; upright control must pass"]
+    fn ocr_rotation_diagnostics() {
+        use std::io::Write;
+        let directory = std::path::PathBuf::from(
+            std::env::var_os("OPENPHOTO_AI_BUNDLE_DIRECTORY").expect("Supply public models"),
+        );
+        for kind in ["ocr", "ocr_recognizer"] {
+            assert!(directory.join(model_name(kind).unwrap()).is_file());
+        }
+        configure_bundled_directory(directory);
+        let fixture = std::path::PathBuf::from(
+            std::env::var_os("OPENPHOTO_OCR_ROTATION_FIXTURES")
+                .expect("Supply generated rotation fixtures"),
+        );
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(fixture.join("fixtures.json")).unwrap()).unwrap();
+        assert_eq!(
+            manifest["generator"],
+            "create-ocr-layout-fixtures-v3-rotated"
+        );
+        let output = std::path::PathBuf::from(
+            std::env::var_os("OPENPHOTO_OCR_ROTATION_OUTPUT")
+                .expect("Supply new evidence directory"),
+        );
+        std::fs::create_dir(&output).unwrap();
+        let mut cases = Vec::new();
+        for case in manifest["cases"].as_array().unwrap() {
+            let name = case["file"].as_str().unwrap();
+            assert!(matches!(
+                name,
+                "upright.png" | "tilt-minus5.png" | "tilt-plus5.png" | "quarter-turn.png"
+            ));
+            assert_eq!(case["expected"], "EXIT123");
+            let path = fixture.join(name);
+            let before = fingerprint(&path).unwrap();
+            assert_eq!(case["sha256"], before.1);
+            let runs = crate::ai_ocr::layout_fixture_diagnostics(
+                &fixture,
+                name,
+                "EXIT123",
+                case["width"].as_u64().unwrap() as u32,
+                case["height"].as_u64().unwrap() as u32,
+            )
+            .unwrap();
+            assert_eq!(fingerprint(&path).unwrap(), before);
+            cases.push(serde_json::json!({"fixture":case,"runs":runs}));
+        }
+        assert_eq!(cases.len(), 4);
+        let report = serde_json::json!({"app_version":env!("CARGO_PKG_VERSION"),"debug_assertions":cfg!(debug_assertions),"cases":cases,"scope":"Generated rotated pixels without orientation metadata; upright is a required positive control; rotated recognition is recorded, not assumed supported"});
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output.join("diagnostics.json"))
+            .unwrap();
+        file.write_all(&serde_json::to_vec_pretty(&report).unwrap())
+            .unwrap();
+        for case in report["cases"].as_array().unwrap() {
+            for device in ["cpu", "auto"] {
+                assert_eq!(case["runs"][device]["bounded"], true);
+                if case["fixture"]["rotation"] == 0 {
+                    assert_eq!(
+                        case["runs"][device]["matches_expected"], true,
+                        "Upright positive control failed"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn invalid_model_type_is_rejected() {
         assert!(model_name("../escape").is_err());
         assert!(supported_sha256("../escape").is_err());

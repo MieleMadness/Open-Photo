@@ -1,5 +1,9 @@
 # Local AI search, duplicate detection and GPU acceleration
 
+## OCR rotation boundary
+
+Generated upright and ±5° `EXIT 123` fixtures read correctly in CPU/automatic mode; the complete 90° pixel-rotated image yields no text or regions in either mode. The diagnostic records this failed recognition outcome and requires the upright control to pass. See [results and reproduction](POSITIVE_OCR.md). Orientation-aware OCR remains a development gap; no automatic rotation, binary or cache-key change is included in this test-only follow-up.
+
 ## Closer OCR spacing follow-up
 
 Generated closer lines and neighboring same-row groups now pass on CPU/automatic mode, and the earlier three cases pass again. The observed close-line crops retain a ten-pixel vertical gap. See [exact coverage and commands](POSITIVE_OCR.md). This test-only extension leaves the v0.56.17 binary unchanged; tables, overlapping text, rotation, diverse fonts/languages, real photographs and broad accuracy remain open.

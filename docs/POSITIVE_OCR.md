@@ -69,3 +69,21 @@ cargo test --release --lib --manifest-path src-tauri/Cargo.toml --locked --offli
 The test supports the original three-case manifest and the new two-case manifest separately. Both matrices were rerun, totaling ten successful CPU/automatic case runs with exact normalized text, bounded regions and unchanged source hashes. Strict Clippy, rustfmt and 127 native regressions (twelve optional ignored) pass. Evidence: `OpenPhoto-v0.56.17-ocr-crowded-fixtures/`, `OpenPhoto-v0.56.17-ocr-crowded/diagnostics.json` and `OpenPhoto-v0.56.17-ocr-layout-compat/diagnostics.json`.
 
 This follow-up changes only test code and its generator. The application binary/version, OCR cache keys and previous update/reindex guidance are unchanged. No frontend/app rebuild, private fixture, model download, remote workflow or publication occurred. The same-row fixture is not a multi-column document test; real tables, denser/overlapping text, rotations, other fonts/languages and broad accuracy remain unverified.
+
+## Rotation diagnostics
+
+The generator accepts `-Rotated` as a separate mode, producing upright, -5°, +5° and 90° `EXIT 123` fixtures. The small tilts are rendered around the canvas center; the 90° case rotates the complete bitmap and swaps its dimensions, preserving every character. These PNGs contain rotated pixels without an orientation tag, so this does not test EXIF-based correction.
+
+On November 15, CPU and automatic mode both return `EXIT123` for upright and ±5° inputs. Both return empty text and zero regions at 90°. That quarter-turn recognition case **fails**; the diagnostic itself completes because only the upright positive control is required to match. Rotation outcomes are saved rather than assumed supported. All source hashes remain unchanged and returned regions, where present, are within source bounds.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/create-ocr-layout-fixtures.ps1 -OutputDirectory <new-rotation-directory> -Rotated
+$env:OPENPHOTO_AI_BUNDLE_DIRECTORY=(Resolve-Path src-tauri/resources/ai-models).Path
+$env:OPENPHOTO_OCR_ROTATION_FIXTURES='<generated-rotation-directory>'
+$env:OPENPHOTO_OCR_ROTATION_OUTPUT='<new-rotation-evidence-directory>'
+cargo test --release --lib --manifest-path src-tauri/Cargo.toml --locked --offline ai_models::tests::ocr_rotation_diagnostics -- --ignored --exact --nocapture
+```
+
+`-Crowded` and `-Rotated` are mutually exclusive. Evidence: local `OpenPhoto-v0.56.17-ocr-rotation-fixtures/fixtures.json` and `OpenPhoto-v0.56.17-ocr-rotation/diagnostics.json`. Strict Clippy, rustfmt and 127 native regressions pass (thirteen optional ignored). These are test-only changes: no application/frontend rebuild, version/index-key change, private fixture, model download, remote workflow or publication. The existing v0.56.17 executable remains the build from runtime source `d3d7447`.
+
+Orientation-aware OCR is still a development gap for pixel-rotated text. The successful ±5° sample is not a general skew guarantee. More angles, real photographs, vertical scripts, tables, fonts/languages, broad accuracy and actual driver/memory-pressure cases remain open. No automatic rotation feature or confidence-based orientation heuristic was added.
