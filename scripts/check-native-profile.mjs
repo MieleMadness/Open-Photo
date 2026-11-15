@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {deflateSync} from 'node:zlib';
-const [port,profile]=process.argv.slice(2);
+const [port,profile,positiveFixture]=process.argv.slice(2);
 assert.match(port??'',/^\d+$/);
 assert.ok(path.isAbsolute(profile??''));
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -71,6 +71,25 @@ try{
     if(saved['openphoto.activeWorkspace']!==workspace.id)throw Error('Settings persistence failed');
     return {cpuSemanticSearch:true,automaticSemanticSearch:true,batchIndexed:batch.indexed,batchSkipped:batch.skipped,faceBatchIndexed:faceBatch.indexed_images,faceBatchSkipped:faceBatch.skipped_images,ocrBatchIndexed:ocrBatch.indexed,ocrBatchSkipped:ocrBatch.skipped,dimensions,score:hits[0].score,automaticScore:automaticHits[0].score,scan:true,preview:true,initialStoresEmpty:true,customModelStoreEmpty:true,settingsPersistence:true,updatesDisabled:true};
   })()`);
+  if(positiveFixture){
+    const manifest=JSON.parse(fs.readFileSync(path.join(positiveFixture,'fixture.json'),'utf8'));
+    assert.equal(manifest.generator,'create-ocr-fixture-v1');assert.equal(manifest.expected,'EXIT123');
+    const bytes=fs.readFileSync(path.join(positiveFixture,'synthetic-exit-123.png'));assert.equal(hash(bytes),manifest.sha256);
+    const positive=path.join(root,'qa-exit-123.png');fs.writeFileSync(positive,bytes,{flag:'wx'});
+    const positiveResult=await evaluate(`(async()=>{
+      const invoke=window.__TAURI_INTERNALS__.invoke,root=${JSON.stringify(root)},path=${JSON.stringify(positive)};
+      const clean=value=>value.replace(/\\s/g,'').toUpperCase();
+      const photo=await invoke('ai_ocr_photo',{root,path,device:'auto'});
+      if(clean(photo.text)!=='EXIT123')throw Error('Positive OCR text mismatch');
+      const batch=await invoke('ai_index_ocr_batch',{root,paths:[path,path],device:'auto'});
+      if(batch.indexed!==1||batch.skipped!==1||batch.failed)throw Error('Positive OCR index mismatch');
+      const hits=await invoke('ai_search_ocr',{roots:[root],query:'EXIT',limit:10});
+      if(!hits.some(hit=>hit.path===path))throw Error('Positive OCR search mismatch');
+      return {positiveOcrText:photo.text,positiveOcrIndexed:batch.indexed,positiveOcrSearch:true};
+    })()`);
+    assert.equal(hash(fs.readFileSync(positive)),manifest.sha256);
+    Object.assign(result,positiveResult);
+  }
   await call('Page.reload');
   let gallery=false;
   for(let n=0;n<150;n++){gallery=await evaluate(`Boolean([...document.querySelectorAll('img')].some(image=>image.alt.includes('qa-gradient')&&image.complete&&image.naturalWidth>0))`);if(gallery)break;await sleep(100);}

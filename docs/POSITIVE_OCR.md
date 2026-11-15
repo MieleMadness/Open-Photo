@@ -1,0 +1,31 @@
+# Positive OCR crop verification — 0.56.17
+
+The generated `EXIT 123` sign exposed an actual pipeline error in 0.56.16. Both CPU and automatic mode detected a crop at `(114,66)-(545,148)` and returned `Xt123`, while a known full-line crop correctly returned `EXIT123`. The crop omitted leading characters. Failed diagnostics remain in local `OpenPhoto-v0.56.16-positive-ocr/`.
+
+The fix expands connected-component rectangles using `area * 1.5 / perimeter` in detector-map coordinates, then applies the existing source scales and clamps to image bounds. This follows the expansion-distance idea in [PaddleOCR DB postprocessing](https://github.com/PaddlePaddle/PaddleOCR/blob/main/ppocr/postprocess/db_postprocess.py), using axis-aligned component rectangles. It does not implement the upstream contour/polygon pipeline. Rotated text, crowded layouts, neighboring-word merges and broad recognition accuracy still require representative testing.
+
+Both CPU and automatic full-pipeline recognition now return the expected `EXIT123` on the unchanged generated sign. Native acceptance binds the fixture to a manifest SHA-256, saves detector boxes, full-pipeline regions/text and direct-crop recognition before checking expectations, and verifies source preservation. This is one positive smoke example, not an accuracy benchmark or GPU attribution test.
+
+## Reindex OCR
+
+Both OCR cache keys now include `dbrect-unclip1.5-v1`, since cropping changes recognized text. Run the existing **Index library text** action after updating. Old rows remain stored and are excluded from current OCR search until reindexed successfully; the existing per-photo upsert then replaces them. A synthetic in-memory SQLite regression verifies stale rejection, retention before success and replacement. Semantic and face keys, model pins and original photos are unchanged.
+
+## Reproduce locally
+
+Use Windows PowerShell to render the literal text with an installed Arial font. No font binary or private photo is supplied to the repository; font identity and generated PNG hash are recorded in `fixture.json`. Choose fresh output directories.
+
+```powershell
+powershell.exe -NoProfile -File scripts/create-ocr-fixture.ps1 -OutputDirectory <new-fixture-directory>
+$env:OPENPHOTO_AI_BUNDLE_DIRECTORY=(Resolve-Path src-tauri/resources/ai-models).Path
+$env:OPENPHOTO_OCR_POSITIVE_FIXTURE_DIRECTORY='<generated-fixture-directory>'
+$env:OPENPHOTO_OCR_POSITIVE_OUTPUT='<new-evidence-directory>'
+cargo test --release --lib --manifest-path src-tauri/Cargo.toml --locked --offline ai_models::tests::positive_ocr_acceptance -- --ignored --exact --nocapture
+```
+
+For staged WebView2 verification, pass `-PositiveOcrFixture <generated-fixture-directory>` to `scripts/verify-native-profile.ps1`. The helper copies the verified generated PNG into its fresh QA library, checks positive OCR text, duplicate-path indexing and lookup by `EXIT`, and verifies source bytes remain unchanged. Normal app checks use no injected fault. Never substitute a private library for these fixtures.
+
+## Verified November 15, 2026
+
+The corrected box is `(35,49)-(624,164)`, covering the leading characters. CPU and automatic full-pipeline recognition both read `EXIT123`. The staged Windows app also returns `EXIT123`, indexes one entry/skips its repeated path and finds it by `EXIT`. Evidence: local `OpenPhoto-v0.56.17-positive-ocr/diagnostics.json` and `openphoto-qa-fec1dc378dcc4874aa50b0ee32643fff/acceptance.json`. The generated fixture hash is `c0a9444985705228a9807765ac663678ecace3996c3536e1f392d9d09b63c064`.
+
+Checks pass: 127 optimized native tests (eleven optional ignored), explicit positive CPU/automatic acceptance, all-seven-asset CPU smoke, 78 frontend tests, strict Clippy, rustfmt, shared snapshot fingerprints, frontend production build, normal local Windows release build and resource audit (seven models, eleven native DLLs, nine video binaries). Packaged semantic/face/OCR batches, positive OCR search, profile isolation and reload checks pass. The unsigned executable SHA-256 is `f980e84ca7e8e132fc75635f81b0f5aa171bc2008b46e979c9e15e15b448ab95`. No private fixture, model download, push, remote workflow, installer, signing or publication occurred.

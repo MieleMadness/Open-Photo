@@ -1,4 +1,8 @@
-# Shared AI adoption — 0.56.16
+# Shared AI adoption — 0.56.17
+
+## Positive OCR crop correction
+
+The generated `EXIT 123` fixture exposed a real crop error: full-pipeline CPU/automatic recognition returned `Xt123`, while direct recognition returned `EXIT123`. Area/perimeter expansion of component rectangles fixes this example. Both OCR index keys include a new crop revision, requiring OCR reindex; semantic/face keys, model pins, shared contract and protected Offline storage are unchanged. See [reproduction, migration and limitations](POSITIVE_OCR.md). This is a positive smoke example, not general accuracy or cross-app equivalence.
 
 ## Raw face/OCR numerical consistency
 

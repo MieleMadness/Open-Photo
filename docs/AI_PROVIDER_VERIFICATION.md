@@ -1,5 +1,7 @@
 # CPU and automatic provider verification
 
+The 0.56.17 positive text follow-up found and fixed character clipping in OCR crops. CPU/automatic recognition and staged-app OCR search now pass the generated `EXIT 123` example. **Reindex OCR after updating** because crop revision keys changed; see [migration, failed gate and scope](POSITIVE_OCR.md). The provider/numerical measurements below remain historical 0.56.16 checks.
+
 ## Face/OCR numerical follow-up — November 15, 2026
 
 New test-only optimized diagnostics compare raw CPU/automatic output names, shapes and values before thresholds, NMS or OCR decoding. Generated gradient detector inputs, a gray SFace tensor and a generated OCR crop are passed identically to each provider. Recovery is disabled; all automatic runs in this recorded test contain DirectML events (OCR recognition also contains CPU events).

@@ -178,6 +178,15 @@ pub(crate) fn validate_supported_clip_vision() -> Result<String, String> {
     Ok(semantic_embedding_space()?.revision())
 }
 
+pub(crate) const OCR_POSTPROCESS_REVISION: &str = "dbrect-unclip1.5-v1";
+
+pub(crate) fn ocr_bundle_keys(detector: &str, recognizer: &str) -> (String, String) {
+    (
+        format!("ppocrv3-en-det-mobile:{POLICY}:{OCR_POSTPROCESS_REVISION}:{detector}"),
+        format!("ppocrv4-en-rec-mobile:{POLICY}:{OCR_POSTPROCESS_REVISION}:{recognizer}"),
+    )
+}
+
 pub(crate) fn validate_supported_ocr_bundle() -> Result<(String, String), String> {
     let detector = installed_model_sha256("ocr")?;
     let recognizer = installed_model_sha256("ocr_recognizer")?;
@@ -187,10 +196,7 @@ pub(crate) fn validate_supported_ocr_bundle() -> Result<(String, String), String
                 .into(),
         );
     }
-    Ok((
-        format!("ppocrv3-en-det-mobile:{POLICY}:{detector}"),
-        format!("ppocrv4-en-rec-mobile:{POLICY}:{recognizer}"),
-    ))
+    Ok(ocr_bundle_keys(&detector, &recognizer))
 }
 
 pub(crate) fn validate_supported_face_bundle() -> Result<(String, String), String> {
@@ -552,6 +558,50 @@ mod tests {
                     "{pipeline}/{stage} numerical comparison failed; inspect saved diagnostics"
                 );
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "explicit generated positive OCR fixture acceptance"]
+    fn positive_ocr_acceptance() {
+        use std::io::Write;
+        let directory = std::path::PathBuf::from(
+            std::env::var_os("OPENPHOTO_AI_BUNDLE_DIRECTORY").expect("Supply public models"),
+        );
+        for kind in ["ocr", "ocr_recognizer"] {
+            assert!(directory.join(model_name(kind).unwrap()).is_file());
+        }
+        configure_bundled_directory(directory);
+        let fixture = std::path::PathBuf::from(
+            std::env::var_os("OPENPHOTO_OCR_POSITIVE_FIXTURE_DIRECTORY")
+                .expect("Supply generated fixture directory"),
+        );
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(fixture.join("fixture.json")).unwrap()).unwrap();
+        assert_eq!(manifest["generator"], "create-ocr-fixture-v1");
+        assert_eq!(manifest["expected"], "EXIT123");
+        let path = fixture.join("synthetic-exit-123.png");
+        let before = fingerprint(&path).unwrap();
+        assert_eq!(manifest["sha256"], before.1);
+        let output = std::path::PathBuf::from(
+            std::env::var_os("OPENPHOTO_OCR_POSITIVE_OUTPUT")
+                .expect("Supply new evidence directory"),
+        );
+        std::fs::create_dir(&output).unwrap();
+        let report = serde_json::json!({"app_version":env!("CARGO_PKG_VERSION"),"debug_assertions":cfg!(debug_assertions),"fixture_sha256":before.1,"expected":"EXIT123","runs":crate::ai_ocr::positive_fixture_diagnostics(&fixture).unwrap(),"scope":"Generated single-line OCR smoke; not general accuracy or provider attribution"});
+        assert_eq!(fingerprint(&path).unwrap(), before);
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output.join("diagnostics.json"))
+            .unwrap();
+        file.write_all(&serde_json::to_vec_pretty(&report).unwrap())
+            .unwrap();
+        for device in ["cpu", "auto"] {
+            assert_eq!(
+                report["runs"][device]["matches_expected"], true,
+                "Positive {device} OCR failed; inspect saved diagnostics"
+            );
         }
     }
 

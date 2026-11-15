@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$Executable,
     [Parameter(Mandatory=$true)][string]$OutputParent,
-    [string]$NodeExe='node'
+    [string]$NodeExe='node',
+    [string]$PositiveOcrFixture=''
 )
 # Opt-in own-app QA. Uses only a generated PNG, bundled models and a fresh profile.
 $ErrorActionPreference='Stop'
@@ -20,7 +21,7 @@ try {
     Remove-Item Env:WEBVIEW2_USER_DATA_FOLDER -ErrorAction SilentlyContinue
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=$port --remote-debugging-address=127.0.0.1"
     $owned=Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
-    & $NodeExe (Join-Path $PSScriptRoot 'check-native-profile.mjs') $port $profile
+    & $NodeExe (Join-Path $PSScriptRoot 'check-native-profile.mjs') $port $profile $PositiveOcrFixture
     if($LASTEXITCODE -ne 0) { throw 'Isolated native profile acceptance failed.' }
     if(!$owned.HasExited) { $owned.Kill(); $owned.WaitForExit() }
     $owned=$null

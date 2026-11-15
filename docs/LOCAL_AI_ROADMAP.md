@@ -1,5 +1,9 @@
 # Local AI search, duplicate detection and GPU acceleration
 
+## Positive OCR crop correction — 0.56.17
+
+A generated sign uncovered clipped leading characters despite successful direct recognition. Area/perimeter rectangle expansion fixes the positive CPU/automatic example. OCR keys now version crop behavior and require reindex; old results remain stored until successful replacement. See [positive OCR verification](POSITIVE_OCR.md). More positive fonts/layouts, rotated text, threshold boundaries, recognition accuracy, low-memory pressure and other hardware remain open.
+
 ## Face/OCR numerical consistency follow-up
 
 Generated-input raw CPU/automatic comparisons now pass across all four stages: 447,208 output values before postprocessing, with provider profiles and explicit numerical bounds. SFace raw embedding cosine is above 0.99999999999. See [exact measurements and reproduction](AI_PROVIDER_VERIFICATION.md). This narrows the current-machine numerical gate only; positive face/text fixtures, threshold-boundary behavior, accuracy, other hardware, low-memory pressure and device loss remain open. Test-only changes leave the 0.56.16 application unchanged.

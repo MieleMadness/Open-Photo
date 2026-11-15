@@ -1,4 +1,4 @@
-> Development update: **0.56.16** extends bounded CPU execution recovery to face detection/embedding and OCR detection/recognition. Each recovered stage stays on CPU. Existing valid AI index identities remain compatible. See [provider verification](docs/AI_PROVIDER_VERIFICATION.md), [QA profiles](docs/QA_PROFILES.md) and [shared AI adoption](docs/SHARED_AI_ADOPTION.md).
+> Development update: **0.56.17** fixes OCR crops that clipped characters. Reindex OCR after updating; semantic and face indexes remain compatible. See [positive OCR verification](docs/POSITIVE_OCR.md) and [provider verification](docs/AI_PROVIDER_VERIFICATION.md).
 
 
 # Open-Photo

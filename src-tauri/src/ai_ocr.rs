@@ -226,8 +226,13 @@ fn detect_regions(
     Ok(boxes
         .into_iter()
         .map(|region| {
-            let padding_x = ((region.x2 - region.x1 + 1) as f32 * 0.08).max(2.0);
-            let padding_y = ((region.y2 - region.y1 + 1) as f32 * 0.18).max(2.0);
+            // DB maps describe shrunken text interiors. Expand in map coordinates
+            // using area/perimeter distance before applying nonuniform source scales.
+            // Axis-aligned approximation of DB postprocessing's polygon unclip.
+            let width = (region.x2 - region.x1 + 1) as f32;
+            let height = (region.y2 - region.y1 + 1) as f32;
+            let padding_x = (width * height * 1.5 / (2.0 * (width + height))).max(2.0);
+            let padding_y = padding_x;
             let x1 = ((region.x1 as f32 - padding_x).max(0.0) * scale_x) as u32;
             let y1 = ((region.y1 as f32 - padding_y).max(0.0) * scale_y) as u32;
             let x2 = (((region.x2 + 1) as f32 + padding_x).min(map_width as f32) * scale_x).ceil()
@@ -598,6 +603,40 @@ pub(crate) fn bundled_numerical_diagnostics(
     }))
 }
 
+#[cfg(test)]
+pub(crate) fn positive_fixture_diagnostics(root: &Path) -> Result<serde_json::Value, String> {
+    let path = root.join("synthetic-exit-123.png");
+    let image = crate::image_decode::decode(&path)?;
+    if image.width() != 960 || image.height() != 240 {
+        return Err("Generated fixture dimensions differ".into());
+    }
+    let crop = image::imageops::crop_imm(&image.to_rgb8(), 40, 40, 880, 160).to_image();
+    let mut report = serde_json::Map::new();
+    for device in ["cpu", "auto"] {
+        let (mut detector, mut recognizer, _, _) = sessions(Some(device))?;
+        let boxes = detect_regions(&mut detector, &image)?;
+        let direct = recognize_region(&mut recognizer, &crop)?;
+        let (_, regions) = process_photo(
+            &mut detector,
+            &mut recognizer,
+            root.to_str().ok_or("Fixture path encoding")?,
+            path.to_str().ok_or("Fixture path encoding")?,
+        )?;
+        let text = regions
+            .iter()
+            .map(|region| region.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let normalized: String = text
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .flat_map(char::to_uppercase)
+            .collect();
+        report.insert(device.into(),serde_json::json!({"boxes":boxes,"direct_crop_text":direct.0,"direct_crop_confidence":direct.1,"regions":regions,"text":text,"normalized":normalized,"matches_expected":normalized=="EXIT123"}));
+    }
+    Ok(serde_json::Value::Object(report))
+}
+
 #[tauri::command]
 pub fn ai_search_ocr(
     roots: Vec<String>,
@@ -645,6 +684,63 @@ pub fn ai_search_ocr(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_crop_results_stay_stale_until_successful_reindex() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE ocr_index(root TEXT,path TEXT,modified_unix INTEGER,detector_key TEXT,recognizer_key TEXT,text TEXT,regions_json TEXT,PRIMARY KEY(root,path));
+        INSERT INTO ocr_index VALUES('synthetic','image.png',1,'old-detector','old-recognizer','clipped','[]');").unwrap();
+        let (detector, recognizer) =
+            crate::ai_models::ocr_bundle_keys("detector-pin", "recognizer-pin");
+        assert!(detector.contains(crate::ai_models::OCR_POSTPROCESS_REVISION));
+        assert!(recognizer.contains(crate::ai_models::OCR_POSTPROCESS_REVISION));
+        assert!(
+            !index_is_current(&db, "synthetic", "image.png", 1, &detector, &recognizer).unwrap()
+        );
+        let visible: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM ocr_index WHERE recognizer_key=?1",
+                [&recognizer],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(visible, 0);
+        assert_eq!(
+            db.query_row("SELECT text FROM ocr_index", [], |row| row
+                .get::<_, String>(0))
+                .unwrap(),
+            "clipped"
+        );
+        store_result(
+            &db,
+            "synthetic",
+            "image.png",
+            1,
+            &detector,
+            &recognizer,
+            &[OcrRegion {
+                x: 0.0,
+                y: 0.0,
+                width: 20.0,
+                height: 10.0,
+                text: "EXIT123".into(),
+                confidence: 1.0,
+            }],
+        )
+        .unwrap();
+        assert!(
+            index_is_current(&db, "synthetic", "image.png", 1, &detector, &recognizer).unwrap()
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT text FROM ocr_index WHERE recognizer_key=?1",
+                [&recognizer],
+                |row| row.get::<_, String>(0)
+            )
+            .unwrap(),
+            "EXIT123"
+        );
+    }
 
     #[test]
     fn english_dictionary_contract_is_stable() {
