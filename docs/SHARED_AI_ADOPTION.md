@@ -1,5 +1,9 @@
 # Shared AI adoption — 0.56.16
 
+## Raw face/OCR numerical consistency
+
+Test-only optimized diagnostics now compare CPU/automatic raw heads/maps/scores before thresholding across 447,208 values on generated inputs. All meet `0.001 + 0.001 * abs(cpu)` absolute-error bounds; maximum absolute error is about `2.5034e-6`. SFace raw-vector cosine is `0.9999999999981488`. Recovery is disabled and traces confirm DirectML execution in each automatic stage. The OCR reference probability map is zero, so its cosine is undefined and positive text-detection coverage remains open. See [scope and reproduction](AI_PROVIDER_VERIFICATION.md). The 126 native regressions, strict Clippy and rustfmt pass; binaries, versions, shared contract and storage are unchanged.
+
 ## Face/OCR provider attribution follow-up
 
 Test-only optimized diagnostics confirm DirectML events in YuNet (91), SFace (one fused event), OCR detection (162) and OCR recognition (290 plus two CPU events) on generated inputs. Recovery is disabled for these sessions; automatic failures are reported instead of hidden by fallback. Explicit CPU references and all automatic stages succeeded in this run. See [provider verification](AI_PROVIDER_VERIFICATION.md) for raw evidence, limitations and commands. The 126 native regressions, strict Clippy and rustfmt pass. Normal app behavior/version, shared contract and both applications' existing executables/storage are unchanged; no frontend or app build was repeated.

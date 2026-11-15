@@ -254,6 +254,80 @@ impl RecoverableSession {
     }
 
     #[cfg(test)]
+    pub(crate) fn compare_stage_for_test(
+        kind: &'static str,
+        shape: [usize; 4],
+        values: &[f32],
+        output: &std::path::Path,
+    ) -> serde_json::Value {
+        let mut results = Vec::new();
+        let mut runs = serde_json::Map::new();
+        for device in ["cpu", "auto"] {
+            let mut captured = None;
+            let run = Self::profile_stage_for_test(
+                kind,
+                device,
+                &output.join(format!("{kind}-{device}")),
+                |session| {
+                    captured = Some(session.run_f32(shape, values, kind)?);
+                    Ok(())
+                },
+            );
+            runs.insert(device.into(), run);
+            results.push(captured);
+        }
+        let comparison = (|| -> Result<serde_json::Value, String> {
+            if !runs.values().all(|run| run["success"] == true) {
+                return Err("A provider run failed".into());
+            }
+            let cpu = results[0].as_ref().ok_or("CPU outputs unavailable")?;
+            let auto = results[1].as_ref().ok_or("Automatic outputs unavailable")?;
+            if cpu.len() != auto.len() {
+                return Err("Output counts differ".into());
+            }
+            let mut count = 0usize;
+            let mut outside = 0usize;
+            let mut maximum = 0.0f64;
+            let (mut aa, mut bb, mut ab) = (0.0f64, 0.0f64, 0.0f64);
+            for (left, right) in cpu.iter().zip(auto) {
+                if left.name != right.name
+                    || left.shape != right.shape
+                    || left.values.len() != right.values.len()
+                {
+                    return Err("Output contracts differ".into());
+                }
+                for (&a, &b) in left.values.iter().zip(&right.values) {
+                    let (a, b) = (f64::from(a), f64::from(b));
+                    let error = (a - b).abs();
+                    maximum = maximum.max(error);
+                    count += 1;
+                    if error > 0.001 + 0.001 * a.abs() {
+                        outside += 1;
+                    }
+                    aa += a * a;
+                    bb += b * b;
+                    ab += a * b;
+                }
+            }
+            let cosine = if aa > 0.0 && bb > 0.0 {
+                Some((ab / (aa.sqrt() * bb.sqrt())).clamp(-1.0, 1.0))
+            } else {
+                None
+            };
+            let embedding_ok = kind != "face_embedder" || cosine.is_some_and(|value| value > 0.999);
+            Ok(
+                serde_json::json!({"within_tolerance":count>0&&outside==0&&embedding_ok,"values_compared":count,"outside_tolerance":outside,"max_absolute_error":maximum,"absolute_tolerance":0.001,"relative_tolerance":0.001,"raw_output_cosine":cosine}),
+            )
+        })();
+        match comparison {
+            Ok(comparison) => serde_json::json!({"runs":runs,"comparison":comparison}),
+            Err(error) => {
+                serde_json::json!({"runs":runs,"comparison":{"within_tolerance":false,"error":error}})
+            }
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn profile_stage_for_test(
         kind: &'static str,
         device: &str,

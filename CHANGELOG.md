@@ -1,5 +1,7 @@
 # 0.56.16 — Face and OCR execution recovery
 
+- Test-only numerical follow-up: compare 447,208 raw face/OCR CPU/automatic outputs before thresholding on generated inputs, with recovery disabled and provider traces retained. All values meet the recorded bounds; positive face/text fixtures, accuracy and broader device/memory testing remain separate. Application version and executable are unchanged.
+
 - Test-only follow-up: profile generated-input CPU/automatic execution separately for all four face/OCR stages with recovery disabled. Confirm actual DirectML node execution on this machine; record raw profiles and remaining accuracy/device-loss/low-memory limits. App version and existing executable are unchanged by this verification follow-up.
 
 - Use recoverable sessions for YuNet, SFace and OCR detector/recognizer stages. Each stage may rebuild once on CPU after a returned automatic execution error, reverify its approved model and replay identical prepared input; recovered stages remain on CPU for later crops/photos.

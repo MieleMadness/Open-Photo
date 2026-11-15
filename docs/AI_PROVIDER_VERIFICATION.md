@@ -1,5 +1,26 @@
 # CPU and automatic provider verification
 
+## Face/OCR numerical follow-up — November 15, 2026
+
+New test-only optimized diagnostics compare raw CPU/automatic output names, shapes and values before thresholds, NMS or OCR decoding. Generated gradient detector inputs, a gray SFace tensor and a generated OCR crop are passed identically to each provider. Recovery is disabled; all automatic runs in this recorded test contain DirectML events (OCR recognition also contains CPU events).
+
+| Stage | Values compared | Maximum absolute difference |
+| --- | ---: | ---: |
+| YuNet detector heads | 33,600 | 0.0000025033950805664062 |
+| SFace raw embedding | 128 | 0.0000017583370208740234 |
+| OCR probability map | 409,600 | 0.000000001339981570147586 |
+| OCR recognition scores | 3,880 | 0.00000035762786865234375 |
+
+All 447,208 values satisfy `abs(auto - cpu) <= 0.001 + 0.001 * abs(cpu)`. SFace additionally requires raw-vector cosine above 0.999; the measured double-precision cosine is `0.9999999999981488`. These are engineering consistency bounds on synthetic inputs, not calibrated recognition thresholds or an accuracy benchmark. The OCR detector CPU reference is all zero, so its cosine is undefined (`null`); tiny automatic values pass the absolute bound. This fixture does not exercise positive text detections. Representative positive face/text fixtures, threshold-boundary behavior and other hardware remain open.
+
+```powershell
+$env:OPENPHOTO_AI_BUNDLE_DIRECTORY=(Resolve-Path src-tauri/resources/ai-models).Path
+$env:OPENPHOTO_AI_FACE_OCR_NUMERICAL_OUTPUT='<existing-parent>/new-numerical-evidence'
+cargo test --release --lib --manifest-path src-tauri/Cargo.toml --locked --offline ai_models::tests::face_ocr_numerical_diagnostics -- --ignored --exact --nocapture
+```
+
+The new evidence directory is required; results are saved before numerical assertions so failures remain reviewable. Local evidence: `OpenPhoto-v0.56.16-face-ocr-numerics/diagnostics.json` and eight finalized provider profiles. Strict Clippy, rustfmt, optimized numerical acceptance and 126 native regressions pass (ten optional ignored). All additions are `cfg(test)` only. No app rebuild, frontend rerun, version change, private fixture, model download, remote workflow or publication occurred. The existing 0.56.16 executable remains the build from runtime source `438e866`.
+
 ## Face/OCR provider follow-up — November 15, 2026
 
 Test-only optimized diagnostics now profile all four stages using generated color/blank inputs and the production stage postprocessors. Each session uses verified model bytes and the common provider options, with recovery deliberately disabled so a CPU replacement cannot be mistaken for the original automatic session. Errors are recorded as stage outcomes; completing the diagnostic alone is not a claim that every automatic stage succeeded. In this recorded run, all CPU and automatic stages succeeded:

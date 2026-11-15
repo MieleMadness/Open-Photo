@@ -580,6 +580,24 @@ pub(crate) fn bundled_provider_diagnostics(output: &std::path::Path) -> serde_js
     serde_json::Value::Object(report)
 }
 
+#[cfg(test)]
+pub(crate) fn bundled_numerical_diagnostics(
+    output: &std::path::Path,
+) -> Result<serde_json::Value, String> {
+    let image = image::DynamicImage::ImageRgb8(RgbImage::from_fn(320, 192, |x, y| {
+        image::Rgb([(x % 256) as u8, (y % 256) as u8, 120])
+    }));
+    let detector = detector_tensor(&image)?;
+    let crop = RgbImage::from_fn(160, 48, |x, y| {
+        image::Rgb([((x * 3) % 256) as u8, ((y * 5) % 256) as u8, 120])
+    });
+    let recognizer = recognizer_tensor(&crop);
+    Ok(serde_json::json!({
+        "detector":Session::compare_stage_for_test("ocr",[1,3,DETECTOR_SIZE,DETECTOR_SIZE],&detector,output),
+        "recognizer":Session::compare_stage_for_test("ocr_recognizer",[1,3,RECOGNIZER_HEIGHT,RECOGNIZER_WIDTH],&recognizer,output)
+    }))
+}
+
 #[tauri::command]
 pub fn ai_search_ocr(
     roots: Vec<String>,

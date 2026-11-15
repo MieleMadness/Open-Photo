@@ -786,6 +786,21 @@ pub(crate) fn bundled_provider_diagnostics(output: &std::path::Path) -> serde_js
     serde_json::Value::Object(report)
 }
 
+#[cfg(test)]
+pub(crate) fn bundled_numerical_diagnostics(
+    output: &std::path::Path,
+) -> Result<serde_json::Value, String> {
+    let image = image::DynamicImage::ImageRgb8(RgbImage::from_fn(320, 320, |x, y| {
+        Rgb([(x % 256) as u8, (y % 256) as u8, 120])
+    }));
+    let (detector, _) = detector_tensor(&image)?;
+    let crop = vec![120.0f32; 3 * EMBED_SIZE * EMBED_SIZE];
+    Ok(serde_json::json!({
+        "detector":Session::compare_stage_for_test("faces",[1,3,DETECTOR_SIZE,DETECTOR_SIZE],&detector,output),
+        "embedder":Session::compare_stage_for_test("face_embedder",[1,3,EMBED_SIZE,EMBED_SIZE],&crop,output)
+    }))
+}
+
 struct WorkingGroup {
     id: String,
     name: String,

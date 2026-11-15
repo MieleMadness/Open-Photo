@@ -1,5 +1,9 @@
 # Local AI search, duplicate detection and GPU acceleration
 
+## Face/OCR numerical consistency follow-up
+
+Generated-input raw CPU/automatic comparisons now pass across all four stages: 447,208 output values before postprocessing, with provider profiles and explicit numerical bounds. SFace raw embedding cosine is above 0.99999999999. See [exact measurements and reproduction](AI_PROVIDER_VERIFICATION.md). This narrows the current-machine numerical gate only; positive face/text fixtures, threshold-boundary behavior, accuracy, other hardware, low-memory pressure and device loss remain open. Test-only changes leave the 0.56.16 application unchanged.
+
 ## Face/OCR provider attribution follow-up
 
 Optimized generated-input profiles now establish DirectML node execution in all four face/OCR stages on this machine, with mixed CPU/DirectML execution in OCR recognition. Recovery is disabled during attribution tests. See [exact results and reproduction](AI_PROVIDER_VERIFICATION.md). This closes the synthetic provider-attribution gate on the current machine; other hardware, provider numerical equivalence, sustained performance, low-memory pressure, driver/device loss and recognition accuracy remain open. This test-only follow-up leaves the 0.56.16 executable unchanged.

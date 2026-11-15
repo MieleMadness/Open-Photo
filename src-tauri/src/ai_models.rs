@@ -518,6 +518,44 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "explicit generated-input face/OCR raw CPU/automatic numerical comparison"]
+    fn face_ocr_numerical_diagnostics() {
+        use std::io::Write;
+        let directory = std::path::PathBuf::from(
+            std::env::var_os("OPENPHOTO_AI_BUNDLE_DIRECTORY")
+                .expect("Supply public model directory"),
+        );
+        for kind in ["faces", "face_embedder", "ocr", "ocr_recognizer"] {
+            assert!(directory.join(model_name(kind).unwrap()).is_file());
+        }
+        configure_bundled_directory(directory);
+        let output = std::path::PathBuf::from(
+            std::env::var_os("OPENPHOTO_AI_FACE_OCR_NUMERICAL_OUTPUT")
+                .expect("Supply new output directory"),
+        );
+        std::fs::create_dir(&output).unwrap();
+        let report = serde_json::json!({"app_version":env!("CARGO_PKG_VERSION"),"debug_assertions":cfg!(debug_assertions),"faces":crate::ai_faces::bundled_numerical_diagnostics(&output).unwrap(),"ocr":crate::ai_ocr::bundled_numerical_diagnostics(&output).unwrap(),"scope":"Generated inputs; raw output consistency before thresholds; no accuracy or general cross-device equivalence claim"});
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output.join("diagnostics.json"))
+            .unwrap();
+        file.write_all(&serde_json::to_vec_pretty(&report).unwrap())
+            .unwrap();
+        for (pipeline, stages) in [
+            ("faces", ["detector", "embedder"]),
+            ("ocr", ["detector", "recognizer"]),
+        ] {
+            for stage in stages {
+                assert_eq!(
+                    report[pipeline][stage]["comparison"]["within_tolerance"], true,
+                    "{pipeline}/{stage} numerical comparison failed; inspect saved diagnostics"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn invalid_model_type_is_rejected() {
         assert!(model_name("../escape").is_err());
         assert!(supported_sha256("../escape").is_err());
