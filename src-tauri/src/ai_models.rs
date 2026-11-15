@@ -622,7 +622,8 @@ mod tests {
         );
         let manifest: serde_json::Value =
             serde_json::from_slice(&std::fs::read(fixture.join("fixtures.json")).unwrap()).unwrap();
-        assert_eq!(manifest["generator"], "create-ocr-layout-fixtures-v1");
+        let crowded = manifest["generator"] == "create-ocr-layout-fixtures-v2-crowded";
+        assert!(crowded || manifest["generator"] == "create-ocr-layout-fixtures-v1");
         let output = std::path::PathBuf::from(
             std::env::var_os("OPENPHOTO_OCR_LAYOUT_OUTPUT").expect("Supply new evidence directory"),
         );
@@ -630,10 +631,14 @@ mod tests {
         let mut cases = Vec::new();
         for case in manifest["cases"].as_array().unwrap() {
             let name = case["file"].as_str().unwrap();
-            assert!(matches!(
-                name,
-                "two-lines.png" | "left-top-edge.png" | "right-edge.png"
-            ));
+            assert!(if crowded {
+                matches!(name, "close-lines.png" | "close-columns.png")
+            } else {
+                matches!(
+                    name,
+                    "two-lines.png" | "left-top-edge.png" | "right-edge.png"
+                )
+            });
             let path = fixture.join(name);
             let before = fingerprint(&path).unwrap();
             assert_eq!(case["sha256"], before.1);
@@ -648,7 +653,7 @@ mod tests {
             assert_eq!(fingerprint(&path).unwrap(), before);
             cases.push(serde_json::json!({"fixture":case,"runs":runs}));
         }
-        assert_eq!(cases.len(), 3);
+        assert_eq!(cases.len(), if crowded { 2 } else { 3 });
         let report = serde_json::json!({"app_version":env!("CARGO_PKG_VERSION"),"debug_assertions":cfg!(debug_assertions),"cases":cases,"scope":"Generated layouts with source hashes and bounded regions; not broad accuracy, real photos or GPU attribution"});
         let mut file = std::fs::OpenOptions::new()
             .write(true)

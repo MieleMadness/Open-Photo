@@ -1,5 +1,9 @@
 # Shared AI adoption — 0.56.17
 
+## Closer OCR layout verification
+
+The test-only layout generator now includes closer lines and neighboring same-row text groups. Both cases pass CPU/automatic text, crop-bounds and source-preservation checks; close-line crops have an observed ten-pixel gap in both modes. The earlier three fixtures were rerun successfully, for ten passing case/mode combinations. Strict Clippy, rustfmt and 127 native regressions (twelve optional ignored) pass. See [scope and evidence](POSITIVE_OCR.md). No binary/version, index-key, shared-contract or storage changes; real tables, overlaps and broad accuracy remain separate gates.
+
 ## OCR layout verification follow-up
 
 Test-only generated layout acceptance now passes three additional cases in both CPU/automatic modes: separated bold lines, regular text near the top-left edge and bold text near the right edge. Text matches, crops stay within the source image and source hashes remain unchanged; observed region counts are 2/1/1 in each mode. Optimized layout acceptance, 127 native regressions (twelve optional ignored), strict Clippy and rustfmt pass. See [fixture scope and commands](POSITIVE_OCR.md). No app/frontend rebuild, version/index-key change, private fixture or publication; both applications' existing binaries/storage are unchanged.

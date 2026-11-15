@@ -1,5 +1,9 @@
 # Local AI search, duplicate detection and GPU acceleration
 
+## Closer OCR spacing follow-up
+
+Generated closer lines and neighboring same-row groups now pass on CPU/automatic mode, and the earlier three cases pass again. The observed close-line crops retain a ten-pixel vertical gap. See [exact coverage and commands](POSITIVE_OCR.md). This test-only extension leaves the v0.56.17 binary unchanged; tables, overlapping text, rotation, diverse fonts/languages, real photographs and broad accuracy remain open.
+
 ## OCR layout smoke follow-up
 
 Generated two-line, top-left-edge regular and right-edge bold fixtures now pass text/bounds/source-preservation checks on both CPU and automatic mode. This test-only matrix broadens the v0.56.17 crop smoke gate without changing the binary. See [exact cases and reproduction](POSITIVE_OCR.md). Tight layouts, rotation, other fonts/languages, real photographs, broad accuracy and memory/device-loss tests remain open.

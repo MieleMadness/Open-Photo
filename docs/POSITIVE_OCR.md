@@ -53,3 +53,19 @@ cargo test --release --lib --manifest-path src-tauri/Cargo.toml --locked --offli
 The PowerShell execution-policy flag applies only to the launched process; no machine policy is changed. The generator records filenames, dimensions, expected text, font identity and PNG hashes. No font binary or private photo is redistributed. The test saves all diagnostics before checking expectations.
 
 Local evidence is `OpenPhoto-v0.56.17-ocr-layout-fixtures/fixtures.json` and `OpenPhoto-v0.56.17-ocr-layouts/diagnostics.json`. Optimized layout acceptance, 127 native regressions (twelve optional ignored), strict Clippy and rustfmt pass. These additions are `cfg(test)` only; no application rebuild, frontend rerun, version change, new OCR key revision, private fixture, model download, remote workflow or publication occurred. Existing v0.56.17 update/reindex guidance above still applies.
+
+## Closer spacing follow-up
+
+The generator now accepts `-Crowded`, producing a separately identified v2 fixture manifest. It renders two bold lines 68 pixels apart at their draw origins, and two neighboring bold text groups on one row. Both cases read `EXIT123OPEN456` on CPU and automatic mode. The close-line case returns two regions with an observed ten-pixel vertical gap in both modes; the same-row groups return one region containing the complete text. These are observations on the saved runs, not a guarantee that arbitrary nearby regions never overlap or merge.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/create-ocr-layout-fixtures.ps1 -OutputDirectory <new-crowded-directory> -Crowded
+$env:OPENPHOTO_OCR_LAYOUT_FIXTURES='<generated-crowded-directory>'
+$env:OPENPHOTO_OCR_LAYOUT_OUTPUT='<new-crowded-evidence-directory>'
+# Keep OPENPHOTO_AI_BUNDLE_DIRECTORY set to prepared public models.
+cargo test --release --lib --manifest-path src-tauri/Cargo.toml --locked --offline ai_models::tests::ocr_layout_acceptance -- --ignored --exact --nocapture
+```
+
+The test supports the original three-case manifest and the new two-case manifest separately. Both matrices were rerun, totaling ten successful CPU/automatic case runs with exact normalized text, bounded regions and unchanged source hashes. Strict Clippy, rustfmt and 127 native regressions (twelve optional ignored) pass. Evidence: `OpenPhoto-v0.56.17-ocr-crowded-fixtures/`, `OpenPhoto-v0.56.17-ocr-crowded/diagnostics.json` and `OpenPhoto-v0.56.17-ocr-layout-compat/diagnostics.json`.
+
+This follow-up changes only test code and its generator. The application binary/version, OCR cache keys and previous update/reindex guidance are unchanged. No frontend/app rebuild, private fixture, model download, remote workflow or publication occurred. The same-row fixture is not a multi-column document test; real tables, denser/overlapping text, rotations, other fonts/languages and broad accuracy remain unverified.

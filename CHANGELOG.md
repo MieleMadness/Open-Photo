@@ -1,5 +1,7 @@
 # 0.56.17 — Preserve characters in OCR crops
 
+- Test-only follow-up: add close-line and adjacent same-row text fixtures. Both pass on CPU/automatic mode, and the earlier three layouts pass again. Close-line crops have an observed ten-pixel gap in both modes. No application or index-key change.
+
 - Test-only follow-up: add generated multi-line, top-left-edge regular text and right-edge bold text fixtures. All three layouts read correctly on CPU and automatic mode with bounded crops/source preservation; app version and executable remain unchanged.
 
 - A new generated positive fixture exposed clipped detector crops: direct recognition read `EXIT123`, while the full pipeline returned `Xt123` on CPU and automatic mode. Replace percentage padding with bounded area/perimeter expansion in map coordinates before source scaling.
