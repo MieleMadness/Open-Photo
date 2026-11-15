@@ -1,5 +1,9 @@
 # Local AI search, duplicate detection and GPU acceleration
 
+## OCR layout smoke follow-up
+
+Generated two-line, top-left-edge regular and right-edge bold fixtures now pass text/bounds/source-preservation checks on both CPU and automatic mode. This test-only matrix broadens the v0.56.17 crop smoke gate without changing the binary. See [exact cases and reproduction](POSITIVE_OCR.md). Tight layouts, rotation, other fonts/languages, real photographs, broad accuracy and memory/device-loss tests remain open.
+
 ## Positive OCR crop correction — 0.56.17
 
 A generated sign uncovered clipped leading characters despite successful direct recognition. Area/perimeter rectangle expansion fixes the positive CPU/automatic example. OCR keys now version crop behavior and require reindex; old results remain stored until successful replacement. See [positive OCR verification](POSITIVE_OCR.md). More positive fonts/layouts, rotated text, threshold boundaries, recognition accuracy, low-memory pressure and other hardware remain open.

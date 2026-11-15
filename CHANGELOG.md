@@ -1,5 +1,7 @@
 # 0.56.17 — Preserve characters in OCR crops
 
+- Test-only follow-up: add generated multi-line, top-left-edge regular text and right-edge bold text fixtures. All three layouts read correctly on CPU and automatic mode with bounded crops/source preservation; app version and executable remain unchanged.
+
 - A new generated positive fixture exposed clipped detector crops: direct recognition read `EXIT123`, while the full pipeline returned `Xt123` on CPU and automatic mode. Replace percentage padding with bounded area/perimeter expansion in map coordinates before source scaling.
 - Version OCR detector and recognizer index keys with `dbrect-unclip1.5-v1`. Old OCR rows remain stored but are excluded until successful reindex; semantic/face indexes, model pins and original images are unchanged.
 - Add a fixture generator, positive CPU/automatic OCR acceptance, cache migration regression, and an optional staged-app positive OCR index/search check. The fix is an axis-aligned approximation, not full rotated/polygon DB postprocessing or a broad accuracy claim.

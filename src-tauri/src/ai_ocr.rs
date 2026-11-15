@@ -637,6 +637,51 @@ pub(crate) fn positive_fixture_diagnostics(root: &Path) -> Result<serde_json::Va
     Ok(serde_json::Value::Object(report))
 }
 
+#[cfg(test)]
+pub(crate) fn layout_fixture_diagnostics(
+    root: &Path,
+    name: &str,
+    expected: &str,
+    width: u32,
+    height: u32,
+) -> Result<serde_json::Value, String> {
+    let path = root.join(name);
+    let image = crate::image_decode::decode(&path)?;
+    if image.width() != width || image.height() != height {
+        return Err("Fixture dimensions differ".into());
+    }
+    let mut report = serde_json::Map::new();
+    for device in ["cpu", "auto"] {
+        let (mut detector, mut recognizer, _, _) = sessions(Some(device))?;
+        let (_, regions) = process_photo(
+            &mut detector,
+            &mut recognizer,
+            root.to_str().ok_or("Fixture path encoding")?,
+            path.to_str().ok_or("Fixture path encoding")?,
+        )?;
+        let text = regions
+            .iter()
+            .map(|region| region.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let normalized: String = text
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .flat_map(char::to_uppercase)
+            .collect();
+        let bounded = regions.iter().all(|r| {
+            r.x >= 0.0
+                && r.y >= 0.0
+                && r.width > 0.0
+                && r.height > 0.0
+                && r.x + r.width <= width as f32
+                && r.y + r.height <= height as f32
+        });
+        report.insert(device.into(),serde_json::json!({"text":text,"normalized":normalized,"regions":regions,"bounded":bounded,"matches_expected":normalized==expected&&!text.is_empty()}));
+    }
+    Ok(serde_json::Value::Object(report))
+}
+
 #[tauri::command]
 pub fn ai_search_ocr(
     roots: Vec<String>,

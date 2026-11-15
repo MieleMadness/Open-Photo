@@ -606,6 +606,69 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "explicit generated OCR multi-line and image-edge layout acceptance"]
+    fn ocr_layout_acceptance() {
+        use std::io::Write;
+        let directory = std::path::PathBuf::from(
+            std::env::var_os("OPENPHOTO_AI_BUNDLE_DIRECTORY").expect("Supply cached public models"),
+        );
+        for kind in ["ocr", "ocr_recognizer"] {
+            assert!(directory.join(model_name(kind).unwrap()).is_file());
+        }
+        configure_bundled_directory(directory);
+        let fixture = std::path::PathBuf::from(
+            std::env::var_os("OPENPHOTO_OCR_LAYOUT_FIXTURES")
+                .expect("Supply generated layout fixtures"),
+        );
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(fixture.join("fixtures.json")).unwrap()).unwrap();
+        assert_eq!(manifest["generator"], "create-ocr-layout-fixtures-v1");
+        let output = std::path::PathBuf::from(
+            std::env::var_os("OPENPHOTO_OCR_LAYOUT_OUTPUT").expect("Supply new evidence directory"),
+        );
+        std::fs::create_dir(&output).unwrap();
+        let mut cases = Vec::new();
+        for case in manifest["cases"].as_array().unwrap() {
+            let name = case["file"].as_str().unwrap();
+            assert!(matches!(
+                name,
+                "two-lines.png" | "left-top-edge.png" | "right-edge.png"
+            ));
+            let path = fixture.join(name);
+            let before = fingerprint(&path).unwrap();
+            assert_eq!(case["sha256"], before.1);
+            let runs = crate::ai_ocr::layout_fixture_diagnostics(
+                &fixture,
+                name,
+                case["expected"].as_str().unwrap(),
+                case["width"].as_u64().unwrap() as u32,
+                case["height"].as_u64().unwrap() as u32,
+            )
+            .unwrap();
+            assert_eq!(fingerprint(&path).unwrap(), before);
+            cases.push(serde_json::json!({"fixture":case,"runs":runs}));
+        }
+        assert_eq!(cases.len(), 3);
+        let report = serde_json::json!({"app_version":env!("CARGO_PKG_VERSION"),"debug_assertions":cfg!(debug_assertions),"cases":cases,"scope":"Generated layouts with source hashes and bounded regions; not broad accuracy, real photos or GPU attribution"});
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output.join("diagnostics.json"))
+            .unwrap();
+        file.write_all(&serde_json::to_vec_pretty(&report).unwrap())
+            .unwrap();
+        for case in report["cases"].as_array().unwrap() {
+            for device in ["cpu", "auto"] {
+                assert_eq!(
+                    case["runs"][device]["matches_expected"], true,
+                    "OCR layout text mismatch; inspect saved diagnostics"
+                );
+                assert_eq!(case["runs"][device]["bounded"], true);
+            }
+        }
+    }
+
+    #[test]
     fn invalid_model_type_is_rejected() {
         assert!(model_name("../escape").is_err());
         assert!(supported_sha256("../escape").is_err());

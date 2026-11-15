@@ -1,5 +1,9 @@
 # Shared AI adoption — 0.56.17
 
+## OCR layout verification follow-up
+
+Test-only generated layout acceptance now passes three additional cases in both CPU/automatic modes: separated bold lines, regular text near the top-left edge and bold text near the right edge. Text matches, crops stay within the source image and source hashes remain unchanged; observed region counts are 2/1/1 in each mode. Optimized layout acceptance, 127 native regressions (twelve optional ignored), strict Clippy and rustfmt pass. See [fixture scope and commands](POSITIVE_OCR.md). No app/frontend rebuild, version/index-key change, private fixture or publication; both applications' existing binaries/storage are unchanged.
+
 ## Positive OCR crop correction
 
 The generated `EXIT 123` fixture exposed a real crop error: full-pipeline CPU/automatic recognition returned `Xt123`, while direct recognition returned `EXIT123`. Area/perimeter expansion of component rectangles fixes this example. Both OCR index keys include a new crop revision, requiring OCR reindex; semantic/face keys, model pins, shared contract and protected Offline storage are unchanged. See [reproduction, migration and limitations](POSITIVE_OCR.md). This is a positive smoke example, not general accuracy or cross-app equivalence.
