@@ -475,6 +475,49 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "explicit generated-input face/OCR CPU/automatic provider diagnostics"]
+    fn face_ocr_provider_diagnostics() {
+        use std::io::Write;
+        let directory = std::path::PathBuf::from(
+            std::env::var_os("OPENPHOTO_AI_BUNDLE_DIRECTORY")
+                .expect("Supply public model directory"),
+        );
+        for kind in ["faces", "face_embedder", "ocr", "ocr_recognizer"] {
+            assert!(directory.join(model_name(kind).unwrap()).is_file());
+        }
+        configure_bundled_directory(directory);
+        let output = std::path::PathBuf::from(
+            std::env::var_os("OPENPHOTO_AI_FACE_OCR_PROVIDER_OUTPUT")
+                .expect("Supply new output directory"),
+        );
+        std::fs::create_dir(&output).unwrap();
+        let report = serde_json::json!({"app_version":env!("CARGO_PKG_VERSION"),"debug_assertions":cfg!(debug_assertions),"faces":crate::ai_faces::bundled_provider_diagnostics(&output),"ocr":crate::ai_ocr::bundled_provider_diagnostics(&output),"scope":"Generated pixels; recovery disabled; auto failures are diagnostic outcomes, not hidden CPU recoveries; no accuracy, utilization or device-loss claim"});
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output.join("diagnostics.json"))
+            .unwrap();
+        file.write_all(&serde_json::to_vec_pretty(&report).unwrap())
+            .unwrap();
+        for (pipeline, stages) in [
+            ("faces", ["detector", "embedder"]),
+            ("ocr", ["detector", "recognizer"]),
+        ] {
+            for stage in stages {
+                assert_eq!(
+                    report[pipeline]["cpu"][stage]["success"], true,
+                    "CPU reference must run"
+                );
+                let providers = report[pipeline]["cpu"][stage]["executed_node_providers"]
+                    .as_object()
+                    .unwrap();
+                assert_eq!(providers.len(), 1);
+                assert!(providers.contains_key("CPUExecutionProvider"));
+            }
+        }
+    }
+
+    #[test]
     fn invalid_model_type_is_rejected() {
         assert!(model_name("../escape").is_err());
         assert!(supported_sha256("../escape").is_err());

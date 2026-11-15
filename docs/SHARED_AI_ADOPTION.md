@@ -1,5 +1,9 @@
 # Shared AI adoption — 0.56.16
 
+## Face/OCR provider attribution follow-up
+
+Test-only optimized diagnostics confirm DirectML events in YuNet (91), SFace (one fused event), OCR detection (162) and OCR recognition (290 plus two CPU events) on generated inputs. Recovery is disabled for these sessions; automatic failures are reported instead of hidden by fallback. Explicit CPU references and all automatic stages succeeded in this run. See [provider verification](AI_PROVIDER_VERIFICATION.md) for raw evidence, limitations and commands. The 126 native regressions, strict Clippy and rustfmt pass. Normal app behavior/version, shared contract and both applications' existing executables/storage are unchanged; no frontend or app build was repeated.
+
 ## Face/OCR execution recovery
 
 YuNet, SFace and OCR detector/recognizer execution now use the same bounded recovery controller as semantic inference, with stage-specific approved model slots. A returned automatic runtime error permits one CPU rebuild/replay; recovered stages retain CPU state. Metadata, alignment/decoding, tensor construction and output validation stay outside retry. Float-output copies reject nonfinite values; valid model/preprocessing/index identity is unchanged. Per-photo face transactions and OCR completion writes remain in place. See [provider verification](AI_PROVIDER_VERIFICATION.md) for generated-input tests and limits. Offline's runtime and separate encrypted family storage are unchanged.

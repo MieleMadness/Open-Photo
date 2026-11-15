@@ -254,6 +254,62 @@ impl RecoverableSession {
     }
 
     #[cfg(test)]
+    pub(crate) fn profile_stage_for_test(
+        kind: &'static str,
+        device: &str,
+        prefix: &std::path::Path,
+        run: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> serde_json::Value {
+        let attempt = || -> Result<serde_json::Value, String> {
+            let model = crate::ai_models::verified_model_bytes(kind)?;
+            let environment = environment()?;
+            let builder = ort::session::Session::builder(&environment)
+                .map_err(|e| e.to_string())?
+                .with_profiling(prefix)
+                .map_err(|e| e.to_string())?;
+            let mut builder = configure_session(builder, Some(device))?;
+            let session = builder
+                .commit_from_memory(&model)
+                .map_err(|e| e.to_string())?;
+            drop(model);
+            // Disable recovery in this diagnostic: never attribute a replacement
+            // CPU session's work to the original automatic session's profile.
+            let mut wrapper = Self {
+                kind,
+                state: InferenceState {
+                    session: Some(session),
+                    may_recover: false,
+                },
+                injected_execution_failure: false,
+            };
+            let result = run(&mut wrapper);
+            let file = wrapper
+                .state
+                .session
+                .as_mut()
+                .unwrap()
+                .end_profiling()
+                .map_err(|e| e.to_string())?;
+            let events: Vec<serde_json::Value> =
+                serde_json::from_slice(&std::fs::read(&file).map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?;
+            let mut providers = std::collections::BTreeMap::<String, usize>::new();
+            for event in events {
+                if event["cat"] == "Node" {
+                    if let Some(provider) = event["args"]["provider"].as_str() {
+                        *providers.entry(provider.to_owned()).or_default() += 1;
+                    }
+                }
+            }
+            let success = result.is_ok() && !providers.is_empty();
+            Ok(
+                serde_json::json!({"success":success,"error":result.err(),"executed_node_providers":providers,"profile":std::path::Path::new(&file).file_name().unwrap().to_string_lossy(),"recovery_disabled":true}),
+            )
+        };
+        attempt().unwrap_or_else(|error| serde_json::json!({"success":false,"error":error,"executed_node_providers":{},"recovery_disabled":true}))
+    }
+
+    #[cfg(test)]
     pub(crate) fn recovery_exhausted_for_test(&self) -> bool {
         !self.state.may_recover
     }

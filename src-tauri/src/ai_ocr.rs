@@ -565,6 +565,21 @@ pub(crate) fn bundled_recovery_acceptance() -> Result<serde_json::Value, String>
     )
 }
 
+#[cfg(test)]
+pub(crate) fn bundled_provider_diagnostics(output: &std::path::Path) -> serde_json::Value {
+    let image =
+        image::DynamicImage::ImageRgb8(RgbImage::from_pixel(320, 192, image::Rgb([240, 240, 240])));
+    let crop = RgbImage::from_pixel(160, 48, image::Rgb([240, 240, 240]));
+    let mut report = serde_json::Map::new();
+    for device in ["cpu", "auto"] {
+        report.insert(device.into(),serde_json::json!({
+            "detector":Session::profile_stage_for_test("ocr",device,&output.join(format!("{device}-ocr-det")),|session| detect_regions(session,&image).map(|_|())),
+            "recognizer":Session::profile_stage_for_test("ocr_recognizer",device,&output.join(format!("{device}-ocr-rec")),|session| recognize_region(session,&crop).map(|_|()))
+        }));
+    }
+    serde_json::Value::Object(report)
+}
+
 #[tauri::command]
 pub fn ai_search_ocr(
     roots: Vec<String>,

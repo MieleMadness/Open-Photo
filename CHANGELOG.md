@@ -1,5 +1,7 @@
 # 0.56.16 — Face and OCR execution recovery
 
+- Test-only follow-up: profile generated-input CPU/automatic execution separately for all four face/OCR stages with recovery disabled. Confirm actual DirectML node execution on this machine; record raw profiles and remaining accuracy/device-loss/low-memory limits. App version and existing executable are unchanged by this verification follow-up.
+
 - Use recoverable sessions for YuNet, SFace and OCR detector/recognizer stages. Each stage may rebuild once on CPU after a returned automatic execution error, reverify its approved model and replay identical prepared input; recovered stages remain on CPU for later crops/photos.
 - Add shared owned float-output handling with finite-value/type checks. Keep metadata, decoding, alignment, tensor-construction and output-validation failures outside retry. Preserve per-photo writes after complete processing, model pins, preprocessing and index identities.
 - Add explicit generated-input recovery acceptance for all four stages. Fault injection is compiled only into tests; initialization fallback is reported separately when a stage already selected CPU.

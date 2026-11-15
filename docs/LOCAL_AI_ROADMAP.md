@@ -1,5 +1,9 @@
 # Local AI search, duplicate detection and GPU acceleration
 
+## Face/OCR provider attribution follow-up
+
+Optimized generated-input profiles now establish DirectML node execution in all four face/OCR stages on this machine, with mixed CPU/DirectML execution in OCR recognition. Recovery is disabled during attribution tests. See [exact results and reproduction](AI_PROVIDER_VERIFICATION.md). This closes the synthetic provider-attribution gate on the current machine; other hardware, provider numerical equivalence, sustained performance, low-memory pressure, driver/device loss and recognition accuracy remain open. This test-only follow-up leaves the 0.56.16 executable unchanged.
+
 ## Face/OCR execution recovery — 0.56.16
 
 All four face/OCR stages now use bounded execution recovery with reverified CPU rebuilds and identical prepared inputs. Recovered stages stay CPU, while validated outputs are still stored only after complete photo processing. Explicit synthetic stage recovery and packaged duplicate-path batch checks extend the existing semantic gates. The controlled test reports when initialization had already selected CPU instead of claiming an execution retry. Face/OCR GPU node attribution, actual driver/device loss, hangs, low-memory pressure, accuracy and cross-app equivalence remain separate work; see [provider verification](AI_PROVIDER_VERIFICATION.md).

@@ -771,6 +771,21 @@ pub(crate) fn bundled_recovery_acceptance() -> Result<serde_json::Value, String>
     )
 }
 
+#[cfg(test)]
+pub(crate) fn bundled_provider_diagnostics(output: &std::path::Path) -> serde_json::Value {
+    let image =
+        image::DynamicImage::ImageRgb8(RgbImage::from_pixel(320, 320, Rgb([120, 140, 160])));
+    let crop = RgbImage::from_pixel(EMBED_SIZE as u32, EMBED_SIZE as u32, Rgb([120, 140, 160]));
+    let mut report = serde_json::Map::new();
+    for device in ["cpu", "auto"] {
+        report.insert(device.into(),serde_json::json!({
+            "detector":Session::profile_stage_for_test("faces",device,&output.join(format!("{device}-yunet")),|session| detect_faces(session,&image).map(|_|())),
+            "embedder":Session::profile_stage_for_test("face_embedder",device,&output.join(format!("{device}-sface")),|session| face_embedding(session,&crop).map(|_|()))
+        }));
+    }
+    serde_json::Value::Object(report)
+}
+
 struct WorkingGroup {
     id: String,
     name: String,

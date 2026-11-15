@@ -1,5 +1,28 @@
 # CPU and automatic provider verification
 
+## Face/OCR provider follow-up — November 15, 2026
+
+Test-only optimized diagnostics now profile all four stages using generated color/blank inputs and the production stage postprocessors. Each session uses verified model bytes and the common provider options, with recovery deliberately disabled so a CPU replacement cannot be mistaken for the original automatic session. Errors are recorded as stage outcomes; completing the diagnostic alone is not a claim that every automatic stage succeeded. In this recorded run, all CPU and automatic stages succeeded:
+
+| Stage | Explicit CPU events | Automatic DirectML events | Automatic CPU events |
+| --- | ---: | ---: | ---: |
+| YuNet detector | 106 | 91 | 0 |
+| SFace embedder | 87 | 1 | 0 |
+| OCR detector | 139 | 162 | 0 |
+| OCR recognizer | 347 | 290 | 2 |
+
+SFace's single DirectML event represents a fused graph execution, not one operation or low utilization. Counts differ with graph partitioning/fusion; they are not hardware utilization, coverage percentages or a speed comparison. The results establish actual provider execution on this machine for these synthetic inputs, not recognition accuracy, numerical equivalence across providers, driver-loss recovery, sustained throughput or low-memory behavior.
+
+Reproduce with a new evidence directory and cached public assets:
+
+```powershell
+$env:OPENPHOTO_AI_BUNDLE_DIRECTORY=(Resolve-Path src-tauri/resources/ai-models).Path
+$env:OPENPHOTO_AI_FACE_OCR_PROVIDER_OUTPUT='<existing-parent>/new-provider-evidence'
+cargo test --release --lib --manifest-path src-tauri/Cargo.toml --locked --offline ai_models::tests::face_ocr_provider_diagnostics -- --ignored --exact --nocapture
+```
+
+The report and eight finalized raw profiles are local `OpenPhoto-v0.56.16-face-ocr-providers/`. Explicit CPU results require nonempty CPU-only node events; automatic errors remain visible instead of being hidden by retry. Optimized diagnostics and 126 ordinary native tests pass (nine optional ignored); strict Clippy and rustfmt pass. All new profiler helpers are `cfg(test)` only. No version change, application rebuild, frontend rerun, private fixture, model download, remote workflow or publication is included in this follow-up. The previously verified 0.56.16 executable remains the build from runtime source `438e866`.
+
 Development 0.56.13 explicitly disables memory patterns and parallel execution before registering DirectML. Both settings are required by [ONNX Runtime's DirectML configuration guidance](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html#configuration-options). The common adapter applies to semantic, face and OCR session creation. CPU mode keeps its existing defaults. Model pins, preprocessing, normalized output contract and valid semantic-index identities are unchanged.
 
 Silent provider-registration fallback is distinct from recovery after session creation or inference fails. Automatic mode still permits CPU kernels for unsupported graph nodes, and registration failure can leave CPU as the execution provider. `directml_available` is a runtime provider-API observation, not proof that a GPU executed a model.
