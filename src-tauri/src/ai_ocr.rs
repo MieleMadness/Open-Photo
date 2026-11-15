@@ -1,7 +1,7 @@
 //! English-first local OCR using pinned PP-OCR mobile detector + recognizer models.
 //! OCR text is stored in local application data; original media remains read-only.
+use crate::ai_runtime::RecoverableSession as Session;
 use image::{imageops::FilterType, GenericImageView, RgbImage};
-use ort::session::Session;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::{collections::VecDeque, path::Path, time::UNIX_EPOCH};
@@ -88,18 +88,24 @@ fn modified_unix(path: &Path) -> Result<i64, String> {
 fn sessions(device: Option<&str>) -> Result<(Session, Session, String, String), String> {
     let (detector_key, recognizer_key) = crate::ai_models::validate_supported_ocr_bundle()?;
 
-    let detector = crate::ai_runtime::model_session("ocr", device)
+    let detector = crate::ai_runtime::RecoverableSession::new("ocr", device)
         .map_err(|e| format!("Cannot load PP-OCR detector: {e}"))?;
-    if detector.inputs().len() != 1 || detector.outputs().len() != 1 {
-        return Err("Supported OCR detector must expose one input and one output".into());
-    }
+    detector.validate(|detector| {
+        if detector.inputs().len() != 1 || detector.outputs().len() != 1 {
+            return Err("Supported OCR detector must expose one input and one output".into());
+        }
 
-    let recognizer = crate::ai_runtime::model_session("ocr_recognizer", device)
+        Ok(())
+    })?;
+    let recognizer = crate::ai_runtime::RecoverableSession::new("ocr_recognizer", device)
         .map_err(|e| format!("Cannot load PP-OCR recognizer: {e}"))?;
-    if recognizer.inputs().len() != 1 || recognizer.outputs().len() != 1 {
-        return Err("Supported OCR recognizer must expose one input and one output".into());
-    }
+    recognizer.validate(|recognizer| {
+        if recognizer.inputs().len() != 1 || recognizer.outputs().len() != 1 {
+            return Err("Supported OCR recognizer must expose one input and one output".into());
+        }
 
+        Ok(())
+    })?;
     Ok((detector, recognizer, detector_key, recognizer_key))
 }
 
@@ -146,20 +152,16 @@ fn detect_regions(
     image: &image::DynamicImage,
 ) -> Result<Vec<(u32, u32, u32, u32)>, String> {
     let values = detector_tensor(image)?;
-    let tensor = ort::value::Tensor::from_array((
-        [1usize, 3, DETECTOR_SIZE, DETECTOR_SIZE],
-        values.into_boxed_slice(),
-    ))
-    .map_err(|e| e.to_string())?;
-    let outputs = session
-        .run(ort::inputs![tensor])
-        .map_err(|e| format!("OCR detection failed: {e}"))?;
+    let outputs = session.run_f32(
+        [1, 3, DETECTOR_SIZE, DETECTOR_SIZE],
+        &values,
+        "OCR detector",
+    )?;
     if outputs.len() != 1 {
         return Err("OCR detector returned an unexpected output count".into());
     }
-    let (shape, data) = outputs[0]
-        .try_extract_tensor::<f32>()
-        .map_err(|e| format!("OCR detector output is not float32: {e}"))?;
+    let shape = &outputs[0].shape;
+    let data = outputs[0].values.as_slice();
     let dims: Vec<usize> = shape.iter().map(|value| *value as usize).collect();
     if dims.len() < 2 {
         return Err("OCR detector output shape is invalid".into());
@@ -269,20 +271,16 @@ fn recognizer_tensor(crop: &RgbImage) -> Vec<f32> {
 
 fn recognize_region(session: &mut Session, crop: &RgbImage) -> Result<(String, f32), String> {
     let values = recognizer_tensor(crop);
-    let tensor = ort::value::Tensor::from_array((
-        [1usize, 3, RECOGNIZER_HEIGHT, RECOGNIZER_WIDTH],
-        values.into_boxed_slice(),
-    ))
-    .map_err(|e| e.to_string())?;
-    let outputs = session
-        .run(ort::inputs![tensor])
-        .map_err(|e| format!("OCR recognition failed: {e}"))?;
+    let outputs = session.run_f32(
+        [1, 3, RECOGNIZER_HEIGHT, RECOGNIZER_WIDTH],
+        &values,
+        "OCR recognizer",
+    )?;
     if outputs.len() != 1 {
         return Err("OCR recognizer returned an unexpected output count".into());
     }
-    let (shape, data) = outputs[0]
-        .try_extract_tensor::<f32>()
-        .map_err(|e| format!("OCR recognizer output is not float32: {e}"))?;
+    let shape = &outputs[0].shape;
+    let data = outputs[0].values.as_slice();
     let dims: Vec<usize> = shape.iter().map(|value| *value as usize).collect();
     if dims.len() < 2 {
         return Err("OCR recognizer output shape is invalid".into());
@@ -535,6 +533,38 @@ pub(crate) fn bundled_inference_acceptance() -> Result<(), String> {
     }
     Ok(())
 }
+#[cfg(test)]
+pub(crate) fn bundled_recovery_acceptance() -> Result<serde_json::Value, String> {
+    let image =
+        image::DynamicImage::ImageRgb8(RgbImage::from_pixel(320, 192, image::Rgb([240, 240, 240])));
+    let crop = RgbImage::from_pixel(160, 48, image::Rgb([240, 240, 240]));
+    let (mut cpu_detector, mut cpu_recognizer, _, _) = sessions(Some("cpu"))?;
+    let baseline_regions = detect_regions(&mut cpu_detector, &image)?;
+    let baseline_text = recognize_region(&mut cpu_recognizer, &crop)?;
+    drop(cpu_detector);
+    drop(cpu_recognizer);
+    let (mut detector, mut recognizer, _, _) = sessions(Some("auto"))?;
+    let detector_fault_injected = detector.inject_execution_failure_for_test();
+    let recognizer_fault_injected = recognizer.inject_execution_failure_for_test();
+    let recovered_regions = detect_regions(&mut detector, &image)?;
+    let recovered_text = recognize_region(&mut recognizer, &crop)?;
+    let following_text = recognize_region(&mut recognizer, &crop)?;
+    if recovered_regions != baseline_regions
+        || recovered_text.0 != baseline_text.0
+        || (recovered_text.1 - baseline_text.1).abs() > 0.0001
+        || following_text.0 != recovered_text.0
+        || (following_text.1 - recovered_text.1).abs() > 0.0001
+    {
+        return Err("Controlled OCR recovery differed from CPU baseline".into());
+    }
+    if !detector.recovery_exhausted_for_test() || !recognizer.recovery_exhausted_for_test() {
+        return Err("OCR recovery must retain CPU state".into());
+    }
+    Ok(
+        serde_json::json!({"detector_fault_injected":detector_fault_injected,"recognizer_fault_injected":recognizer_fault_injected,"detector_regions_match_cpu":true,"recognition_matches_cpu":true,"following_crop_consistent":true,"cpu_state_retained":true,"scope":"Generated blank image/crop; false injection flag means initialization already selected CPU; not OCR accuracy or GPU attribution"}),
+    )
+}
+
 #[tauri::command]
 pub fn ai_search_ocr(
     roots: Vec<String>,

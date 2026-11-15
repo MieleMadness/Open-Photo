@@ -448,6 +448,33 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    #[ignore = "explicit generated-input face/OCR execution recovery with cached public assets"]
+    fn face_ocr_recovery_acceptance() {
+        use std::io::Write;
+        let directory = std::path::PathBuf::from(
+            std::env::var_os("OPENPHOTO_AI_BUNDLE_DIRECTORY")
+                .expect("Supply cached public model directory"),
+        );
+        for kind in ["faces", "face_embedder", "ocr", "ocr_recognizer"] {
+            assert!(directory.join(model_name(kind).unwrap()).is_file());
+        }
+        configure_bundled_directory(directory);
+        let output = std::path::PathBuf::from(
+            std::env::var_os("OPENPHOTO_AI_FACE_OCR_OUTPUT")
+                .expect("Supply a new evidence directory"),
+        );
+        std::fs::create_dir(&output).unwrap();
+        let report = serde_json::json!({"app_version":env!("CARGO_PKG_VERSION"),"debug_assertions":cfg!(debug_assertions),"faces":crate::ai_faces::bundled_recovery_acceptance().unwrap(),"ocr":crate::ai_ocr::bundled_recovery_acceptance().unwrap(),"scope":"Test-only typed runtime faults with generated pixels and real CPU recovery; no private library, real device-loss test or face/OCR GPU profile"});
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output.join("acceptance.json"))
+            .unwrap();
+        file.write_all(&serde_json::to_vec_pretty(&report).unwrap())
+            .unwrap();
+    }
+
+    #[test]
     fn invalid_model_type_is_rejected() {
         assert!(model_name("../escape").is_err());
         assert!(supported_sha256("../escape").is_err());

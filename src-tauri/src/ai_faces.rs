@@ -1,7 +1,7 @@
 //! Local People indexing built on the pinned YuNet detector and SFace embedder.
 //! Original media is read-only; face boxes and embeddings live in local application data.
+use crate::ai_runtime::RecoverableSession as Session;
 use image::{imageops::FilterType, GenericImageView, Rgb, RgbImage};
-use ort::session::Session;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -182,31 +182,39 @@ fn cosine_similarity(left: &[f32], right: &[f32]) -> f32 {
 fn face_sessions(device: Option<&str>) -> Result<(Session, Session, String, String), String> {
     let (detector_key, embedder_key) = crate::ai_models::validate_supported_face_bundle()?;
 
-    let detector = crate::ai_runtime::model_session("faces", device)
+    let detector = crate::ai_runtime::RecoverableSession::new("faces", device)
         .map_err(|e| format!("Cannot load YuNet face detector: {e}"))?;
-    if detector.inputs().len() != 1 || detector.outputs().len() != 12 {
-        return Err("Supported YuNet detector must expose one input and 12 output heads".into());
-    }
-    let required = [
-        "cls_8", "cls_16", "cls_32", "obj_8", "obj_16", "obj_32", "bbox_8", "bbox_16", "bbox_32",
-        "kps_8", "kps_16", "kps_32",
-    ];
-    for name in required {
-        if !detector
-            .outputs()
-            .iter()
-            .any(|output| output.name() == name)
-        {
-            return Err(format!("Supported YuNet output {name} is missing"));
+    detector.validate(|detector| {
+        if detector.inputs().len() != 1 || detector.outputs().len() != 12 {
+            return Err(
+                "Supported YuNet detector must expose one input and 12 output heads".into(),
+            );
         }
-    }
+        let required = [
+            "cls_8", "cls_16", "cls_32", "obj_8", "obj_16", "obj_32", "bbox_8", "bbox_16",
+            "bbox_32", "kps_8", "kps_16", "kps_32",
+        ];
+        for name in required {
+            if !detector
+                .outputs()
+                .iter()
+                .any(|output| output.name() == name)
+            {
+                return Err(format!("Supported YuNet output {name} is missing"));
+            }
+        }
 
-    let embedder = crate::ai_runtime::model_session("face_embedder", device)
+        Ok(())
+    })?;
+    let embedder = crate::ai_runtime::RecoverableSession::new("face_embedder", device)
         .map_err(|e| format!("Cannot load SFace embedder: {e}"))?;
-    if embedder.inputs().len() != 1 || embedder.outputs().len() != 1 {
-        return Err("Supported SFace embedder must expose one input and one output".into());
-    }
+    embedder.validate(|embedder| {
+        if embedder.inputs().len() != 1 || embedder.outputs().len() != 1 {
+            return Err("Supported SFace embedder must expose one input and one output".into());
+        }
 
+        Ok(())
+    })?;
     Ok((detector, embedder, detector_key, embedder_key))
 }
 
@@ -284,28 +292,16 @@ fn detect_faces(
 ) -> Result<Vec<FaceDetection>, String> {
     let (original_width, original_height) = image.dimensions();
     let (values, scale) = detector_tensor(image)?;
-    let tensor = ort::value::Tensor::from_array((
-        [1usize, 3, DETECTOR_SIZE, DETECTOR_SIZE],
-        values.into_boxed_slice(),
-    ))
-    .map_err(|e| e.to_string())?;
-    let output_names: Vec<String> = session
-        .outputs()
-        .iter()
-        .map(|output| output.name().to_string())
-        .collect();
-    let outputs = session
-        .run(ort::inputs![tensor])
-        .map_err(|e| format!("YuNet face detection failed: {e}"))?;
-    let read_output = |name: &str| -> Result<Vec<f32>, String> {
-        let index = output_names
+    let outputs = session.run_f32([1, 3, DETECTOR_SIZE, DETECTOR_SIZE], &values, "YuNet")?;
+    if outputs.len() != 12 {
+        return Err("Supported YuNet detector must return 12 output heads".into());
+    }
+    let read_output = |name: &str| -> Result<&[f32], String> {
+        outputs
             .iter()
-            .position(|candidate| candidate == name)
-            .ok_or_else(|| format!("YuNet output {name} is missing"))?;
-        let (_, data) = outputs[index]
-            .try_extract_tensor::<f32>()
-            .map_err(|e| format!("YuNet output {name} is not float32: {e}"))?;
-        Ok(data.to_vec())
+            .find(|output| output.name == name)
+            .map(|output| output.values.as_slice())
+            .ok_or_else(|| format!("YuNet output {name} is missing"))
     };
 
     let mut detections = Vec::new();
@@ -495,27 +491,17 @@ fn face_embedding(session: &mut Session, crop: &RgbImage) -> Result<Vec<f32>, St
             values[index + plane * 2] = f32::from(pixel[2]);
         }
     }
-    let tensor = ort::value::Tensor::from_array((
-        [1usize, 3, EMBED_SIZE, EMBED_SIZE],
-        values.into_boxed_slice(),
-    ))
-    .map_err(|e| e.to_string())?;
-    let outputs = session
-        .run(ort::inputs![tensor])
-        .map_err(|e| format!("SFace embedding inference failed: {e}"))?;
+    let mut outputs = session.run_f32([1, 3, EMBED_SIZE, EMBED_SIZE], &values, "SFace")?;
     if outputs.len() != 1 {
         return Err("SFace returned an unexpected output count".into());
     }
-    let (_, data) = outputs[0]
-        .try_extract_tensor::<f32>()
-        .map_err(|e| format!("SFace output is not float32: {e}"))?;
-    if data.len() != 128 {
+    let mut embedding = outputs.remove(0).values;
+    if embedding.len() != 128 {
         return Err(format!(
             "Supported SFace model must return 128 values, got {}",
-            data.len()
+            embedding.len()
         ));
     }
-    let mut embedding = data.to_vec();
     normalize(&mut embedding)?;
     Ok(embedding)
 }
@@ -752,6 +738,37 @@ pub(crate) fn bundled_inference_acceptance() -> Result<(), String> {
         return Err("Bundled SFace inference failed".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn bundled_recovery_acceptance() -> Result<serde_json::Value, String> {
+    let image =
+        image::DynamicImage::ImageRgb8(RgbImage::from_pixel(320, 320, Rgb([120, 140, 160])));
+    let crop = RgbImage::from_pixel(EMBED_SIZE as u32, EMBED_SIZE as u32, Rgb([120, 140, 160]));
+    let (mut cpu_detector, mut cpu_embedder, _, _) = face_sessions(Some("cpu"))?;
+    let baseline_faces = detect_faces(&mut cpu_detector, &image)?;
+    let baseline_embedding = face_embedding(&mut cpu_embedder, &crop)?;
+    drop(cpu_detector);
+    drop(cpu_embedder);
+    let (mut detector, mut embedder, _, _) = face_sessions(Some("auto"))?;
+    let detector_fault_injected = detector.inject_execution_failure_for_test();
+    let embedder_fault_injected = embedder.inject_execution_failure_for_test();
+    let recovered_faces = detect_faces(&mut detector, &image)?;
+    let recovered_embedding = face_embedding(&mut embedder, &crop)?;
+    let following_embedding = face_embedding(&mut embedder, &crop)?;
+    let similarity = cosine_similarity(&baseline_embedding, &recovered_embedding);
+    if recovered_faces.len() != baseline_faces.len()
+        || similarity < 0.999
+        || cosine_similarity(&recovered_embedding, &following_embedding) < 0.999
+    {
+        return Err("Controlled face recovery differed from CPU baseline".into());
+    }
+    if !detector.recovery_exhausted_for_test() || !embedder.recovery_exhausted_for_test() {
+        return Err("Face recovery must retain CPU state".into());
+    }
+    Ok(
+        serde_json::json!({"detector_fault_injected":detector_fault_injected,"embedder_fault_injected":embedder_fault_injected,"detector_cpu_count_match":true,"embedding_cpu_similarity":similarity,"following_crop_consistent":true,"cpu_state_retained":true,"scope":"Generated color image/crop; false injection flag means initialization already selected CPU; not face-recognition accuracy or GPU attribution"}),
+    )
 }
 
 struct WorkingGroup {

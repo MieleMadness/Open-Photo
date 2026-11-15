@@ -59,13 +59,17 @@ try{
     const faces=await invoke('ai_face_index_status',{roots:[root]});
     if(faces.faces!==0||faces.indexed_images!==0)throw Error('Face store must start empty');
     if((await invoke('ai_search_ocr',{roots:[root],query:'synthetic',limit:5})).length)throw Error('OCR store must start empty');
+    const faceBatch=await invoke('ai_index_faces_batch',{root,paths:[batchPath,batchPath],device:'auto'});
+    if(faceBatch.requested!==2||faceBatch.indexed_images!==1||faceBatch.skipped_images!==1||faceBatch.failed_images!==0)throw Error('Face batch duplicate handling mismatch');
+    const ocrBatch=await invoke('ai_index_ocr_batch',{root,paths:[batchPath,batchPath],device:'auto'});
+    if(ocrBatch.requested!==2||ocrBatch.indexed!==1||ocrBatch.skipped!==1||ocrBatch.failed!==0)throw Error('OCR batch duplicate handling mismatch');
     if((await invoke('recent_video_projects',{root})).length)throw Error('Video store must start empty');
     if(await invoke('ai_remove_model',{kind:'faces'}))throw Error('Fresh custom model store must be empty');
     const workspace={id:'qa-synthetic',name:'Synthetic QA',root,roots:[root]};
     for(const [key,value] of Object.entries({'openphoto.workspaces':JSON.stringify([workspace]),'openphoto.activeWorkspace':workspace.id,'openphoto.ai.device':'cpu'}))await invoke('save_user_data',{key,value});
     const saved=await invoke('load_user_data',{legacy:{}});
     if(saved['openphoto.activeWorkspace']!==workspace.id)throw Error('Settings persistence failed');
-    return {cpuSemanticSearch:true,automaticSemanticSearch:true,batchIndexed:batch.indexed,batchSkipped:batch.skipped,dimensions,score:hits[0].score,automaticScore:automaticHits[0].score,scan:true,preview:true,emptyFaceOcrVideoStores:true,customModelStoreEmpty:true,settingsPersistence:true,updatesDisabled:true};
+    return {cpuSemanticSearch:true,automaticSemanticSearch:true,batchIndexed:batch.indexed,batchSkipped:batch.skipped,faceBatchIndexed:faceBatch.indexed_images,faceBatchSkipped:faceBatch.skipped_images,ocrBatchIndexed:ocrBatch.indexed,ocrBatchSkipped:ocrBatch.skipped,dimensions,score:hits[0].score,automaticScore:automaticHits[0].score,scan:true,preview:true,initialStoresEmpty:true,customModelStoreEmpty:true,settingsPersistence:true,updatesDisabled:true};
   })()`);
   await call('Page.reload');
   let gallery=false;
@@ -81,7 +85,7 @@ try{
   await sleep(200);
   const screenshot=await call('Page.captureScreenshot',{format:'png'});
   fs.writeFileSync(path.join(profile,'synthetic-gallery.png'),Buffer.from(screenshot.data,'base64'),{flag:'wx'});
-  const report={...result,packagedWebView2:true,galleryAfterReload:true,routedDatabases:6,previewCacheIsolated:true,webviewDirectoryPopulated:true,sourceUnchanged:true,scope:'Synthetic single-photo CPU/automatic smoke; provider attribution requires separate ORT profiles; not accuracy, private-data security or full UI acceptance'};
+  const report={...result,packagedWebView2:true,galleryAfterReload:true,routedDatabases:6,previewCacheIsolated:true,webviewDirectoryPopulated:true,sourceUnchanged:true,scope:'Generated-photo CPU/automatic semantic search and semantic/face/OCR duplicate-path batches; no injected faults or GPU attribution; not accuracy, private-data security or full UI acceptance'};
   fs.writeFileSync(path.join(profile,'acceptance.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});
   console.log(JSON.stringify(report));
 }finally{socket.close();}

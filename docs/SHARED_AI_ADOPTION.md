@@ -1,4 +1,8 @@
-# Shared AI adoption — 0.56.15
+# Shared AI adoption — 0.56.16
+
+## Face/OCR execution recovery
+
+YuNet, SFace and OCR detector/recognizer execution now use the same bounded recovery controller as semantic inference, with stage-specific approved model slots. A returned automatic runtime error permits one CPU rebuild/replay; recovered stages retain CPU state. Metadata, alignment/decoding, tensor construction and output validation stay outside retry. Float-output copies reject nonfinite values; valid model/preprocessing/index identity is unchanged. Per-photo face transactions and OCR completion writes remain in place. See [provider verification](AI_PROVIDER_VERIFICATION.md) for generated-input tests and limits. Offline's runtime and separate encrypted family storage are unchanged.
 
 ## Semantic execution recovery
 

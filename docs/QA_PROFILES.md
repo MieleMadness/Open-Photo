@@ -1,5 +1,7 @@
 # Isolated Windows QA profiles
 
+The 0.56.16 helper extends duplicate-path indexing to face and OCR automatic batches, requiring one completed index entry and one skip in each pipeline. These generated-image app checks exercise normal execution and profile routing; controlled recovery faults run only in separate native test binaries. See [provider verification](AI_PROVIDER_VERIFICATION.md) for the stage-specific report and exclusions.
+
 The 0.56.15 helper also creates a second generated PNG and exercises a duplicate-path automatic indexing batch: one new embedding is stored and the repeated path is skipped. The staged app retains the existing settings/gallery reload and isolation checks. Controlled execution-failure recovery is tested separately in native acceptance, not injected through the app's IPC; see [provider verification](AI_PROVIDER_VERIFICATION.md).
 
 The 0.56.13 follow-up extends the same generated-photo wrapper to CPU/automatic indexing and text retrieval. Both pass through the staged executable; see [provider verification](AI_PROVIDER_VERIFICATION.md) for exact results, separate ORT vision-provider attribution and remaining GPU/failure-recovery gates. The 0.56.12 record below remains the original isolation checkpoint.

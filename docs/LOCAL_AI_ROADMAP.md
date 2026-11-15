@@ -1,5 +1,9 @@
 # Local AI search, duplicate detection and GPU acceleration
 
+## Face/OCR execution recovery — 0.56.16
+
+All four face/OCR stages now use bounded execution recovery with reverified CPU rebuilds and identical prepared inputs. Recovered stages stay CPU, while validated outputs are still stored only after complete photo processing. Explicit synthetic stage recovery and packaged duplicate-path batch checks extend the existing semantic gates. The controlled test reports when initialization had already selected CPU instead of claiming an execution retry. Face/OCR GPU node attribution, actual driver/device loss, hangs, low-memory pressure, accuracy and cross-app equivalence remain separate work; see [provider verification](AI_PROVIDER_VERIFICATION.md).
+
 ## Semantic execution recovery — 0.56.15
 
 Semantic image/text execution now permits one CPU rebuild/replay after a returned automatic runtime error, with reverified models and identical prepared inputs. A recovered image batch keeps its CPU session; validation errors, explicit CPU errors and subsequent CPU errors cannot cause repeated rebuilds. Source/database behavior and frontend batch-boundary cancellation are preserved. Face/OCR execution recovery, real driver/device loss or hangs, low-memory pressure, accuracy and cross-app equivalence remain separate gates. See [provider verification](AI_PROVIDER_VERIFICATION.md) for controlled-fault testing and limits.

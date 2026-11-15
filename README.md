@@ -1,4 +1,4 @@
-> Development update: **0.56.15** adds bounded CPU recovery for returned semantic image/text execution errors and keeps recovered image batches on CPU. Existing valid 0.56.5+ semantic indexes remain usable. See [provider verification](docs/AI_PROVIDER_VERIFICATION.md), [QA profiles](docs/QA_PROFILES.md) and [shared AI adoption](docs/SHARED_AI_ADOPTION.md).
+> Development update: **0.56.16** extends bounded CPU execution recovery to face detection/embedding and OCR detection/recognition. Each recovered stage stays on CPU. Existing valid AI index identities remain compatible. See [provider verification](docs/AI_PROVIDER_VERIFICATION.md), [QA profiles](docs/QA_PROFILES.md) and [shared AI adoption](docs/SHARED_AI_ADOPTION.md).
 
 
 # Open-Photo

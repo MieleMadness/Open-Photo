@@ -1,3 +1,10 @@
+# 0.56.16 — Face and OCR execution recovery
+
+- Use recoverable sessions for YuNet, SFace and OCR detector/recognizer stages. Each stage may rebuild once on CPU after a returned automatic execution error, reverify its approved model and replay identical prepared input; recovered stages remain on CPU for later crops/photos.
+- Add shared owned float-output handling with finite-value/type checks. Keep metadata, decoding, alignment, tensor-construction and output-validation failures outside retry. Preserve per-photo writes after complete processing, model pins, preprocessing and index identities.
+- Add explicit generated-input recovery acceptance for all four stages. Fault injection is compiled only into tests; initialization fallback is reported separately when a stage already selected CPU.
+- Extend isolated packaged QA with semantic/face/OCR duplicate-path batches. Real driver/device-loss, low-memory pressure, accuracy and face/OCR provider-attribution profiling remain separate gates.
+
 # 0.56.15 — Semantic execution recovery
 
 - Retry a returned automatic semantic image/text `Session::run` error once on a fresh CPU session. Drop the failed session before loading/reverifying the approved model slot; retain the recovered CPU session for subsequent images in the native batch.

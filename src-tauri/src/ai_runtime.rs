@@ -137,6 +137,14 @@ impl<S> InferenceState<S> {
 pub(crate) struct RecoverableSession {
     kind: &'static str,
     state: InferenceState<ort::session::Session>,
+    #[cfg(test)]
+    injected_execution_failure: bool,
+}
+
+pub(crate) struct F32Output {
+    pub name: String,
+    pub shape: Vec<i64>,
+    pub values: Vec<f32>,
 }
 
 impl RecoverableSession {
@@ -148,18 +156,106 @@ impl RecoverableSession {
                 session: Some(session),
                 may_recover: !cpu,
             },
+            #[cfg(test)]
+            injected_execution_failure: false,
         })
     }
 
     pub(crate) fn infer<T>(
         &mut self,
-        attempt: impl FnMut(&mut ort::session::Session) -> Result<T, InferenceFailure>,
+        mut attempt: impl FnMut(&mut ort::session::Session) -> Result<T, InferenceFailure>,
     ) -> Result<T, String> {
         let kind = self.kind;
         // Reverify the approved slot when rebuilding, without retaining a large
         // second model buffer for the lifetime of an indexing batch.
-        self.state
-            .infer(attempt, || model_session(kind, Some("cpu")))
+        #[cfg(test)]
+        let injected = &mut self.injected_execution_failure;
+        self.state.infer(
+            |session| {
+                #[cfg(test)]
+                if std::mem::take(injected) {
+                    return Err(InferenceFailure::Run(
+                        "Injected test-only execution failure".into(),
+                    ));
+                }
+                attempt(session)
+            },
+            || model_session(kind, Some("cpu")),
+        )
+    }
+
+    pub(crate) fn validate(
+        &self,
+        check: impl FnOnce(&ort::session::Session) -> Result<(), String>,
+    ) -> Result<(), String> {
+        check(
+            self.state
+                .session
+                .as_ref()
+                .ok_or("AI session unavailable")?,
+        )
+    }
+
+    pub(crate) fn run_f32(
+        &mut self,
+        shape: [usize; 4],
+        values: &[f32],
+        label: &str,
+    ) -> Result<Vec<F32Output>, String> {
+        self.infer(|session| {
+            if session.inputs().len() != 1 {
+                return Err(InferenceFailure::Other(format!(
+                    "{label} must expose one input"
+                )));
+            }
+            let names: Vec<String> = session
+                .outputs()
+                .iter()
+                .map(|output| output.name().to_owned())
+                .collect();
+            let tensor =
+                ort::value::Tensor::from_array((shape, values.to_vec().into_boxed_slice()))
+                    .map_err(|e| e.to_string())?;
+            let outputs = session
+                .run(ort::inputs![tensor])
+                .map_err(|e| InferenceFailure::Run(format!("{label} inference failed: {e}")))?;
+            if outputs.len() != names.len() {
+                return Err(InferenceFailure::Other(format!(
+                    "{label} returned unexpected outputs"
+                )));
+            }
+            let mut result = Vec::with_capacity(outputs.len());
+            for (index, name) in names.into_iter().enumerate() {
+                let (dimensions, data) = outputs[index]
+                    .try_extract_tensor::<f32>()
+                    .map_err(|e| format!("{label} output is not float32: {e}"))?;
+                if data.iter().any(|value| !value.is_finite()) {
+                    return Err(InferenceFailure::Other(format!(
+                        "{label} output is nonfinite"
+                    )));
+                }
+                result.push(F32Output {
+                    name,
+                    shape: dimensions.iter().copied().collect(),
+                    values: data.to_vec(),
+                });
+            }
+            Ok(result)
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inject_execution_failure_for_test(&mut self) -> bool {
+        if !self.state.may_recover {
+            return false;
+        }
+        self.injected_execution_failure = true;
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn recovery_exhausted_for_test(&self) -> bool {
+        !self.state.may_recover
     }
 }
 
