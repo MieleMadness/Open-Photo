@@ -1,4 +1,4 @@
-> Development update: **0.56.17** fixes OCR crops that clipped characters. Reindex OCR after updating; semantic and face indexes remain compatible. See [positive OCR verification](docs/POSITIVE_OCR.md) and [provider verification](docs/AI_PROVIDER_VERIFICATION.md).
+> Development update: **0.56.20** adds bounded quarter-turn OCR fallback when upright recognition is empty. Reindex OCR after updating; semantic and face indexes remain compatible. See [rotation policy and limits](docs/QUARTER_TURN_OCR.md) and [positive OCR verification](docs/POSITIVE_OCR.md).
 
 
 # Open-Photo

@@ -1,3 +1,10 @@
+# 0.56.20 — Bounded quarter-turn OCR fallback
+
+- For empty upright OCR results up to eight megapixels, probe both quarter turns and select a candidate only when all regions have confidence in [0.90,1] and at least three alphanumeric characters overall. Existing recognized text is preserved; upright processing keeps its existing size limit.
+- Decode read-only once, rotate in memory, and map selected boxes back to the decoded source frame. Return `rotation_degrees` metadata for the applied OCR correction. At most two additional orientations are attempted.
+- Version both OCR keys with `dbrect-unclip1.5-empty-quarterturn8mp-v1`; reindex OCR after updating. Old rows remain stored until successful replacement. Semantic/face keys and model pins are unchanged.
+- Add both quarter-turn positive controls, non-square mapping/resource-bound regressions and staged text/index/search checks. The first candidate's strict-lint failure was corrected; the next gate showed detector boxes can exist without recognized text, so fallback eligibility now uses empty recognized results. Both directions pass under the synchronized patch.
+
 # 0.56.17 — Preserve characters in OCR crops
 
 - Test-only rotation characterization: generated upright/±5° signs read correctly on CPU/automatic mode; a complete 90° pixel rotation without orientation metadata returns no text. Record this unsupported case explicitly. Existing binaries/version and OCR keys are unchanged.

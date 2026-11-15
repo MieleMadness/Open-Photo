@@ -1,5 +1,7 @@
 # Positive OCR crop verification — 0.56.17
 
+The later [0.56.20 quarter-turn fallback](QUARTER_TURN_OCR.md) supersedes the historical 90° limitation recorded below for eligible empty-result images. It adds an eight-megapixel probe guard and new OCR cache keys; OCR must be reindexed again when updating from 0.56.17. Earlier fixture results remain historical measurements.
+
 The generated `EXIT 123` sign exposed an actual pipeline error in 0.56.16. Both CPU and automatic mode detected a crop at `(114,66)-(545,148)` and returned `Xt123`, while a known full-line crop correctly returned `EXIT123`. The crop omitted leading characters. Failed diagnostics remain in local `OpenPhoto-v0.56.16-positive-ocr/`.
 
 The fix expands connected-component rectangles using `area * 1.5 / perimeter` in detector-map coordinates, then applies the existing source scales and clamps to image bounds. This follows the expansion-distance idea in [PaddleOCR DB postprocessing](https://github.com/PaddlePaddle/PaddleOCR/blob/main/ppocr/postprocess/db_postprocess.py), using axis-aligned component rectangles. It does not implement the upstream contour/polygon pipeline. Rotated text, crowded layouts, neighboring-word merges and broad recognition accuracy still require representative testing.

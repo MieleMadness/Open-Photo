@@ -24,6 +24,7 @@ pub struct OcrRegion {
     height: f32,
     text: String,
     confidence: f32,
+    rotation_degrees: u16,
 }
 
 #[derive(Serialize)]
@@ -325,17 +326,13 @@ fn recognize_region(session: &mut Session, crop: &RgbImage) -> Result<(String, f
     Ok((text.trim().to_string(), confidence))
 }
 
-fn process_photo(
+fn recognize_image(
     detector: &mut Session,
     recognizer: &mut Session,
-    root: &str,
-    path: &str,
-) -> Result<(i64, Vec<OcrRegion>), String> {
-    let source = crate::safe_media_path(root, path)?;
-    let modified = modified_unix(&source)?;
-    let image = crate::image_decode::decode(&source)?;
+    image: &image::DynamicImage,
+) -> Result<Vec<OcrRegion>, String> {
     let rgb = image.to_rgb8();
-    let boxes = detect_regions(detector, &image)?;
+    let boxes = detect_regions(detector, image)?;
     let mut regions = Vec::new();
     for (x1, y1, x2, y2) in boxes {
         if x2 <= x1 || y2 <= y1 {
@@ -353,9 +350,111 @@ fn process_photo(
             height: (y2 - y1) as f32,
             text,
             confidence,
+            rotation_degrees: 0,
         });
     }
-    Ok((modified, regions))
+    Ok(regions)
+}
+
+fn may_probe_rotations(width: u32, height: u32, has_text: bool) -> bool {
+    !has_text && width > 0 && height > 0 && u64::from(width) * u64::from(height) <= 8_000_000
+}
+
+fn orientation_score(regions: &[OcrRegion]) -> Option<f64> {
+    if regions.is_empty()
+        || regions
+            .iter()
+            .any(|r| !r.confidence.is_finite() || r.confidence < 0.90 || r.confidence > 1.0)
+    {
+        return None;
+    }
+    let mut count = 0usize;
+    let mut sum = 0.0;
+    for region in regions {
+        let letters = region
+            .text
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .count()
+            .min(64);
+        count += letters;
+        sum += f64::from(region.confidence) * letters as f64;
+    }
+    (count >= 3).then(|| sum / count as f64)
+}
+
+fn map_quarter_region(
+    mut region: OcrRegion,
+    rotation: u16,
+    width: u32,
+    height: u32,
+) -> Option<OcrRegion> {
+    let (x, y, w, h) = match rotation {
+        90 => (
+            region.y,
+            height as f32 - region.x - region.width,
+            region.height,
+            region.width,
+        ),
+        270 => (
+            width as f32 - region.y - region.height,
+            region.x,
+            region.height,
+            region.width,
+        ),
+        _ => return None,
+    };
+    let x1 = x.clamp(0.0, width as f32);
+    let y1 = y.clamp(0.0, height as f32);
+    let x2 = (x + w).clamp(0.0, width as f32);
+    let y2 = (y + h).clamp(0.0, height as f32);
+    if x2 <= x1 || y2 <= y1 {
+        return None;
+    }
+    region.x = x1;
+    region.y = y1;
+    region.width = x2 - x1;
+    region.height = y2 - y1;
+    region.rotation_degrees = rotation;
+    Some(region)
+}
+
+fn process_photo(
+    detector: &mut Session,
+    recognizer: &mut Session,
+    root: &str,
+    path: &str,
+) -> Result<(i64, Vec<OcrRegion>), String> {
+    let source = crate::safe_media_path(root, path)?;
+    let modified = modified_unix(&source)?;
+    let image = crate::image_decode::decode(&source)?;
+    let regions = recognize_image(detector, recognizer, &image)?;
+    if !may_probe_rotations(image.width(), image.height(), !regions.is_empty()) {
+        return Ok((modified, regions));
+    }
+    let mut best: Option<(f64, Vec<OcrRegion>)> = None;
+    for rotation in [270, 90] {
+        let rotated = if rotation == 270 {
+            image.rotate270()
+        } else {
+            image.rotate90()
+        };
+        let candidate = recognize_image(detector, recognizer, &rotated)?;
+        if let Some(score) = orientation_score(&candidate) {
+            if best.as_ref().is_none_or(|(previous, _)| score > *previous) {
+                let mapped: Vec<_> = candidate
+                    .into_iter()
+                    .filter_map(|region| {
+                        map_quarter_region(region, rotation, image.width(), image.height())
+                    })
+                    .collect();
+                if !mapped.is_empty() {
+                    best = Some((score, mapped));
+                }
+            }
+        }
+    }
+    Ok((modified, best.map_or(regions, |(_, regions)| regions)))
 }
 
 fn index_is_current(
@@ -730,6 +829,50 @@ pub fn ai_search_ocr(
 mod tests {
     use super::*;
 
+    fn example_region() -> OcrRegion {
+        OcrRegion {
+            x: 20.0,
+            y: 30.0,
+            width: 40.0,
+            height: 10.0,
+            text: "EXIT123".into(),
+            confidence: 0.99,
+            rotation_degrees: 0,
+        }
+    }
+
+    #[test]
+    fn quarter_turn_boxes_map_to_non_square_source() {
+        let right = map_quarter_region(example_region(), 90, 100, 200).unwrap();
+        assert_eq!(
+            (right.x, right.y, right.width, right.height),
+            (30.0, 140.0, 10.0, 40.0)
+        );
+        let left = map_quarter_region(example_region(), 270, 100, 200).unwrap();
+        assert_eq!(
+            (left.x, left.y, left.width, left.height),
+            (60.0, 20.0, 10.0, 40.0)
+        );
+        assert_eq!(left.rotation_degrees, 270);
+        assert!(map_quarter_region(example_region(), 45, 100, 200).is_none());
+    }
+
+    #[test]
+    fn rotation_probe_is_bounded_and_does_not_replace_upright_detections() {
+        assert!(may_probe_rotations(4000, 2000, false));
+        assert!(!may_probe_rotations(4001, 2000, false));
+        assert!(!may_probe_rotations(100, 100, true));
+        assert!(!may_probe_rotations(0, 100, false));
+        let mut region = example_region();
+        assert!(orientation_score(&[region.clone()]).is_some());
+        region.confidence = 0.89;
+        assert!(orientation_score(&[region.clone()]).is_none());
+        region.confidence = 0.99;
+        region.text = "I".into();
+        assert!(orientation_score(&[region]).is_none());
+        assert!(orientation_score(&[]).is_none());
+    }
+
     #[test]
     fn old_crop_results_stay_stale_until_successful_reindex() {
         let db = Connection::open_in_memory().unwrap();
@@ -770,6 +913,7 @@ mod tests {
                 height: 10.0,
                 text: "EXIT123".into(),
                 confidence: 1.0,
+                rotation_degrees: 0,
             }],
         )
         .unwrap();

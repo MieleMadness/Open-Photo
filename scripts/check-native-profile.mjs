@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {deflateSync} from 'node:zlib';
-const [port,profile,positiveFixture]=process.argv.slice(2);
+const [port,profile,positiveArg,quarterArg]=process.argv.slice(2);
+const positiveFixture=positiveArg&&positiveArg!=='-'?positiveArg:undefined;
+const quarterFixture=quarterArg&&quarterArg!=='-'?quarterArg:undefined;
 assert.match(port??'',/^\d+$/);
 assert.ok(path.isAbsolute(profile??''));
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -59,6 +61,7 @@ try{
     const faces=await invoke('ai_face_index_status',{roots:[root]});
     if(faces.faces!==0||faces.indexed_images!==0)throw Error('Face store must start empty');
     if((await invoke('ai_search_ocr',{roots:[root],query:'synthetic',limit:5})).length)throw Error('OCR store must start empty');
+    if((await invoke('ai_ocr_photo',{root,path:batchPath,device:'auto'})).text.trim())throw Error('Generated non-text gradient produced spurious OCR text');
     const faceBatch=await invoke('ai_index_faces_batch',{root,paths:[batchPath,batchPath],device:'auto'});
     if(faceBatch.requested!==2||faceBatch.indexed_images!==1||faceBatch.skipped_images!==1||faceBatch.failed_images!==0)throw Error('Face batch duplicate handling mismatch');
     const ocrBatch=await invoke('ai_index_ocr_batch',{root,paths:[batchPath,batchPath],device:'auto'});
@@ -69,7 +72,7 @@ try{
     for(const [key,value] of Object.entries({'openphoto.workspaces':JSON.stringify([workspace]),'openphoto.activeWorkspace':workspace.id,'openphoto.ai.device':'cpu'}))await invoke('save_user_data',{key,value});
     const saved=await invoke('load_user_data',{legacy:{}});
     if(saved['openphoto.activeWorkspace']!==workspace.id)throw Error('Settings persistence failed');
-    return {cpuSemanticSearch:true,automaticSemanticSearch:true,batchIndexed:batch.indexed,batchSkipped:batch.skipped,faceBatchIndexed:faceBatch.indexed_images,faceBatchSkipped:faceBatch.skipped_images,ocrBatchIndexed:ocrBatch.indexed,ocrBatchSkipped:ocrBatch.skipped,dimensions,score:hits[0].score,automaticScore:automaticHits[0].score,scan:true,preview:true,initialStoresEmpty:true,customModelStoreEmpty:true,settingsPersistence:true,updatesDisabled:true};
+    return {cpuSemanticSearch:true,automaticSemanticSearch:true,nonTextGradientEmpty:true,batchIndexed:batch.indexed,batchSkipped:batch.skipped,faceBatchIndexed:faceBatch.indexed_images,faceBatchSkipped:faceBatch.skipped_images,ocrBatchIndexed:ocrBatch.indexed,ocrBatchSkipped:ocrBatch.skipped,dimensions,score:hits[0].score,automaticScore:automaticHits[0].score,scan:true,preview:true,initialStoresEmpty:true,customModelStoreEmpty:true,settingsPersistence:true,updatesDisabled:true};
   })()`);
   if(positiveFixture){
     const manifest=JSON.parse(fs.readFileSync(path.join(positiveFixture,'fixture.json'),'utf8'));
@@ -89,6 +92,29 @@ try{
     })()`);
     assert.equal(hash(fs.readFileSync(positive)),manifest.sha256);
     Object.assign(result,positiveResult);
+  }
+  if(quarterFixture){
+    const manifest=JSON.parse(fs.readFileSync(path.join(quarterFixture,'fixtures.json'),'utf8'));
+    assert.equal(manifest.generator,'create-ocr-layout-fixtures-v4-quarterturn');
+    let verified=0;
+    for(const entry of manifest.cases.filter(entry=>[90,270].includes(entry.rotation))){
+      assert.ok(['quarter-turn.png','quarter-turn-left.png'].includes(entry.file));assert.equal(entry.expected,'EXIT123');
+      const bytes=fs.readFileSync(path.join(quarterFixture,entry.file));assert.equal(hash(bytes),entry.sha256);
+      const target=path.join(root,'qa-'+entry.file);fs.writeFileSync(target,bytes,{flag:'wx'});
+      const evidence=await evaluate(`(async()=>{
+        const invoke=window.__TAURI_INTERNALS__.invoke,root=${JSON.stringify(root)},path=${JSON.stringify(target)};
+        const photo=await invoke('ai_ocr_photo',{root,path,device:'auto'});
+        if(photo.text.replace(/\\s/g,'').toUpperCase()!=='EXIT123')throw Error('Quarter-turn OCR mismatch');
+        if(!photo.regions.length||photo.regions.some(r=>r.rotation_degrees!==${entry.rotation===90?270:90}||r.x<0||r.y<0||r.x+r.width>${entry.width}||r.y+r.height>${entry.height}))throw Error('Quarter-turn coordinate mapping mismatch');
+        const batch=await invoke('ai_index_ocr_batch',{root,paths:[path,path],device:'auto'});
+        if(batch.indexed!==1||batch.skipped!==1||batch.failed)throw Error('Quarter-turn index mismatch');
+        const hits=await invoke('ai_search_ocr',{roots:[root],query:'EXIT',limit:10});
+        if(!hits.some(hit=>hit.path===path))throw Error('Quarter-turn search mismatch');
+        return {text:photo.text,rotation:photo.regions[0].rotation_degrees};
+      })()`);
+      assert.equal(hash(fs.readFileSync(target)),entry.sha256);assert.ok(evidence.text);verified++;
+    }
+    assert.equal(verified,2);Object.assign(result,{quarterTurnCases:verified,quarterTurnOcrSearch:true,quarterTurnCoordinates:true});
   }
   await call('Page.reload');
   let gallery=false;

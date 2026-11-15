@@ -1,5 +1,9 @@
 # Local AI search, duplicate detection and GPU acceleration
 
+## Empty-result quarter-turn fallback — 0.56.20
+
+Eligible empty upright OCR results now probe both quarter turns, select a confidence-gated candidate and map boxes back to the decoded source frame. Both generated quarter-turn directions pass CPU/automatic acceptance. Extra probing is capped at eight megapixels; recognized upright text is preserved and OCR keys require reindex. See [policy, coordinates and limitations](QUARTER_TURN_OCR.md). Broad orientation accuracy, mixed/partial text, larger-image fallback, memory pressure and device loss remain open.
+
 ## OCR rotation boundary
 
 Generated upright and ±5° `EXIT 123` fixtures read correctly in CPU/automatic mode; the complete 90° pixel-rotated image yields no text or regions in either mode. The diagnostic records this failed recognition outcome and requires the upright control to pass. See [results and reproduction](POSITIVE_OCR.md). Orientation-aware OCR remains a development gap; no automatic rotation, binary or cache-key change is included in this test-only follow-up.

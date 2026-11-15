@@ -1,4 +1,8 @@
-# Shared AI adoption — 0.56.17
+# Shared AI adoption — 0.56.20
+
+## Bounded quarter-turn OCR fallback
+
+Empty upright OCR results at or below eight megapixels now probe both quarter turns. Confident candidates with at least three alphanumeric characters are mapped back into the source frame with correction metadata; existing recognized text is preserved. Both generated quarter-turn directions pass CPU/automatic acceptance, alongside upright/±5° controls. A new OCR revision requires reindex while keeping old rows until successful replacement; semantic/face keys and the shared contract are unchanged. See [limits and verification](QUARTER_TURN_OCR.md). Offline's runtime and separate encrypted family storage are unchanged.
 
 ## OCR rotation characterization
 

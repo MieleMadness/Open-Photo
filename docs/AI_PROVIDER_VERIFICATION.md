@@ -1,5 +1,7 @@
 # CPU and automatic provider verification
 
+The [0.56.20 bounded quarter-turn fallback](QUARTER_TURN_OCR.md) now reads both generated quarter-turn directions when upright OCR is empty, within an eight-megapixel probe budget. It changes OCR cache keys and requires OCR reindexing. Historical rotated-text failures below remain previous-version measurements, not the current generated-case result.
+
 The 0.56.17 positive text follow-up found and fixed character clipping in OCR crops. CPU/automatic recognition and staged-app OCR search now pass the generated `EXIT 123` example. **Reindex OCR after updating** because crop revision keys changed; see [migration, failed gate and scope](POSITIVE_OCR.md). The provider/numerical measurements below remain historical 0.56.16 checks.
 
 ## Face/OCR numerical follow-up — November 15, 2026

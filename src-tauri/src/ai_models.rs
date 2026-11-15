@@ -178,7 +178,7 @@ pub(crate) fn validate_supported_clip_vision() -> Result<String, String> {
     Ok(semantic_embedding_space()?.revision())
 }
 
-pub(crate) const OCR_POSTPROCESS_REVISION: &str = "dbrect-unclip1.5-v1";
+pub(crate) const OCR_POSTPROCESS_REVISION: &str = "dbrect-unclip1.5-empty-quarterturn8mp-v1";
 
 pub(crate) fn ocr_bundle_keys(detector: &str, recognizer: &str) -> (String, String) {
     (
@@ -690,10 +690,8 @@ mod tests {
         );
         let manifest: serde_json::Value =
             serde_json::from_slice(&std::fs::read(fixture.join("fixtures.json")).unwrap()).unwrap();
-        assert_eq!(
-            manifest["generator"],
-            "create-ocr-layout-fixtures-v3-rotated"
-        );
+        let quarterturn = manifest["generator"] == "create-ocr-layout-fixtures-v4-quarterturn";
+        assert!(quarterturn || manifest["generator"] == "create-ocr-layout-fixtures-v3-rotated");
         let output = std::path::PathBuf::from(
             std::env::var_os("OPENPHOTO_OCR_ROTATION_OUTPUT")
                 .expect("Supply new evidence directory"),
@@ -704,7 +702,11 @@ mod tests {
             let name = case["file"].as_str().unwrap();
             assert!(matches!(
                 name,
-                "upright.png" | "tilt-minus5.png" | "tilt-plus5.png" | "quarter-turn.png"
+                "upright.png"
+                    | "tilt-minus5.png"
+                    | "tilt-plus5.png"
+                    | "quarter-turn.png"
+                    | "quarter-turn-left.png"
             ));
             assert_eq!(case["expected"], "EXIT123");
             let path = fixture.join(name);
@@ -721,8 +723,8 @@ mod tests {
             assert_eq!(fingerprint(&path).unwrap(), before);
             cases.push(serde_json::json!({"fixture":case,"runs":runs}));
         }
-        assert_eq!(cases.len(), 4);
-        let report = serde_json::json!({"app_version":env!("CARGO_PKG_VERSION"),"debug_assertions":cfg!(debug_assertions),"cases":cases,"scope":"Generated rotated pixels without orientation metadata; upright is a required positive control; rotated recognition is recorded, not assumed supported"});
+        assert_eq!(cases.len(), if quarterturn { 5 } else { 4 });
+        let report = serde_json::json!({"app_version":env!("CARGO_PKG_VERSION"),"debug_assertions":cfg!(debug_assertions),"cases":cases,"scope":"Generated rotated pixels without orientation metadata; v4 requires all five fixtures to match; v3 preserves historical diagnostic semantics"});
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -733,10 +735,10 @@ mod tests {
         for case in report["cases"].as_array().unwrap() {
             for device in ["cpu", "auto"] {
                 assert_eq!(case["runs"][device]["bounded"], true);
-                if case["fixture"]["rotation"] == 0 {
+                if quarterturn || case["fixture"]["rotation"] == 0 {
                     assert_eq!(
                         case["runs"][device]["matches_expected"], true,
-                        "Upright positive control failed"
+                        "Required rotation acceptance failed"
                     );
                 }
             }

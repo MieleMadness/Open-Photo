@@ -16,8 +16,8 @@ if($Crowded){
     )
 }
 if($Rotated){
-    $cases=@(0,-5,5,90|ForEach-Object {
-        $id=if($_ -eq -5){'tilt-minus5'}elseif($_ -eq 5){'tilt-plus5'}elseif($_ -eq 90){'quarter-turn'}else{'upright'}
+    $cases=@(0,-5,5,90,270|ForEach-Object {
+        $id=if($_ -eq -5){'tilt-minus5'}elseif($_ -eq 5){'tilt-plus5'}elseif($_ -eq 90){'quarter-turn'}elseif($_ -eq 270){'quarter-turn-left'}else{'upright'}
         @{id=$id;width=960;height=360;size=72;style=[Drawing.FontStyle]::Bold;lines=@(@{text='EXIT 123';x=40;y=100});expected='EXIT123';angle=$_}
     })
 }
@@ -29,7 +29,7 @@ foreach($case in $cases){
     try {
         $graphics.Clear([Drawing.Color]::White)
         $graphics.TextRenderingHint=[Drawing.Text.TextRenderingHint]::AntiAliasGridFit
-        if($Rotated -and $case.angle -ne 90){
+        if($Rotated -and $case.angle -notin @(90,270)){
             $graphics.TranslateTransform([single]($case.width/2),[single]($case.height/2))
             $graphics.RotateTransform([single]$case.angle)
             $graphics.TranslateTransform([single](-$case.width/2),[single](-$case.height/2))
@@ -41,6 +41,7 @@ foreach($case in $cases){
         }
         $graphics.ResetTransform()
         if($Rotated -and $case.angle -eq 90){$bitmap.RotateFlip([Drawing.RotateFlipType]::Rotate90FlipNone)}
+        if($Rotated -and $case.angle -eq 270){$bitmap.RotateFlip([Drawing.RotateFlipType]::Rotate270FlipNone)}
         $name=$case.id+'.png';$path=Join-Path $OutputDirectory $name
         $bitmap.Save($path,[Drawing.Imaging.ImageFormat]::Png)
         $record=@{id=$case.id;file=$name;expected=$case.expected;width=$bitmap.Width;height=$bitmap.Height;font=$font.Name;sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()}
@@ -50,6 +51,6 @@ foreach($case in $cases){
 }
 $generator='create-ocr-layout-fixtures-v1'
 if($Crowded){$generator='create-ocr-layout-fixtures-v2-crowded'}
-if($Rotated){$generator='create-ocr-layout-fixtures-v3-rotated'}
+if($Rotated){$generator='create-ocr-layout-fixtures-v4-quarterturn'}
 $metadata=@{generator=$generator;cases=$records}|ConvertTo-Json -Depth 5
 [IO.File]::WriteAllText((Join-Path $OutputDirectory 'fixtures.json'),$metadata,[Text.UTF8Encoding]::new($false))
