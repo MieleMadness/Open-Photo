@@ -1,5 +1,6 @@
 //! Local People indexing built on the pinned YuNet detector and SFace embedder.
 //! Original media is read-only; face boxes and embeddings live in local application data.
+use crate::ai_runtime::WorkCheckpoint;
 use image::{imageops::FilterType, GenericImageView, Rgb, RgbImage};
 use ort::session::Session;
 use rusqlite::{params, Connection};
@@ -186,9 +187,19 @@ fn cosine_similarity(left: &[f32], right: &[f32]) -> f32 {
 }
 
 fn face_sessions(device: Option<&str>) -> Result<(Session, Session, String, String), String> {
+    face_sessions_checked(device, |_| Ok(()))
+}
+fn face_sessions_checked(
+    device: Option<&str>,
+    mut check: impl FnMut(WorkCheckpoint) -> Result<(), String>,
+) -> Result<(Session, Session, String, String), String> {
+    crate::ai_runtime::normalized_device(device)?;
+    check(WorkCheckpoint::ModelVerification)?;
     let (detector_key, embedder_key) = crate::ai_models::validate_supported_face_bundle()?;
+    check(WorkCheckpoint::Runtime)?;
     let environment = crate::ai_runtime::environment()?;
 
+    check(WorkCheckpoint::Detector)?;
     let detector_path = crate::ai_models::installed_model_path("faces")?;
     let detector_builder = Session::builder(&environment).map_err(|e| e.to_string())?;
     let mut detector_builder = crate::ai_runtime::configure_session(detector_builder, device)?;
@@ -213,6 +224,7 @@ fn face_sessions(device: Option<&str>) -> Result<(Session, Session, String, Stri
         }
     }
 
+    check(WorkCheckpoint::Secondary)?;
     let embedder_path = crate::ai_models::installed_model_path("face_embedder")?;
     let embedder_builder = Session::builder(&environment).map_err(|e| e.to_string())?;
     let mut embedder_builder = crate::ai_runtime::configure_session(embedder_builder, device)?;
@@ -223,6 +235,7 @@ fn face_sessions(device: Option<&str>) -> Result<(Session, Session, String, Stri
         return Err("Supported SFace embedder must expose one input and one output".into());
     }
 
+    check(WorkCheckpoint::Ready)?;
     Ok((detector, embedder, detector_key, embedder_key))
 }
 
@@ -542,20 +555,32 @@ fn process_image(
     root: &str,
     path: &str,
 ) -> Result<(i64, Vec<FaceRecord>), String> {
+    process_image_checked(detector, embedder, root, path, |_| Ok(()))
+}
+fn process_image_checked(
+    detector: &mut Session,
+    embedder: &mut Session,
+    root: &str,
+    path: &str,
+    mut check: impl FnMut(WorkCheckpoint) -> Result<(), String>,
+) -> Result<(i64, Vec<FaceRecord>), String> {
+    check(WorkCheckpoint::Decode)?;
     let source = crate::safe_media_path(root, path)?;
     let modified = modified_unix(&source)?;
     let image = crate::image_decode::decode(&source)?;
+    check(WorkCheckpoint::Detection)?;
     let rgb = image.to_rgb8();
     let detections = detect_faces(detector, &image)?;
-    let mut faces = Vec::with_capacity(detections.len());
-    for detection in detections {
+    check(WorkCheckpoint::DetectionFinished)?;
+    let faces = crate::ai_runtime::collect_checked(detections, &mut check, |detection| {
         let crop = aligned_crop(&rgb, &detection)?;
         let embedding = face_embedding(embedder, &crop)?;
-        faces.push(FaceRecord {
+        Ok(Some(FaceRecord {
             detection,
             embedding,
-        });
-    }
+        }))
+    })?;
+    check(WorkCheckpoint::Finished)?;
     Ok((modified, faces))
 }
 
@@ -1094,8 +1119,13 @@ pub(crate) struct IndexWorker {
     second_key: String,
 }
 impl IndexWorker {
-    pub(crate) fn new(device: &str) -> Result<Self, String> {
-        let (first, second, first_key, second_key) = face_sessions(Some(device))?;
+    pub(crate) fn new(
+        device: &str,
+        fence: &crate::ai_index::GenerationFence,
+    ) -> Result<Self, String> {
+        let (first, second, first_key, second_key) =
+            face_sessions_checked(Some(device), |_| fence.check())?;
+        fence.check()?;
         Ok(Self {
             db: database()?,
             first,
@@ -1128,7 +1158,10 @@ impl IndexWorker {
         )? {
             return Ok(true);
         }
-        let (processed, records) = process_image(&mut self.first, &mut self.second, root, path)?;
+        let (processed, records) =
+            process_image_checked(&mut self.first, &mut self.second, root, path, |_| {
+                fence.check()
+            })?;
         if fence.cancelled() {
             return Ok(false);
         }
@@ -1153,6 +1186,90 @@ impl IndexWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancelled_people_construction_stops_before_model_or_database_access() {
+        let (fence, invalidate) = crate::ai_index::test_generation_fence();
+        invalidate();
+        assert_eq!(
+            IndexWorker::new("cpu", &fence).err().unwrap(),
+            "AI indexing generation cancelled"
+        );
+        assert!(
+            face_sessions_checked(Some("cuda"), |_| panic!("invalid device"))
+                .err()
+                .unwrap()
+                .contains("preference")
+        );
+    }
+    #[test]
+    #[ignore = "prepared local People models; generated PNG only"]
+    fn checked_people_model_and_detection_cancellation_acceptance() {
+        crate::ai_models::configure_bundled_directory(
+            std::env::var_os("OPENPHOTO_AI_BUNDLE_DIRECTORY")
+                .expect("staged bundle")
+                .into(),
+        );
+        let mut loading = Vec::new();
+        let error = face_sessions_checked(Some("cpu"), |point| {
+            loading.push(point);
+            if point == WorkCheckpoint::Secondary {
+                Err("cancel embedder loading".into())
+            } else {
+                Ok(())
+            }
+        })
+        .err()
+        .unwrap();
+        assert_eq!(error, "cancel embedder loading");
+        assert!(!loading.contains(&WorkCheckpoint::Ready));
+        let (mut first, mut second, _, _) = face_sessions(Some("cpu")).unwrap();
+        let folder = std::env::temp_dir().join(format!(
+            "openphoto-people-checkpoints-{}",
+            crate::video_project::id()
+        ));
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("synthetic.png");
+        RgbImage::from_pixel(320, 192, Rgb([240, 240, 240]))
+            .save(&file)
+            .unwrap();
+        let before = std::fs::read(&file).unwrap();
+        let (fence, invalidate) = crate::ai_index::test_generation_fence();
+        let mut points = Vec::new();
+        let error = process_image_checked(
+            &mut first,
+            &mut second,
+            folder.to_str().unwrap(),
+            file.to_str().unwrap(),
+            |point| {
+                points.push(point);
+                if point == WorkCheckpoint::DetectionFinished {
+                    invalidate();
+                }
+                fence.check()
+            },
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error, "AI indexing generation cancelled");
+        assert!(!points.contains(&WorkCheckpoint::Item));
+        process_image(
+            &mut first,
+            &mut second,
+            folder.to_str().unwrap(),
+            file.to_str().unwrap(),
+        )
+        .unwrap();
+        let vector = face_embedding(
+            &mut second,
+            &RgbImage::from_pixel(112, 112, Rgb([240, 240, 240])),
+        )
+        .unwrap();
+        assert_eq!(vector.len(), 128);
+        assert!(vector.iter().all(|v| v.is_finite()));
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(folder).unwrap();
+    }
 
     #[test]
     fn reviewed_person_identity_is_independent_of_filename_or_first_member() {

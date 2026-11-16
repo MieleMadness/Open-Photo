@@ -5,6 +5,38 @@ use ort::session::builder::SessionBuilder;
 use serde::Serialize;
 use std::sync::OnceLock;
 
+/// Cooperative OCR/People boundaries; active native/OS calls are not interrupted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WorkCheckpoint {
+    ModelVerification,
+    Runtime,
+    Detector,
+    Secondary,
+    Ready,
+    Decode,
+    Detection,
+    DetectionFinished,
+    Item,
+    ItemFinished,
+    Finished,
+}
+pub(crate) fn collect_checked<I, T>(
+    items: impl IntoIterator<Item = I>,
+    mut check: impl FnMut(WorkCheckpoint) -> Result<(), String>,
+    mut process: impl FnMut(I) -> Result<Option<T>, String>,
+) -> Result<Vec<T>, String> {
+    let mut output = Vec::new();
+    for item in items {
+        check(WorkCheckpoint::Item)?;
+        let value = process(item)?;
+        check(WorkCheckpoint::ItemFinished)?;
+        if let Some(value) = value {
+            output.push(value);
+        }
+    }
+    Ok(output)
+}
+
 pub(crate) fn environment() -> Result<ort::environment::Environment, String> {
     // ORT rc.15 permits one environment per process, including after a session
     // drops. Keep it alive and share it across images, text, People, and OCR.
@@ -67,6 +99,48 @@ pub fn ai_runtime_status() -> AiRuntimeStatus {
 #[cfg(test)]
 mod tests {
     use super::normalized_device;
+    #[test]
+    fn cancelled_item_admission_never_calls_inference() {
+        let result = super::collect_checked(
+            [1, 2],
+            |_| Err("cancel".into()),
+            |_| -> Result<Option<i32>, String> { panic!("cancelled inference") },
+        );
+        assert_eq!(result.unwrap_err(), "cancel");
+    }
+    #[test]
+    fn generation_change_after_one_item_discards_results_and_skips_next() {
+        let (fence, invalidate) = crate::ai_index::test_generation_fence();
+        let mut calls = 0;
+        let result = super::collect_checked(
+            [1, 2, 3],
+            |_| fence.check(),
+            |item| {
+                calls += 1;
+                invalidate();
+                Ok(Some(item))
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(calls, 1);
+    }
+    #[test]
+    fn current_items_preserve_order_skips_and_errors() {
+        let items = super::collect_checked(
+            [1, 2, 3],
+            |_| Ok(()),
+            |item| Ok((item != 2).then_some(item)),
+        )
+        .unwrap();
+        assert_eq!(items, [1, 3]);
+        let error = super::collect_checked(
+            [1],
+            |_| Ok(()),
+            |_| Err::<Option<i32>, _>("model error".into()),
+        )
+        .unwrap_err();
+        assert_eq!(error, "model error");
+    }
     #[test]
     fn inference_environment_is_reusable_and_shared_across_threads() {
         let threads: Vec<_> = (0..4)

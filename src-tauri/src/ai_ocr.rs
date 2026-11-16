@@ -1,5 +1,6 @@
 //! English-first local OCR using pinned PP-OCR mobile detector + recognizer models.
 //! OCR text is stored in local application data; original media remains read-only.
+use crate::ai_runtime::WorkCheckpoint;
 use image::{imageops::FilterType, GenericImageView, RgbImage};
 use ort::session::Session;
 use rusqlite::{params, Connection};
@@ -92,9 +93,19 @@ fn modified_unix(path: &Path) -> Result<i64, String> {
 }
 
 fn sessions(device: Option<&str>) -> Result<(Session, Session, String, String), String> {
+    sessions_checked(device, |_| Ok(()))
+}
+fn sessions_checked(
+    device: Option<&str>,
+    mut check: impl FnMut(WorkCheckpoint) -> Result<(), String>,
+) -> Result<(Session, Session, String, String), String> {
+    crate::ai_runtime::normalized_device(device)?;
+    check(WorkCheckpoint::ModelVerification)?;
     let (detector_key, recognizer_key) = crate::ai_models::validate_supported_ocr_bundle()?;
+    check(WorkCheckpoint::Runtime)?;
     let environment = crate::ai_runtime::environment()?;
 
+    check(WorkCheckpoint::Detector)?;
     let detector_path = crate::ai_models::installed_model_path("ocr")?;
     let detector_builder = Session::builder(&environment).map_err(|e| e.to_string())?;
     let mut detector_builder = crate::ai_runtime::configure_session(detector_builder, device)?;
@@ -105,6 +116,7 @@ fn sessions(device: Option<&str>) -> Result<(Session, Session, String, String), 
         return Err("Supported OCR detector must expose one input and one output".into());
     }
 
+    check(WorkCheckpoint::Secondary)?;
     let recognizer_path = crate::ai_models::installed_model_path("ocr_recognizer")?;
     let recognizer_builder = Session::builder(&environment).map_err(|e| e.to_string())?;
     let mut recognizer_builder = crate::ai_runtime::configure_session(recognizer_builder, device)?;
@@ -115,6 +127,7 @@ fn sessions(device: Option<&str>) -> Result<(Session, Session, String, String), 
         return Err("Supported OCR recognizer must expose one input and one output".into());
     }
 
+    check(WorkCheckpoint::Ready)?;
     Ok((detector, recognizer, detector_key, recognizer_key))
 }
 
@@ -343,30 +356,42 @@ fn process_photo(
     root: &str,
     path: &str,
 ) -> Result<(i64, Vec<OcrRegion>), String> {
+    process_photo_checked(detector, recognizer, root, path, |_| Ok(()))
+}
+fn process_photo_checked(
+    detector: &mut Session,
+    recognizer: &mut Session,
+    root: &str,
+    path: &str,
+    mut check: impl FnMut(WorkCheckpoint) -> Result<(), String>,
+) -> Result<(i64, Vec<OcrRegion>), String> {
+    check(WorkCheckpoint::Decode)?;
     let source = crate::safe_media_path(root, path)?;
     let modified = modified_unix(&source)?;
     let image = crate::image_decode::decode(&source)?;
+    check(WorkCheckpoint::Detection)?;
     let rgb = image.to_rgb8();
     let boxes = detect_regions(detector, &image)?;
-    let mut regions = Vec::new();
-    for (x1, y1, x2, y2) in boxes {
+    check(WorkCheckpoint::DetectionFinished)?;
+    let regions = crate::ai_runtime::collect_checked(boxes, &mut check, |(x1, y1, x2, y2)| {
         if x2 <= x1 || y2 <= y1 {
-            continue;
+            return Ok(None);
         }
         let crop = image::imageops::crop_imm(&rgb, x1, y1, x2 - x1, y2 - y1).to_image();
         let (text, confidence) = recognize_region(recognizer, &crop)?;
         if text.is_empty() {
-            continue;
+            return Ok(None);
         }
-        regions.push(OcrRegion {
+        Ok(Some(OcrRegion {
             x: x1 as f32,
             y: y1 as f32,
             width: (x2 - x1) as f32,
             height: (y2 - y1) as f32,
             text,
             confidence,
-        });
-    }
+        }))
+    })?;
+    check(WorkCheckpoint::Finished)?;
     Ok((modified, regions))
 }
 
@@ -701,8 +726,13 @@ pub(crate) struct IndexWorker {
     second_key: String,
 }
 impl IndexWorker {
-    pub(crate) fn new(device: &str) -> Result<Self, String> {
-        let (first, second, first_key, second_key) = sessions(Some(device))?;
+    pub(crate) fn new(
+        device: &str,
+        fence: &crate::ai_index::GenerationFence,
+    ) -> Result<Self, String> {
+        let (first, second, first_key, second_key) =
+            sessions_checked(Some(device), |_| fence.check())?;
+        fence.check()?;
         Ok(Self {
             db: database()?,
             first,
@@ -735,7 +765,10 @@ impl IndexWorker {
         )? {
             return Ok(true);
         }
-        let (processed, records) = process_photo(&mut self.first, &mut self.second, root, path)?;
+        let (processed, records) =
+            process_photo_checked(&mut self.first, &mut self.second, root, path, |_| {
+                fence.check()
+            })?;
         if fence.cancelled() {
             return Ok(false);
         }
@@ -760,6 +793,87 @@ impl IndexWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancelled_ocr_construction_stops_before_model_or_database_access() {
+        let (fence, invalidate) = crate::ai_index::test_generation_fence();
+        invalidate();
+        assert_eq!(
+            IndexWorker::new("cpu", &fence).err().unwrap(),
+            "AI indexing generation cancelled"
+        );
+        assert!(sessions_checked(Some("cuda"), |_| panic!("invalid device"))
+            .err()
+            .unwrap()
+            .contains("preference"));
+    }
+    #[test]
+    #[ignore = "prepared local OCR models; generated PNG only"]
+    fn checked_ocr_model_and_detection_cancellation_acceptance() {
+        crate::ai_models::configure_bundled_directory(
+            std::env::var_os("OPENPHOTO_AI_BUNDLE_DIRECTORY")
+                .expect("staged bundle")
+                .into(),
+        );
+        let mut loading = Vec::new();
+        let error = sessions_checked(Some("cpu"), |point| {
+            loading.push(point);
+            if point == WorkCheckpoint::Secondary {
+                Err("cancel recognizer loading".into())
+            } else {
+                Ok(())
+            }
+        })
+        .err()
+        .unwrap();
+        assert_eq!(error, "cancel recognizer loading");
+        assert!(!loading.contains(&WorkCheckpoint::Ready));
+        let (mut first, mut second, _, _) = sessions(Some("cpu")).unwrap();
+        let folder = std::env::temp_dir().join(format!(
+            "openphoto-ocr-checkpoints-{}",
+            crate::video_project::id()
+        ));
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("synthetic.png");
+        RgbImage::from_pixel(320, 192, image::Rgb([240, 240, 240]))
+            .save(&file)
+            .unwrap();
+        let before = std::fs::read(&file).unwrap();
+        let (fence, invalidate) = crate::ai_index::test_generation_fence();
+        let mut points = Vec::new();
+        let error = process_photo_checked(
+            &mut first,
+            &mut second,
+            folder.to_str().unwrap(),
+            file.to_str().unwrap(),
+            |point| {
+                points.push(point);
+                if point == WorkCheckpoint::DetectionFinished {
+                    invalidate();
+                }
+                fence.check()
+            },
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error, "AI indexing generation cancelled");
+        assert!(!points.contains(&WorkCheckpoint::Item));
+        process_photo(
+            &mut first,
+            &mut second,
+            folder.to_str().unwrap(),
+            file.to_str().unwrap(),
+        )
+        .unwrap();
+        let (_, confidence) = recognize_region(
+            &mut second,
+            &RgbImage::from_pixel(160, 48, image::Rgb([240, 240, 240])),
+        )
+        .unwrap();
+        assert!(confidence.is_finite());
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(folder).unwrap();
+    }
 
     #[test]
     fn search_scopes_before_limit_and_treats_wildcards_and_backslashes_literally() {

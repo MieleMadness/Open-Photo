@@ -1,3 +1,7 @@
+## OCR and People cancellation checkpoints — local 0.56.153
+
+Background OCR/People workers now check their generation during model-loading stages, after detection and around each region/face operation. Cancellation discards the pending results and skips later items; existing final publication fences remain in place. Active native calls remain non-preemptive. See [scope and verification](docs/OCR_PEOPLE_CHECKPOINTS_0_56_153.md).
+
 ## Generation-fenced People cache publication — local 0.56.152
 
 Background People indexing now admits its final face-cache transaction under the current indexing generation. Obsolete/busy control rolls back embeddings, index state and source-version publication together, leaving work pending. Reviewed identities and grouping tables are untouched. See [scope and verification](docs/PEOPLE_PUBLICATION_0_56_152.md).

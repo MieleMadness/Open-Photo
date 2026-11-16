@@ -1,8 +1,14 @@
+## Cooperative OCR/People cancellation — local 0.56.153
+
+Background OCR/People construction and processing now use cooperative generation callbacks around model-loading stages, detection and individual region/face operations. The shared item collector discards all pending results on invalidation and skips subsequent items; final publication fences remain unchanged. Full model hashing, active native calls and source reads remain non-preemptive. See [scope and verification](OCR_PEOPLE_CHECKPOINTS_0_56_153.md).
+
+Next: review direct/batch admission and aggregate CPU/host thread-pool policy before Offline native-adapter adoption. Separate People grouping writes and intermediate video staging remain outside final-cache generation fences. Representative 512/768 quality and installed release gates stay open.
+
 ## Generation-fenced background People cache publication — local 0.56.152
 
 Background face-cache commits now use the indexing generation for embeddings, index state and source ledger together. Refused commits roll back and leave work pending; reviewed identity/assignment tables and grouping operations are unchanged. See [scope and verification](PEOPLE_PUBLICATION_0_56_152.md).
 
-Next: review direct/batch admission and OCR/People model-loading/per-region cancellation, then settle aggregate CPU/host thread-pool policy before Offline native-adapter adoption. Separate People grouping writes and intermediate video staging are outside these final-cache fences. Representative 512/768 quality and installed release gates remain open.
+The subsequent 0.56.153 checkpoint adds OCR/People model-loading/per-item cancellation. Direct/batch admission and aggregate CPU/host thread-pool policy remain next before Offline native-adapter adoption. Separate People grouping writes and intermediate video staging are outside these final-cache fences. Representative 512/768 quality and installed release gates remain open.
 
 ## Generation-fenced background OCR publication — local 0.56.151
 

@@ -322,8 +322,10 @@ impl Worker {
             "semantic" => Ok(Self::Semantic(Box::new(
                 crate::ai_embeddings::IndexWorker::new(device, fence)?,
             ))),
-            "ocr" => Ok(Self::Ocr(crate::ai_ocr::IndexWorker::new(device)?)),
-            _ => Ok(Self::People(crate::ai_faces::IndexWorker::new(device)?)),
+            "ocr" => Ok(Self::Ocr(crate::ai_ocr::IndexWorker::new(device, fence)?)),
+            _ => Ok(Self::People(crate::ai_faces::IndexWorker::new(
+                device, fence,
+            )?)),
         }
     }
     fn process(&mut self, j: &Job, fence: &GenerationFence) -> Result<bool, String> {

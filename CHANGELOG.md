@@ -1,3 +1,8 @@
+## 0.56.153 — cooperative OCR/People cancellation checkpoints (unreleased)
+
+- Pass background generations through OCR/People model loading and processing; check before source access, around detection and before/after each region or face operation. Share the checked item collector so invalidation discards pending results and prevents the next item.
+- Preserve direct/batch wrappers, inference/preprocessing/model/provider policy, reviewed identity data and final publication fences. Add generation-aware item/admission regressions and generated-only real-model cancellation/recovery acceptance. See [scope and evidence](docs/OCR_PEOPLE_CHECKPOINTS_0_56_153.md).
+
 ## 0.56.152 — generation-fenced background People cache publication (unreleased)
 
 - Prepare face embedding replacement, index state and source-version ledger as one transaction; gate the background worker's final commit on its indexing generation. Refused publication rolls back and leaves work pending for retry.
