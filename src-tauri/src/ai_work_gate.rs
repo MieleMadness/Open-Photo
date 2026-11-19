@@ -1,4 +1,4 @@
-//! Admission for workspace search and background AI units; active work is not preempted.
+//! Admission for workspace search, one-shot commands and background AI units.
 use std::{
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -45,6 +45,22 @@ async fn lock_cancelled(
     }
 }
 impl Gate {
+    async fn run_direct<T: Send + 'static>(
+        self: &Arc<Self>,
+        work: impl FnOnce() -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        let permit = self
+            .foreground(|| false)
+            .await
+            .ok_or("AI admission cancelled")?;
+        tauri::async_runtime::spawn_blocking(move || {
+            // The worker, not the caller's future, owns admission through completion.
+            let _permit = permit;
+            work()
+        })
+        .await
+        .map_err(|e| format!("AI worker failed: {e}"))?
+    }
     async fn admitted(
         self: &Arc<Self>,
         scope: Arc<Mutex<()>>,
@@ -96,6 +112,11 @@ pub(crate) async fn foreground(
 }
 pub(crate) fn background(cancelled: impl Fn() -> bool) -> Option<OwnedMutexGuard<()>> {
     global().background(cancelled)
+}
+pub(crate) async fn direct<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    global().run_direct(work).await
 }
 
 #[cfg(test)]

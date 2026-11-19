@@ -1,3 +1,8 @@
+## 0.56.154 — shared admission for one-shot AI commands (unreleased)
+
+- Admit `ai_run_semantic_text`, `ai_run_semantic_image`, `ai_ocr_photo` and `ai_detect_faces` through the same foreground gate as workspace search; move model/source/native work onto blocking workers that retain admission through completion.
+- Preserve wire contracts, input validation, model/provider policy and source protections. Add queue-drop, active-worker ownership, FIFO, failure/panic cleanup and early-validation regressions plus generated-only command acceptance. See [scope and evidence](docs/DIRECT_AI_ADMISSION_0_56_154.md).
+
 ## 0.56.153 — cooperative OCR/People cancellation checkpoints (unreleased)
 
 - Pass background generations through OCR/People model loading and processing; check before source access, around detection and before/after each region or face operation. Share the checked item collector so invalidation discards pending results and prevents the next item.

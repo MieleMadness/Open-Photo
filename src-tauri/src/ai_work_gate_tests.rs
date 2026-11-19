@@ -13,6 +13,203 @@ fn runtime() -> tokio::runtime::Runtime {
 }
 
 #[test]
+fn dropped_direct_waiter_never_starts_and_releases_registration() {
+    let gate = Arc::new(Gate::default());
+    let active = gate.mutex.clone().try_lock_owned().unwrap();
+    let called = Arc::new(AtomicBool::new(false));
+    let observed = called.clone();
+    runtime().block_on(async {
+        let mut request = Box::pin(gate.run_direct(move || {
+            observed.store(true, Ordering::SeqCst);
+            Ok(())
+        }));
+        assert!(request
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending());
+        assert_eq!(gate.waiting.load(Ordering::SeqCst), 1);
+        assert!(!called.load(Ordering::SeqCst));
+        drop(request);
+        assert_eq!(gate.waiting.load(Ordering::SeqCst), 0);
+    });
+    drop(active);
+    assert!(!called.load(Ordering::SeqCst));
+}
+
+#[test]
+fn dropped_direct_caller_does_not_release_an_active_worker_permit() {
+    let gate = Arc::new(Gate::default());
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    runtime().block_on(async {
+        let mut request = Box::pin(gate.run_direct(move || {
+            started_tx.send(()).unwrap();
+            release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            Ok(())
+        }));
+        assert!(request
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending());
+        started_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        drop(request);
+        assert!(gate.mutex.clone().try_lock_owned().is_err());
+        release_tx.send(()).unwrap();
+        let next = tokio::time::timeout(Duration::from_secs(3), gate.foreground(|| false))
+            .await
+            .unwrap()
+            .unwrap();
+        drop(next);
+    });
+}
+
+#[test]
+fn direct_workers_release_admission_on_success_error_and_panic() {
+    let gate = Arc::new(Gate::default());
+    runtime().block_on(async {
+        assert_eq!(gate.run_direct(|| Ok(7)).await.unwrap(), 7);
+        assert_eq!(
+            gate.run_direct(|| Err::<(), _>("model failure".into()))
+                .await
+                .unwrap_err(),
+            "model failure"
+        );
+        assert!(gate
+            .run_direct(|| -> Result<(), String> { panic!("synthetic worker panic") })
+            .await
+            .unwrap_err()
+            .contains("AI worker failed"));
+        assert_eq!(gate.run_direct(|| Ok(8)).await.unwrap(), 8);
+    });
+}
+
+#[test]
+fn direct_and_search_requests_share_fifo_admission() {
+    let gate = Arc::new(Gate::default());
+    let active = gate.mutex.clone().try_lock_owned().unwrap();
+    runtime().block_on(async {
+        let mut direct = Box::pin(gate.run_direct(|| Ok(42)));
+        assert!(direct
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending());
+        let mut search = Box::pin(gate.foreground(|| false));
+        assert!(search
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending());
+        assert_eq!(gate.waiting.load(Ordering::SeqCst), 2);
+        drop(active);
+        assert!(search
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending());
+        assert_eq!(direct.await.unwrap(), 42);
+        drop(search.await.unwrap());
+        assert_eq!(gate.waiting.load(Ordering::SeqCst), 0);
+    });
+}
+
+#[test]
+fn invalid_direct_commands_fail_before_waiting_for_admission() {
+    let active = global().mutex.clone().try_lock_owned().unwrap();
+    runtime().block_on(async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            assert!(
+                crate::ai_text::ai_run_semantic_text(" ".into(), Some("cpu".into()))
+                    .await
+                    .err()
+                    .unwrap()
+                    .contains("500 characters")
+            );
+            assert!(crate::ai_inference::ai_run_semantic_image(
+                "unused".into(),
+                "unused".into(),
+                Some("cuda".into())
+            )
+            .await
+            .err()
+            .unwrap()
+            .contains("preference"));
+            assert!(crate::ai_ocr::ai_ocr_photo(
+                "unused".into(),
+                "unused".into(),
+                Some("cuda".into())
+            )
+            .await
+            .err()
+            .unwrap()
+            .contains("preference"));
+            assert!(crate::ai_faces::ai_detect_faces(
+                "unused".into(),
+                "unused".into(),
+                Some("cuda".into())
+            )
+            .await
+            .err()
+            .unwrap()
+            .contains("preference"));
+        })
+        .await
+        .unwrap();
+    });
+    drop(active);
+}
+
+#[test]
+#[ignore = "existing pinned bundle; generated image/text only"]
+fn direct_command_cpu_acceptance() {
+    crate::ai_models::configure_bundled_directory(
+        std::env::var_os("OPENPHOTO_AI_BUNDLE_DIRECTORY")
+            .expect("staged bundle")
+            .into(),
+    );
+    let directory = std::env::temp_dir().join(format!(
+        "openphoto-direct-ai-{}",
+        crate::video_project::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let source = directory.join("synthetic.png");
+    image::RgbImage::from_pixel(64, 64, image::Rgb([255, 0, 0]))
+        .save(&source)
+        .unwrap();
+    let before = std::fs::read(&source).unwrap();
+    let root = directory.to_string_lossy().into_owned();
+    let path = source.to_string_lossy().into_owned();
+    runtime().block_on(async {
+        let image = crate::ai_inference::ai_run_semantic_image(
+            root.clone(),
+            path.clone(),
+            Some("cpu".into()),
+        )
+        .await
+        .unwrap();
+        let text = crate::ai_text::ai_run_semantic_text(
+            "a completely red square".into(),
+            Some("cpu".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(image.values.len(), 512);
+        assert_eq!(text.values.len(), 512);
+        assert_eq!(image.model_key, text.model_key);
+        assert_eq!(image.output_shape, [1, 512]);
+        let ocr = crate::ai_ocr::ai_ocr_photo(root.clone(), path.clone(), Some("cpu".into()))
+            .await
+            .unwrap();
+        let ocr = serde_json::to_value(ocr).unwrap();
+        assert!(ocr["text"].is_string() && ocr["regions"].is_array());
+        let faces = crate::ai_faces::ai_detect_faces(root, path, Some("cpu".into()))
+            .await
+            .unwrap();
+        assert!(serde_json::to_value(faces).unwrap().is_array());
+    });
+    assert_eq!(std::fs::read(&source).unwrap(), before);
+    std::fs::remove_file(source).unwrap();
+    std::fs::remove_dir(directory).unwrap();
+}
+
+#[test]
 fn background_already_waiting_yields_the_next_unit_to_foreground() {
     let gate = Arc::new(Gate::default());
     let active = gate.mutex.clone().try_lock_owned().unwrap();

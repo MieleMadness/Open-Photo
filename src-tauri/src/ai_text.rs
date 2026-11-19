@@ -37,11 +37,13 @@ pub(crate) fn run_semantic_text_checked(
     })
 }
 #[tauri::command]
-pub fn ai_run_semantic_text(
+pub async fn ai_run_semantic_text(
     query: String,
     device: Option<String>,
 ) -> Result<TextInferenceResult, String> {
-    run_semantic_text(&query, device.as_deref())
+    crate::ai_gemma::validate_query(&query)?;
+    crate::ai_runtime::normalized_device(device.as_deref())?;
+    crate::ai_work_gate::direct(move || run_semantic_text(&query, device.as_deref())).await
 }
 
 #[cfg(test)]

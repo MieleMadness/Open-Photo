@@ -1,3 +1,7 @@
+## One-shot AI command admission — local 0.56.154
+
+Text/image embedding, single-photo OCR and face detection commands now share the foreground admission queue with workspace search. Blocking native work owns its permit through completion, even if its Rust caller is dropped. Command names, arguments and response shapes stay unchanged. Batch/direct-index routes remain a separate review. See [scope and verification](docs/DIRECT_AI_ADMISSION_0_56_154.md).
+
 ## OCR and People cancellation checkpoints — local 0.56.153
 
 Background OCR/People workers now check their generation during model-loading stages, after detection and around each region/face operation. Cancellation discards the pending results and skips later items; existing final publication fences remain in place. Active native calls remain non-preemptive. See [scope and verification](docs/OCR_PEOPLE_CHECKPOINTS_0_56_153.md).

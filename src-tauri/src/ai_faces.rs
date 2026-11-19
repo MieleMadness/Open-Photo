@@ -835,15 +835,19 @@ pub async fn ai_index_faces_batch(
 }
 
 #[tauri::command]
-pub fn ai_detect_faces(
+pub async fn ai_detect_faces(
     root: String,
     path: String,
     device: Option<String>,
 ) -> Result<Vec<FaceDetection>, String> {
-    let (mut detector, _, _, _) = face_sessions(device.as_deref())?;
-    let source = crate::safe_media_path(&root, &path)?;
-    let image = crate::image_decode::decode(&source)?;
-    detect_faces(&mut detector, &image)
+    crate::ai_runtime::normalized_device(device.as_deref())?;
+    crate::ai_work_gate::direct(move || {
+        let (mut detector, _, _, _) = face_sessions(device.as_deref())?;
+        let source = crate::safe_media_path(&root, &path)?;
+        let image = crate::image_decode::decode(&source)?;
+        detect_faces(&mut detector, &image)
+    })
+    .await
 }
 
 #[derive(Clone)]

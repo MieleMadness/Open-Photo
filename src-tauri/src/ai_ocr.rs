@@ -618,24 +618,28 @@ pub async fn ai_index_ocr_batch(
 }
 
 #[tauri::command]
-pub fn ai_ocr_photo(
+pub async fn ai_ocr_photo(
     root: String,
     path: String,
     device: Option<String>,
 ) -> Result<OcrPhotoResult, String> {
-    let (mut detector, mut recognizer, _, _) = sessions(device.as_deref())?;
-    let (_, regions) = process_photo(&mut detector, &mut recognizer, &root, &path)?;
-    let text = regions
-        .iter()
-        .map(|region| region.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    Ok(OcrPhotoResult {
-        root,
-        path,
-        text,
-        regions,
+    crate::ai_runtime::normalized_device(device.as_deref())?;
+    crate::ai_work_gate::direct(move || {
+        let (mut detector, mut recognizer, _, _) = sessions(device.as_deref())?;
+        let (_, regions) = process_photo(&mut detector, &mut recognizer, &root, &path)?;
+        let text = regions
+            .iter()
+            .map(|region| region.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        Ok(OcrPhotoResult {
+            root,
+            path,
+            text,
+            regions,
+        })
     })
+    .await
 }
 
 #[cfg(test)]

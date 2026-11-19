@@ -1,8 +1,14 @@
+## One-shot AI command admission — local 0.56.154
+
+Four one-shot inference commands now share foreground FIFO admission with workspace search and retain the inference slot inside their blocking worker through completion. Queued Rust future cancellation removes registration without starting work. Model loading/inference and returned payloads remain unchanged. See [scope and verification](DIRECT_AI_ADMISSION_0_56_154.md).
+
+Next: review batch/direct-index/legacy semantic-search admission and aggregate CPU/host thread-pool policy before Offline native-adapter adoption. This checkpoint does not create a process-wide budget across every command. Separate People grouping/intermediate staging review, representative 512/768 quality and installed release gates remain open.
+
 ## Cooperative OCR/People cancellation — local 0.56.153
 
 Background OCR/People construction and processing now use cooperative generation callbacks around model-loading stages, detection and individual region/face operations. The shared item collector discards all pending results on invalidation and skips subsequent items; final publication fences remain unchanged. Full model hashing, active native calls and source reads remain non-preemptive. See [scope and verification](OCR_PEOPLE_CHECKPOINTS_0_56_153.md).
 
-Next: review direct/batch admission and aggregate CPU/host thread-pool policy before Offline native-adapter adoption. Separate People grouping writes and intermediate video staging remain outside final-cache generation fences. Representative 512/768 quality and installed release gates stay open.
+The subsequent 0.56.154 checkpoint admits four one-shot inference commands through the shared gate. Batch/direct-index and legacy-search admission plus aggregate CPU/host thread-pool policy remain next before Offline native-adapter adoption. Separate People grouping writes and intermediate video staging remain outside final-cache generation fences. Representative 512/768 quality and installed release gates stay open.
 
 ## Generation-fenced background People cache publication — local 0.56.152
 

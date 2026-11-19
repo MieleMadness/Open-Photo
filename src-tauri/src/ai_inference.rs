@@ -76,12 +76,13 @@ pub(crate) fn run_semantic_image(
     run_semantic_image_with_session(&mut session, &root, &path)
 }
 #[tauri::command]
-pub fn ai_run_semantic_image(
+pub async fn ai_run_semantic_image(
     root: String,
     path: String,
     device: Option<String>,
 ) -> Result<InferenceResult, String> {
-    run_semantic_image(root, path, device)
+    crate::ai_runtime::normalized_device(device.as_deref())?;
+    crate::ai_work_gate::direct(move || run_semantic_image(root, path, device)).await
 }
 
 #[cfg(test)]
