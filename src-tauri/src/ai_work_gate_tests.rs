@@ -111,7 +111,7 @@ fn direct_and_search_requests_share_fifo_admission() {
 }
 
 #[test]
-fn invalid_direct_commands_fail_before_waiting_for_admission() {
+fn direct_commands_validate_and_queue_without_premature_work() {
     let active = global().mutex.clone().try_lock_owned().unwrap();
     runtime().block_on(async {
         tokio::time::timeout(Duration::from_secs(2), async {
@@ -125,6 +125,35 @@ fn invalid_direct_commands_fail_before_waiting_for_admission() {
             assert!(crate::ai_inference::ai_run_semantic_image(
                 "unused".into(),
                 "unused".into(),
+                Some("cuda".into())
+            )
+            .await
+            .err()
+            .unwrap()
+            .contains("preference"));
+            assert!(crate::ai_embeddings::ai_index_semantic_image(
+                "unused".into(),
+                "unused".into(),
+                Some("cuda".into())
+            )
+            .await
+            .err()
+            .unwrap()
+            .contains("preference"));
+            assert!(crate::ai_embeddings::ai_search_semantic_text(
+                "unused".into(),
+                " ".into(),
+                10,
+                Some("cpu".into())
+            )
+            .await
+            .err()
+            .unwrap()
+            .contains("500 characters"));
+            assert!(crate::ai_embeddings::ai_search_semantic_text(
+                "unused".into(),
+                "red square".into(),
+                10,
                 Some("cuda".into())
             )
             .await
@@ -152,8 +181,72 @@ fn invalid_direct_commands_fail_before_waiting_for_admission() {
         })
         .await
         .unwrap();
+        let mut index = Box::pin(crate::ai_embeddings::ai_index_semantic_image(
+            "unused".into(),
+            "unused".into(),
+            Some("cpu".into()),
+        ));
+        assert!(index
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending());
+        drop(index);
+        let mut similar = Box::pin(crate::ai_embeddings::ai_find_similar_by_photo(
+            "unused".into(),
+            "unused".into(),
+            10,
+        ));
+        assert!(similar
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending());
+        drop(similar);
+        let mut search = Box::pin(crate::ai_embeddings::ai_search_semantic_text(
+            "unused".into(),
+            "red square".into(),
+            10,
+            Some("cpu".into()),
+        ));
+        assert!(search
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending());
+        drop(search);
+        assert_eq!(global().waiting.load(Ordering::SeqCst), 0);
     });
     drop(active);
+}
+
+#[test]
+fn direct_admission_remains_owned_through_sqlite_publication() {
+    let gate = Arc::new(Gate::default());
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (commit_tx, commit_rx) = mpsc::channel();
+    runtime().block_on(async {
+        let mut request = Box::pin(gate.run_direct(move || {
+            let mut db = rusqlite::Connection::open_in_memory().map_err(|e| e.to_string())?;
+            db.execute_batch("CREATE TABLE result(value INTEGER); INSERT INTO result VALUES(1);")
+                .map_err(|e| e.to_string())?;
+            let transaction = db.transaction().map_err(|e| e.to_string())?;
+            transaction
+                .execute("UPDATE result SET value=2", [])
+                .map_err(|e| e.to_string())?;
+            ready_tx.send(()).unwrap();
+            commit_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            transaction.commit().map_err(|e| e.to_string())?;
+            db.query_row("SELECT value FROM result", [], |r| r.get::<_, i64>(0))
+                .map_err(|e| e.to_string())
+        }));
+        assert!(request
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending());
+        ready_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(gate.mutex.clone().try_lock_owned().is_err());
+        commit_tx.send(()).unwrap();
+        assert_eq!(request.await.unwrap(), 2);
+        assert!(gate.mutex.clone().try_lock_owned().is_ok());
+    });
 }
 
 #[test]

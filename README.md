@@ -1,3 +1,7 @@
+## Direct semantic command admission — local 0.56.155
+
+Single-image semantic indexing, photo similarity and legacy text search now share foreground admission with workspace search and the four one-shot AI commands. Their admitted blocking worker owns the slot through source checks, inference/cache reads and any cache commit. Batch scheduling remains separate. See [scope and verification](docs/SEMANTIC_COMMAND_ADMISSION_0_56_155.md).
+
 ## One-shot AI command admission — local 0.56.154
 
 Text/image embedding, single-photo OCR and face detection commands now share the foreground admission queue with workspace search. Blocking native work owns its permit through completion, even if its Rust caller is dropped. Command names, arguments and response shapes stay unchanged. Batch/direct-index routes remain a separate review. See [scope and verification](docs/DIRECT_AI_ADMISSION_0_56_154.md).

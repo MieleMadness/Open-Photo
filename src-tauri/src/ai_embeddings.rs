@@ -171,7 +171,15 @@ impl Embedding<'_> {
 }
 
 #[tauri::command]
-pub fn ai_index_semantic_image(
+pub async fn ai_index_semantic_image(
+    root: String,
+    path: String,
+    device: Option<String>,
+) -> Result<usize, String> {
+    crate::ai_runtime::normalized_device(device.as_deref())?;
+    crate::ai_work_gate::direct(move || index_semantic_image_blocking(root, path, device)).await
+}
+fn index_semantic_image_blocking(
     root: String,
     path: String,
     device: Option<String>,
@@ -334,7 +342,14 @@ pub struct SemanticMatch {
 }
 
 #[tauri::command]
-pub fn ai_find_similar_by_photo(
+pub async fn ai_find_similar_by_photo(
+    root: String,
+    path: String,
+    limit: usize,
+) -> Result<Vec<SemanticMatch>, String> {
+    crate::ai_work_gate::direct(move || find_similar_by_photo_blocking(root, path, limit)).await
+}
+fn find_similar_by_photo_blocking(
     root: String,
     path: String,
     limit: usize,
@@ -389,7 +404,18 @@ pub fn ai_find_similar_by_photo(
 }
 
 #[tauri::command]
-pub fn ai_search_semantic_text(
+pub async fn ai_search_semantic_text(
+    root: String,
+    query: String,
+    limit: usize,
+    device: Option<String>,
+) -> Result<Vec<SemanticMatch>, String> {
+    crate::ai_gemma::validate_query(&query)?;
+    crate::ai_runtime::normalized_device(device.as_deref())?;
+    crate::ai_work_gate::direct(move || search_semantic_text_blocking(root, query, limit, device))
+        .await
+}
+fn search_semantic_text_blocking(
     root: String,
     query: String,
     limit: usize,
@@ -539,11 +565,12 @@ mod tests {
 
     #[test]
     fn invalid_direct_text_search_fails_before_active_workspace_or_model_access() {
-        let error = ai_search_semantic_text("unused".into(), " ".into(), 10, Some("cpu".into()))
-            .err()
-            .unwrap();
+        let error =
+            search_semantic_text_blocking("unused".into(), " ".into(), 10, Some("cpu".into()))
+                .err()
+                .unwrap();
         assert!(error.contains("500 characters"));
-        let error = ai_search_semantic_text(
+        let error = search_semantic_text_blocking(
             "unused".into(),
             "red square".into(),
             10,

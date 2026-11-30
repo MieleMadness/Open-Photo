@@ -1,8 +1,14 @@
+## Direct semantic command admission — local 0.56.155
+
+Single-image embedding publication, photo similarity and legacy text search now join the shared foreground queue. Source checks, model work, ranking/cache reads and final direct cache commit remain within the worker-owned admission permit; IPC payloads and existing publication policy are unchanged. See [scope and verification](SEMANTIC_COMMAND_ADMISSION_0_56_155.md).
+
+Next: batch admission/fair scheduling between images, then aggregate CPU/host thread-pool/session-memory policy before Offline native-adapter adoption. Direct/manual publication remains outside background generation fencing. Separate People grouping/intermediate staging review, representative 512/768 quality and installed release gates remain open.
+
 ## One-shot AI command admission — local 0.56.154
 
 Four one-shot inference commands now share foreground FIFO admission with workspace search and retain the inference slot inside their blocking worker through completion. Queued Rust future cancellation removes registration without starting work. Model loading/inference and returned payloads remain unchanged. See [scope and verification](DIRECT_AI_ADMISSION_0_56_154.md).
 
-Next: review batch/direct-index/legacy semantic-search admission and aggregate CPU/host thread-pool policy before Offline native-adapter adoption. This checkpoint does not create a process-wide budget across every command. Separate People grouping/intermediate staging review, representative 512/768 quality and installed release gates remain open.
+The subsequent 0.56.155 checkpoint admits direct semantic indexing, photo similarity and legacy text search. Batch scheduling and aggregate CPU/host thread-pool policy remain next before Offline native-adapter adoption. This does not create a process-wide budget across every command. Separate People grouping/intermediate staging review, representative 512/768 quality and installed release gates remain open.
 
 ## Cooperative OCR/People cancellation — local 0.56.153
 

@@ -1,3 +1,8 @@
+## 0.56.155 — shared admission for direct semantic commands (unreleased)
+
+- Admit `ai_index_semantic_image`, `ai_find_similar_by_photo` and `ai_search_semantic_text` through the existing foreground gate. Keep source/exclusion checks, inference/ranking and cache publication inside the blocking worker's permit lifetime, without changing IPC success contracts.
+- Extend command-level early-validation/queued-drop tests and verify admission ownership through a real SQLite commit. Preserve direct publication/source validation and existing background fences. See [scope and evidence](docs/SEMANTIC_COMMAND_ADMISSION_0_56_155.md).
+
 ## 0.56.154 — shared admission for one-shot AI commands (unreleased)
 
 - Admit `ai_run_semantic_text`, `ai_run_semantic_image`, `ai_ocr_photo` and `ai_detect_faces` through the same foreground gate as workspace search; move model/source/native work onto blocking workers that retain admission through completion.
