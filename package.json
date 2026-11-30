@@ -1,7 +1,7 @@
 {
   "name": "open-photo",
   "private": true,
-  "version": "0.56.157",
+  "version": "0.56.158",
   "type": "module",
   "scripts": {
     "dev": "vite",

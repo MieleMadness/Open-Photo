@@ -1,3 +1,8 @@
+## 0.56.158 — numbered roadmap and background model replacement (unreleased)
+
+- Add the owner's numbered 20-item development/acceptance tracker and complete the AI resource-ownership audit.
+- Drop the previous background service worker before loading its replacement; cancelled/failed loads leave the slot empty. Preserve same-service reuse, admission and source/publication fences. Add destruction-order and cancellation/retry regression tests. See [scope and evidence](docs/AI_WORKER_REPLACEMENT_0_56_158.md).
+
 ## 0.56.157 — shared ORT idle-pool policy (unreleased)
 
 - Add a reusable independent/non-spinning ORT session-pool helper to private `miele-photo-ai-native` 0.1.1; use it in Gemma and Open Photo's OCR/People builders. Preserve caller thread counts, providers, execution mode, vector spaces and host environment lifetime.

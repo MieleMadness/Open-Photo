@@ -1,3 +1,7 @@
+## Numbered roadmap and model replacement — local 0.56.158
+
+Track the remaining work in the [20-item execution checklist](docs/ROADMAP_EXECUTION_CHECKLIST.md). The ownership audit identified avoidable model overlap during background service changes; indexing now releases the old worker before loading its replacement. Same-service reuse and source/publication safeguards remain intact. See [scope and verification](docs/AI_WORKER_REPLACEMENT_0_56_158.md).
+
 ## Shared idle-thread pool policy — local 0.56.157
 
 Gemma, OCR and People now use one shared helper to disable ORT intra/inter-op busy spinning in independent session pools. Existing thread counts, providers, admission and publication rules stay unchanged. This configures idle workers; resident-memory limits and aggregate resource acceptance remain open. See [scope and verification](docs/AI_IDLE_POOL_0_56_157.md).

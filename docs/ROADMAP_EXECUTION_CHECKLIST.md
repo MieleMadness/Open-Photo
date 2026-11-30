@@ -1,0 +1,32 @@
+# Open Photo numbered development checklist
+
+This is the forward execution order requested by the owner. The starting point is local 0.56.157 (`c22852f`); older roadmap entries remain historical evidence. Each number is a deliverable or acceptance batch, not a patch count or equal estimate of effort. A number is complete only when its documented scope is verified. New discoveries are recorded under the relevant number; changes to the sequence must be explicit.
+
+Current: **3 of 20 in progress (design review; implementation pending)**. **2 of 20 complete.** Latest verified local checkpoint: 0.56.158. Completion is a count of checklist deliverables, not a percentage estimate of project effort.
+
+1. **Complete — audit AI session ownership and replacement.** Map retained background, manual-batch and foreground models; identify the next bounded resource fix. Findings: [resource checkpoint](AI_WORKER_REPLACEMENT_0_56_158.md).
+2. **Complete — release old background models before replacement.** Destruction-order and cancellation/retry regressions passed within 896 native tests; Clippy and formatting passed. See the [local evidence](AI_WORKER_REPLACEMENT_0_56_158.md).
+3. **In progress — bound retained AI sessions.** Ownership/acquisition-order design review started. Define and implement session lifetime/count policy across background, manual batches and foreground work, preserving responsive search and source protections. Distinguish count limits from measured memory limits.
+4. **Pending — settle active AI CPU policy.** Review OCR/People compute defaults and provider-owned threads; verify resource behavior without claiming a whole-process cap from ORT settings alone.
+5. **Pending — complete manual-batch cancellation.** Cancel queued/new units safely and preserve already committed results; active native calls remain non-preemptive unless separately supported and verified.
+6. **Pending — refresh batch exclusions and workspace policy.** Prevent later images from starting under obsolete workspace, opt-in or folder rules; do not hold database transactions while waiting.
+7. **Pending — review remaining AI publication paths.** Address direct/manual writes, People grouping and intermediate video staging with appropriate ownership/generation checks; preserve reviewed identities.
+8. **Pending — validate Gemma retrieval quality.** Compare representative authorized 512/768 retrieval cases and document tradeoffs. Synthetic vector parity alone does not close this item.
+9. **Pending — validate People and OCR quality.** Review representative face/grouping thresholds and English text cases; keep ambiguous identities separate.
+10. **Pending — validate Windows GPU behavior.** Check supported providers, CPU fallback and numerical/quality tolerances; retain Gemma CPU-only status until its GPU path is implemented and accepted or explicitly excluded from V1.
+11. **Pending — adopt the shared native engine in Offline.** Use a pinned adapter and shared implementation while preserving each app's source/privacy boundaries; do not publish packages incidentally.
+12. **Pending — verify Offline migration and isolation.** Keep encrypted storage, old vector spaces, rollback and independent app acceptance intact.
+13. **Pending — complete safe-cleanup impact inventory.** Resolve remaining project/recovery ownership, aliases, work lifetimes and cross-process limitations; fail closed on incomplete evidence.
+14. **Pending — implement and verify recycle/restore, or explicitly defer it from V1.** Require native authorization receipts, durable recovery and exact-item no-overwrite restore before activation.
+15. **Pending — finish the agreed video preview/export scope.** Resolve remaining composition/audio/title, source verification and recovery gates against current implementation; verify real-footage parity near V1.
+16. **Pending — complete private-vault acceptance or explicitly exclude activation from V1.** Execute the disposable installed-Windows security/lifecycle/recovery matrix; automated tests alone do not unlock release access.
+17. **Pending — verify the integrated Windows package.** At an authorized publication checkpoint, obtain exact-head CI and full bundled installer checks. Preserve intentionally unmerged drafts and reconcile the actual integration baseline first.
+18. **Pending — perform installed large-library acceptance.** Test 10,000+ real photos/videos, responsiveness, memory, supported formats, map/GPS, relinking and source/XMP preservation. Hands-on work remains deferred until near V1.
+19. **Pending — verify signed installation and updates.** Test a genuine signed two-version Preview upgrade, preservation and failure recovery; confirm configured signing rather than infer it from workflow code.
+20. **Pending — close V1 scope and release gates.** Resolve blockers, record explicit nonblocking exclusions, verify the final integrated commit and approve release only with required evidence.
+
+## Working rules
+
+Continue local coding and focused verification. Report the active number and completed count at each checkpoint, then advance to the next unblocked number. A deferred/manual acceptance item remains pending; it is not silently marked complete. Where a prerequisite prevents progress, record it and continue independent authorized work. No routine push, PR, installer publication or merging is implied by this checklist. Original media, XMP, previous indexes and existing worktrees remain protected.
+
+Near-V1 installed/hardware tests are deliberately later in the sequence. The release requirements in [pre-1.0 acceptance](PRE_1_0_ACCEPTANCE.md), [AI roadmap](LOCAL_AI_ROADMAP.md), [cleanup roadmap](RECYCLE_BIN_ROADMAP.md), [video roadmap](VIDEO_ROADMAP.md) and [vault acceptance](PHASE_K_WINDOWS_ACCEPTANCE.md) remain authoritative for their detailed gates.

@@ -1,3 +1,9 @@
+## Numbered execution and background model replacement — local 0.56.158
+
+The [20-item execution checklist](ROADMAP_EXECUTION_CHECKLIST.md) now records forward progress separately from historical increments. Item 1 audits AI resource ownership; item 2 removes old/new background-worker overlap during service replacement, with failure/cancellation leaving an empty slot. Same-service reuse remains. See [scope and verification](AI_WORKER_REPLACEMENT_0_56_158.md).
+
+Next: checklist item 3, retained-session lifetime/count policy across background, manual batches and foreground work. A single coordinator's replacement ordering does not cap all retained models or process memory. Active CPU policy and all representative/installed release gates remain open.
+
 ## Shared ORT idle-thread policy — local 0.56.157
 
 Gemma/OCR/People builders now share a session-local policy disabling ORT intra/inter-op spinning, with independent pools so host global-pool settings cannot silently bypass it. Caller thread counts and providers are unchanged. The private native package advances to 0.1.1; the pure numeric core stays 0.1.0. See [scope and verification](AI_IDLE_POOL_0_56_157.md).

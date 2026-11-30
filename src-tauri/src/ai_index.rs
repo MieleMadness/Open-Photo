@@ -304,6 +304,21 @@ enum Worker {
     People(crate::ai_faces::IndexWorker),
     Video(Box<crate::video_semantic::IndexWorker>),
 }
+/// Release the previous service before allocating its replacement. On failure,
+/// leave the slot empty; a stale worker must never stand in for the new service.
+fn replace_worker<T>(
+    worker: &mut Option<T>,
+    load: impl FnOnce() -> Result<T, String>,
+) -> Result<(), String> {
+    drop(worker.take());
+    *worker = Some(load()?);
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "ai_worker_lifetime_tests.rs"]
+mod worker_lifetime_tests;
+
 impl Worker {
     fn new(
         service: &str,
@@ -420,12 +435,9 @@ fn run(state: AiIndexState) {
             }
             let fence = GenerationFence::new(&state, generation);
             if service != job.service {
-                worker = Some(Worker::new(
-                    &job.service,
-                    &config.device,
-                    config.engine.clone(),
-                    &fence,
-                )?);
+                replace_worker(&mut worker, || {
+                    Worker::new(&job.service, &config.device, config.engine.clone(), &fence)
+                })?;
                 service = job.service.clone();
             }
             if fence.commit(||database.execute("UPDATE jobs SET status='running' WHERE workspace=?1 AND root=?2 AND path=?3 AND service=?4",params![config.workspace,job.root,job.path,job.service]).map_err(|e|e.to_string()))?.is_none() {
