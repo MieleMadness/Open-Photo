@@ -1,3 +1,8 @@
+## 0.56.159 — bound retained AI model groups (unreleased)
+
+- Share one retained-model slot across automatic photo/video indexing and manual semantic/OCR/People batches. Acquire it before inference admission/model loading; release models before the slot on generation changes, completion or failure. Keep foreground work independent of residency waits.
+- Add cancellation, partial-load/unwind, detached-worker and foreground-progress regressions. This limits audited model-group owners, not RAM bytes, provider caches or waiting task count. See [scope and evidence](docs/AI_RETAINED_RESIDENCY_0_56_159.md).
+
 ## 0.56.158 — numbered roadmap and background model replacement (unreleased)
 
 - Add the owner's numbered 20-item development/acceptance tracker and complete the AI resource-ownership audit.

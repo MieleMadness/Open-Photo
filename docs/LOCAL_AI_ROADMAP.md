@@ -1,3 +1,9 @@
+## Retained model-group bound — local 0.56.159
+
+Checklist item 3 now implements one retained service-group slot shared by automatic photo/video indexing and all three manual AI batches. Foreground work keeps its separate existing inference admission, allowing one retained plus one foreground group in audited production paths. Waiting retained owners acquire residency before inference; generation cancellation and destruction ordering release the right owners. See [scope and verification](AI_RETAINED_RESIDENCY_0_56_159.md).
+
+This bounds model-group count, not memory bytes or provider-managed resources. Queued/manual cancellation, exclusion freshness and remaining publication paths remain checklist items 5–7. Next is item 4: explicit active CPU/thread policy and its acceptance limits. Representative quality, GPU/installed resource validation and release gates remain open.
+
 ## Numbered execution and background model replacement — local 0.56.158
 
 The [20-item execution checklist](ROADMAP_EXECUTION_CHECKLIST.md) now records forward progress separately from historical increments. Item 1 audits AI resource ownership; item 2 removes old/new background-worker overlap during service replacement, with failure/cancellation leaving an empty slot. Same-service reuse remains. See [scope and verification](AI_WORKER_REPLACEMENT_0_56_158.md).

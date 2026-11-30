@@ -13,6 +13,139 @@ fn runtime() -> tokio::runtime::Runtime {
 }
 
 #[test]
+fn retained_batches_share_one_slot_without_blocking_foreground() {
+    let gate = Arc::new(Gate::default());
+    let first = gate.retained(|| false).unwrap();
+    let batch = gate.clone();
+    let (waiting_tx, waiting_rx) = mpsc::channel();
+    let (loaded_tx, loaded_rx) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _residency = batch
+            .retained(|| {
+                let _ = waiting_tx.send(());
+                false
+            })
+            .unwrap();
+        let _startup = batch.batch_unit().unwrap();
+        loaded_tx.send(()).unwrap();
+    });
+    waiting_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert!(loaded_rx.try_recv().is_err());
+    runtime().block_on(async {
+        let foreground = tokio::time::timeout(Duration::from_secs(3), gate.foreground(|| false))
+            .await
+            .expect("Residency waiter must not reserve inference")
+            .unwrap();
+        assert!(gate.retained.clone().try_lock_owned().is_err());
+        assert!(loaded_rx.try_recv().is_err());
+        drop(foreground);
+    });
+    drop(first);
+    loaded_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    worker.join().unwrap();
+    assert!(gate.retained.clone().try_lock_owned().is_ok());
+}
+
+#[test]
+fn obsolete_background_residency_waiter_never_starts_loading() {
+    let gate = Arc::new(Gate::default());
+    let active = gate.retained(|| false).unwrap();
+    let batch = gate.clone();
+    let (fence, invalidate) = crate::ai_index::test_generation_fence();
+    let (waiting_tx, waiting_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let permit = batch.retained(|| {
+            let _ = waiting_tx.send(());
+            fence.cancelled()
+        });
+        assert!(permit.is_none());
+        done_tx.send(()).unwrap();
+    });
+    waiting_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    invalidate();
+    done_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    worker.join().unwrap();
+    assert!(gate.retained.clone().try_lock_owned().is_err());
+    drop(active);
+    assert!(gate.retained.clone().try_lock_owned().is_ok());
+}
+
+#[test]
+fn residency_cancellation_at_acquisition_releases_just_acquired_slot() {
+    let gate = Gate::default();
+    let calls = AtomicUsize::new(0);
+    assert!(gate
+        .retained(|| calls.fetch_add(1, Ordering::SeqCst) != 0)
+        .is_none());
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert!(gate.retained.clone().try_lock_owned().is_ok());
+}
+
+struct PartialModels(Arc<Gate>, Arc<AtomicBool>);
+impl Drop for PartialModels {
+    fn drop(&mut self) {
+        assert!(self.0.retained.clone().try_lock_owned().is_err());
+        self.1.store(true, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn partial_model_failure_and_unwind_drop_models_before_residency() {
+    let gate = Arc::new(Gate::default());
+    for panic in [false, true] {
+        let dropped = Arc::new(AtomicBool::new(false));
+        let load = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _residency = gate.retained(|| false).unwrap();
+            let _startup = gate.batch_unit().unwrap();
+            let _partial = PartialModels(gate.clone(), dropped.clone());
+            if panic {
+                panic!("synthetic partial model panic");
+            }
+            Err::<(), _>("synthetic partial model error")
+        }));
+        if panic {
+            assert!(load.is_err());
+        } else {
+            assert_eq!(load.unwrap().unwrap_err(), "synthetic partial model error");
+        }
+        assert!(dropped.load(Ordering::SeqCst));
+        assert!(gate.retained.clone().try_lock_owned().is_ok());
+        assert!(gate.mutex.clone().try_lock_owned().is_ok());
+    }
+}
+
+#[test]
+fn detached_batch_keeps_residency_until_its_blocking_models_drop() {
+    let gate = Arc::new(Gate::default());
+    let batch = gate.clone();
+    let dropped = Arc::new(AtomicBool::new(false));
+    let observed = dropped.clone();
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    runtime().block_on(async {
+        let caller = tauri::async_runtime::spawn_blocking(move || {
+            let _residency = batch.retained(|| false).unwrap();
+            let _models = PartialModels(batch, observed);
+            started_tx.send(()).unwrap();
+            release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        });
+        started_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        drop(caller);
+        assert!(!dropped.load(Ordering::SeqCst));
+        assert!(gate.retained.clone().try_lock_owned().is_err());
+        let foreground = tokio::time::timeout(Duration::from_secs(3), gate.foreground(|| false))
+            .await
+            .unwrap()
+            .unwrap();
+        drop(foreground);
+        release_tx.send(()).unwrap();
+    });
+    let _next = gate.retained(|| false).unwrap();
+    assert!(dropped.load(Ordering::SeqCst));
+}
+
+#[test]
 fn dropped_direct_waiter_never_starts_and_releases_registration() {
     let gate = Arc::new(Gate::default());
     let active = gate.mutex.clone().try_lock_owned().unwrap();

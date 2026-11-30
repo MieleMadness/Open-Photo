@@ -3143,7 +3143,7 @@ dependencies = [
 
 [[package]]
 name = "open-photo"
-version = "0.56.158"
+version = "0.56.159"
 dependencies = [
  "base64 0.22.1",
  "dirs 5.0.1",

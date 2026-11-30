@@ -386,6 +386,8 @@ fn finish(
     Ok(())
 }
 fn run(state: AiIndexState) {
+    // Declared first so model destruction precedes residency release on exit.
+    let mut residency = None;
     let mut worker: Option<Worker> = None;
     let mut service = String::new();
     let mut seen = u64::MAX;
@@ -404,6 +406,7 @@ fn run(state: AiIndexState) {
             let mut database = db()?;
             if seen != generation {
                 worker = None;
+                residency = None;
                 service.clear();
                 reconcile(
                     &mut database,
@@ -424,6 +427,14 @@ fn run(state: AiIndexState) {
                 database.execute("UPDATE jobs SET status='blocked',error='Folder unavailable. Reconnect it and choose Retry failed / resume.' WHERE workspace=?1 AND root=?2 AND status='pending'",params![config.workspace,job.root]).map_err(|e|e.to_string())?;
                 control.revision += 1;
                 return Ok(true);
+            }
+            if residency.is_none() {
+                residency = crate::ai_work_gate::retained(|| {
+                    state.0.lock().map_or(true, |c| c.generation != generation)
+                });
+                if residency.is_none() {
+                    return Ok(true);
+                }
             }
             let Some(_permit) = crate::ai_work_gate::background(|| {
                 state.0.lock().map_or(true, |c| c.generation != generation)

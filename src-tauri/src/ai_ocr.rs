@@ -517,6 +517,8 @@ fn index_batch_blocking(
     paths: Vec<String>,
     device: Option<String>,
 ) -> Result<OcrBatchResult, String> {
+    let _residency =
+        crate::ai_work_gate::retained(|| false).ok_or("AI batch residency cancelled")?;
     let startup = crate::ai_work_gate::batch_unit()?;
     let (mut detector, mut recognizer, detector_key, recognizer_key) = sessions(device.as_deref())?;
     let db = database()?;

@@ -730,6 +730,8 @@ fn index_batch_blocking(
     paths: Vec<String>,
     device: Option<String>,
 ) -> Result<FaceIndexResult, String> {
+    let _residency =
+        crate::ai_work_gate::retained(|| false).ok_or("AI batch residency cancelled")?;
     let startup = crate::ai_work_gate::batch_unit()?;
     let (mut detector, mut embedder, detector_key, embedder_key) =
         face_sessions(device.as_deref())?;

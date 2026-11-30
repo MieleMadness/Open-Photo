@@ -215,6 +215,8 @@ fn index_semantic_batch_blocking(
     paths: Vec<String>,
     device: Option<String>,
 ) -> Result<BatchEmbeddingResult, String> {
+    let _residency =
+        crate::ai_work_gate::retained(|| false).ok_or("AI batch residency cancelled")?;
     let startup = crate::ai_work_gate::batch_unit()?;
     let mut session = crate::ai_inference::semantic_image_session(device.as_deref())?;
     let model_key = session.model_key();

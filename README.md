@@ -1,3 +1,7 @@
+## Retained AI model-group bound — local 0.56.159
+
+Automatic indexing and manual semantic/OCR/People batches now share one retained-model slot, while foreground search keeps its existing admission path. Extra batches wait before loading models, avoiding accumulation of retained groups. This bounds owners rather than RAM bytes; a batch may wait for the current pass to finish or pause. See [scope and verification](docs/AI_RETAINED_RESIDENCY_0_56_159.md) and the [numbered checklist](docs/ROADMAP_EXECUTION_CHECKLIST.md).
+
 ## Numbered roadmap and model replacement — local 0.56.158
 
 Track the remaining work in the [20-item execution checklist](docs/ROADMAP_EXECUTION_CHECKLIST.md). The ownership audit identified avoidable model overlap during background service changes; indexing now releases the old worker before loading its replacement. Same-service reuse and source/publication safeguards remain intact. See [scope and verification](docs/AI_WORKER_REPLACEMENT_0_56_158.md).

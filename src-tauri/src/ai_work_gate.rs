@@ -13,6 +13,7 @@ const POLL: Duration = Duration::from_millis(25);
 #[derive(Default)]
 struct Gate {
     mutex: Arc<Mutex<()>>,
+    retained: Arc<Mutex<()>>,
     waiting: AtomicUsize,
 }
 struct Waiting(Arc<Gate>);
@@ -45,6 +46,21 @@ async fn lock_cancelled(
     }
 }
 impl Gate {
+    /// Acquire before inference admission, and retain until every owned model drops.
+    /// Foreground work never waits on this slot: one retained group may coexist
+    /// with the single foreground group protected by `mutex`.
+    fn retained(&self, cancelled: impl Fn() -> bool) -> Option<OwnedMutexGuard<()>> {
+        loop {
+            if cancelled() {
+                return None;
+            }
+            if let Ok(permit) = self.retained.clone().try_lock_owned() {
+                return if cancelled() { None } else { Some(permit) };
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
     fn batch_unit(&self) -> Result<OwnedMutexGuard<()>, String> {
         // Like background units, batches never queue ahead of registered foreground work.
         self.background(|| false)
@@ -117,6 +133,11 @@ pub(crate) async fn foreground(
 }
 pub(crate) fn background(cancelled: impl Fn() -> bool) -> Option<OwnedMutexGuard<()>> {
     global().background(cancelled)
+}
+/// Blocking-worker only. Declare before model owners; never call while holding
+/// an inference permit or database transaction. Drop models before this guard.
+pub(crate) fn retained(cancelled: impl Fn() -> bool) -> Option<OwnedMutexGuard<()>> {
+    global().retained(cancelled)
 }
 /// Blocking-worker only. Keep the guard through a complete startup/image transaction unit.
 pub(crate) fn batch_unit() -> Result<OwnedMutexGuard<()>, String> {
