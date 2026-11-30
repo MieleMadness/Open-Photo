@@ -1,3 +1,7 @@
+## Shared idle-thread pool policy — local 0.56.157
+
+Gemma, OCR and People now use one shared helper to disable ORT intra/inter-op busy spinning in independent session pools. Existing thread counts, providers, admission and publication rules stay unchanged. This configures idle workers; resident-memory limits and aggregate resource acceptance remain open. See [scope and verification](docs/AI_IDLE_POOL_0_56_157.md).
+
 ## Batch AI admission between images — local 0.56.156
 
 Semantic, OCR and People batches now admit startup separately and acquire a fresh shared permit for every image through its cache commit. Registered searches and one-shot commands can run before the next image starts. Sessions and batch result/error reporting remain reusable; this does not add manual-batch cancellation or a memory cap. See [scope and verification](docs/BATCH_AI_ADMISSION_0_56_156.md).

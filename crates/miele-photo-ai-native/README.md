@@ -1,4 +1,4 @@
-# Miele Photo AI Native — 0.1.0 (private/local)
+# Miele Photo AI Native — 0.1.1 (private/local)
 
 Shared Windows-native pinned EmbeddingGemma 2 CPU inference, consumed by Open Photo. Offline does not consume this package yet. Rust 1.92 is declared; local verification uses installed Rust 1.99.1, not an exact minimum-version compiler.
 
@@ -11,5 +11,7 @@ The canonical pins are in `models/gemma-models.json`. The loader reads only that
 The optional `diagnostics` feature exposes phase timings and tokenizer inspection for controlled tests. Open Photo enables it only through its development dependency. Normal app builds omit it. RGB conversion remains in the host, so preprocessing timings start after conversion and should not be compared directly with older in-app phase timings.
 
 Hosts must coordinate aggregate concurrency and any environment-level thread-pool configuration. The allowed per-session thread options are not an aggregate CPU cap. Open Photo's retained environment currently uses no global thread pool; acceptance of a different host configuration remains part of adapter integration.
+
+Version 0.1.1 exports `configure_session_pool(builder)`, used by Gemma and Open Photo's OCR/People builders. It selects independent session pools and disables ORT intra/inter-op spinning, leaving thread counts, execution mode and providers to their existing callers. Gemma applies it before its existing CPU/1-or-2-or-4-thread options. This is an idle-worker setting, not a resident-memory or process-wide CPU limit; other execution-provider/library threads remain outside its scope. Hosts retain their environment lifetime. No model/vector-space key changes.
 
 Run `cargo test --offline --manifest-path crates/miele-photo-ai-native/Cargo.toml`. Admission tests need no model. Actual graph, checkpoint/reuse and vector parity tests remain in Open Photo's synthetic-only local diagnostics. This package is unpublished; a future Offline adapter must use a reviewed pinned dependency, not a copied implementation or machine-specific sibling path.

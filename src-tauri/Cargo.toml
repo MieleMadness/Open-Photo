@@ -1,6 +1,6 @@
 [package]
 name = "open-photo"
-version = "0.56.156"
+version = "0.56.157"
 description = "Offline-first Windows photo organizer"
 authors = ["Open-Photo contributors"]
 edition = "2021"
@@ -20,7 +20,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 miele-photo-ai-core = { path = "../crates/miele-photo-ai-core", version = "=0.1.0" }
-miele-photo-ai-native = { path = "../crates/miele-photo-ai-native", version = "=0.1.0" }
+miele-photo-ai-native = { path = "../crates/miele-photo-ai-native", version = "=0.1.1" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = ["protocol-asset"] }
@@ -51,4 +51,4 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus"] }
 
 [dev-dependencies]
-miele-photo-ai-native = { path = "../crates/miele-photo-ai-native", version = "=0.1.0", features = ["diagnostics"] }
+miele-photo-ai-native = { path = "../crates/miele-photo-ai-native", version = "=0.1.1", features = ["diagnostics"] }

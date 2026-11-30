@@ -72,7 +72,9 @@ pub(crate) fn configure_session(
     builder: SessionBuilder,
     device: Option<&str>,
 ) -> Result<SessionBuilder, String> {
-    match normalized_device(device)? {
+    let device = normalized_device(device)?;
+    let builder = miele_photo_ai_native::configure_session_pool(builder)?;
+    match device {
         "cpu" => Ok(builder),
         "auto" => builder
             .with_execution_providers([DirectML::default().build().fail_silently()])

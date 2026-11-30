@@ -2521,7 +2521,7 @@ version = "0.1.0"
 
 [[package]]
 name = "miele-photo-ai-native"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "miele-photo-ai-core",
  "ort",
@@ -3143,7 +3143,7 @@ dependencies = [
 
 [[package]]
 name = "open-photo"
-version = "0.56.156"
+version = "0.56.157"
 dependencies = [
  "base64 0.22.1",
  "dirs 5.0.1",

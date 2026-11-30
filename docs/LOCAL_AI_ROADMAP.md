@@ -1,3 +1,9 @@
+## Shared ORT idle-thread policy — local 0.56.157
+
+Gemma/OCR/People builders now share a session-local policy disabling ORT intra/inter-op spinning, with independent pools so host global-pool settings cannot silently bypass it. Caller thread counts and providers are unchanged. The private native package advances to 0.1.1; the pure numeric core stays 0.1.0. See [scope and verification](AI_IDLE_POOL_0_56_157.md).
+
+Next: retained-session lifetime/count/memory policy and aggregate active CPU/thread-pool acceptance before Offline native-adapter adoption. OCR/People thread counts, execution-provider/library-owned threads, manual-batch cancellation/exclusion freshness and separate grouping/staging writes remain under review. Representative 512/768 quality, GPU parity and installed release gates stay open.
+
 ## Per-image AI batch admission — local 0.56.156
 
 Semantic/OCR/People batches now admit model/session/database startup separately, then reacquire a shared lower-priority slot per image through its cache commit. Registered foreground work takes priority at the next unit boundary. Sessions remain retained while waiting; this is not a session-memory cap or active-batch cancellation policy. See [scope and verification](BATCH_AI_ADMISSION_0_56_156.md).

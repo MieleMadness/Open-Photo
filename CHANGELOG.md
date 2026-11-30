@@ -1,3 +1,8 @@
+## 0.56.157 — shared ORT idle-pool policy (unreleased)
+
+- Add a reusable independent/non-spinning ORT session-pool helper to private `miele-photo-ai-native` 0.1.1; use it in Gemma and Open Photo's OCR/People builders. Preserve caller thread counts, providers, execution mode, vector spaces and host environment lifetime.
+- Keep resource-budget/retained-session limits open; verify synthetic Gemma vector parity and real bundled CPU inference under the configured policy. See [scope and evidence](docs/AI_IDLE_POOL_0_56_157.md).
+
 ## 0.56.156 — per-image admission for AI batches (unreleased)
 
 - Share lower-priority admission across semantic/OCR/People batch initialization and each complete image unit. Release between images so registered foreground work runs before the next unit; retain admission through existing source checks, inference and publication.

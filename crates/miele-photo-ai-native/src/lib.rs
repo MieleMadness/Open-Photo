@@ -9,6 +9,20 @@ use std::{
 };
 pub const PINNED_MANIFEST_JSON: &str = include_str!("../models/gemma-models.json");
 
+/// Session-local ORT pools sleep between work, without changing thread counts or providers.
+/// Independent pools keep this policy effective even when the host uses a global pool.
+pub fn configure_session_pool(
+    builder: ort::session::builder::SessionBuilder,
+) -> Result<ort::session::builder::SessionBuilder, String> {
+    builder
+        .with_independent_thread_pool()
+        .map_err(|e| e.to_string())?
+        .with_intra_op_spinning(false)
+        .map_err(|e| e.to_string())?
+        .with_inter_op_spinning(false)
+        .map_err(|e| e.to_string())
+}
+
 /// Cooperative host checks. Graph calls themselves remain non-preemptive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Checkpoint {
@@ -98,14 +112,15 @@ impl Session {
         #[cfg(feature = "diagnostics")]
         let environment_ms = phase.elapsed().as_millis();
         let load = |name: &str| -> Result<ort::session::Session, String> {
-            ort::session::Session::builder(&environment)
-                .map_err(|e| e.to_string())?
-                .with_no_environment_execution_providers()
-                .map_err(|e| e.to_string())?
-                .with_intra_threads(options.intra_threads)
-                .map_err(|e| e.to_string())?
-                .commit_from_file(root.join("onnx").join(name))
-                .map_err(|e| format!("Cannot load Gemma {name}: {e}"))
+            configure_session_pool(
+                ort::session::Session::builder(&environment).map_err(|e| e.to_string())?,
+            )?
+            .with_no_environment_execution_providers()
+            .map_err(|e| e.to_string())?
+            .with_intra_threads(options.intra_threads)
+            .map_err(|e| e.to_string())?
+            .commit_from_file(root.join("onnx").join(name))
+            .map_err(|e| format!("Cannot load Gemma {name}: {e}"))
         };
         #[cfg(feature = "diagnostics")]
         let phase = std::time::Instant::now();
