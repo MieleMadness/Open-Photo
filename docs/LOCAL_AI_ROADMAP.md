@@ -1,3 +1,9 @@
+## Explicit ORT compute policy — local 0.56.160
+
+Checklist item 4 sets OCR/People's shared session builder to one intra-op thread, one inter-op thread and sequential execution, retaining independent/non-spinning pools and provider selection. Gemma keeps its existing one-thread shipping policy. Verify the actual linked runtime and bundled synthetic inference; keep provider-owned/OpenMP work and installed throughput/utilization acceptance distinct. See [scope and evidence](AI_COMPUTE_POLICY_0_56_160.md).
+
+Next: checklist item 5, explicit queued/manual-batch cancellation without releasing ownership during active native calls. Exclusion freshness and direct/manual publication remain items 6–7; representative quality, GPU/installed resource and final release gates remain open.
+
 ## Retained model-group bound — local 0.56.159
 
 Checklist item 3 now implements one retained service-group slot shared by automatic photo/video indexing and all three manual AI batches. Foreground work keeps its separate existing inference admission, allowing one retained plus one foreground group in audited production paths. Waiting retained owners acquire residency before inference; generation cancellation and destruction ordering release the right owners. See [scope and verification](AI_RETAINED_RESIDENCY_0_56_159.md).

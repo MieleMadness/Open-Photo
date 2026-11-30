@@ -73,7 +73,15 @@ pub(crate) fn configure_session(
     device: Option<&str>,
 ) -> Result<SessionBuilder, String> {
     let device = normalized_device(device)?;
-    let builder = miele_photo_ai_native::configure_session_pool(builder)?;
+    // Bound ORT-managed CPU work, including nodes that fall back from DirectML.
+    // Provider/library workers are outside this session setting.
+    let builder = miele_photo_ai_native::configure_session_pool(builder)?
+        .with_intra_threads(1)
+        .map_err(|e| e.to_string())?
+        .with_inter_threads(1)
+        .map_err(|e| e.to_string())?
+        .with_parallel_execution(false)
+        .map_err(|e| e.to_string())?;
     match device {
         "cpu" => Ok(builder),
         "auto" => builder
@@ -101,6 +109,15 @@ pub fn ai_runtime_status() -> AiRuntimeStatus {
 #[cfg(test)]
 mod tests {
     use super::normalized_device;
+    #[test]
+    fn configured_cpu_builder_uses_the_retained_runtime() {
+        let environment = super::environment().unwrap();
+        let builder = ort::session::Session::builder(&environment).unwrap();
+        super::configure_session(builder, Some("cpu")).unwrap();
+        let info = ort::info();
+        assert!(!info.is_empty());
+        eprintln!("Pinned runtime build information: {info}");
+    }
     #[test]
     fn cancelled_item_admission_never_calls_inference() {
         let result = super::collect_checked(

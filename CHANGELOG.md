@@ -1,3 +1,8 @@
+## 0.56.160 — explicit OCR/People compute policy (unreleased)
+
+- Request one intra-op thread, one inter-op thread and sequential graph execution in the common OCR/People session builder. Preserve shared idle-pool settings, DirectML-first Automatic selection and CPU fallback. Gemma's existing shipping thread setting is unchanged.
+- Record actual linked runtime build information and validate bundled CPU inference. This is an ORT-managed compute policy, not a process-wide CPU cap or throughput claim. See [scope and evidence](docs/AI_COMPUTE_POLICY_0_56_160.md).
+
 ## 0.56.159 — bound retained AI model groups (unreleased)
 
 - Share one retained-model slot across automatic photo/video indexing and manual semantic/OCR/People batches. Acquire it before inference admission/model loading; release models before the slot on generation changes, completion or failure. Keep foreground work independent of residency waits.

@@ -1,3 +1,7 @@
+## Explicit AI compute policy — local 0.56.160
+
+OCR and People now request one ORT-managed intra-op thread with sequential graph execution, matching Gemma's conservative shipping CPU setting. Automatic mode retains DirectML first and CPU fallback. This may trade CPU throughput for a smaller compute pool; it does not cap whole-process CPU use. See [scope and verification](docs/AI_COMPUTE_POLICY_0_56_160.md).
+
 ## Retained AI model-group bound — local 0.56.159
 
 Automatic indexing and manual semantic/OCR/People batches now share one retained-model slot, while foreground search keeps its existing admission path. Extra batches wait before loading models, avoiding accumulation of retained groups. This bounds owners rather than RAM bytes; a batch may wait for the current pass to finish or pause. See [scope and verification](docs/AI_RETAINED_RESIDENCY_0_56_159.md) and the [numbered checklist](docs/ROADMAP_EXECUTION_CHECKLIST.md).
