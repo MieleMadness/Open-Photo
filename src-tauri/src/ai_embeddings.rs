@@ -83,6 +83,7 @@ fn embedding_is_current(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(test)]
 fn store_embedding(
     db: &Connection,
     root: &str,
@@ -177,28 +178,38 @@ pub async fn ai_index_semantic_image(
     device: Option<String>,
 ) -> Result<usize, String> {
     crate::ai_runtime::normalized_device(device.as_deref())?;
-    crate::ai_work_gate::direct(move || index_semantic_image_blocking(root, path, device)).await
+    let queued = crate::ai_index::ManualPublication::queued()?;
+    crate::ai_work_gate::direct(move || index_semantic_image_blocking(root, path, device, queued))
+        .await
 }
 fn index_semantic_image_blocking(
     root: String,
     path: String,
     device: Option<String>,
+    queued: crate::ai_index::ManualPublication,
 ) -> Result<usize, String> {
-    crate::ai_index::require_allowed(&root, std::slice::from_ref(&path))?;
-    let source = crate::safe_media_path(&root, &path)?;
+    use crate::ai_index::{ManualBatchPolicy, ManualImage};
+    let workspace = ManualBatchPolicy::capture_workspace(&root, std::slice::from_ref(&path))?;
+    let policy = ManualBatchPolicy::start(workspace, &root)?;
+    let (source, publication) = match policy.image(&root, &path) {
+        ManualImage::Allowed(source, publication) => (source, publication),
+        ManualImage::Rejected(error) | ManualImage::Stop(error) => return Err(error),
+    };
+    queued.require_same_scope(&publication)?;
     let version = crate::source_version::capture(&root, &path)?;
     let modified_unix = modified_unix(&source)?;
     let result = crate::ai_inference::run_semantic_image(root.clone(), path.clone(), device)?;
     let db = database()?;
-    store_embedding(
-        &db,
-        &root,
-        &path,
+    let prepared = Embedding {
+        root: &root,
+        path: &path,
         modified_unix,
-        &result.model_key,
-        &result.values,
-        &version,
-    )
+        model_key: &result.model_key,
+        values: &result.values,
+        version: &version,
+    }
+    .stage(&db)?;
+    publication.commit(|| prepared.commit())
 }
 
 #[derive(Serialize)]
@@ -249,8 +260,8 @@ fn index_semantic_batch_blocking(
             result.cancelled = result.requested - index;
             break;
         };
-        let source = match policy.image(&root, &path) {
-            ManualImage::Allowed(source) => source,
+        let (source, publication) = match policy.image(&root, &path) {
+            ManualImage::Allowed(source, publication) => (source, publication),
             ManualImage::Rejected(error) => {
                 result.failed += 1;
                 result.errors.push(format!("{path}: {error}"));
@@ -293,15 +304,17 @@ fn index_semantic_batch_blocking(
 
         match crate::ai_inference::run_semantic_image_with_session(&mut session, &root, &path) {
             Ok(inference) => {
-                if let Err(error) = store_embedding(
-                    &db,
-                    &root,
-                    &path,
+                let write = Embedding {
+                    root: &root,
+                    path: &path,
                     modified_unix,
-                    &model_key,
-                    &inference.values,
-                    &version,
-                ) {
+                    model_key: &model_key,
+                    values: &inference.values,
+                    version: &version,
+                }
+                .stage(&db)
+                .and_then(|prepared| publication.commit(|| prepared.commit()));
+                if let Err(error) = write {
                     result.failed += 1;
                     result.errors.push(format!("{path}: {error}"));
                 } else {

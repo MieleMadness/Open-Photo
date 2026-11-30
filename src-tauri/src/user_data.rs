@@ -107,7 +107,8 @@ fn migrate(
 pub fn load_user_data(
     legacy: BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>, String> {
-    let _policy = crate::ai_index::manual_policy_guard()?;
+    let mut policy = crate::ai_index::manual_policy_guard()?;
+    *policy = policy.wrapping_add(1);
     migrate(&mut database()?, legacy)
 }
 
@@ -130,7 +131,7 @@ pub fn save_user_data(app: tauri::AppHandle, key: String, value: String) -> Resu
 }
 pub(crate) fn save(key: String, value: String) -> Result<(), String> {
     validate(&key, &value)?;
-    let _policy = if matches!(
+    let policy = if matches!(
         key.as_str(),
         "openphoto.activeWorkspace" | "openphoto.workspaces" | "openphoto.ai.optin"
     ) {
@@ -138,13 +139,17 @@ pub(crate) fn save(key: String, value: String) -> Result<(), String> {
     } else {
         None
     };
-    database()?
+    let changed = database()?
         .execute(
             "INSERT INTO user_data(key,value) VALUES(?1,?2)
-        ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value
+        WHERE user_data.value IS NOT excluded.value",
             params![key, value],
         )
         .map_err(|e| e.to_string())?;
+    if let Some(mut policy) = policy.filter(|_| changed != 0) {
+        *policy = policy.wrapping_add(1);
+    }
     Ok(())
 }
 

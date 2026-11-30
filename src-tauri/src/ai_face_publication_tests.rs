@@ -135,6 +135,52 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn staged_grouping_preserves_reviewed_identity_and_keeps_new_links_transactional() {
+    let mut fixture = Fixture::new();
+    store_faces(
+        &mut fixture.db,
+        &fixture.root,
+        &fixture.path,
+        20,
+        "old-detector",
+        "old",
+        &[face(0), face(1)],
+        &fixture.version,
+    )
+    .unwrap();
+    fixture
+        .db
+        .execute_batch("CREATE TEMP TABLE visible_media(root TEXT,path TEXT,modified_unix INTEGER,source_version TEXT)")
+        .unwrap();
+    fixture
+        .db
+        .execute(
+            "INSERT INTO visible_media VALUES(?1,?2,20,?3)",
+            params![fixture.root, fixture.path, fixture.version],
+        )
+        .unwrap();
+
+    let (tx, groups) = stage_people_groups(
+        &mut fixture.db,
+        "old",
+        std::slice::from_ref(&fixture.root),
+        None,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(groups.len(), 2);
+    assert!(groups
+        .iter()
+        .any(|group| group.id == "reviewed-id" && group.name == "Reviewed 世界"));
+    let links: i64 = tx
+        .query_row("SELECT COUNT(*) FROM person_faces", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(links, 2);
+    tx.rollback().unwrap();
+    fixture.assert_reviewed_identity_preserved();
+}
+
+#[test]
 fn obsolete_people_publication_preserves_embeddings_state_ledger_and_reviewed_identity() {
     let mut fixture = Fixture::new();
     let (fence, invalidate) = crate::ai_index::test_generation_fence();

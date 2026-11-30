@@ -8,14 +8,51 @@ use std::{
 };
 
 const EXCLUDED: &str = "This folder is excluded from AI indexing";
+static POLICY: Mutex<u64> = Mutex::new(0);
 
-/// Serialize in-process policy reads with preference and exclusion writes. Never
-/// hold this guard across inference admission, source I/O or cache publication.
-pub(crate) fn manual_policy_guard() -> Result<MutexGuard<'static, ()>, String> {
-    static POLICY: Mutex<()> = Mutex::new(());
+/// Serialize in-process policy reads, writes, and final publication. Never hold
+/// the guard during admission waits, inference, or source verification.
+pub(crate) fn manual_policy_guard() -> Result<MutexGuard<'static, u64>, String> {
     POLICY
         .lock()
         .map_err(|_| "Manual AI policy is unavailable".into())
+}
+
+pub(crate) struct ManualPublication(u64);
+
+impl ManualPublication {
+    pub(crate) fn queued() -> Result<Self, String> {
+        Ok(Self(*manual_policy_guard()?))
+    }
+
+    pub(crate) fn require_same_scope(&self, admitted: &Self) -> Result<(), String> {
+        if self.0 != admitted.0 {
+            return Err("AI workspace policy changed while indexing was queued; retry".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn commit<T>(
+        self,
+        publish: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.commit_with(&POLICY, publish)
+    }
+
+    fn commit_with<T>(
+        self,
+        policy: &Mutex<u64>,
+        publish: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        // A prepared SQLite write must never wait for a policy update to finish.
+        let policy = policy
+            .try_lock()
+            .map_err(|_| "AI workspace policy is busy; retry indexing".to_string())?;
+        if *policy != self.0 {
+            return Err("AI workspace policy changed; refresh and retry".into());
+        }
+        publish()
+    }
 }
 
 pub(crate) struct ManualBatchPolicy {
@@ -25,7 +62,7 @@ pub(crate) struct ManualBatchPolicy {
 }
 
 pub(crate) enum ManualImage {
-    Allowed(PathBuf),
+    Allowed(PathBuf, ManualPublication),
     Rejected(String),
     Stop(String),
 }
@@ -48,8 +85,38 @@ fn require_root(settings: &Connection, workspace: &str, root: &str) -> Result<()
     Ok(())
 }
 
-fn allows_source(path: &str, canonical: &Path, excluded: &[String]) -> bool {
+pub(crate) fn allows_source(path: &str, canonical: &Path, excluded: &[String]) -> bool {
     allowed(path, excluded) && allowed(&canonical.to_string_lossy(), excluded)
+}
+
+pub(crate) fn people_scope(
+    expected_workspace: Option<&str>,
+    roots: &[String],
+) -> Result<(Vec<String>, ManualPublication), String> {
+    let settings = crate::user_data::database()?;
+    let policy = manual_policy_guard()?;
+    let workspace = people_workspace(&settings, expected_workspace, roots)?;
+    Ok((
+        exclusions_from(&super::db()?, &workspace)?,
+        ManualPublication(*policy),
+    ))
+}
+
+fn people_workspace(
+    settings: &Connection,
+    expected_workspace: Option<&str>,
+    roots: &[String],
+) -> Result<String, String> {
+    let workspace = active_workspace(settings)?;
+    if expected_workspace.is_some_and(|expected| expected != workspace) {
+        return Err("The active workspace changed; refresh People".into());
+    }
+    let saved = workspace_roots_from(settings, &workspace)?;
+    let saved: std::collections::HashSet<_> = saved.iter().map(|root| normalized(root)).collect();
+    if roots.iter().any(|root| !saved.contains(&normalized(root))) {
+        return Err("These folders are not in the active workspace; refresh People".into());
+    }
+    Ok(workspace)
 }
 
 impl ManualBatchPolicy {
@@ -81,17 +148,23 @@ impl ManualBatchPolicy {
         Ok(policy)
     }
 
-    fn exclusions_for_current_scope(&self, root: &str) -> Result<Vec<String>, String> {
-        let _policy = manual_policy_guard()?;
+    fn exclusions_for_current_scope(
+        &self,
+        root: &str,
+    ) -> Result<(Vec<String>, ManualPublication), String> {
+        let policy = manual_policy_guard()?;
         if active_workspace(&self.settings)? != self.workspace {
             return Err("The active workspace changed during AI indexing".into());
         }
         require_root(&self.settings, &self.workspace, root)?;
-        exclusions_from(&self.queue, &self.workspace)
+        Ok((
+            exclusions_from(&self.queue, &self.workspace)?,
+            ManualPublication(*policy),
+        ))
     }
 
     fn check_startup(&self, root: &str) -> Result<(), String> {
-        if !allowed(root, &self.exclusions_for_current_scope(root)?) {
+        if !allowed(root, &self.exclusions_for_current_scope(root)?.0) {
             return Err(EXCLUDED.into());
         }
         Ok(())
@@ -102,14 +175,14 @@ impl ManualBatchPolicy {
             Ok(source) => source,
             Err(error) => return ManualImage::Rejected(error),
         };
-        let excluded = match self.exclusions_for_current_scope(root) {
-            Ok(excluded) => excluded,
+        let (excluded, publication) = match self.exclusions_for_current_scope(root) {
+            Ok(scope) => scope,
             Err(error) => return ManualImage::Stop(error),
         };
         if !allows_source(path, &canonical, &excluded) {
             return ManualImage::Rejected(EXCLUDED.into());
         }
-        ManualImage::Allowed(canonical)
+        ManualImage::Allowed(canonical, publication)
     }
 }
 
@@ -217,7 +290,7 @@ mod tests {
         let policy = fixture(root);
         assert!(matches!(
             policy.image(root, path.to_str().unwrap()),
-            ManualImage::Allowed(_)
+            ManualImage::Allowed(_, _)
         ));
 
         policy
@@ -232,7 +305,7 @@ mod tests {
         );
         assert!(matches!(
             policy.image(root, other.to_str().unwrap()),
-            ManualImage::Allowed(_)
+            ManualImage::Allowed(_, _)
         ));
         policy
             .queue
@@ -240,7 +313,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             policy.image(root, path.to_str().unwrap()),
-            ManualImage::Allowed(_)
+            ManualImage::Allowed(_, _)
         ));
 
         policy
@@ -270,5 +343,57 @@ mod tests {
         assert!(!allows_source(safe, Path::new(blocked), &excluded));
         assert!(!allows_source(blocked, Path::new(safe), &excluded));
         assert!(allows_source(safe, Path::new(safe), &excluded));
+    }
+
+    #[test]
+    fn obsolete_or_busy_policy_rolls_back_prepared_writes_and_current_policy_commits() {
+        let policy = Mutex::new(2);
+        assert!(ManualPublication(1)
+            .require_same_scope(&ManualPublication(2))
+            .is_err());
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE cache(value INTEGER); INSERT INTO cache VALUES(1)")
+            .unwrap();
+        let store = |tx: rusqlite::Transaction<'_>, revision| {
+            tx.execute("INSERT INTO cache VALUES(2)", []).unwrap();
+            ManualPublication(revision)
+                .commit_with(&policy, || tx.commit().map_err(|e| e.to_string()))
+        };
+        assert!(store(db.transaction().unwrap(), 1)
+            .unwrap_err()
+            .contains("changed"));
+        let busy = policy.lock().unwrap();
+        assert!(store(db.transaction().unwrap(), 2)
+            .unwrap_err()
+            .contains("busy"));
+        drop(busy);
+        assert!(db.is_autocommit());
+        let count = |db: &Connection| {
+            db.query_row("SELECT COUNT(*) FROM cache", [], |row| {
+                row.get::<_, usize>(0)
+            })
+            .unwrap()
+        };
+        assert_eq!(count(&db), 1);
+        store(db.transaction().unwrap(), 2).unwrap();
+        assert_eq!(count(&db), 2);
+    }
+
+    #[test]
+    fn people_workspace_matches_the_caller_even_when_workspaces_share_roots() {
+        let policy = fixture("C:/Fixture");
+        let roots = ["c:\\fixture".to_string()];
+        assert_eq!(
+            people_workspace(&policy.settings, Some("one"), &roots).unwrap(),
+            "one"
+        );
+        assert!(people_workspace(&policy.settings, Some("two"), &roots)
+            .unwrap_err()
+            .contains("workspace changed"));
+        assert!(
+            people_workspace(&policy.settings, Some("one"), &["C:/Other".into()])
+                .unwrap_err()
+                .contains("not in the active workspace")
+        );
     }
 }

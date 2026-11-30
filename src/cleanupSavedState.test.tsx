@@ -31,7 +31,7 @@ function session(driver:(value:{title:string},revision:number)=>Promise<number>)
 function count(command:string){return vi.mocked(invoke).mock.calls.filter(([name])=>name===command).length;}
 function open(){fireEvent.click(screen.getByRole("button",{name:"Review cleanup…"}));}
 function check(){fireEvent.click(screen.getByRole("button",{name:"Check selected files"}));}
-function peopleOptions(){return {scope:"one",generation:{current:0},roots:["C:/Pictures"],desktop:true,enabled:true,names:{},onGroups:()=>{},onNames:()=>{},onNamed:()=>{},onError:()=>{}};}
+function peopleOptions(){return {scope:"one",workspaceId:"one",generation:{current:0},roots:["C:/Pictures"],desktop:true,enabled:true,names:{},onGroups:()=>{},onNames:()=>{},onNamed:()=>{},onError:()=>{}};}
 it("blocks cleanup until a direct project-copy response exits",async()=>{
   const reply=deferred<void>(undefined),normal=vi.mocked(invoke).getMockImplementation()!;vi.mocked(invoke).mockImplementation((command,args)=>command==="write_transition_proposal_copy"?reply.promise:normal(command,args));
   const work=writeTransitionCopy("mocked portable snapshot","D:/fixture/copy.json");await expect(reviewCleanup("one",selection)).rejects.toThrow(/resolve pending saves/);expect(count("start_library_recycle_review")).toBe(0);reply.resolve();await work;await expect(reviewCleanup("one",selection)).resolves.toMatchObject({read_only:true});

@@ -4,7 +4,7 @@ import {trackProjectWork} from "./projectSession";
 import {flushSettings,saveSetting} from "./userData";
 
 export const peopleNamesKey="openphoto.peopleNames";
-type Options<G,S>={scope:string;generation:{current:number};desktop:boolean;enabled:boolean;roots:string[];names:Record<string,string>;onGroups:(groups:G[],status:S)=>void;onNames:(names:Record<string,string>)=>void;onNamed:(id:string,name:string)=>void;onError:(message:string)=>void};
+type Options<G,S>={scope:string;workspaceId:string;generation:{current:number};desktop:boolean;enabled:boolean;roots:string[];names:Record<string,string>;onGroups:(groups:G[],status:S)=>void;onNames:(names:Record<string,string>)=>void;onNamed:(id:string,name:string)=>void;onError:(message:string)=>void};
 /** Observe foreground mutations; never cancel native work or retry failed saves. */
 export function usePeopleWork<G,S>(options:Options<G,S>){
   const {scope}=options,latest=useRef(options);latest.current=options;
@@ -26,14 +26,16 @@ export function usePeopleWork<G,S>(options:Options<G,S>){
   };
   const refresh=useCallback(async()=>{
     const current=capture();if(!current()||!allowed())return;
-    const request=++owner.current.request,roots=[...latest.current.roots];
+    const request=++owner.current.request,roots=[...latest.current.roots],workspaceId=latest.current.workspaceId;
     await enqueue(async()=>{
       if(!current()||owner.current.request!==request)return;
-      const legacyNames={...names.current};
       latest.current.onError("");
       try{
+        await flushSettings(["openphoto.activeWorkspace","openphoto.workspaces","openphoto.ai.optin"]);
+        if(!current()||owner.current.request!==request)return;
+        const legacyNames={...names.current};
         // A failed status read must not release a still-running grouping mutation.
-        const [groups,status]=await Promise.allSettled([invoke<G[]>("ai_people_groups",{roots,legacyNames}),invoke<S>("ai_face_index_status",{roots})]);
+        const [groups,status]=await Promise.allSettled([invoke<G[]>("ai_people_groups",{workspaceId,roots,legacyNames}),invoke<S>("ai_face_index_status",{roots})]);
         if(!current()||owner.current.request!==request)return;
         if(groups.status==="rejected")throw groups.reason;if(status.status==="rejected")throw status.reason;
         latest.current.onGroups(groups.value,status.value);

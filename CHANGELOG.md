@@ -1,3 +1,8 @@
+## 0.56.164 — check workspace policy at AI publication (unreleased)
+
+- Guard direct Semantic and manual Semantic, OCR and People cache commits with the workspace policy revision captured at admission.
+- Bind People grouping to the saved workspace, read candidates in the grouping transaction and require current policy at commit. Preserve reviewed names and links. [Scope and verification](docs/AI_WORKSPACE_PUBLICATION_0_56_164.md)
+
 ## 0.56.163 — generation-gate video AI staging (unreleased)
 
 - Apply the indexing generation gate to staging replacement, stale frame cleanup and frame inserts. Verify that the expected staged source still owns frame inserts and final publication. [Scope and verification](docs/VIDEO_AI_STAGE_FENCE_0_56_163.md)

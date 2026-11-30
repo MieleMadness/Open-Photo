@@ -1,3 +1,7 @@
+## Workspace checks at AI publication in local 0.56.164
+
+Direct and manual photo AI commits require the workspace policy that admitted the image to remain current. People grouping binds its writes to the saved workspace and preserves reviewed identities. [Scope and verification](docs/AI_WORKSPACE_PUBLICATION_0_56_164.md)
+
 ## Generation-gated video AI staging in local 0.56.163
 
 Video AI indexing checks generation ownership before committing intermediate frames, so interrupted work can resume without allowing obsolete staging writes. [Scope and verification](docs/VIDEO_AI_STAGE_FENCE_0_56_163.md)

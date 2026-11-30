@@ -421,6 +421,7 @@ fn index_is_current(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)] // Publication includes the captured source version.
 fn store_result(
     db: &Connection,
@@ -550,8 +551,8 @@ fn index_batch_blocking(
             result.cancelled = result.requested - index;
             break;
         };
-        let source = match policy.image(&root, &path) {
-            ManualImage::Allowed(source) => source,
+        let (source, publication) = match policy.image(&root, &path) {
+            ManualImage::Allowed(source, publication) => (source, publication),
             ManualImage::Rejected(error) => {
                 result.failed += 1;
                 result.errors.push(format!("{path}: {error}"));
@@ -601,16 +602,18 @@ fn index_batch_blocking(
         }
         match process_photo(&mut detector, &mut recognizer, &root, &path) {
             Ok((processed_modified, regions)) => {
-                if let Err(error) = store_result(
-                    &db,
-                    &root,
-                    &path,
-                    processed_modified,
-                    &detector_key,
-                    &recognizer_key,
-                    &regions,
-                    &version,
-                ) {
+                let write = OcrPublication {
+                    root: &root,
+                    path: &path,
+                    modified: processed_modified,
+                    detector_key: &detector_key,
+                    recognizer_key: &recognizer_key,
+                    regions: &regions,
+                    version: &version,
+                }
+                .stage(&db)
+                .and_then(|prepared| publication.commit(|| prepared.commit()));
+                if let Err(error) = write {
                     result.failed += 1;
                     result.errors.push(format!("{path}: {error}"));
                 } else {

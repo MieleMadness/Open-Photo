@@ -10,13 +10,21 @@ vi.mock("./userData",()=>({flushSettings:vi.fn(async()=>{}),saveSetting:vi.fn()}
 const groups=[{id:"p",name:"Saved"}],status={faces:1};
 let finish:(()=>void)[]=[];
 function deferred<T>(fallback:T){let resolve!:(value:T)=>void,reject!:(error:unknown)=>void;const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no;});finish.push(()=>resolve(fallback));return {promise,resolve,reject};}
-function options(){return {scope:"one",generation:{current:0},roots:["C:/Photos"],desktop:true,enabled:true,names:{older:"Earlier"} as Record<string,string>,onGroups:vi.fn(),onNames:vi.fn(),onNamed:vi.fn(),onError:vi.fn()};}
+function options(){return {scope:"one",workspaceId:"one",generation:{current:0},roots:["C:/Photos"],desktop:true,enabled:true,names:{older:"Earlier"} as Record<string,string>,onGroups:vi.fn(),onNames:vi.fn(),onNamed:vi.fn(),onError:vi.fn()};}
 beforeEach(()=>{finish=[];vi.mocked(flushSettings).mockResolvedValue();vi.mocked(invoke).mockImplementation(async command=>command==="ai_people_groups"?groups:command==="ai_face_index_status"?status:undefined);});
 afterEach(async()=>{cleanup();finish.forEach(done=>done());await act(async()=>{});vi.resetAllMocks();expect(projectSaveState().pending).toBe(false);});
 it("observes grouping through both responses and publishes bound roots/names",async()=>{
   const reply=deferred(groups),opts=options();vi.mocked(invoke).mockImplementation(async command=>command==="ai_people_groups"?reply.promise:status);
   const view=renderHook(()=>usePeopleWork(opts));let work!:Promise<void>;act(()=>{work=view.result.current.refresh();});expect(projectSaveState().pending).toBe(true);
-  await act(async()=>{});expect(invoke).toHaveBeenCalledWith("ai_people_groups",{roots:opts.roots,legacyNames:opts.names});await act(async()=>{reply.resolve(groups);await work;});expect(opts.onGroups).toHaveBeenCalledWith(groups,status);expect(saveSetting).not.toHaveBeenCalled();
+  await act(async()=>{});expect(invoke).toHaveBeenCalledWith("ai_people_groups",{workspaceId:opts.workspaceId,roots:opts.roots,legacyNames:opts.names});await act(async()=>{reply.resolve(groups);await work;});expect(opts.onGroups).toHaveBeenCalledWith(groups,status);expect(saveSetting).not.toHaveBeenCalled();
+});
+it("waits for saved workspace policy and drops grouping if its scope changes during the wait",async()=>{
+  const saved=deferred<void>(undefined),opts=options();vi.mocked(flushSettings).mockReturnValue(saved.promise);
+  const view=renderHook(props=>usePeopleWork(props),{initialProps:opts});let work!:Promise<void>;
+  act(()=>{work=view.result.current.refresh();});await act(async()=>{});
+  expect(flushSettings).toHaveBeenCalledWith(["openphoto.activeWorkspace","openphoto.workspaces","openphoto.ai.optin"]);
+  expect(invoke).not.toHaveBeenCalled();view.rerender({...opts,scope:"two",workspaceId:"two"});
+  await act(async()=>{saved.resolve();await work;});expect(invoke).not.toHaveBeenCalled();
 });
 it.each(["group","status"])("a failed %s response retains its pending sibling after unmount",async failure=>{
   const sibling=deferred<unknown>(failure==="group"?status:groups),opts=options();vi.mocked(invoke).mockImplementation(async cmd=>{if((cmd==="ai_people_groups")===(failure==="group"))throw Error("Unavailable");return sibling.promise;});
@@ -57,7 +65,7 @@ it("waits for grouping to exit before renaming and discards the older group repl
   const reply=deferred(groups),opts=options();vi.mocked(invoke).mockImplementation(async cmd=>cmd==="ai_people_groups"?reply.promise:cmd==="ai_face_index_status"?status:undefined);const view=renderHook(()=>usePeopleWork(opts));let refresh!:Promise<void>,rename!:Promise<void>;act(()=>{refresh=view.result.current.refresh();});await act(async()=>{});act(()=>{rename=view.result.current.name("p","New");});await act(async()=>{});expect(vi.mocked(invoke).mock.calls.some(([cmd])=>cmd==="ai_name_person")).toBe(false);await act(async()=>{reply.resolve(groups);await refresh;await rename;});expect(opts.onNamed).toHaveBeenCalledWith("p","New");expect(opts.onGroups).not.toHaveBeenCalled();
 });
 it("refreshes with newly saved names after a preceding rename and coalesces queued refreshes",async()=>{
-  const renamed=deferred<void>(undefined),opts=options();vi.mocked(invoke).mockImplementation(async cmd=>cmd==="ai_name_person"?renamed.promise:cmd==="ai_people_groups"?groups:status);const view=renderHook(()=>usePeopleWork(opts));let name!:Promise<void>,a!:Promise<void>,b!:Promise<void>;act(()=>{name=view.result.current.name("p","New");a=view.result.current.refresh();b=view.result.current.refresh();});await act(async()=>{});expect(vi.mocked(invoke).mock.calls.some(([cmd])=>cmd==="ai_people_groups")).toBe(false);await act(async()=>{renamed.resolve();await name;await a;await b;});expect(invoke).toHaveBeenCalledWith("ai_people_groups",{roots:opts.roots,legacyNames:{older:"Earlier",p:"New"}});expect(vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==="ai_people_groups")).toHaveLength(1);
+  const renamed=deferred<void>(undefined),opts=options();vi.mocked(invoke).mockImplementation(async cmd=>cmd==="ai_name_person"?renamed.promise:cmd==="ai_people_groups"?groups:status);const view=renderHook(()=>usePeopleWork(opts));let name!:Promise<void>,a!:Promise<void>,b!:Promise<void>;act(()=>{name=view.result.current.name("p","New");a=view.result.current.refresh();b=view.result.current.refresh();});await act(async()=>{});expect(vi.mocked(invoke).mock.calls.some(([cmd])=>cmd==="ai_people_groups")).toBe(false);await act(async()=>{renamed.resolve();await name;await a;await b;});expect(invoke).toHaveBeenCalledWith("ai_people_groups",{workspaceId:opts.workspaceId,roots:opts.roots,legacyNames:{older:"Earlier",p:"New"}});expect(vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==="ai_people_groups")).toHaveLength(1);
 });
 it("keeps retry/follow-up refresh work continuous and skips stale follow-ups",async()=>{
   const retry=deferred<void>(undefined),opts=options(),view=renderHook(props=>usePeopleWork(props),{initialProps:opts});let work!:Promise<void>;act(()=>{work=view.result.current.refreshAfter(()=>retry.promise);});expect(projectSaveState().pending).toBe(true);view.rerender({...opts,scope:"two"});await act(async()=>{retry.resolve();await work;});expect(invoke).not.toHaveBeenCalled();

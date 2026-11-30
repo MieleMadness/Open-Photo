@@ -153,7 +153,10 @@ pub(crate) fn allowed(path: &str, excluded: &[String]) -> bool {
 }
 
 mod manual_policy;
-pub(crate) use manual_policy::{manual_policy_guard, ManualBatchPolicy, ManualImage};
+pub(crate) use manual_policy::{
+    allows_source, manual_policy_guard, people_scope, ManualBatchPolicy, ManualImage,
+    ManualPublication,
+};
 pub(crate) fn verify_source(
     root: &str,
     path: &str,
@@ -681,7 +684,7 @@ pub fn ai_index_exclude(
     folder: String,
     excluded: bool,
 ) -> Result<(), String> {
-    let policy = manual_policy_guard()?;
+    let mut policy = manual_policy_guard()?;
     if !crate::user_data::workspace_roots(&workspace_id)?.contains(&folder) {
         return Err("Choose a registered workspace folder".into());
     }
@@ -696,7 +699,7 @@ pub fn ai_index_exclude(
     let mut control = state.0.lock().map_err(|e| e.to_string())?;
     control.generation += 1;
     let database = db()?;
-    if excluded {
+    let changed = if excluded {
         database.execute(
             "INSERT OR IGNORE INTO exclusions VALUES(?1,?2)",
             params![workspace_id, folder],
@@ -708,6 +711,9 @@ pub fn ai_index_exclude(
         )
     }
     .map_err(|e| e.to_string())?;
+    if changed != 0 {
+        *policy = policy.wrapping_add(1);
+    }
     drop(policy);
     if control
         .config

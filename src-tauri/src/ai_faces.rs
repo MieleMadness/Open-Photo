@@ -610,6 +610,7 @@ fn index_state_is_current(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)] // Publication includes the captured source version.
 fn store_faces(
     db: &mut Connection,
@@ -765,8 +766,8 @@ fn index_batch_blocking(
             result.cancelled = result.requested - index;
             break;
         };
-        let source = match policy.image(&root, &path) {
-            ManualImage::Allowed(source) => source,
+        let (source, publication) = match policy.image(&root, &path) {
+            ManualImage::Allowed(source, publication) => (source, publication),
             ManualImage::Rejected(error) => {
                 result.failed_images += 1;
                 result.errors.push(format!("{path}: {error}"));
@@ -817,16 +818,18 @@ fn index_batch_blocking(
 
         match process_image(&mut detector, &mut embedder, &root, &path) {
             Ok((processed_modified, faces)) => {
-                if let Err(error) = store_faces(
-                    &mut db,
-                    &root,
-                    &path,
-                    processed_modified,
-                    &detector_key,
-                    &embedder_key,
-                    &faces,
-                    &version,
-                ) {
+                let write = FacePublication {
+                    root: &root,
+                    path: &path,
+                    modified: processed_modified,
+                    detector_key: &detector_key,
+                    embedder_key: &embedder_key,
+                    faces: &faces,
+                    version: &version,
+                }
+                .stage(&mut db)
+                .and_then(|prepared| publication.commit(|| prepared.commit()));
+                if let Err(error) = write {
                     result.failed_images += 1;
                     result.errors.push(format!("{path}: {error}"));
                 } else {
@@ -961,17 +964,46 @@ pub fn ai_name_person(id: String, name: String) -> Result<(), String> {
 pub fn ai_people_groups(
     roots: Vec<String>,
     legacy_names: Option<HashMap<String, String>>,
+    workspace_id: Option<String>,
 ) -> Result<Vec<PersonGroup>, String> {
     if roots.is_empty() {
         return Ok(Vec::new());
     }
+    let (excluded, publication) = crate::ai_index::people_scope(workspace_id.as_deref(), &roots)?;
     let (_, embedder_key) = crate::ai_models::validate_supported_face_bundle()?;
     let mut db = database()?;
     crate::search_providers::attach_current(&db, &crate::index::current_database_path()?)?;
-    crate::search_providers::prepare_scope(&db, &crate::ai_index::active_exclusions()?)?;
+    crate::search_providers::prepare_scope(&db, &excluded)?;
+    let (tx, mut groups) =
+        stage_people_groups(&mut db, &embedder_key, &roots, legacy_names, &excluded)?;
+    publication.commit(|| tx.commit().map_err(|e| e.to_string()))?;
+    groups.sort_by_key(|group| std::cmp::Reverse(group.members.len()));
+    Ok(groups
+        .into_iter()
+        .map(|group| PersonGroup {
+            legacy_id: stable_group_id(&group),
+            id: group.id,
+            name: group.name,
+            members: group
+                .members
+                .into_iter()
+                .map(|member| member.face)
+                .collect(),
+        })
+        .collect())
+}
+
+fn stage_people_groups<'db>(
+    db: &'db mut Connection,
+    embedder_key: &str,
+    roots: &[String],
+    legacy_names: Option<HashMap<String, String>>,
+    excluded: &[String],
+) -> Result<(rusqlite::Transaction<'db>, Vec<WorkingGroup>), String> {
+    let tx = db.transaction().map_err(|e| e.to_string())?;
     // Filter roots before applying the cap, so other workspaces cannot crowd this one out.
     let candidates = {
-        let mut statement = db
+        let mut statement = tx
             .prepare(
                 "SELECT f.root,f.path,face_index,x,y,width,height,score,vector FROM face_embeddings f JOIN visible_media m ON m.root=f.root AND m.path=f.path AND m.modified_unix=f.modified_unix JOIN ai_source_versions sv ON sv.root=f.root AND sv.path=f.path AND sv.version=m.source_version
             WHERE embedder_key=?1 AND f.root IN (SELECT value FROM json_each(?2))
@@ -982,7 +1014,7 @@ pub fn ai_people_groups(
             .query_map(
                 params![
                     embedder_key,
-                    serde_json::to_string(&roots).map_err(|e| e.to_string())?,
+                    serde_json::to_string(roots).map_err(|e| e.to_string())?,
                     MAX_GROUP_FACES as i64 + 1
                 ],
                 |row| {
@@ -1008,17 +1040,19 @@ pub fn ai_people_groups(
     if candidates.len() > MAX_GROUP_FACES {
         return Err("People grouping currently supports up to 10,000 faces per workspace; choose fewer folders".into());
     }
-    let tx = db.transaction().map_err(|e| e.to_string())?;
     let mut groups: Vec<WorkingGroup> = Vec::new();
     for (face, blob) in candidates {
-        if crate::safe_media_path(&face.root, &face.path).is_err() {
+        let Ok(canonical) = crate::safe_media_path(&face.root, &face.path) else {
+            continue;
+        };
+        if !crate::ai_index::allows_source(&face.path, &canonical, excluded) {
             continue;
         }
         let vector = decode_f32(&blob)?;
         if vector.len() != 128 {
             continue;
         }
-        let key = face_key(&embedder_key, &blob);
+        let key = face_key(embedder_key, &blob);
         let prior = person_for_face(&tx, &key)?;
         let target = if let Some((id, _)) = &prior {
             groups.iter().position(|group| &group.id == id)
@@ -1086,21 +1120,7 @@ pub fn ai_people_groups(
             }
         }
     }
-    tx.commit().map_err(|e| e.to_string())?;
-    groups.sort_by_key(|group| std::cmp::Reverse(group.members.len()));
-    Ok(groups
-        .into_iter()
-        .map(|group| PersonGroup {
-            legacy_id: stable_group_id(&group),
-            id: group.id,
-            name: group.name,
-            members: group
-                .members
-                .into_iter()
-                .map(|member| member.face)
-                .collect(),
-        })
-        .collect())
+    Ok((tx, groups))
 }
 
 #[tauri::command]

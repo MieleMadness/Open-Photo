@@ -382,7 +382,7 @@ export default function App() {
   function updateSearch(value:string){if(!query.trim()&&value.trim()){browsingSort.current=sortBy==="relevance"?"newest":sortBy;setSortBy("relevance");}else if(query.trim()&&!value.trim()&&sortBy==="relevance")setSortBy(browsingSort.current);setQuery(value);}
 
   const peopleWork=usePeopleWork<PersonGroup,FaceIndexStatus>({
-    scope:JSON.stringify([activeWorkspace,syncGeneration.current,roots,aiOptIn,isDesktop]),generation:syncGeneration,roots,desktop:isDesktop,enabled:aiOptIn,names:peopleNames,
+    scope:JSON.stringify([activeWorkspace,syncGeneration.current,roots,aiOptIn,isDesktop]),workspaceId:activeWorkspace,generation:syncGeneration,roots,desktop:isDesktop,enabled:aiOptIn,names:peopleNames,
     onGroups:(groups,status)=>{setPeopleGroups(groups);setPeopleStatus(status);setSearchRevision(value=>value+1);},
     onNames:setPeopleNames,onNamed:(id,name)=>setPeopleGroups(previous=>previous.map(group=>group.id===id?{...group,name}:group)),onError:setPeopleMessage
   });

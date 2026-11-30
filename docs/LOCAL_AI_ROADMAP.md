@@ -1,3 +1,7 @@
+## Workspace checks at AI publication in local 0.56.164
+
+Roadmap item 7 checks the workspace policy revision at direct and manual photo-cache commits and at automatic People grouping commits. Inference and source checks occur before taking the final commit guard. [Scope and verification](AI_WORKSPACE_PUBLICATION_0_56_164.md)
+
 ## Generation-gated video AI staging in local 0.56.163
 
 Roadmap item 7 now extends the final publication gate to intermediate video writes. Prepared staging transactions roll back when their generation is obsolete or busy, preserving compatible resumable frames. The direct/manual cache commits and People grouping review are next. [Scope and verification](VIDEO_AI_STAGE_FENCE_0_56_163.md)

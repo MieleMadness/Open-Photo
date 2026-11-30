@@ -2,13 +2,13 @@
 
 This is the forward execution order requested by the owner. The starting point is local 0.56.157 (`c22852f`); older roadmap entries remain historical evidence. Each number is a deliverable or acceptance batch, not a patch count or equal estimate of effort. A number is complete only when its documented scope is verified. New discoveries are recorded under the relevant number; changes to the sequence must be explicit.
 
-**6 of 20 complete. Item 7 is in progress.** Video staging safeguards are verified. Latest verified local checkpoint is **0.56.163**.
+**7 of 20 complete. Item 8 is in retrieval evaluation.** Latest verified local checkpoint is **0.56.164**.
 
 ## Progress at a glance
 
 | ✅ Verified | 🟡 In progress | ⬜ Pending |
 | --- | --- | --- |
-| **1–6** · AI session ownership, CPU policy, batch cancellation and current workspace policy | **7** · Review AI publication and staging | **8–20** · AI quality, GPU, Offline, cleanup, video, vault and Windows release acceptance |
+| **1–7** · AI session ownership, CPU policy, batch safeguards and publication | **8** · 512/768 Gemma retrieval quality | **9–20** · People and OCR quality, GPU, Offline, cleanup, video, vault and Windows release acceptance |
 
 ## Numbered checklist
 
@@ -18,8 +18,8 @@ This is the forward execution order requested by the owner. The starting point i
 4. **Complete — settle active AI CPU policy.** OCR/People request one intra-op thread, one inter-op thread and sequential execution. Verified the linked runtime, 902 native tests, generated bundled CPU inference, partial-run resource observations, Clippy and formatting. This is an ORT-managed policy, not a whole-process CPU cap; representative/installed resource acceptance remains pending. See [scope and evidence](AI_COMPUTE_POLICY_0_56_160.md).
 5. **Complete — complete manual-batch cancellation.** Semantic, OCR and People batch commands accept a single-use cancellation ID, preserve committed rows and report how many images did not start. Verified 907 native tests, Clippy and formatting. [Command contract and evidence](AI_BATCH_CANCELLATION_0_56_161.md)
 6. **Complete — refresh batch exclusions and workspace policy.** Manual batches recheck workspace, opt-in, root and exclusions after startup and image admission. Passed 107 focused AI tests, 2 settings tests, Clippy and formatting. [Scope and verification](AI_BATCH_POLICY_0_56_162.md)
-7. **In progress — review remaining AI publication paths.** Intermediate video staging now uses the generation gate, and the bundled resume test passed. Direct/manual cache commits and the People grouping transaction are still under review. [Video staging verification](VIDEO_AI_STAGE_FENCE_0_56_163.md)
-8. **Pending — validate Gemma retrieval quality.** Compare representative authorized 512/768 retrieval cases and document tradeoffs. Synthetic vector parity alone does not close this item.
+7. **Complete — review remaining AI publication paths.** Intermediate video staging uses the generation gate. Direct and manual cache commits and People grouping verify the saved workspace policy revision before committing. The bundled video resume test, 916 native tests, 100 focused frontend tests, TypeScript and Clippy passed. [Video staging verification](VIDEO_AI_STAGE_FENCE_0_56_163.md) · [Workspace publication verification](AI_WORKSPACE_PUBLICATION_0_56_164.md)
+8. **In progress — validate Gemma retrieval quality.** Compare 512 and 768 dimensions on the same judged corpus. The archived generated-image comparison checks scoring and ranking. A separate representative, authorized corpus is required for acceptance.
 9. **Pending — validate People and OCR quality.** Review representative face/grouping thresholds and English text cases; keep ambiguous identities separate.
 10. **Pending — validate Windows GPU behavior.** Check supported providers, CPU fallback and numerical/quality tolerances; retain Gemma CPU-only status until its GPU path is implemented and accepted or explicitly excluded from V1.
 11. **Pending — adopt the shared native engine in Offline.** Use a pinned adapter and shared implementation while preserving each app's source/privacy boundaries; do not publish packages incidentally.
