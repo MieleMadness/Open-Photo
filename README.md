@@ -1,3 +1,7 @@
+## Generation-gated video AI staging in local 0.56.163
+
+Video AI indexing checks generation ownership before committing intermediate frames, so interrupted work can resume without allowing obsolete staging writes. [Scope and verification](docs/VIDEO_AI_STAGE_FENCE_0_56_163.md)
+
 ## Current workspace policy for manual AI batches in local 0.56.162
 
 Manual Semantic, OCR and People batches recheck saved workspace policy after admission. Workspace and opt-in changes can stop later work, and new folder exclusions block affected images. [Scope and verification](docs/AI_BATCH_POLICY_0_56_162.md)

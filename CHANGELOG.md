@@ -1,3 +1,7 @@
+## 0.56.163 — generation-gate video AI staging (unreleased)
+
+- Apply the indexing generation gate to staging replacement, stale frame cleanup and frame inserts. Verify that the expected staged source still owns frame inserts and final publication. [Scope and verification](docs/VIDEO_AI_STAGE_FENCE_0_56_163.md)
+
 ## 0.56.162 — refresh manual AI batch policy (unreleased)
 
 - Check the saved AI opt-in, workspace, root and exclusions after startup and image admission. Stop a batch whose workspace scope has changed, and reject newly excluded paths before inference or cache access. [Scope and verification](docs/AI_BATCH_POLICY_0_56_162.md)

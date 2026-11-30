@@ -87,6 +87,28 @@ impl Fixture {
         }
         .stage(&mut self.db)
     }
+    fn prepare_replacement(&mut self) -> Result<PreparedVideoPublication<'_>, String> {
+        VideoPublication {
+            root: &self.root,
+            path: &self.path,
+            modified: self.modified,
+            bytes: self.bytes,
+            model: "new",
+            version: "replacement-version",
+        }
+        .prepare_work(&mut self.db)
+    }
+    fn stage_frame(&mut self) -> Result<PreparedVideoPublication<'_>, String> {
+        VideoPublication {
+            root: &self.root,
+            path: &self.path,
+            modified: self.modified,
+            bytes: self.bytes,
+            model: "new",
+            version: &self.version,
+        }
+        .stage_frame(&mut self.db, 2, 2., (0, [0; 3]), None)
+    }
     fn assert_rolled_back(&self) {
         let rows: (i64, Vec<u8>) = self
             .db
@@ -227,4 +249,88 @@ fn empty_representative_set_preserves_previous_video_publication() {
         .unwrap();
     assert!(fixture.stage().err().unwrap().contains("No representative"));
     fixture.assert_rolled_back();
+}
+
+#[test]
+fn obsolete_replacement_preserves_staged_frames_and_ledger() {
+    let mut fixture = Fixture::new();
+    let (fence, invalidate) = crate::ai_index::test_generation_fence();
+    let replacement = fixture.prepare_replacement().unwrap();
+    invalidate();
+    assert!(!replacement.commit_if_current(&fence).unwrap());
+    fixture.assert_rolled_back();
+    let version: String = fixture
+        .db
+        .query_row("SELECT version FROM ai_staged_versions", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(version, fixture.version);
+}
+
+#[test]
+fn staged_frame_rolls_back_when_generation_is_busy_and_can_retry() {
+    let mut fixture = Fixture::new();
+    let (fence, _) = crate::ai_index::test_generation_fence();
+    let frame = fixture.stage_frame().unwrap();
+    assert!(!fence
+        .with_test_control_lock(|| frame.commit_if_current(&fence))
+        .unwrap());
+    fixture.assert_rolled_back();
+    assert!(fixture
+        .stage_frame()
+        .unwrap()
+        .commit_if_current(&fence)
+        .unwrap());
+    let work: i64 = fixture
+        .db
+        .query_row("SELECT COUNT(*) FROM video_frame_work", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(work, 3);
+    let published: i64 = fixture
+        .db
+        .query_row(
+            "SELECT COUNT(*) FROM video_frames WHERE model='new'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(published, 0);
+}
+
+#[test]
+fn changed_staging_version_rejects_frame_and_final_commits() {
+    let mut fixture = Fixture::new();
+    let (fence, _) = crate::ai_index::test_generation_fence();
+    assert!(fixture
+        .prepare_replacement()
+        .unwrap()
+        .commit_if_current(&fence)
+        .unwrap());
+    assert!(fixture
+        .stage_frame()
+        .err()
+        .unwrap()
+        .contains("Video staging changed"));
+    assert!(fixture
+        .stage()
+        .err()
+        .unwrap()
+        .contains("Video staging changed"));
+    let work: i64 = fixture
+        .db
+        .query_row("SELECT COUNT(*) FROM video_frame_work", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(work, 0);
+    assert!(crate::source_version::matches(
+        &fixture.db,
+        &fixture.root,
+        &fixture.path,
+        &fixture.old_version
+    )
+    .unwrap());
 }

@@ -215,25 +215,11 @@ impl IndexWorker {
         if current && crate::source_version::matches(&self.db, root, path, &version)? {
             return Ok(true);
         }
-        let staged: Option<String> = self
-            .db
-            .query_row(
-                "SELECT version FROM ai_staged_versions WHERE root=?1 AND path=?2",
-                params![root, path],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
-        if staged.as_deref() != Some(&version) {
-            let tx = self.db.transaction().map_err(|e| e.to_string())?;
-            tx.execute(
-                "DELETE FROM video_frame_work WHERE root=?1 AND path=?2",
-                params![root, path],
-            )
-            .map_err(|e| e.to_string())?;
-            tx.execute("INSERT INTO ai_staged_versions VALUES(?1,?2,?3) ON CONFLICT(root,path) DO UPDATE SET version=excluded.version", params![root,path,version]).map_err(|e| e.to_string())?;
-            fence.check()?;
-            tx.commit().map_err(|e| e.to_string())?;
+        if !publication
+            .prepare_work(&mut self.db)?
+            .commit_if_current(fence)?
+        {
+            return Ok(false);
         }
         if !self.plan.as_ref().is_some_and(|p| {
             p.root == root
@@ -260,7 +246,6 @@ impl IndexWorker {
             });
         }
         fence.check()?;
-        self.db.execute("DELETE FROM video_frame_work WHERE root=?1 AND path=?2 AND (modified!=?3 OR bytes!=?4 OR model!=?5)",params![root,path,modified,bytes,model]).map_err(|e|e.to_string())?;
         let next = self
             .db
             .query_row(
@@ -324,7 +309,12 @@ impl IndexWorker {
         crate::ai_index::verify_source(root, path, modified, bytes)?;
         crate::source_version::verify(root, path, &version)?;
         fence.check()?;
-        self.db.execute("INSERT OR REPLACE INTO video_frame_work VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",params![root,path,modified,bytes,model,next,seconds,sig.0 as i64,sig.1[0],sig.1[1],sig.1[2],vector]).map_err(|e|e.to_string())?;
+        if !publication
+            .stage_frame(&mut self.db, next, seconds, sig, vector)?
+            .commit_if_current(fence)?
+        {
+            return Ok(false);
+        }
         if next + 1 == plan.positions.len() {
             publication.stage(&mut self.db)?.commit_if_current(fence)
         } else {
@@ -351,6 +341,84 @@ impl PreparedVideoPublication<'_> {
     }
 }
 impl VideoPublication<'_> {
+    fn owns_staging(&self, db: &Connection) -> Result<bool, String> {
+        db.query_row(
+            "SELECT version FROM ai_staged_versions WHERE root=?1 AND path=?2",
+            params![self.root, self.path],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .map(|version| version.as_deref() == Some(self.version))
+        .map_err(|e| e.to_string())
+    }
+
+    fn require_staging(&self, db: &Connection) -> Result<(), String> {
+        if !self.owns_staging(db)? {
+            return Err("Video staging changed during AI indexing; retry the video".into());
+        }
+        Ok(())
+    }
+
+    fn prepare_work<'db>(
+        &self,
+        db: &'db mut Connection,
+    ) -> Result<PreparedVideoPublication<'db>, String> {
+        let tx = db.transaction().map_err(|e| e.to_string())?;
+        if self.owns_staging(&tx)? {
+            tx.execute(
+                "DELETE FROM video_frame_work WHERE root=?1 AND path=?2
+                 AND (modified!=?3 OR bytes!=?4 OR model!=?5)",
+                params![self.root, self.path, self.modified, self.bytes, self.model],
+            )
+            .map_err(|e| e.to_string())?;
+        } else {
+            tx.execute(
+                "DELETE FROM video_frame_work WHERE root=?1 AND path=?2",
+                params![self.root, self.path],
+            )
+            .map_err(|e| e.to_string())?;
+            tx.execute(
+                "INSERT INTO ai_staged_versions VALUES(?1,?2,?3)
+                 ON CONFLICT(root,path) DO UPDATE SET version=excluded.version",
+                params![self.root, self.path, self.version],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(PreparedVideoPublication { transaction: tx })
+    }
+
+    fn stage_frame<'db>(
+        &self,
+        db: &'db mut Connection,
+        index: usize,
+        seconds: f64,
+        (hash, [red, green, blue]): (u64, [u8; 3]),
+        vector: Option<Vec<u8>>,
+    ) -> Result<PreparedVideoPublication<'db>, String> {
+        let tx = db.transaction().map_err(|e| e.to_string())?;
+        self.require_staging(&tx)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO video_frame_work
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            params![
+                self.root,
+                self.path,
+                self.modified,
+                self.bytes,
+                self.model,
+                index,
+                seconds,
+                hash as i64,
+                red,
+                green,
+                blue,
+                vector
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(PreparedVideoPublication { transaction: tx })
+    }
+
     fn stage<'db>(&self, db: &'db mut Connection) -> Result<PreparedVideoPublication<'db>, String> {
         let Self {
             root,
@@ -362,6 +430,7 @@ impl VideoPublication<'_> {
         } = *self;
         crate::ai_index::verify_source(root, path, modified, bytes)?;
         let tx = db.transaction().map_err(|e| e.to_string())?;
+        self.require_staging(&tx)?;
         tx.execute(
             "DELETE FROM video_frames WHERE root=?1 AND path=?2",
             params![root, path],

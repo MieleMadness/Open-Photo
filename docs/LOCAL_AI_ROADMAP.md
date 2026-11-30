@@ -1,3 +1,7 @@
+## Generation-gated video AI staging in local 0.56.163
+
+Roadmap item 7 now extends the final publication gate to intermediate video writes. Prepared staging transactions roll back when their generation is obsolete or busy, preserving compatible resumable frames. The direct/manual cache commits and People grouping review are next. [Scope and verification](VIDEO_AI_STAGE_FENCE_0_56_163.md)
+
 ## Current manual AI batch policy for local 0.56.162
 
 Checklist item 6 pins the original workspace and rechecks durable authorization after admission. Policy reads are synchronized with in-process preference and exclusion updates. Individual exclusions apply before an image starts. Item 7 covers authorization at publication. [Scope and verification](AI_BATCH_POLICY_0_56_162.md)
