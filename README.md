@@ -1,3 +1,7 @@
+## Manual AI batch cancellation for local 0.56.161
+
+Native Semantic, OCR and People batch callers can reserve a job ID and cancel queued work. A batch reports how many images it skipped due to cancellation and preserves prior commits. [Command contract and verification](docs/AI_BATCH_CANCELLATION_0_56_161.md)
+
 ## Explicit AI compute policy — local 0.56.160
 
 OCR and People now request one ORT-managed intra-op thread with sequential graph execution, matching Gemma's conservative shipping CPU setting. Automatic mode retains DirectML first and CPU fallback. This may trade CPU throughput for a smaller compute pool; it does not cap whole-process CPU use. See [scope and verification](docs/AI_COMPUTE_POLICY_0_56_160.md).

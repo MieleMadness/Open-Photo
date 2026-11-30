@@ -1,3 +1,4 @@
+mod ai_batch;
 mod ai_embeddings;
 mod ai_faces;
 mod ai_gemma;
@@ -1425,6 +1426,8 @@ pub fn run() {
             ai_index::retry_ai_index,
             ai_embeddings::ai_embedding_status,
             ai_embeddings::ai_find_similar_by_photo,
+            ai_batch::start_manual_ai_batch,
+            ai_batch::cancel_manual_ai_batch,
             ai_embeddings::ai_index_semantic_batch,
             ai_embeddings::ai_index_semantic_image,
             ai_embeddings::ai_search_semantic_text,

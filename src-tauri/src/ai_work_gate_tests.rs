@@ -26,7 +26,7 @@ fn retained_batches_share_one_slot_without_blocking_foreground() {
                 false
             })
             .unwrap();
-        let _startup = batch.batch_unit().unwrap();
+        let _startup = batch.batch_unit(|| false).unwrap();
         loaded_tx.send(()).unwrap();
     });
     waiting_rx.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -97,7 +97,7 @@ fn partial_model_failure_and_unwind_drop_models_before_residency() {
         let dropped = Arc::new(AtomicBool::new(false));
         let load = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _residency = gate.retained(|| false).unwrap();
-            let _startup = gate.batch_unit().unwrap();
+            let _startup = gate.batch_unit(|| false).unwrap();
             let _partial = PartialModels(gate.clone(), dropped.clone());
             if panic {
                 panic!("synthetic partial model panic");
@@ -251,7 +251,8 @@ fn direct_commands_validate_and_queue_without_premature_work() {
             assert!(crate::ai_embeddings::ai_index_semantic_batch(
                 "unused".into(),
                 vec![],
-                Some("cuda".into())
+                Some("cuda".into()),
+                None
             )
             .await
             .err()
@@ -260,7 +261,8 @@ fn direct_commands_validate_and_queue_without_premature_work() {
             assert!(crate::ai_ocr::ai_index_ocr_batch(
                 "unused".into(),
                 vec![],
-                Some("cuda".into())
+                Some("cuda".into()),
+                None
             )
             .await
             .err()
@@ -269,7 +271,8 @@ fn direct_commands_validate_and_queue_without_premature_work() {
             assert!(crate::ai_faces::ai_index_faces_batch(
                 "unused".into(),
                 vec![],
-                Some("cuda".into())
+                Some("cuda".into()),
+                None
             )
             .await
             .err()
@@ -421,14 +424,14 @@ fn batch_startup_and_image_transactions_yield_to_registered_foreground_work() {
     let worker = std::thread::spawn(move || {
         let mut db = rusqlite::Connection::open_in_memory().unwrap();
         {
-            let _startup = batch.batch_unit().unwrap();
+            let _startup = batch.batch_unit(|| false).unwrap();
             db.execute_batch("CREATE TABLE results(image INTEGER);")
                 .unwrap();
             startup_tx.send(()).unwrap();
             start_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         }
         for image in 0..2 {
-            let _unit = batch.batch_unit().unwrap();
+            let _unit = batch.batch_unit(|| false).unwrap();
             let tx = db.transaction().unwrap();
             tx.execute("INSERT INTO results VALUES(?1)", [image])
                 .unwrap();
@@ -482,7 +485,7 @@ fn detached_batch_worker_retains_its_active_unit_permit() {
     let (started_tx, started_rx) = mpsc::channel();
     let (finish_tx, finish_rx) = mpsc::channel();
     let task = tauri::async_runtime::spawn_blocking(move || {
-        let _unit = batch.batch_unit().unwrap();
+        let _unit = batch.batch_unit(|| false).unwrap();
         started_tx.send(()).unwrap();
         finish_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     });
@@ -497,6 +500,75 @@ fn detached_batch_worker_retains_its_active_unit_permit() {
             .unwrap();
         drop(permit);
     });
+}
+
+#[test]
+fn cancelled_manual_waits_exit_while_the_current_owner_still_holds_admission() {
+    let gate = Gate::default();
+    for waiting_for_residency in [true, false] {
+        let cancel = AtomicBool::new(false);
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (finished_tx, finished_rx) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let _resident = gate.retained.clone().try_lock_owned().unwrap();
+            let _inference = gate.mutex.clone().try_lock_owned().unwrap();
+            let gate = &gate;
+            let cancel = &cancel;
+            scope.spawn(move || {
+                let waiting = AtomicBool::new(false);
+                let cancelled = || {
+                    if !waiting.swap(true, Ordering::SeqCst) {
+                        entered_tx.send(()).unwrap();
+                    }
+                    cancel.load(Ordering::SeqCst)
+                };
+                let permit = if waiting_for_residency {
+                    gate.retained(cancelled)
+                } else {
+                    gate.batch_unit(cancelled)
+                };
+                finished_tx.send(permit.is_none()).unwrap();
+            });
+            entered_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            cancel.store(true, Ordering::SeqCst);
+            assert!(finished_rx.recv_timeout(Duration::from_secs(3)).unwrap());
+        });
+    }
+}
+
+#[test]
+fn cancellation_keeps_committed_results_and_does_not_admit_the_next_image() {
+    let gate = Gate::default();
+    let cancel = AtomicBool::new(false);
+    let cancelled = || cancel.load(Ordering::SeqCst);
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE results(image INTEGER);")
+        .unwrap();
+
+    let _resident = gate.retained(cancelled).unwrap();
+    let first = gate.batch_unit(cancelled).unwrap();
+    let transaction = db.transaction().unwrap();
+    transaction
+        .execute("INSERT INTO results VALUES(1)", [])
+        .unwrap();
+    transaction.commit().unwrap();
+    drop(first);
+
+    let second = gate.batch_unit(cancelled).unwrap();
+    let transaction = db.transaction().unwrap();
+    transaction
+        .execute("INSERT INTO results VALUES(2)", [])
+        .unwrap();
+    cancel.store(true, Ordering::SeqCst);
+    assert!(gate.mutex.clone().try_lock_owned().is_err());
+    transaction.commit().unwrap();
+    drop(second);
+    assert!(gate.batch_unit(cancelled).is_none());
+    assert!(gate.retained.clone().try_lock_owned().is_err());
+    let count = db.query_row("SELECT COUNT(*) FROM results", [], |row| {
+        row.get::<_, usize>(0)
+    });
+    assert_eq!(count.unwrap(), 2);
 }
 
 #[test]

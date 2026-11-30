@@ -204,6 +204,7 @@ fn index_semantic_image_blocking(
 #[derive(Serialize)]
 pub struct BatchEmbeddingResult {
     requested: usize,
+    cancelled: usize,
     indexed: usize,
     skipped: usize,
     failed: usize,
@@ -214,24 +215,30 @@ fn index_semantic_batch_blocking(
     root: String,
     paths: Vec<String>,
     device: Option<String>,
+    batch: crate::ai_batch::Batch,
 ) -> Result<BatchEmbeddingResult, String> {
-    let _residency =
-        crate::ai_work_gate::retained(|| false).ok_or("AI batch residency cancelled")?;
-    let startup = crate::ai_work_gate::batch_unit()?;
-    let mut session = crate::ai_inference::semantic_image_session(device.as_deref())?;
-    let model_key = session.model_key();
-    let db = database()?;
-    drop(startup);
     let mut result = BatchEmbeddingResult {
         requested: paths.len(),
+        cancelled: 0,
         indexed: 0,
         skipped: 0,
         failed: 0,
         errors: Vec::new(),
     };
+    let Some((_residency, startup)) = batch.start() else {
+        result.cancelled = result.requested;
+        return Ok(result);
+    };
+    let mut session = crate::ai_inference::semantic_image_session(device.as_deref())?;
+    let model_key = session.model_key();
+    let db = database()?;
+    drop(startup);
 
-    for path in paths {
-        let _unit = crate::ai_work_gate::batch_unit()?;
+    for (index, path) in paths.into_iter().enumerate() {
+        let Some(_unit) = batch.unit() else {
+            result.cancelled = result.requested - index;
+            break;
+        };
         let source = match crate::safe_media_path(&root, &path) {
             Ok(source) => source,
             Err(error) => {
@@ -300,15 +307,19 @@ pub async fn ai_index_semantic_batch(
     root: String,
     paths: Vec<String>,
     device: Option<String>,
+    job_id: Option<String>,
 ) -> Result<BatchEmbeddingResult, String> {
     crate::ai_runtime::normalized_device(device.as_deref())?;
+    let batch = crate::ai_batch::Batch::claim(job_id.as_deref())?;
     crate::ai_index::require_allowed(&root, &paths)?;
     if paths.is_empty() || paths.len() > 5000 {
         return Err("Select between 1 and 5,000 photos per AI indexing batch".into());
     }
-    tauri::async_runtime::spawn_blocking(move || index_semantic_batch_blocking(root, paths, device))
-        .await
-        .map_err(|e| format!("AI indexing worker failed: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        index_semantic_batch_blocking(root, paths, device, batch)
+    })
+    .await
+    .map_err(|e| format!("AI indexing worker failed: {e}"))?
 }
 
 pub(crate) fn decode_f32(bytes: &[u8]) -> Result<Vec<f32>, String> {

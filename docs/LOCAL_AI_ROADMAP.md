@@ -1,3 +1,7 @@
+## Manual AI batch cancellation for local 0.56.161
+
+Checklist item 5 adds a cancellable native job ID to the Semantic, OCR and People batch commands. Cancellation covers both admission waits and later image units. Each admitted unit keeps its existing model and transaction ownership through completion. [Command contract and verification](AI_BATCH_CANCELLATION_0_56_161.md)
+
 ## Explicit ORT compute policy — local 0.56.160
 
 Checklist item 4 sets OCR/People's shared session builder to one intra-op thread, one inter-op thread and sequential execution, retaining independent/non-spinning pools and provider selection. Gemma keeps its existing one-thread shipping policy. Verify the actual linked runtime and bundled synthetic inference; keep provider-owned/OpenMP work and installed throughput/utilization acceptance distinct. See [scope and evidence](AI_COMPUTE_POLICY_0_56_160.md).

@@ -41,6 +41,7 @@ pub struct FaceDetection {
 #[derive(Serialize)]
 pub struct FaceIndexResult {
     requested: usize,
+    cancelled: usize,
     indexed_images: usize,
     skipped_images: usize,
     failed_images: usize,
@@ -729,25 +730,31 @@ fn index_batch_blocking(
     root: String,
     paths: Vec<String>,
     device: Option<String>,
+    batch: crate::ai_batch::Batch,
 ) -> Result<FaceIndexResult, String> {
-    let _residency =
-        crate::ai_work_gate::retained(|| false).ok_or("AI batch residency cancelled")?;
-    let startup = crate::ai_work_gate::batch_unit()?;
-    let (mut detector, mut embedder, detector_key, embedder_key) =
-        face_sessions(device.as_deref())?;
-    let mut db = database()?;
-    drop(startup);
     let mut result = FaceIndexResult {
         requested: paths.len(),
+        cancelled: 0,
         indexed_images: 0,
         skipped_images: 0,
         failed_images: 0,
         faces: 0,
         errors: Vec::new(),
     };
+    let Some((_residency, startup)) = batch.start() else {
+        result.cancelled = result.requested;
+        return Ok(result);
+    };
+    let (mut detector, mut embedder, detector_key, embedder_key) =
+        face_sessions(device.as_deref())?;
+    let mut db = database()?;
+    drop(startup);
 
-    for path in paths {
-        let _unit = crate::ai_work_gate::batch_unit()?;
+    for (index, path) in paths.into_iter().enumerate() {
+        let Some(_unit) = batch.unit() else {
+            result.cancelled = result.requested - index;
+            break;
+        };
         let source = match crate::safe_media_path(&root, &path) {
             Ok(source) => source,
             Err(error) => {
@@ -827,15 +834,17 @@ pub async fn ai_index_faces_batch(
     root: String,
     paths: Vec<String>,
     device: Option<String>,
+    job_id: Option<String>,
 ) -> Result<FaceIndexResult, String> {
     crate::ai_runtime::normalized_device(device.as_deref())?;
+    let batch = crate::ai_batch::Batch::claim(job_id.as_deref())?;
     crate::ai_index::require_allowed(&root, &paths)?;
     if paths.is_empty() || paths.len() > MAX_BATCH {
         return Err(format!(
             "Select between 1 and {MAX_BATCH} photos per People indexing batch"
         ));
     }
-    tauri::async_runtime::spawn_blocking(move || index_batch_blocking(root, paths, device))
+    tauri::async_runtime::spawn_blocking(move || index_batch_blocking(root, paths, device, batch))
         .await
         .map_err(|e| format!("People indexing worker failed: {e}"))?
 }

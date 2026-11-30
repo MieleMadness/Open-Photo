@@ -1,3 +1,7 @@
+## 0.56.161 — manual AI batch cancellation (unreleased)
+
+- Add cancellable job IDs for existing Semantic, OCR and People batch commands. Cancel queued startup and later images while allowing an admitted unit to finish. Report cancelled images alongside existing counts. [Command contract and verification](docs/AI_BATCH_CANCELLATION_0_56_161.md)
+
 ## 0.56.160 — explicit OCR/People compute policy (unreleased)
 
 - Request one intra-op thread, one inter-op thread and sequential graph execution in the common OCR/People session builder. Preserve shared idle-pool settings, DirectML-first Automatic selection and CPU fallback. Gemma's existing shipping thread setting is unchanged.

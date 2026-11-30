@@ -2,13 +2,13 @@
 
 This is the forward execution order requested by the owner. The starting point is local 0.56.157 (`c22852f`); older roadmap entries remain historical evidence. Each number is a deliverable or acceptance batch, not a patch count or equal estimate of effort. A number is complete only when its documented scope is verified. New discoveries are recorded under the relevant number; changes to the sequence must be explicit.
 
-Current: **5 of 20 in progress (manual-batch command/cancellation ownership review; implementation pending)**. **4 of 20 complete.** Latest verified local checkpoint: 0.56.160. Completion is a count of checklist deliverables, not a percentage estimate of project effort.
+**5 of 20 complete. Item 6 is in policy review.** Latest verified local checkpoint is **0.56.161**. The count tracks verified checklist deliverables.
 
 ## Progress at a glance
 
 | ✅ Verified | 🟡 In progress | ⬜ Pending |
 | --- | --- | --- |
-| **1–4** · AI session audit, worker replacement, retained model limits and CPU compute policy | **5** · Manual-batch cancellation | **6–20** · Policy freshness, publication safety, AI quality, Offline, cleanup, video, vault and Windows release acceptance |
+| **1–5** · AI session audit, worker replacement, retained model limits, CPU policy and batch cancellation | **6** · Refresh batch workspace and exclusion policy | **7–20** · Publication safety, AI quality, Offline, cleanup, video, vault and Windows release acceptance |
 
 ## Numbered checklist
 
@@ -16,8 +16,8 @@ Current: **5 of 20 in progress (manual-batch command/cancellation ownership revi
 2. **Complete — release old background models before replacement.** Destruction-order and cancellation/retry regressions passed within 896 native tests; Clippy and formatting passed. See the [local evidence](AI_WORKER_REPLACEMENT_0_56_158.md).
 3. **Complete — bound retained AI sessions.** Automatic photo/video indexing and manual semantic/OCR/People batches share one retained-group slot; foreground work keeps independent inference admission. At most one retained plus one foreground group in audited paths. Passed 901 native and 38 frontend tests, TypeScript, Clippy and formatting. This is a count/lifetime bound; byte-level/installed resource acceptance remains open. See [scope and evidence](AI_RETAINED_RESIDENCY_0_56_159.md).
 4. **Complete — settle active AI CPU policy.** OCR/People request one intra-op thread, one inter-op thread and sequential execution. Verified the linked runtime, 902 native tests, generated bundled CPU inference, partial-run resource observations, Clippy and formatting. This is an ORT-managed policy, not a whole-process CPU cap; representative/installed resource acceptance remains pending. See [scope and evidence](AI_COMPUTE_POLICY_0_56_160.md).
-5. **In progress — complete manual-batch cancellation.** Native command/request ownership review started; no production frontend batch callers found. Next: add explicit request cancellation to queued/new units safely while preserving committed results and worker ownership. Active native calls remain non-preemptive unless separately supported and verified.
-6. **Pending — refresh batch exclusions and workspace policy.** Prevent later images from starting under obsolete workspace, opt-in or folder rules; do not hold database transactions while waiting.
+5. **Complete — complete manual-batch cancellation.** Semantic, OCR and People batch commands accept a single-use cancellation ID, preserve committed rows and report how many images did not start. Verified 907 native tests, Clippy and formatting. [Command contract and evidence](AI_BATCH_CANCELLATION_0_56_161.md)
+6. **In progress — refresh batch exclusions and workspace policy.** The batch commands currently authorize paths once before waiting for admission. Review the startup and per-image admission boundaries so later work uses current workspace membership, AI opt-in and folder exclusions. Keep gate waits free of database transactions.
 7. **Pending — review remaining AI publication paths.** Address direct/manual writes, People grouping and intermediate video staging with appropriate ownership/generation checks; preserve reviewed identities.
 8. **Pending — validate Gemma retrieval quality.** Compare representative authorized 512/768 retrieval cases and document tradeoffs. Synthetic vector parity alone does not close this item.
 9. **Pending — validate People and OCR quality.** Review representative face/grouping thresholds and English text cases; keep ambiguous identities separate.
