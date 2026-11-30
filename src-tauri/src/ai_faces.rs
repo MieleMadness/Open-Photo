@@ -585,6 +585,50 @@ fn process_image_checked(
     Ok((modified, faces))
 }
 
+#[cfg(test)]
+pub(crate) fn quality_report(
+    root: &Path,
+    fixtures: &[&crate::ai_quality_tests::QualityFixture],
+) -> Result<serde_json::Value, String> {
+    let (mut detector, mut embedder, detector_key, embedder_key) = face_sessions(Some("cpu"))?;
+    let mut observations = Vec::new();
+    let mut embeddings = Vec::new();
+    for fixture in fixtures {
+        let subject = fixture
+            .subject
+            .as_deref()
+            .ok_or("Missing reference identity")?;
+        let path = root.join(&fixture.file);
+        let (_, faces) = process_image(
+            &mut detector,
+            &mut embedder,
+            root.to_str().unwrap(),
+            path.to_str().unwrap(),
+        )?;
+        observations.push(serde_json::json!({"id": fixture.id, "faces": faces.len()}));
+        if let [face] = faces.as_slice() {
+            embeddings.push((&fixture.id, subject, face.embedding.clone()));
+        }
+    }
+    let mut pairs = Vec::new();
+    for (index, (left, left_subject, left_vector)) in embeddings.iter().enumerate() {
+        for (right, right_subject, right_vector) in &embeddings[index + 1..] {
+            let similarity = cosine_similarity(left_vector, right_vector);
+            if !similarity.is_finite() {
+                return Err("Nonfinite face similarity".into());
+            }
+            pairs.push(serde_json::json!({
+                "left": left, "right": right, "sameReferenceIdentity": left_subject == right_subject,
+                "similarity": similarity, "passesThreshold": similarity >= PEOPLE_COSINE_THRESHOLD
+            }));
+        }
+    }
+    Ok(serde_json::json!({
+        "detectorKey": detector_key, "embedderKey": embedder_key,
+        "threshold": PEOPLE_COSINE_THRESHOLD, "observations": observations, "pairs": pairs
+    }))
+}
+
 fn index_state_is_current(
     db: &Connection,
     root: &str,

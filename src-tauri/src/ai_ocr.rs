@@ -690,6 +690,48 @@ pub(crate) fn bundled_inference_acceptance() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+pub(crate) fn quality_report(
+    root: &Path,
+    fixtures: &[&crate::ai_quality_tests::QualityFixture],
+) -> Result<serde_json::Value, String> {
+    let (mut detector, mut recognizer, detector_key, recognizer_key) = sessions(Some("cpu"))?;
+    let mut observations = Vec::new();
+    for fixture in fixtures {
+        let expected = fixture
+            .expected
+            .as_ref()
+            .ok_or("Missing OCR reference tokens")?;
+        let path = root.join(&fixture.file);
+        let (_, regions) = process_photo(
+            &mut detector,
+            &mut recognizer,
+            root.to_str().unwrap(),
+            path.to_str().unwrap(),
+        )?;
+        let recognized: Vec<_> = regions.iter().map(|region| region.text.as_str()).collect();
+        let words: std::collections::HashSet<_> = recognized
+            .iter()
+            .flat_map(|line| line.split_whitespace())
+            .map(|word| {
+                word.trim_matches(|c: char| !c.is_ascii_alphanumeric())
+                    .to_ascii_uppercase()
+            })
+            .collect();
+        let missing: Vec<_> = expected
+            .iter()
+            .filter(|word| !words.contains(*word))
+            .collect();
+        observations.push(serde_json::json!({
+            "id": fixture.id, "expected": expected, "recognized": recognized, "missing": missing
+        }));
+    }
+    Ok(serde_json::json!({
+        "detectorKey": detector_key, "recognizerKey": recognizer_key, "observations": observations
+    }))
+}
+
 #[tauri::command]
 pub fn ai_search_ocr(
     roots: Vec<String>,

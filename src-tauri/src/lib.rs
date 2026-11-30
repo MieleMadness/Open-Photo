@@ -7,6 +7,8 @@ mod ai_inference;
 mod ai_models;
 mod ai_ocr;
 mod ai_preprocess;
+#[cfg(test)]
+mod ai_quality_tests;
 mod ai_runtime;
 mod ai_text;
 mod ai_validation;

@@ -2,13 +2,13 @@
 
 This is the forward execution order requested by the owner. The starting point is local 0.56.157 (`c22852f`); older roadmap entries remain historical evidence. Each number is a deliverable or acceptance batch, not a patch count or equal estimate of effort. A number is complete only when its documented scope is verified. New discoveries are recorded under the relevant number; changes to the sequence must be explicit.
 
-**7 of 20 complete. Item 8 is in retrieval evaluation.** Latest verified local checkpoint is **0.56.164**.
+**8 of 20 complete. Item 9 is in quality evaluation.** Latest verified app checkpoint is **0.56.164**.
 
 ## Progress at a glance
 
 | ✅ Verified | 🟡 In progress | ⬜ Pending |
 | --- | --- | --- |
-| **1–7** · AI session ownership, CPU policy, batch safeguards and publication | **8** · 512/768 Gemma retrieval quality | **9–20** · People and OCR quality, GPU, Offline, cleanup, video, vault and Windows release acceptance |
+| **1–8** · AI session ownership, CPU policy, batch safeguards, publication and Gemma retrieval | **9** · People grouping and English OCR quality | **10–20** · GPU, Offline, cleanup, video, vault and Windows release acceptance |
 
 ## Numbered checklist
 
@@ -19,8 +19,8 @@ This is the forward execution order requested by the owner. The starting point i
 5. **Complete — complete manual-batch cancellation.** Semantic, OCR and People batch commands accept a single-use cancellation ID, preserve committed rows and report how many images did not start. Verified 907 native tests, Clippy and formatting. [Command contract and evidence](AI_BATCH_CANCELLATION_0_56_161.md)
 6. **Complete — refresh batch exclusions and workspace policy.** Manual batches recheck workspace, opt-in, root and exclusions after startup and image admission. Passed 107 focused AI tests, 2 settings tests, Clippy and formatting. [Scope and verification](AI_BATCH_POLICY_0_56_162.md)
 7. **Complete — review remaining AI publication paths.** Intermediate video staging uses the generation gate. Direct and manual cache commits and People grouping verify the saved workspace policy revision before committing. The bundled video resume test, 916 native tests, 100 focused frontend tests, TypeScript and Clippy passed. [Video staging verification](VIDEO_AI_STAGE_FENCE_0_56_163.md) · [Workspace publication verification](AI_WORKSPACE_PUBLICATION_0_56_164.md)
-8. **In progress — validate Gemma retrieval quality.** On 12 generated-image queries, 512 and 768 dimensions had identical first results and relevance metrics. Two third-place distractors changed. A representative, authorized corpus is required for acceptance. [Comparison and acceptance scope](GEMMA_RETRIEVAL_512_768.md)
-9. **Pending — validate People and OCR quality.** Review representative face/grouping thresholds and English text cases; keep ambiguous identities separate.
+8. **Complete — validate Gemma retrieval quality.** Compared both dimensions on 32 licensed photos and 16 frozen queries. Hit@1 was 16/16 and mean Recall@3 was 0.9063 for both. Two first results changed among relevant photos. [Comparison and storage tradeoff](GEMMA_RETRIEVAL_512_768.md)
+9. **In progress — validate People and OCR quality.** At the current cutoff, the initial portrait probe matched 3 of 3 same-person pairs and kept 12 different-person pairs apart. English OCR recognized regions in all four fixtures but often dropped spaces. Broaden both samples and investigate the OCR errors before tuning. [Initial quality evidence](AI_PEOPLE_OCR_QUALITY.md)
 10. **Pending — validate Windows GPU behavior.** Check supported providers, CPU fallback and numerical/quality tolerances; retain Gemma CPU-only status until its GPU path is implemented and accepted or explicitly excluded from V1.
 11. **Pending — adopt the shared native engine in Offline.** Use a pinned adapter and shared implementation while preserving each app's source/privacy boundaries; do not publish packages incidentally.
 12. **Pending — verify Offline migration and isolation.** Keep encrypted storage, old vector spaces, rollback and independent app acceptance intact.
