@@ -115,6 +115,33 @@ fn direct_commands_validate_and_queue_without_premature_work() {
     let active = global().mutex.clone().try_lock_owned().unwrap();
     runtime().block_on(async {
         tokio::time::timeout(Duration::from_secs(2), async {
+            assert!(crate::ai_embeddings::ai_index_semantic_batch(
+                "unused".into(),
+                vec![],
+                Some("cuda".into())
+            )
+            .await
+            .err()
+            .unwrap()
+            .contains("preference"));
+            assert!(crate::ai_ocr::ai_index_ocr_batch(
+                "unused".into(),
+                vec![],
+                Some("cuda".into())
+            )
+            .await
+            .err()
+            .unwrap()
+            .contains("preference"));
+            assert!(crate::ai_faces::ai_index_faces_batch(
+                "unused".into(),
+                vec![],
+                Some("cuda".into())
+            )
+            .await
+            .err()
+            .unwrap()
+            .contains("preference"));
             assert!(
                 crate::ai_text::ai_run_semantic_text(" ".into(), Some("cpu".into()))
                     .await
@@ -246,6 +273,96 @@ fn direct_admission_remains_owned_through_sqlite_publication() {
         commit_tx.send(()).unwrap();
         assert_eq!(request.await.unwrap(), 2);
         assert!(gate.mutex.clone().try_lock_owned().is_ok());
+    });
+}
+
+#[test]
+fn batch_startup_and_image_transactions_yield_to_registered_foreground_work() {
+    let gate = Arc::new(Gate::default());
+    let batch = gate.clone();
+    let (startup_tx, startup_rx) = mpsc::channel();
+    let (start_tx, start_rx) = mpsc::channel();
+    let (first_tx, first_rx) = mpsc::channel();
+    let (finish_tx, finish_rx) = mpsc::channel();
+    let (second_tx, second_rx) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        {
+            let _startup = batch.batch_unit().unwrap();
+            db.execute_batch("CREATE TABLE results(image INTEGER);")
+                .unwrap();
+            startup_tx.send(()).unwrap();
+            start_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        for image in 0..2 {
+            let _unit = batch.batch_unit().unwrap();
+            let tx = db.transaction().unwrap();
+            tx.execute("INSERT INTO results VALUES(?1)", [image])
+                .unwrap();
+            if image == 0 {
+                first_tx.send(()).unwrap();
+                finish_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            } else {
+                second_tx.send(()).unwrap();
+            }
+            tx.commit().unwrap();
+        }
+        db.query_row("SELECT COUNT(*) FROM results", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    });
+    startup_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    runtime().block_on(async {
+        let mut foreground = Box::pin(gate.foreground(|| false));
+        assert!(foreground
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending());
+        start_tx.send(()).unwrap();
+        let foreground = tokio::time::timeout(Duration::from_secs(3), foreground)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(first_rx.try_recv().is_err());
+        drop(foreground);
+        first_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let mut next = Box::pin(gate.foreground(|| false));
+        assert!(next
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending());
+        finish_tx.send(()).unwrap();
+        let next = tokio::time::timeout(Duration::from_secs(3), next)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(second_rx.try_recv().is_err());
+        drop(next);
+        second_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    });
+    assert_eq!(worker.join().unwrap(), 2);
+}
+
+#[test]
+fn detached_batch_worker_retains_its_active_unit_permit() {
+    let gate = Arc::new(Gate::default());
+    let batch = gate.clone();
+    let (started_tx, started_rx) = mpsc::channel();
+    let (finish_tx, finish_rx) = mpsc::channel();
+    let task = tauri::async_runtime::spawn_blocking(move || {
+        let _unit = batch.batch_unit().unwrap();
+        started_tx.send(()).unwrap();
+        finish_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    });
+    started_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    drop(task);
+    assert!(gate.mutex.clone().try_lock_owned().is_err());
+    finish_tx.send(()).unwrap();
+    runtime().block_on(async {
+        let permit = tokio::time::timeout(Duration::from_secs(3), gate.foreground(|| false))
+            .await
+            .unwrap()
+            .unwrap();
+        drop(permit);
     });
 }
 

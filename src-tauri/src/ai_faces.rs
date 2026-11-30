@@ -730,9 +730,11 @@ fn index_batch_blocking(
     paths: Vec<String>,
     device: Option<String>,
 ) -> Result<FaceIndexResult, String> {
+    let startup = crate::ai_work_gate::batch_unit()?;
     let (mut detector, mut embedder, detector_key, embedder_key) =
         face_sessions(device.as_deref())?;
     let mut db = database()?;
+    drop(startup);
     let mut result = FaceIndexResult {
         requested: paths.len(),
         indexed_images: 0,
@@ -743,6 +745,7 @@ fn index_batch_blocking(
     };
 
     for path in paths {
+        let _unit = crate::ai_work_gate::batch_unit()?;
         let source = match crate::safe_media_path(&root, &path) {
             Ok(source) => source,
             Err(error) => {
@@ -823,6 +826,7 @@ pub async fn ai_index_faces_batch(
     paths: Vec<String>,
     device: Option<String>,
 ) -> Result<FaceIndexResult, String> {
+    crate::ai_runtime::normalized_device(device.as_deref())?;
     crate::ai_index::require_allowed(&root, &paths)?;
     if paths.is_empty() || paths.len() > MAX_BATCH {
         return Err(format!(

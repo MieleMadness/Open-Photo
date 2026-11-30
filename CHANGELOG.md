@@ -1,3 +1,8 @@
+## 0.56.156 — per-image admission for AI batches (unreleased)
+
+- Share lower-priority admission across semantic/OCR/People batch initialization and each complete image unit. Release between images so registered foreground work runs before the next unit; retain admission through existing source checks, inference and publication.
+- Preserve session reuse, limits, source/exclusion policy and result/error counts. Validate device preferences before waiting. Add synchronized startup/image/transaction scheduling and detached-worker ownership tests. See [scope and evidence](docs/BATCH_AI_ADMISSION_0_56_156.md).
+
 ## 0.56.155 — shared admission for direct semantic commands (unreleased)
 
 - Admit `ai_index_semantic_image`, `ai_find_similar_by_photo` and `ai_search_semantic_text` through the existing foreground gate. Keep source/exclusion checks, inference/ranking and cache publication inside the blocking worker's permit lifetime, without changing IPC success contracts.

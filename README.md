@@ -1,3 +1,7 @@
+## Batch AI admission between images — local 0.56.156
+
+Semantic, OCR and People batches now admit startup separately and acquire a fresh shared permit for every image through its cache commit. Registered searches and one-shot commands can run before the next image starts. Sessions and batch result/error reporting remain reusable; this does not add manual-batch cancellation or a memory cap. See [scope and verification](docs/BATCH_AI_ADMISSION_0_56_156.md).
+
 ## Direct semantic command admission — local 0.56.155
 
 Single-image semantic indexing, photo similarity and legacy text search now share foreground admission with workspace search and the four one-shot AI commands. Their admitted blocking worker owns the slot through source checks, inference/cache reads and any cache commit. Batch scheduling remains separate. See [scope and verification](docs/SEMANTIC_COMMAND_ADMISSION_0_56_155.md).

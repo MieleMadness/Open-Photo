@@ -215,9 +215,11 @@ fn index_semantic_batch_blocking(
     paths: Vec<String>,
     device: Option<String>,
 ) -> Result<BatchEmbeddingResult, String> {
+    let startup = crate::ai_work_gate::batch_unit()?;
     let mut session = crate::ai_inference::semantic_image_session(device.as_deref())?;
     let model_key = session.model_key();
     let db = database()?;
+    drop(startup);
     let mut result = BatchEmbeddingResult {
         requested: paths.len(),
         indexed: 0,
@@ -227,6 +229,7 @@ fn index_semantic_batch_blocking(
     };
 
     for path in paths {
+        let _unit = crate::ai_work_gate::batch_unit()?;
         let source = match crate::safe_media_path(&root, &path) {
             Ok(source) => source,
             Err(error) => {
@@ -296,6 +299,7 @@ pub async fn ai_index_semantic_batch(
     paths: Vec<String>,
     device: Option<String>,
 ) -> Result<BatchEmbeddingResult, String> {
+    crate::ai_runtime::normalized_device(device.as_deref())?;
     crate::ai_index::require_allowed(&root, &paths)?;
     if paths.is_empty() || paths.len() > 5000 {
         return Err("Select between 1 and 5,000 photos per AI indexing batch".into());

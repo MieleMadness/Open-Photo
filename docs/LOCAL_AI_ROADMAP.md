@@ -1,8 +1,14 @@
+## Per-image AI batch admission — local 0.56.156
+
+Semantic/OCR/People batches now admit model/session/database startup separately, then reacquire a shared lower-priority slot per image through its cache commit. Registered foreground work takes priority at the next unit boundary. Sessions remain retained while waiting; this is not a session-memory cap or active-batch cancellation policy. See [scope and verification](BATCH_AI_ADMISSION_0_56_156.md).
+
+Next: aggregate CPU/host thread-pool/session-memory policy before Offline native-adapter adoption. Review manual-batch cancellation/exclusion freshness, separate People grouping writes and intermediate video staging. Representative 512/768 quality, GPU parity and installed release gates remain open.
+
 ## Direct semantic command admission — local 0.56.155
 
 Single-image embedding publication, photo similarity and legacy text search now join the shared foreground queue. Source checks, model work, ranking/cache reads and final direct cache commit remain within the worker-owned admission permit; IPC payloads and existing publication policy are unchanged. See [scope and verification](SEMANTIC_COMMAND_ADMISSION_0_56_155.md).
 
-Next: batch admission/fair scheduling between images, then aggregate CPU/host thread-pool/session-memory policy before Offline native-adapter adoption. Direct/manual publication remains outside background generation fencing. Separate People grouping/intermediate staging review, representative 512/768 quality and installed release gates remain open.
+The subsequent 0.56.156 checkpoint adds per-image batch admission. Aggregate CPU/host thread-pool/session-memory policy remains next before Offline native-adapter adoption. Direct/manual publication remains outside background generation fencing. Separate People grouping/intermediate staging review, representative 512/768 quality and installed release gates remain open.
 
 ## One-shot AI command admission — local 0.56.154
 

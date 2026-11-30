@@ -517,8 +517,10 @@ fn index_batch_blocking(
     paths: Vec<String>,
     device: Option<String>,
 ) -> Result<OcrBatchResult, String> {
+    let startup = crate::ai_work_gate::batch_unit()?;
     let (mut detector, mut recognizer, detector_key, recognizer_key) = sessions(device.as_deref())?;
     let db = database()?;
+    drop(startup);
     let mut result = OcrBatchResult {
         requested: paths.len(),
         indexed: 0,
@@ -528,6 +530,7 @@ fn index_batch_blocking(
         errors: Vec::new(),
     };
     for path in paths {
+        let _unit = crate::ai_work_gate::batch_unit()?;
         let source = match crate::safe_media_path(&root, &path) {
             Ok(source) => source,
             Err(error) => {
@@ -606,6 +609,7 @@ pub async fn ai_index_ocr_batch(
     paths: Vec<String>,
     device: Option<String>,
 ) -> Result<OcrBatchResult, String> {
+    crate::ai_runtime::normalized_device(device.as_deref())?;
     crate::ai_index::require_allowed(&root, &paths)?;
     if paths.is_empty() || paths.len() > MAX_BATCH {
         return Err(format!(

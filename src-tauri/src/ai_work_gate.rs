@@ -45,6 +45,11 @@ async fn lock_cancelled(
     }
 }
 impl Gate {
+    fn batch_unit(&self) -> Result<OwnedMutexGuard<()>, String> {
+        // Like background units, batches never queue ahead of registered foreground work.
+        self.background(|| false)
+            .ok_or_else(|| "AI batch admission cancelled".into())
+    }
     async fn run_direct<T: Send + 'static>(
         self: &Arc<Self>,
         work: impl FnOnce() -> Result<T, String> + Send + 'static,
@@ -112,6 +117,10 @@ pub(crate) async fn foreground(
 }
 pub(crate) fn background(cancelled: impl Fn() -> bool) -> Option<OwnedMutexGuard<()>> {
     global().background(cancelled)
+}
+/// Blocking-worker only. Keep the guard through a complete startup/image transaction unit.
+pub(crate) fn batch_unit() -> Result<OwnedMutexGuard<()>, String> {
+    global().batch_unit()
 }
 pub(crate) async fn direct<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
