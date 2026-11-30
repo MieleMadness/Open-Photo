@@ -518,7 +518,9 @@ fn index_batch_blocking(
     paths: Vec<String>,
     device: Option<String>,
     batch: crate::ai_batch::Batch,
+    workspace: String,
 ) -> Result<OcrBatchResult, String> {
+    use crate::ai_index::{ManualBatchPolicy, ManualImage};
     let mut result = OcrBatchResult {
         requested: paths.len(),
         cancelled: 0,
@@ -532,6 +534,14 @@ fn index_batch_blocking(
         result.cancelled = result.requested;
         return Ok(result);
     };
+    let policy = match ManualBatchPolicy::start(workspace, &root) {
+        Ok(policy) => policy,
+        Err(error) => {
+            result.failed = result.requested;
+            result.errors.push(error);
+            return Ok(result);
+        }
+    };
     let (mut detector, mut recognizer, detector_key, recognizer_key) = sessions(device.as_deref())?;
     let db = database()?;
     drop(startup);
@@ -540,12 +550,17 @@ fn index_batch_blocking(
             result.cancelled = result.requested - index;
             break;
         };
-        let source = match crate::safe_media_path(&root, &path) {
-            Ok(source) => source,
-            Err(error) => {
+        let source = match policy.image(&root, &path) {
+            ManualImage::Allowed(source) => source,
+            ManualImage::Rejected(error) => {
                 result.failed += 1;
                 result.errors.push(format!("{path}: {error}"));
                 continue;
+            }
+            ManualImage::Stop(error) => {
+                result.failed += result.requested - index;
+                result.errors.push(error);
+                break;
             }
         };
         let modified = match modified_unix(&source) {
@@ -621,15 +636,17 @@ pub async fn ai_index_ocr_batch(
 ) -> Result<OcrBatchResult, String> {
     crate::ai_runtime::normalized_device(device.as_deref())?;
     let batch = crate::ai_batch::Batch::claim(job_id.as_deref())?;
-    crate::ai_index::require_allowed(&root, &paths)?;
+    let workspace = crate::ai_index::ManualBatchPolicy::capture_workspace(&root, &paths)?;
     if paths.is_empty() || paths.len() > MAX_BATCH {
         return Err(format!(
             "Select between 1 and {MAX_BATCH} photos per OCR indexing batch"
         ));
     }
-    tauri::async_runtime::spawn_blocking(move || index_batch_blocking(root, paths, device, batch))
-        .await
-        .map_err(|e| format!("OCR indexing worker failed: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        index_batch_blocking(root, paths, device, batch, workspace)
+    })
+    .await
+    .map_err(|e| format!("OCR indexing worker failed: {e}"))?
 }
 
 #[tauri::command]

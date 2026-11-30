@@ -1,3 +1,7 @@
+## 0.56.162 — refresh manual AI batch policy (unreleased)
+
+- Check the saved AI opt-in, workspace, root and exclusions after startup and image admission. Stop a batch whose workspace scope has changed, and reject newly excluded paths before inference or cache access. [Scope and verification](docs/AI_BATCH_POLICY_0_56_162.md)
+
 ## 0.56.161 — manual AI batch cancellation (unreleased)
 
 - Add cancellable job IDs for existing Semantic, OCR and People batch commands. Cancel queued startup and later images while allowing an admitted unit to finish. Report cancelled images alongside existing counts. [Command contract and verification](docs/AI_BATCH_CANCELLATION_0_56_161.md)

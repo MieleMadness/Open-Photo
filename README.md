@@ -1,3 +1,7 @@
+## Current workspace policy for manual AI batches in local 0.56.162
+
+Manual Semantic, OCR and People batches recheck saved workspace policy after admission. Workspace and opt-in changes can stop later work, and new folder exclusions block affected images. [Scope and verification](docs/AI_BATCH_POLICY_0_56_162.md)
+
 ## Manual AI batch cancellation for local 0.56.161
 
 Native Semantic, OCR and People batch callers can reserve a job ID and cancel queued work. A batch reports how many images it skipped due to cancellation and preserves prior commits. [Command contract and verification](docs/AI_BATCH_CANCELLATION_0_56_161.md)

@@ -1,3 +1,7 @@
+## Current manual AI batch policy for local 0.56.162
+
+Checklist item 6 pins the original workspace and rechecks durable authorization after admission. Policy reads are synchronized with in-process preference and exclusion updates. Individual exclusions apply before an image starts. Item 7 covers authorization at publication. [Scope and verification](AI_BATCH_POLICY_0_56_162.md)
+
 ## Manual AI batch cancellation for local 0.56.161
 
 Checklist item 5 adds a cancellable native job ID to the Semantic, OCR and People batch commands. Cancellation covers both admission waits and later image units. Each admitted unit keeps its existing model and transaction ownership through completion. [Command contract and verification](AI_BATCH_CANCELLATION_0_56_161.md)

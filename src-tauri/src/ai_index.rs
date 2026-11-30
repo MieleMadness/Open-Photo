@@ -135,7 +135,9 @@ fn within(path: &str, parent: &str) -> bool {
     path == parent || path.starts_with(&(parent + "/"))
 }
 pub(crate) fn exclusions(workspace: &str) -> Result<Vec<String>, String> {
-    let db = db()?;
+    exclusions_from(&db()?, workspace)
+}
+fn exclusions_from(db: &Connection, workspace: &str) -> Result<Vec<String>, String> {
     let mut stmt = db
         .prepare("SELECT folder FROM exclusions WHERE workspace=?1")
         .map_err(|e| e.to_string())?;
@@ -149,6 +151,9 @@ pub(crate) fn exclusions(workspace: &str) -> Result<Vec<String>, String> {
 pub(crate) fn allowed(path: &str, excluded: &[String]) -> bool {
     !excluded.iter().any(|folder| within(path, folder))
 }
+
+mod manual_policy;
+pub(crate) use manual_policy::{manual_policy_guard, ManualBatchPolicy, ManualImage};
 pub(crate) fn verify_source(
     root: &str,
     path: &str,
@@ -676,6 +681,7 @@ pub fn ai_index_exclude(
     folder: String,
     excluded: bool,
 ) -> Result<(), String> {
+    let policy = manual_policy_guard()?;
     if !crate::user_data::workspace_roots(&workspace_id)?.contains(&folder) {
         return Err("Choose a registered workspace folder".into());
     }
@@ -702,6 +708,7 @@ pub fn ai_index_exclude(
         )
     }
     .map_err(|e| e.to_string())?;
+    drop(policy);
     if control
         .config
         .as_ref()

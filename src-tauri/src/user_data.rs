@@ -60,13 +60,16 @@ pub(crate) fn workspace_roots_from(db: &Connection, id: &str) -> Result<Vec<Stri
 }
 
 pub(crate) fn setting(key: &str) -> Result<Option<String>, String> {
+    setting_from(&database()?, key)
+}
+
+pub(crate) fn setting_from(db: &Connection, key: &str) -> Result<Option<String>, String> {
     use rusqlite::OptionalExtension;
-    database()?
-        .query_row("SELECT value FROM user_data WHERE key=?1", [key], |r| {
-            r.get(0)
-        })
-        .optional()
-        .map_err(|e| e.to_string())
+    db.query_row("SELECT value FROM user_data WHERE key=?1", [key], |r| {
+        r.get(0)
+    })
+    .optional()
+    .map_err(|e| e.to_string())
 }
 
 fn validate(key: &str, value: &str) -> Result<(), String> {
@@ -104,6 +107,7 @@ fn migrate(
 pub fn load_user_data(
     legacy: BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>, String> {
+    let _policy = crate::ai_index::manual_policy_guard()?;
     migrate(&mut database()?, legacy)
 }
 
@@ -126,6 +130,14 @@ pub fn save_user_data(app: tauri::AppHandle, key: String, value: String) -> Resu
 }
 pub(crate) fn save(key: String, value: String) -> Result<(), String> {
     validate(&key, &value)?;
+    let _policy = if matches!(
+        key.as_str(),
+        "openphoto.activeWorkspace" | "openphoto.workspaces" | "openphoto.ai.optin"
+    ) {
+        Some(crate::ai_index::manual_policy_guard()?)
+    } else {
+        None
+    };
     database()?
         .execute(
             "INSERT INTO user_data(key,value) VALUES(?1,?2)
