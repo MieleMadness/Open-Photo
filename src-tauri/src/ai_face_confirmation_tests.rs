@@ -39,11 +39,13 @@ pub(crate) fn quality_report(
         let mut kept_indices = Vec::new();
         let mut geometry_matches = 0;
         let mut same_keys = 0;
+        let mut retained = Vec::new();
         let rgb = image.to_rgb8();
         for (index, face) in primary.iter().enumerate() {
             let matched = best_overlap(face, &higher);
             if face.score >= CONFIDENCE_REQUIRING_CONFIRMATION || matched.is_some() {
                 kept_indices.push(index);
+                retained.push(face);
             }
             if let Some(candidate) = matched {
                 let original = face_embedding(&mut embedder, &aligned_crop(&rgb, face)?)?;
@@ -56,13 +58,46 @@ pub(crate) fn quality_report(
                 }
             }
         }
+        let additional_pass = primary
+            .iter()
+            .any(|face| face.score < CONFIDENCE_REQUIRING_CONFIRMATION);
+        let available_recovery: Vec<_> = higher
+            .iter()
+            .filter(|candidate| {
+                candidate.score >= CONFIDENCE_REQUIRING_CONFIRMATION
+                    && !primary
+                        .iter()
+                        .any(|face| iou(face, candidate) >= NMS_THRESHOLD)
+            })
+            .collect();
+        let recovered = if additional_pass {
+            available_recovery.as_slice()
+        } else {
+            &[]
+        };
+        let publication = if recovered.is_empty() {
+            None
+        } else {
+            Some(super::publication_tests::probe_reviewed_reindex(
+                root,
+                &path,
+                &embedder_key,
+                &rgb,
+                &mut embedder,
+                &retained,
+                recovered,
+            )?)
+        };
         observations.push(serde_json::json!({
             "id": fixture.id,
             "expectedFaces": fixture.expected_faces.unwrap_or(usize::from(fixture.subject.is_some())),
             "primary": primary,
             "higher": higher,
             "keptPrimaryIndices": kept_indices,
-            "additionalPassWouldRun": primary.iter().any(|face| face.score < CONFIDENCE_REQUIRING_CONFIRMATION),
+            "additionalPassWouldRun": additional_pass,
+            "availableRecovery": available_recovery,
+            "recovered": recovered,
+            "reviewedReindex": publication,
             "overlappingPrimaryBoxes": geometry_matches,
             "matchingKeyAfterReplacingGeometry": same_keys,
             "primaryMicros": primary_micros,

@@ -1,6 +1,6 @@
 ## Native People face resolution probe
 
-Item 9 compared the existing 320-pixel detector, a 640-pixel confirmation pass for low-confidence boxes, and direct 640-pixel detection. Confirmation filtered three false positives and preserved existing detection geometry. Direct 640-pixel detection recovered one distant face and changed the identity keys of all 34 matched boxes. The probe is test-only. [Results and remaining acceptance](AI_FACE_RESOLUTION_PROBE.md)
+Item 9 compared the existing 320-pixel detector, a 640-pixel confirmation and recovery pass for images with low-confidence boxes, and direct 640-pixel detection. Across 40 fixtures, scheduled recovery added three faces and removed four extra boxes. Reindexing the two images with additions kept all eight reviewed assignments. The holdout exposed an open case when the first pass returns zero faces. The recovery rule remains test-only. [Results and remaining acceptance](AI_FACE_RESOLUTION_PROBE.md)
 
 ## Wider OCR crops in local 0.56.166
 

@@ -90,6 +90,11 @@ pub(crate) fn database() -> Result<Connection, String> {
     connection
         .busy_timeout(std::time::Duration::from_secs(5))
         .map_err(|e| e.to_string())?;
+    initialize_database(&connection)?;
+    Ok(connection)
+}
+
+fn initialize_database(connection: &Connection) -> Result<(), String> {
     connection
         .execute_batch(
             "CREATE TABLE IF NOT EXISTS face_index_state (
@@ -135,8 +140,7 @@ pub(crate) fn database() -> Result<Connection, String> {
         face_key TEXT PRIMARY KEY, person_id TEXT NOT NULL REFERENCES people(id));",
         )
         .map_err(|e| e.to_string())?;
-    crate::source_version::initialize(&connection)?;
-    Ok(connection)
+    crate::source_version::initialize(connection)
 }
 
 fn modified_unix(path: &Path) -> Result<i64, String> {

@@ -1,5 +1,100 @@
 use super::*;
 
+pub(super) fn probe_reviewed_reindex(
+    root: &Path,
+    path: &Path,
+    embedder_key: &str,
+    rgb: &RgbImage,
+    embedder: &mut Session,
+    retained: &[&FaceDetection],
+    recovered: &[&FaceDetection],
+) -> Result<usize, String> {
+    let root = root.to_str().ok_or("Invalid fixture root")?;
+    let modified = modified_unix(path)?;
+    let path = path.to_str().ok_or("Invalid fixture path")?;
+    let version = crate::source_version::capture(root, path)?;
+    let mut db = Connection::open_in_memory().map_err(|e| e.to_string())?;
+    initialize_database(&db)?;
+    db.execute_batch(
+        "CREATE TEMP TABLE visible_media(root TEXT,path TEXT,modified_unix INTEGER,source_version TEXT)",
+    )
+    .map_err(|e| e.to_string())?;
+    db.execute(
+        "INSERT INTO visible_media VALUES(?1,?2,?3,?4)",
+        params![root, path, modified, version],
+    )
+    .map_err(|e| e.to_string())?;
+
+    let mut embed_faces = |detections: &[&FaceDetection]| -> Result<Vec<_>, String> {
+        detections
+            .iter()
+            .map(|&detection| {
+                Ok(FaceRecord {
+                    detection: detection.clone(),
+                    embedding: face_embedding(embedder, &aligned_crop(rgb, detection)?)?,
+                })
+            })
+            .collect()
+    };
+    let original = embed_faces(retained)?;
+    store_faces(
+        &mut db,
+        root,
+        path,
+        modified,
+        "320",
+        embedder_key,
+        &original,
+        &version,
+    )?;
+    let reviewed: Vec<_> = (0..original.len())
+        .map(|i| format!("reviewed-{i}"))
+        .collect();
+    for (record, person) in original.iter().zip(&reviewed) {
+        db.execute("INSERT INTO people VALUES(?1,?1)", [person])
+            .map_err(|e| e.to_string())?;
+        let key = face_key(embedder_key, &encode_f32(&record.embedding));
+        db.execute(
+            "INSERT INTO person_faces VALUES(?1,?2)",
+            params![key, person],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let mut next = embed_faces(retained)?;
+    next.extend(embed_faces(recovered)?);
+    store_faces(
+        &mut db,
+        root,
+        path,
+        modified,
+        "320-with-recovery",
+        embedder_key,
+        &next,
+        &version,
+    )?;
+    let (tx, groups) = stage_people_groups(&mut db, embedder_key, &[root.into()], None, &[])?;
+    assert_eq!(
+        groups
+            .iter()
+            .map(|group| group.members.len())
+            .sum::<usize>(),
+        next.len()
+    );
+    for (index, person) in reviewed.iter().enumerate() {
+        assert!(
+            groups.iter().any(|group| {
+                group.id == *person
+                    && group.name == *person
+                    && group.members.len() == 1
+                    && group.members[0].face.face_index == index
+            }),
+            "Reviewed identity changed at face {index} in {path}"
+        );
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(reviewed.len())
+}
+
 fn face(index: usize) -> FaceRecord {
     let mut embedding = vec![0.; 128];
     embedding[index] = 1.;

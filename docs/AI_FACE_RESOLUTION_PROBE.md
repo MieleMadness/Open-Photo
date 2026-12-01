@@ -19,4 +19,23 @@ The group fixtures use three NASA originals and two derivatives. The derivatives
 
 The ignored native test `ai_quality_tests::face_resolution_confirmation_probe` uses the licensed manifest and pinned YuNet/SFace models. The local evidence is in `audit-output/ai-people-confirmation-v5/fixtures.json` and `audit-output/ai-people-native-confirmation-v5.json`. The probe verifies fixture hashes before and after inference. The manifest SHA-256 is `d5af57f91ae52d29f044cc1cac5cfbd458170c1e72865edb9c2cef7391d2b9d`.
 
-The CPU probe, 13 focused People tests, formatting, and all-target Clippy with warnings denied passed. The prepared-model cancellation acceptance test retains its separate opt-in. Production continues to use 320-pixel detection. Item 9 remains open for broader independent false-positive and distant-face coverage and a recovery approach that preserves reviewed links. GPU and installed performance coverage remain in the later acceptance items.
+The CPU probe, 13 focused People tests, formatting, and all-target Clippy with warnings denied passed. The prepared-model cancellation acceptance test retains its separate opt-in.
+
+## Distant-face recovery on a second corpus
+
+The recovery probe retained the original confirmation rule and appended 640-pixel detections scoring at least 0.80 with no overlap of 0.30 or more against any original 320-pixel box. It did this only when a weak 320-pixel box had already triggered the second pass. Retained faces kept their original order and landmarks.
+
+The holdout used two different NASA crew photos, each shown at full, half, and 30% scale on a fixed canvas, plus four swan and two tulip controls from the licensed Gemma corpus. The two reduced scales model a distant group, and the variants reuse the same 11 people. Box overlays confirmed the extra box in the half-scale STS-107 photo was a duplicate and the two added boxes in the half-scale STS-135 photo covered real faces. [STS-107 crew](https://commons.wikimedia.org/wiki/File:Crew_of_STS-107,_official_photo_(cropped).jpg) · [STS-135 crew](https://commons.wikimedia.org/wiki/File:STS-135_Official_Crew_Photo.jpg) · [Gemma corpus](GEMMA_RETRIEVAL_512_768.md)
+
+| Detection rule | Original corpus faces | Holdout faces | Extra boxes across 40 fixtures |
+| --- | ---: | ---: | ---: |
+| Existing 320 px | 34/35 | 20/33 | 4 |
+| Confirm weak boxes and append recovery candidates | 35/35 | 22/33 | 0 |
+| Also run recovery when the 320 px result is empty (simulated) | 35/35 | 31/33 | 0 |
+| Direct 640 px | 35/35 | 33/33 | 0 |
+
+The probe ran both resolutions on each fixture for comparison. The weak-box policy would schedule a second pass on 6 of 40 fixtures. The two 30%-scale photos returned zero 320-pixel detections, so neither would trigger the pass. Also running it on empty results would raise the total to 24 of 40, including 16 negative controls with no new boxes. It would recover nine of the 11 faces missed in those photos. Two STS-135 boxes remained below the 0.80 recovery threshold. The median detector call including resizing and box decoding was 159 ms at 320 pixels and 273 ms at 640 pixels in these local debug CPU runs.
+
+For the two images with scheduled additions, the probe used the normal publication and grouping functions with an in-memory database. It independently embedded the retained faces before and after reindexing and seeded them with reviewed assignments. All eight faces retained their original reviewed IDs, names, and face indices when three faces were appended. Production detection still uses 320 pixels. Item 9 remains open for real distant-photo coverage and a decision on when to retry empty results given the added cost on photos without people. GPU and installed performance remain later acceptance items.
+
+Both native CPU corpus runs, 13 focused People tests, formatting, and all-target Clippy with warnings denied passed. Local evidence is in `audit-output/ai-people-native-recovery-v5.json`, `audit-output/ai-people-native-recovery-holdout-v1.json`, and the box overlay `audit-output/ai-people-native-recovery-holdout-v1.png`. The holdout manifest SHA-256 is `2e40757e6d35bd1c08dd822a1061d03cd7523fe4dc8f12e6e4477db287214bbf`.
