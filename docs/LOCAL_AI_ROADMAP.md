@@ -1,3 +1,7 @@
+## Native People face resolution probe
+
+Item 9 compared the existing 320-pixel detector, a 640-pixel confirmation pass for low-confidence boxes, and direct 640-pixel detection. Confirmation filtered three false positives and preserved existing detection geometry. Direct 640-pixel detection recovered one distant face and changed the identity keys of all 34 matched boxes. The probe is test-only. [Results and remaining acceptance](AI_FACE_RESOLUTION_PROBE.md)
+
 ## Wider OCR crops in local 0.56.166
 
 Item 9 extends wide, thin OCR regions vertically while limiting the new margin near neighboring lines. The native comparison improved photographed-sign and dense-line recognition. Face box diagnostics isolated false positives for the next detector pass. [Quality evidence](AI_QUALITY_0_56_166.md)

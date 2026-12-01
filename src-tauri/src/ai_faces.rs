@@ -240,25 +240,25 @@ fn face_sessions_checked(
     Ok((detector, embedder, detector_key, embedder_key))
 }
 
-fn detector_tensor(image: &image::DynamicImage) -> Result<(Vec<f32>, f32), String> {
+fn detector_tensor(image: &image::DynamicImage, size: usize) -> Result<(Vec<f32>, f32), String> {
     let (width, height) = image.dimensions();
     if width == 0 || height == 0 {
         return Err("Cannot detect faces in an empty image".into());
     }
 
-    let scale = (DETECTOR_SIZE as f32 / width as f32).min(DETECTOR_SIZE as f32 / height as f32);
-    let new_width = ((width as f32 * scale).round() as u32).clamp(1, DETECTOR_SIZE as u32);
-    let new_height = ((height as f32 * scale).round() as u32).clamp(1, DETECTOR_SIZE as u32);
+    let scale = (size as f32 / width as f32).min(size as f32 / height as f32);
+    let new_width = ((width as f32 * scale).round() as u32).clamp(1, size as u32);
+    let new_height = ((height as f32 * scale).round() as u32).clamp(1, size as u32);
     let resized = image
         .resize_exact(new_width, new_height, FilterType::Triangle)
         .to_rgb8();
 
-    let plane = DETECTOR_SIZE * DETECTOR_SIZE;
+    let plane = size * size;
     let mut tensor = vec![0.0_f32; plane * 3];
     for y in 0..new_height as usize {
         for x in 0..new_width as usize {
             let pixel = resized.get_pixel(x as u32, y as u32);
-            let index = y * DETECTOR_SIZE + x;
+            let index = y * size + x;
             tensor[index] = f32::from(pixel[2]);
             tensor[index + plane] = f32::from(pixel[1]);
             tensor[index + plane * 2] = f32::from(pixel[0]);
@@ -312,13 +312,19 @@ fn detect_faces(
     session: &mut Session,
     image: &image::DynamicImage,
 ) -> Result<Vec<FaceDetection>, String> {
+    detect_faces_at_size(session, image, DETECTOR_SIZE)
+}
+
+fn detect_faces_at_size(
+    session: &mut Session,
+    image: &image::DynamicImage,
+    size: usize,
+) -> Result<Vec<FaceDetection>, String> {
     let (original_width, original_height) = image.dimensions();
-    let (values, scale) = detector_tensor(image)?;
-    let tensor = ort::value::Tensor::from_array((
-        [1usize, 3, DETECTOR_SIZE, DETECTOR_SIZE],
-        values.into_boxed_slice(),
-    ))
-    .map_err(|e| e.to_string())?;
+    let (values, scale) = detector_tensor(image, size)?;
+    let tensor =
+        ort::value::Tensor::from_array(([1usize, 3, size, size], values.into_boxed_slice()))
+            .map_err(|e| e.to_string())?;
     let output_names: Vec<String> = session
         .outputs()
         .iter()
@@ -344,9 +350,8 @@ fn detect_faces(
         let obj = read_output(&format!("obj_{stride}"))?;
         let bbox = read_output(&format!("bbox_{stride}"))?;
         let kps = read_output(&format!("kps_{stride}"))?;
-        let feature_width = DETECTOR_SIZE / stride;
-        let feature_height = DETECTOR_SIZE / stride;
-        let cells = feature_width * feature_height;
+        let feature_width = size / stride;
+        let cells = feature_width * feature_width;
         if cls.len() != cells
             || obj.len() != cells
             || bbox.len() != cells * 4
@@ -397,6 +402,12 @@ fn detect_faces(
 
     Ok(non_max_suppression(detections))
 }
+
+#[cfg(test)]
+#[path = "ai_face_confirmation_tests.rs"]
+mod confirmation_tests;
+#[cfg(test)]
+pub(crate) use confirmation_tests::quality_report as confirmation_quality_report;
 
 type Affine = [f64; 6];
 

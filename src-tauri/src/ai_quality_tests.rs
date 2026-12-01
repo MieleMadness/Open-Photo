@@ -1,7 +1,11 @@
 //! Explicit local quality probe for authorized fixture copies.
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::{fs, io::Write, path::Path};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 #[derive(Deserialize)]
 pub(crate) struct QualityFixture {
@@ -11,6 +15,7 @@ pub(crate) struct QualityFixture {
     sha256: String,
     pub subject: Option<String>,
     pub expected: Option<Vec<String>>,
+    pub expected_faces: Option<usize>,
 }
 
 fn verify_fixture(root: &Path, fixture: &QualityFixture) {
@@ -27,14 +32,16 @@ fn verify_fixture(root: &Path, fixture: &QualityFixture) {
     assert_eq!(format!("{actual:x}"), fixture.sha256, "{}", fixture.id);
 }
 
-#[test]
-#[ignore = "explicit local corpus and pinned model bundle required"]
-fn authorized_people_and_ocr_quality_probe() {
-    let path = |name| std::path::PathBuf::from(std::env::var_os(name).unwrap());
-    let root = fs::canonicalize(path("OPENPHOTO_QUALITY_FIXTURES")).unwrap();
-    let destination = path("OPENPHOTO_QUALITY_REPORT");
-    let output_parent = fs::canonicalize(destination.parent().unwrap()).unwrap();
-    assert!(!output_parent.starts_with(&root));
+fn configured_path(name: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os(name).expect(name))
+}
+
+fn load_quality_fixtures() -> (PathBuf, Vec<u8>, Vec<QualityFixture>) {
+    let root = fs::canonicalize(configured_path("OPENPHOTO_QUALITY_FIXTURES")).unwrap();
+    let destination = configured_path("OPENPHOTO_QUALITY_REPORT");
+    assert!(!fs::canonicalize(destination.parent().unwrap())
+        .unwrap()
+        .starts_with(&root));
     assert!(!destination.exists());
     let manifest = root.join("fixtures.json");
     assert!(manifest.metadata().unwrap().len() <= 128 * 1024);
@@ -46,29 +53,68 @@ fn authorized_people_and_ocr_quality_probe() {
         assert!(ids.insert(&fixture.id));
         verify_fixture(&root, fixture);
     }
+    crate::ai_models::configure_bundled_directory(configured_path("OPENPHOTO_AI_BUNDLE_DIRECTORY"));
+    (root, bytes, fixtures)
+}
+
+fn finish_quality_probe(
+    root: &Path,
+    bytes: &[u8],
+    fixtures: &[QualityFixture],
+    report: serde_json::Value,
+) {
+    for fixture in fixtures {
+        verify_fixture(root, fixture);
+    }
+    assert_eq!(fs::read(root.join("fixtures.json")).unwrap(), bytes);
+    let mut output = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(configured_path("OPENPHOTO_QUALITY_REPORT"))
+        .unwrap();
+    serde_json::to_writer_pretty(&mut output, &report).unwrap();
+    output.flush().unwrap();
+}
+
+#[test]
+#[ignore = "explicit local corpus and pinned model bundle required"]
+fn authorized_people_and_ocr_quality_probe() {
+    let (root, bytes, fixtures) = load_quality_fixtures();
     let (portraits, text): (Vec<_>, Vec<_>) =
         fixtures.iter().partition(|fixture| fixture.kind == "face");
     assert!(portraits.len() >= 2 && !text.is_empty());
     assert!(text.iter().all(|fixture| fixture.kind == "ocr"));
-    crate::ai_models::configure_bundled_directory(path("OPENPHOTO_AI_BUNDLE_DIRECTORY"));
     let faces = crate::ai_faces::quality_report(&root, &portraits).unwrap();
     let ocr = crate::ai_ocr::quality_report(&root, &text).unwrap();
-    for fixture in &fixtures {
-        verify_fixture(&root, fixture);
-    }
-    assert_eq!(fs::read(root.join("fixtures.json")).unwrap(), bytes);
     let report = serde_json::json!({
         "appVersion": env!("CARGO_PKG_VERSION"),
-        "fixtureSha256": format!("{:x}", Sha256::digest(bytes)),
+        "fixtureSha256": format!("{:x}", Sha256::digest(&bytes)),
         "provider": "cpu",
         "faces": faces,
         "ocr": ocr
     });
-    let mut output = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(destination)
-        .unwrap();
-    serde_json::to_writer_pretty(&mut output, &report).unwrap();
-    output.flush().unwrap();
+    finish_quality_probe(&root, &bytes, &fixtures, report);
+}
+
+#[test]
+#[ignore = "explicit labeled People fixtures and pinned model bundle required"]
+fn face_resolution_confirmation_probe() {
+    let (root, bytes, fixtures) = load_quality_fixtures();
+    let images: Vec<_> = fixtures
+        .iter()
+        .filter(|fixture| fixture.kind == "face")
+        .collect();
+    assert!(!images.is_empty());
+    let result = crate::ai_faces::confirmation_quality_report(&root, &images).unwrap();
+    finish_quality_probe(
+        &root,
+        &bytes,
+        &fixtures,
+        serde_json::json!({
+            "appVersion": env!("CARGO_PKG_VERSION"),
+            "fixtureSha256": format!("{:x}", Sha256::digest(&bytes)),
+            "provider": "cpu",
+            "result": result
+        }),
+    );
 }
