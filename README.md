@@ -1,3 +1,7 @@
+## Development roadmap
+
+See the [numbered roadmap](docs/ROADMAP_EXECUTION_CHECKLIST.md) for milestone progress and the [project execution pipeline](docs/PROJECT_EXECUTION_PIPELINE.md) for the bug queue, dependencies, acceptance criteria, and agent handoffs.
+
 ## Wider OCR crops in local 0.56.166
 
 Wide text regions preserve more vertical context when the ordinary crop would compress the line. The extra margin stops short of neighboring text. [Scope and verification](docs/AI_QUALITY_0_56_166.md)

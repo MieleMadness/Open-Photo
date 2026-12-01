@@ -1,0 +1,87 @@
+# Open Photo project execution pipeline
+
+Review baseline `8227f7bd2a600dcb32870cd98c5c521afcdfecbc` on `feature/people-face-confirmation-probe`, app version 0.56.166, December 1, 2026. The [numbered roadmap](ROADMAP_EXECUTION_CHECKLIST.md) owns milestone order and completion. This pipeline records findings, dependencies, and handoff instructions.
+
+| ✅ Verified | 🟡 Active | ⬜ Pending |
+| --- | --- | --- |
+| Roadmap 1–8 | Roadmap 9 · People and OCR, plus the queue below | Roadmap 10–20 · integration and release work |
+
+## Review queue
+
+| ID | Priority | State | Work |
+| --- | --- | --- | --- |
+| [OP-01](#op-01--people-status-counts-an-old-source) | P2 | Confirmed | Bind People status totals to the current source version. |
+| [OP-02](#op-02--ai-failure-list-includes-an-old-source) | P2 | Confirmed | Apply the same source-version rule to AI failure rows and their total. |
+| [OP-03](#op-03--indexed-text-matching-normalizes-differently) | P2 | Confirmed | Align native indexed-name and OCR matching with frontend Unicode normalization. |
+| [OP-04](#op-04--distant-face-recovery-and-reviewed-links) | Item 9 | In evaluation | Establish when to run recovery and validate it on real group photos. |
+| [OP-05](#op-05--measure-repeated-search-scope-work) | Improvement | Measure first | Profile repeated exclusion-scope work with a large synthetic library. |
+
+Start with OP-01 and OP-02 in one focused checkpoint. Both concern freshness of displayed index state and use the same fixture pattern, with separate regression assertions. OP-03 can proceed independently if it stays in the search code. OP-04 shares `ai_faces.rs` with OP-01, so sequence edits to that file or reconcile the overlap before integration. OP-05 can gather measurements independently.
+
+### OP-01 — People status counts an old source
+
+**Evidence.** `ai_face_index_status` joins `face_index_state` to visible media by root, path and modified time. It omits the source-version join used by `stage_people_groups`. With identical root, path and modified time, and a ledger version different from the visible source version, the current status SQL returned one indexed photo and three cached faces. People grouping already excludes that stale source.
+
+**Implementation.** In [People indexing](../src-tauri/src/ai_faces.rs), apply the source ledger match used by grouping before aggregating totals. Preserve roots, folder exclusions, model-pair checks and zero-face success. This is a read-path change and needs no cache rewrite.
+
+**Acceptance.** An in-memory status fixture with equal timestamps and different versions contributes zero. Missing ledger rows are unverified. Restoring the exact ledger match includes the photo. A matched, zero-face result counts as one indexed photo and zero faces. An excluded or out-of-root row stays absent. Run the `ai_faces::` native tests.
+
+### OP-02 — AI failure list includes an old source
+
+**Evidence.** `ai_index_report` uses source version for its aggregate counters. The failure-list predicate uses root, path, modified time and byte length. With equal path, time and size but a different version, the exact current SQL returned one obsolete failure. The failure rows, pagination total, and current-file counters can disagree while old jobs remain present.
+
+**Implementation.** In [AI indexing reports](../src-tauri/src/ai_index.rs), share one current-source predicate across the failure rows and total. Follow the existing queue rule for unknown source versions. Leave retry authorization, exclusions, ordering, and pagination intact.
+
+**Acceptance.** With one current failure and one same-metadata stale failure, return only the current row and a total of one. Cover an old row with an empty source version, query filtering, and consistent totals on an empty later page. Run `ai_index::tests::` and any focused report tests added.
+
+### OP-03 — Indexed text matching normalizes differently
+
+**Evidence.** The [frontend parser](../src/unifiedSearch.ts) applies NFKC, lowercase, and whitespace normalization. The [native providers](../src-tauri/src/search_providers.rs) lowercase OCR text and People names without compatibility normalization. The actual parser converts `person:"Ｊａｎｅ Ｄｏｅ"` to `jane doe` and `ＣＡＦＥ` to `cafe`. Lowercasing the stored fullwidth forms leaves them fullwidth, so the provider can drop a match before frontend ranking.
+
+**Implementation.** Use one native normalization helper for query and indexed comparison text according to the frontend contract. Preserve the original display name and OCR spelling. Check snippet positioning in [native search](../src-tauri/src/search.rs), since normalization can change character counts. Keep the existing scan and result bounds.
+
+**Acceptance.** Match both ASCII and fullwidth queries against fullwidth stored values for People and OCR. Add a composed/decomposed character example and repeated whitespace. Assert original spelling in returned evidence, bounded snippets, and unchanged ASCII filtering. Run `search_providers::`, `search::tests::`, and the focused unified-search frontend tests.
+
+### OP-04 — Distant-face recovery and reviewed links
+
+On 40 fixtures, the experimental weak-box trigger recovered three faces, removed four extra boxes and kept all eight seeded reviewed IDs during reindexing. Two reduced-scale group photos returned zero at 320 pixels. A simulated empty-result retry increases second-pass scheduling from 6 to 24 fixtures, including 16 negative controls. A direct detector resolution change can change identity keys. [Native probe and timings](AI_FACE_RESOLUTION_PROBE.md)
+
+Expand the holdout to independently labeled real distant groups and difficult negatives. Record missed faces, extra boxes, pass frequency and elapsed time. Compare a bounded automatic retry with an explicit rescan if their costs differ materially. Preserve coordinates and landmarks for retained detections, prove reviewed links survive real reindexing, and define how an affected saved People cache becomes eligible for reindexing if the production policy changes. Validate the shared detector and the cache entry points. Track Windows-provider coverage under item 10.
+
+Keep the existing OCR benchmark as a separate check. The current English benchmark reaches 25/26. Classify the remaining fixture and record dense-text and photographed-sign behavior on an independent holdout before closing item 9. [OCR evidence and fixtures](AI_QUALITY_0_56_166.md)
+
+### OP-05 — Measure repeated search scope work
+
+Each eligible unified query can prepare exclusions on separate OCR, People, and semantic database connections. With excluded subfolders, `prepare_scope` scans paths under affected roots to apply Windows/Unicode matching. The existing 50,000-row provider caps do not bound those scope scans. [Search provider implementation](../src-tauri/src/search_providers.rs)
+
+On a generated 10,000-item index, measure time in scope preparation separately from provider scan and inference, with no exclusions and with several nested exclusions. Record cancellation response and query latency before choosing an optimization. If measured costs warrant a shared or indexed scope, keep filtering ahead of provider caps, preserve Windows/Unicode boundary tests, and bind any reusable state to current roots, exclusions, and library revision. Treat latency as unmeasured until the profile exists.
+
+## Roadmap through the release gates
+
+| Roadmap | Next deliverable | Acceptance and handoff |
+| --- | --- | --- |
+| **9 · People and OCR** | Complete independent quality holdouts and resolve the People/OCR findings that affect acceptance. | Record model keys, fixture hashes and quality deltas. Separate detector output, grouping, and publication evidence. |
+| **10 · Windows GPU** | Validate CPU and Auto on the same pinned People/OCR fixtures and check fallback on a machine where DirectML is unavailable. [Runtime policy](../src-tauri/src/ai_runtime.rs) | Record adapter, driver, runtime, actual provider use, output tolerances, and fallback. Provider availability alone cannot establish GPU execution. Gemma stays CPU-only pending its own accepted path or V1 exclusion. |
+| **11–12 · Offline** | Locate the current Offline checkout and reconcile it with the inspected revision. Adopt the shared native engine through a pinned adapter, then verify migration and rollback. [Sharing contract](SHARED_AI_WITH_OFFLINE.md) | Test the preserved 768-dimensional encrypted indexes alongside an independent native space. Keep archive admission, owner/family isolation, keys and rollback in Offline. Verify against each app's exact revision. |
+| **13–14 · Cleanup** | Complete the read-only ownership inventory, then implement native recycle/restore or record an owner-approved V1 deferral. [Cleanup roadmap](RECYCLE_BIN_ROADMAP.md) | Cover unselected aliases, history/recovery, companions, and worker/process boundaries. Preserve fail-closed review. Execution requires exact item receipts, durable partial-failure recovery, and no-overwrite restore on disposable fixtures. |
+| **15 · Video and XMP** | Reconcile active proposal preview/export routing and finish agreed composition, title, audio, and recovery coverage. Track XMP installed acceptance separately. [Video production integration](PHASE_J_PRODUCTION_INTEGRATION.md) · [XMP Windows runbook](XMP_WINDOWS_INSTALLED_ACCEPTANCE.md) | Compare preview and export on the same saved snapshot. Exercise cancellation and source continuity with synthetic media, then run installed real-footage/listening and XMP checks. Keep Phase J release activation gated. |
+| **16 · Vault** | Run the disposable installed Windows acceptance matrix or record an explicit exclusion from V1 activation. [Vault matrix](PHASE_K_WINDOWS_ACCEPTANCE.md) | Keep the acceptance build isolated. Record feature flags, source/installer hashes, lifecycle and recovery outcomes. |
+| **17–19 · Windows acceptance** | Reconcile the integration head, verify full Windows packaging, run installed large-library and signed upgrade tests. [Windows workflow](../.github/workflows/windows.yml) · [Release acceptance](PRE_1_0_ACCEPTANCE.md) | Capture exact-head CI at an authorized publication checkpoint, then installer SHA, environment, 10,000+ item evidence, GPS/media format cases, and a genuine two-version signed Preview upgrade. |
+| **20 · V1** | Reconcile outstanding gates and owner-approved exclusions against the final integrated SHA. | Record evidence for each release blocker and obtain owner approval before release. |
+
+## Checkpoint and handoff
+
+1. Read the workspace preferences, [repository instructions](../AGENTS.md), and the numbered item before editing. Record the worktree, branch, baseline SHA, relevant files, and dependencies. Use a focused local branch or continue the owning branch. Reconcile competing work from separate worktrees before modifying shared files.
+2. Reproduce with synthetic or licensed copies, keep originals and foreign sidecars read-only, and isolate test databases and destinations. Verify previous cached data, publication failure, or rollback where the code changes those paths.
+3. Run focused checks for the changed surface. Record command, result, fixture and model hashes where applicable, and deferred acceptance. Update the queue and the numbered roadmap at each verified checkpoint.
+4. Hand off using the fields below. Routine work stays local. At an authorized publication checkpoint, first verify the current remote baseline, reconcile deliberately unmerged branches, and record exact-head fast CI, full Windows packaging, and installed testing separately. [Publication workflow](PARALLEL_AI_DEVELOPMENT.md)
+
+| Handoff field | What to record |
+| --- | --- |
+| Work | Queue ID, roadmap number, result, and remaining risk |
+| Code | Worktree and branch, base and checkpoint SHA, touched files, any dependency |
+| Evidence | Reproduction, checks run and outcomes, artifact paths, baseline comparisons |
+| Gates | Local verification, remote fast CI, full Windows, installed acceptance, or explicit deferral |
+| Next agent | First concrete action, required inputs, and the acceptance condition |
+
+Review scope included People and AI failure reporting, unified search, provider policy, shared native packages, cleanup, video, and release entry points. The two SQL findings were reproduced with current query text in disposable SQLite. The Unicode finding was checked against the actual TypeScript parser and the native comparison source. The existing 9 search-provider, 8 AI-index, and 13 frontend unified-search tests passed. This checkpoint changes project documentation. The local remote-tracking ref was `6f91e5e` and an ancestor of the reviewed head. Current GitHub branch and Actions status were not queried during the local review.

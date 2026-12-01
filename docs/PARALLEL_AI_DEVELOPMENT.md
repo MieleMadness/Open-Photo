@@ -2,6 +2,8 @@
 
 Status: Team workflow, November 2026. Applies to Open-Photo development on `feature/desktop-v0.1.0`, not release policy.
 
+Use the [project execution pipeline](PROJECT_EXECUTION_PIPELINE.md) for the current queue and local checkpoints. The publication steps here apply when a push, PR, or remote validation checkpoint has been authorized. The feature sequence below records earlier development work.
+
 ## Objective
 
 Keep developing independent features while GitHub Actions verifies previous work. A green result is required **before integration**, not before beginning an unrelated feature. Avoid waiting for each full Windows installer build just to begin coding the next patch.
