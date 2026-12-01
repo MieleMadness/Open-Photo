@@ -14,6 +14,8 @@ The People cases use two different public-domain photographs each of Abraham Lin
 
 The OCR cases include a licensed street photo and generated screen, receipt and low-contrast text. None of the 22 expected tokens appeared standalone. Nineteen appeared as substrings after compacting whitespace and punctuation, which shows how much text remained recognizable despite missing boundaries. The controlled lines often lost spaces, including `Sync complete` → `Synccomplete` and `MARKET RECEIPT` → `MARKETRECEIPT`. The street photo also had a transcription error. Review region handling and the recognizer's spacing behavior on a broader set of signs and document photos before changing the OCR model or cache contract.
 
+The follow-up corrected the tram's reference labels and compared both builds against the same expanded manifest. Those matched results supersede the initial OCR counts above. [Updated quality evidence](AI_QUALITY_0_56_165.md)
+
 Workspace evidence is in `audit-output/ai-people-ocr-real-v1/fixtures.json` and `audit-output/ai-people-ocr-quality-v1.json`. The fixture manifest records original file pages, rights, copy adjustments and checksums.
 
 The probe is an explicitly ignored test at `ai_quality_tests::authorized_people_and_ocr_quality_probe`. Set `OPENPHOTO_AI_BUNDLE_DIRECTORY` to a prepared bundle, `OPENPHOTO_QUALITY_FIXTURES` to the fixture directory and `OPENPHOTO_QUALITY_REPORT` to a new JSON file outside that directory. The explicit native probe, Rust formatting and all-targets Clippy with warnings denied passed.

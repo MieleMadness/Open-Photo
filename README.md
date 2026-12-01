@@ -1,3 +1,7 @@
+## OCR word boundaries and People grouping in local 0.56.165
+
+English OCR now decodes both space classes from the pinned model and schedules affected OCR results for reindexing. People keeps new faces separate when multiple groups match. [Scope and verification](docs/AI_QUALITY_0_56_165.md)
+
 ## Workspace checks at AI publication in local 0.56.164
 
 Direct and manual photo AI commits require the workspace policy that admitted the image to remain current. People grouping binds its writes to the saved workspace and preserves reviewed identities. [Scope and verification](docs/AI_WORKSPACE_PUBLICATION_0_56_164.md)

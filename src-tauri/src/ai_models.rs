@@ -134,6 +134,10 @@ pub(crate) fn validate_semantic_bundle() -> Result<String, String> {
     Ok(crate::ai_gemma::key())
 }
 
+pub(crate) fn ocr_recognizer_key() -> String {
+    format!("ppocrv4-en-rec-mobile:{POLICY}:ctc-v2:{SUPPORTED_OCR_RECOGNIZER_SHA256}")
+}
+
 pub(crate) fn validate_supported_ocr_bundle() -> Result<(String, String), String> {
     let detector = installed_model_sha256("ocr")?;
     let recognizer = installed_model_sha256("ocr_recognizer")?;
@@ -145,7 +149,7 @@ pub(crate) fn validate_supported_ocr_bundle() -> Result<(String, String), String
     }
     Ok((
         format!("ppocrv3-en-det-mobile:{POLICY}:{detector}"),
-        format!("ppocrv4-en-rec-mobile:{POLICY}:{recognizer}"),
+        ocr_recognizer_key(),
     ))
 }
 

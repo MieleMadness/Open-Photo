@@ -1,3 +1,8 @@
+## 0.56.165 — restore OCR spaces and separate ambiguous faces (unreleased)
+
+- Decode both space classes from the pinned English OCR recognizer. Schedule OCR rows made with the prior decoder for reindexing.
+- Keep previously unlinked faces separate when multiple People groups pass the similarity cutoff. Preserve reviewed identity links. [Scope and verification](docs/AI_QUALITY_0_56_165.md)
+
 ## 0.56.164 — check workspace policy at AI publication (unreleased)
 
 - Guard direct Semantic and manual Semantic, OCR and People cache commits with the workspace policy revision captured at admission.

@@ -14,8 +14,10 @@ const MAX_REGIONS: usize = 64;
 const RECOGNIZER_HEIGHT: usize = 48;
 const RECOGNIZER_WIDTH: usize = 320;
 const MAX_BATCH: usize = 256;
+// The pinned model has a space in its embedded dictionary and a second
+// space class appended by RapidOCR, in addition to the leading CTC blank.
 const OCR_CHARS: &str =
-    "0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_\u{60}abcdefghijklmnopqrstuvwxyz{|}~!\"#$%&'()*+,-./ ";
+    "0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_\u{60}abcdefghijklmnopqrstuvwxyz{|}~!\"#$%&'()*+,-./  ";
 
 #[derive(Clone, Serialize)]
 pub struct OcrRegion {
@@ -312,22 +314,29 @@ fn recognize_region(session: &mut Session, crop: &RgbImage) -> Result<(String, f
     let (shape, data) = outputs[0]
         .try_extract_tensor::<f32>()
         .map_err(|e| format!("OCR recognizer output is not float32: {e}"))?;
-    let dims: Vec<usize> = shape.iter().map(|value| *value as usize).collect();
-    if dims.len() < 2 {
-        return Err("OCR recognizer output shape is invalid".into());
+    decode_recognizer_output(data, shape)
+}
+
+fn decode_recognizer_output(data: &[f32], shape: &[i64]) -> Result<(String, f32), String> {
+    let [1, steps, classes] = *shape else {
+        return Err("OCR recognizer must return a single CTC sequence".into());
+    };
+    let characters = OCR_CHARS.as_bytes();
+    let expected_classes = characters.len() + 1;
+    if classes != expected_classes as i64
+        || steps <= 0
+        || usize::try_from(steps)
+            .ok()
+            .and_then(|count| count.checked_mul(expected_classes))
+            != Some(data.len())
+    {
+        return Err("OCR recognizer output does not match the pinned class table".into());
     }
-    let classes = *dims.last().ok_or("Missing OCR class dimension")?;
-    if classes < 2 || data.len() % classes != 0 {
-        return Err("OCR recognizer output classes are invalid".into());
-    }
-    let steps = data.len() / classes;
-    let characters: Vec<char> = OCR_CHARS.chars().collect();
     let mut previous = usize::MAX;
     let mut text = String::new();
     let mut confidence_sum = 0.0_f32;
     let mut confidence_count = 0usize;
-    for step in 0..steps {
-        let row = &data[step * classes..(step + 1) * classes];
+    for row in data.chunks_exact(expected_classes) {
         let (class, score) = row
             .iter()
             .copied()
@@ -335,11 +344,9 @@ fn recognize_region(session: &mut Session, crop: &RgbImage) -> Result<(String, f
             .max_by(|left, right| left.1.total_cmp(&right.1))
             .ok_or("OCR recognizer returned an empty timestep")?;
         if class != 0 && class != previous {
-            if let Some(character) = characters.get(class - 1) {
-                text.push(*character);
-                confidence_sum += score;
-                confidence_count += 1;
-            }
+            text.push(char::from(characters[class - 1]));
+            confidence_sum += score;
+            confidence_count += 1;
         }
         previous = class;
     }
@@ -1065,9 +1072,34 @@ mod tests {
 
     #[test]
     fn english_dictionary_contract_is_stable() {
-        assert_eq!(OCR_CHARS.chars().count(), 95);
+        assert_eq!(OCR_CHARS.chars().count(), 96);
         assert_eq!(OCR_CHARS.chars().next(), Some('0'));
-        assert_eq!(OCR_CHARS.chars().last(), Some(' '));
+        assert!(OCR_CHARS.ends_with("  "));
+    }
+
+    #[test]
+    fn decoder_preserves_both_space_classes_and_ctc_repeated_letters() {
+        let classes = OCR_CHARS.len() + 1;
+        let letter = |c| OCR_CHARS.find(c).unwrap() + 1;
+        let labels = [
+            letter('A'),
+            95,
+            95,
+            letter('B'),
+            96,
+            letter('O'),
+            0,
+            letter('O'),
+        ];
+        let mut data = vec![0.; labels.len() * classes];
+        for (step, class) in labels.into_iter().enumerate() {
+            data[step * classes + class] = 0.9;
+        }
+        let shape = [1, labels.len() as i64, classes as i64];
+        let (text, confidence) = decode_recognizer_output(&data, &shape).unwrap();
+        assert_eq!(text, "A B OO");
+        assert!((confidence - 0.9).abs() < 1e-6);
+        assert!(decode_recognizer_output(&data, &[1, labels.len() as i64, 96]).is_err());
     }
 
     #[test]

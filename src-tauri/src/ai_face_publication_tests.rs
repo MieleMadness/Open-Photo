@@ -42,7 +42,7 @@ impl Fixture {
         let path = source.to_string_lossy().into_owned();
         let old_version = crate::source_version::capture(&root, &path).unwrap();
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE models(key TEXT PRIMARY KEY); INSERT INTO models VALUES('old'),('new'); CREATE TABLE face_index_state(root TEXT,path TEXT,modified_unix INTEGER,detector_key TEXT,embedder_key TEXT REFERENCES models(key) DEFERRABLE INITIALLY DEFERRED,faces INTEGER,PRIMARY KEY(root,path)); CREATE TABLE face_embeddings(root TEXT,path TEXT,face_index INTEGER,modified_unix INTEGER,detector_key TEXT,embedder_key TEXT,x REAL,y REAL,width REAL,height REAL,score REAL,landmarks BLOB,dimensions INTEGER,vector BLOB,PRIMARY KEY(root,path,face_index)); CREATE TABLE people(id TEXT PRIMARY KEY,name TEXT); CREATE TABLE person_faces(face_key TEXT PRIMARY KEY,person_id TEXT REFERENCES people(id)); INSERT INTO people VALUES('reviewed-id','Reviewed 世界');").unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE models(key TEXT PRIMARY KEY); INSERT INTO models VALUES('old'),('new'); CREATE TABLE face_index_state(root TEXT,path TEXT,modified_unix INTEGER,detector_key TEXT,embedder_key TEXT REFERENCES models(key) DEFERRABLE INITIALLY DEFERRED,faces INTEGER,PRIMARY KEY(root,path)); CREATE TABLE face_embeddings(root TEXT,path TEXT,face_index INTEGER,modified_unix INTEGER,detector_key TEXT,embedder_key TEXT,x REAL,y REAL,width REAL,height REAL,score REAL,landmarks BLOB,dimensions INTEGER,vector BLOB,PRIMARY KEY(root,path,face_index)); CREATE TABLE people(id TEXT PRIMARY KEY,name TEXT NOT NULL DEFAULT ''); CREATE TABLE person_faces(face_key TEXT PRIMARY KEY,person_id TEXT REFERENCES people(id)); INSERT INTO people VALUES('reviewed-id','Reviewed 世界');").unwrap();
         crate::source_version::initialize(&db).unwrap();
         let old_records = [face(0)];
         store_faces(
@@ -89,6 +89,17 @@ impl Fixture {
             version: &self.version,
         }
         .stage(&mut self.db)
+    }
+    fn show_new_source(&self) {
+        self.db
+            .execute_batch("CREATE TEMP TABLE visible_media(root TEXT,path TEXT,modified_unix INTEGER,source_version TEXT)")
+            .unwrap();
+        self.db
+            .execute(
+                "INSERT INTO visible_media VALUES(?1,?2,20,?3)",
+                params![self.root, self.path, self.version],
+            )
+            .unwrap();
     }
     fn assert_reviewed_identity_preserved(&self) {
         assert_eq!(
@@ -148,17 +159,7 @@ fn staged_grouping_preserves_reviewed_identity_and_keeps_new_links_transactional
         &fixture.version,
     )
     .unwrap();
-    fixture
-        .db
-        .execute_batch("CREATE TEMP TABLE visible_media(root TEXT,path TEXT,modified_unix INTEGER,source_version TEXT)")
-        .unwrap();
-    fixture
-        .db
-        .execute(
-            "INSERT INTO visible_media VALUES(?1,?2,20,?3)",
-            params![fixture.root, fixture.path, fixture.version],
-        )
-        .unwrap();
+    fixture.show_new_source();
 
     let (tx, groups) = stage_people_groups(
         &mut fixture.db,
@@ -178,6 +179,56 @@ fn staged_grouping_preserves_reviewed_identity_and_keeps_new_links_transactional
     assert_eq!(links, 2);
     tx.rollback().unwrap();
     fixture.assert_reviewed_identity_preserved();
+}
+
+#[test]
+fn ambiguous_face_gets_a_separate_group_and_reviewed_link_survives() {
+    let mut fixture = Fixture::new();
+    let mut ambiguous = face(3);
+    ambiguous.embedding[3] = 0.;
+    ambiguous.embedding[1] = 0.8;
+    ambiguous.embedding[2] = 0.6;
+    let ambiguous_key = face_key("old", &encode_f32(&ambiguous.embedding));
+    let mut reviewed_competition = face(4);
+    reviewed_competition.embedding[4] = 0.;
+    reviewed_competition.embedding[0] = 0.8;
+    reviewed_competition.embedding[2] = 0.6;
+    store_faces(
+        &mut fixture.db,
+        &fixture.root,
+        &fixture.path,
+        20,
+        "old-detector",
+        "old",
+        &[face(0), face(1), face(2), ambiguous, reviewed_competition],
+        &fixture.version,
+    )
+    .unwrap();
+    fixture.show_new_source();
+    let (tx, groups) = stage_people_groups(
+        &mut fixture.db,
+        "old",
+        std::slice::from_ref(&fixture.root),
+        None,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(groups.len(), 5);
+    let newest = groups
+        .iter()
+        .find(|group| group.members[0].face.face_index == 3)
+        .unwrap();
+    assert!(newest.name.is_empty());
+    let id = newest.id.clone();
+    tx.commit().unwrap();
+    assert_eq!(
+        person_for_face(&fixture.db, &ambiguous_key).unwrap(),
+        Some((id, String::new()))
+    );
+    assert_eq!(
+        person_for_face(&fixture.db, &fixture.reviewed_key).unwrap(),
+        Some(("reviewed-id".into(), "Reviewed 世界".into()))
+    );
 }
 
 #[test]

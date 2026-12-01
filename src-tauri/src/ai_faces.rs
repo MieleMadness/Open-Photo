@@ -959,6 +959,21 @@ struct WorkingGroup {
     centroid: Vec<f32>,
 }
 
+fn unambiguous_unnamed_group(groups: &[WorkingGroup], vector: &[f32]) -> Option<usize> {
+    let mut candidates = groups
+        .iter()
+        .enumerate()
+        .filter(|(_, group)| cosine_similarity(vector, &group.centroid) >= PEOPLE_COSINE_THRESHOLD);
+    let (index, group) = candidates.next()?;
+    // A reviewed match still makes another candidate ambiguous, even though
+    // automatic grouping is never allowed to attach a face to a named group.
+    if group.name.is_empty() && candidates.next().is_none() {
+        Some(index)
+    } else {
+        None
+    }
+}
+
 fn stable_group_id(group: &WorkingGroup) -> String {
     let first = &group.members[0].face;
     let mut hash = Sha256::new();
@@ -1101,14 +1116,7 @@ fn stage_people_groups<'db>(
         let target = if let Some((id, _)) = &prior {
             groups.iter().position(|group| &group.id == id)
         } else {
-            groups
-                .iter()
-                .enumerate()
-                .filter(|(_, group)| group.name.is_empty())
-                .map(|(index, group)| (index, cosine_similarity(&vector, &group.centroid)))
-                .filter(|(_, score)| *score >= PEOPLE_COSINE_THRESHOLD)
-                .max_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(index, _)| index)
+            unambiguous_unnamed_group(&groups, &vector)
         };
         let index = if let Some(index) = target {
             index

@@ -91,11 +91,7 @@ fn ocr_from(
         .map(|term| term.to_lowercase())
         .filter(|term| !term.is_empty())
         .collect();
-    let key = format!(
-        "ppocrv4-en-rec-mobile:{}:{}",
-        crate::image_decode::POLICY,
-        crate::ai_models::SUPPORTED_OCR_RECOGNIZER_SHA256
-    );
+    let key = crate::ai_models::ocr_recognizer_key();
     let mut statement=db.prepare("SELECT a.root,a.path,a.modified_unix,a.text FROM ocr_index a JOIN visible_media m ON m.root=a.root AND m.path=a.path AND m.modified_unix=a.modified_unix JOIN ai_source_versions sv ON sv.root=a.root AND sv.path=a.path AND sv.version=m.source_version WHERE a.root IN (SELECT value FROM json_each(?1)) AND a.recognizer_key=?2 ORDER BY a.root,a.path LIMIT ?3").map_err(|e|e.to_string())?;
     let rows = statement
         .query_map(
@@ -496,14 +492,15 @@ mod tests {
     #[test]
     fn ocr_scope_model_keys_cancellation_and_long_text_terms_are_preserved() {
         let db = db();
-        let key = format!(
+        let key = crate::ai_models::ocr_recognizer_key();
+        let legacy = format!(
             "ppocrv4-en-rec-mobile:{}:{}",
             crate::image_decode::POLICY,
             crate::ai_models::SUPPORTED_OCR_RECOGNIZER_SHA256
         );
         for (root, path, model, text) in [
             ("other", "foreign", key.as_str(), "burger"),
-            ("r", "stale", "old-model", "burger"),
+            ("r", "stale", legacy.as_str(), "burger"),
             ("r", "one", key.as_str(), "BURGER at lunch"),
         ] {
             db.execute(
@@ -518,7 +515,7 @@ mod tests {
             params![text, key],
         )
         .unwrap();
-        db.execute_batch("INSERT INTO current_media.media(root,path,modified_unix) VALUES('r','one',10),('r','two',10);")
+        db.execute_batch("INSERT INTO current_media.media(root,path,modified_unix) VALUES('r','one',10),('r','two',10),('r','stale',10);")
             .unwrap();
         let roots = vec!["r".into()];
         seed_versions(&db);
@@ -608,11 +605,7 @@ mod tests {
     #[test]
     fn stale_and_deleted_content_is_excluded_before_provider_limits() {
         let db = db();
-        let key = format!(
-            "ppocrv4-en-rec-mobile:{}:{}",
-            crate::image_decode::POLICY,
-            crate::ai_models::SUPPORTED_OCR_RECOGNIZER_SHA256
-        );
+        let key = crate::ai_models::ocr_recognizer_key();
         db.execute(
             "INSERT INTO ocr_index VALUES('r','deleted',10,'burger',?1)",
             [&key],
@@ -640,11 +633,7 @@ mod tests {
     #[test]
     fn source_identity_mismatch_and_legacy_results_are_not_searchable() {
         let db = db();
-        let key = format!(
-            "ppocrv4-en-rec-mobile:{}:{}",
-            crate::image_decode::POLICY,
-            crate::ai_models::SUPPORTED_OCR_RECOGNIZER_SHA256
-        );
+        let key = crate::ai_models::ocr_recognizer_key();
         db.execute(
             "INSERT INTO ocr_index VALUES('r','photo',10,'invoice',?1)",
             [&key],

@@ -220,10 +220,7 @@ fn model(service: &str) -> String {
     match service {
         "video" => crate::video_semantic::key(),
         "semantic" => crate::ai_gemma::key(),
-        "ocr" => format!(
-            "{}:{SUPPORTED_OCR_DETECTOR_SHA256}:{SUPPORTED_OCR_RECOGNIZER_SHA256}",
-            crate::image_decode::POLICY
-        ),
+        "ocr" => format!("{SUPPORTED_OCR_DETECTOR_SHA256}:{}", ocr_recognizer_key()),
         _ => format!(
             "{}:{SUPPORTED_YUNET_SHA256}:{SUPPORTED_SFACE_SHA256}",
             crate::image_decode::POLICY
@@ -799,6 +796,30 @@ mod tests {
             .query_row("SELECT source_version FROM jobs", [], |r| r.get(0))
             .unwrap();
         assert!(version.is_empty());
+    }
+
+    #[test]
+    fn updated_ocr_decoder_only_requeues_previous_ocr_jobs() {
+        use crate::ai_models::{SUPPORTED_OCR_DETECTOR_SHA256, SUPPORTED_OCR_RECOGNIZER_SHA256};
+        let mut db = memory();
+        let items = files();
+        reconcile(&mut db, "a", &items, &[]).unwrap();
+        db.execute("UPDATE jobs SET status='indexed'", []).unwrap();
+        db.execute(
+            "UPDATE jobs SET model=?1 WHERE service='ocr'",
+            [format!(
+                "{}:{SUPPORTED_OCR_DETECTOR_SHA256}:{SUPPORTED_OCR_RECOGNIZER_SHA256}",
+                crate::image_decode::POLICY
+            )],
+        )
+        .unwrap();
+        reconcile(&mut db, "a", &items, &[]).unwrap();
+        let pending: (i64, i64) = db.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(service='ocr' AND model=?1),0) FROM jobs WHERE status='pending'",
+            [model("ocr")],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!(pending, (2, 2));
     }
 
     #[test]
