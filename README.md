@@ -1,3 +1,7 @@
+## Wider OCR crops in local 0.56.166
+
+Wide text regions preserve more vertical context when the ordinary crop would compress the line. The extra margin stops short of neighboring text. [Scope and verification](docs/AI_QUALITY_0_56_166.md)
+
 ## OCR word boundaries and People grouping in local 0.56.165
 
 English OCR now decodes both space classes from the pinned model and schedules affected OCR results for reindexing. People keeps new faces separate when multiple groups match. [Scope and verification](docs/AI_QUALITY_0_56_165.md)

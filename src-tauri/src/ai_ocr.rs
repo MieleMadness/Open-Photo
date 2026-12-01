@@ -172,6 +172,57 @@ struct HeatBox {
     pixels: usize,
 }
 
+fn recognition_crop(
+    region: &HeatBox,
+    neighbors: &[HeatBox],
+    (map_width, map_height): (usize, usize),
+    (source_width, source_height): (u32, u32),
+) -> (u32, u32, u32, u32) {
+    let scale_x = source_width as f32 / map_width as f32;
+    let scale_y = source_height as f32 / map_height as f32;
+    let height = (region.y2 - region.y1 + 1) as f32;
+    let padding_x = ((region.x2 - region.x1 + 1) as f32 * 0.08).max(2.0);
+    let padding_y = (height * 0.18).max(2.0);
+    let left = (region.x1 as f32 - padding_x).max(0.0) * scale_x;
+    let right = (region.x2 as f32 + 1.0 + padding_x).min(map_width as f32) * scale_x;
+    let core_top = region.y1 as f32;
+    let core_bottom = (region.y2 + 1) as f32;
+    let mut top = (core_top - padding_y).max(0.0);
+    let mut bottom = (core_bottom + padding_y).min(map_height as f32);
+    // Wide, thin heat-map components can clip glyphs and force horizontal
+    // compression. Preserve more of their vertical context without crossing
+    // the midpoint to another component on the same text column.
+    if (right - left) * RECOGNIZER_HEIGHT as f32
+        > (bottom - top) * scale_y * RECOGNIZER_WIDTH as f32
+    {
+        let vertical_padding = (height * 0.8).max(padding_y);
+        let mut extended_top = (core_top - vertical_padding).max(0.0);
+        let mut extended_bottom = (core_bottom + vertical_padding).min(map_height as f32);
+        for other in neighbors {
+            if other.x1 > region.x2 || other.x2 < region.x1 {
+                continue;
+            }
+            if other.y2 < region.y1 {
+                extended_top = extended_top.max((core_top + (other.y2 + 1) as f32) / 2.0);
+            } else if other.y1 > region.y2 {
+                extended_bottom = extended_bottom.min((core_bottom + other.y1 as f32) / 2.0);
+            }
+        }
+        top = top.min(extended_top);
+        bottom = bottom.max(extended_bottom);
+    }
+    let x1 = left as u32;
+    let y1 = (top * scale_y) as u32;
+    let x2 = right.ceil() as u32;
+    let y2 = (bottom * scale_y).ceil() as u32;
+    (
+        x1.min(source_width.saturating_sub(1)),
+        y1.min(source_height.saturating_sub(1)),
+        x2.min(source_width).max(x1 + 1),
+        y2.min(source_height).max(y1 + 1),
+    )
+}
+
 fn detect_regions(
     session: &mut Session,
     image: &image::DynamicImage,
@@ -249,27 +300,9 @@ fn detect_regions(
 
     boxes.sort_by_key(|region| (region.y1, region.x1));
     boxes.truncate(MAX_REGIONS);
-    let (source_width, source_height) = image.dimensions();
-    let scale_x = source_width as f32 / map_width as f32;
-    let scale_y = source_height as f32 / map_height as f32;
     Ok(boxes
-        .into_iter()
-        .map(|region| {
-            let padding_x = ((region.x2 - region.x1 + 1) as f32 * 0.08).max(2.0);
-            let padding_y = ((region.y2 - region.y1 + 1) as f32 * 0.18).max(2.0);
-            let x1 = ((region.x1 as f32 - padding_x).max(0.0) * scale_x) as u32;
-            let y1 = ((region.y1 as f32 - padding_y).max(0.0) * scale_y) as u32;
-            let x2 = (((region.x2 + 1) as f32 + padding_x).min(map_width as f32) * scale_x).ceil()
-                as u32;
-            let y2 = (((region.y2 + 1) as f32 + padding_y).min(map_height as f32) * scale_y).ceil()
-                as u32;
-            (
-                x1.min(source_width.saturating_sub(1)),
-                y1.min(source_height.saturating_sub(1)),
-                x2.min(source_width).max(x1 + 1),
-                y2.min(source_height).max(y1 + 1),
-            )
-        })
+        .iter()
+        .map(|region| recognition_crop(region, &boxes, (map_width, map_height), image.dimensions()))
         .collect())
 }
 
@@ -1109,5 +1142,38 @@ mod tests {
             recognizer_tensor(&image).len(),
             3 * RECOGNIZER_HEIGHT * RECOGNIZER_WIDTH
         );
+    }
+
+    #[test]
+    fn wide_text_expands_vertically_without_taking_neighboring_lines() {
+        let line = HeatBox {
+            x1: 100,
+            y1: 100,
+            x2: 399,
+            y2: 119,
+            pixels: 100,
+        };
+        let above = HeatBox {
+            y1: 76,
+            y2: 89,
+            ..line
+        };
+        let below = HeatBox {
+            y1: 130,
+            y2: 149,
+            ..line
+        };
+        let separate_column = HeatBox {
+            x1: 410,
+            x2: 470,
+            ..below
+        };
+        let bounds = |region, neighbors: &[HeatBox]| {
+            recognition_crop(region, neighbors, (500, 400), (500, 400))
+        };
+        assert_eq!(bounds(&line, &[separate_column]), (76, 84, 424, 136));
+        assert_eq!(bounds(&line, &[above, below]), (76, 95, 424, 125));
+        let short = HeatBox { x2: 139, ..line };
+        assert_eq!(bounds(&short, &[]), (96, 96, 144, 124));
     }
 }

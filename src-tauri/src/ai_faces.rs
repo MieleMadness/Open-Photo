@@ -594,10 +594,6 @@ pub(crate) fn quality_report(
     let mut observations = Vec::new();
     let mut embeddings = Vec::new();
     for fixture in fixtures {
-        let subject = fixture
-            .subject
-            .as_deref()
-            .ok_or("Missing reference identity")?;
         let path = root.join(&fixture.file);
         let (_, faces) = process_image(
             &mut detector,
@@ -605,8 +601,13 @@ pub(crate) fn quality_report(
             root.to_str().unwrap(),
             path.to_str().unwrap(),
         )?;
-        observations.push(serde_json::json!({"id": fixture.id, "faces": faces.len()}));
-        if let [face] = faces.as_slice() {
+        observations.push(serde_json::json!({
+            "id": fixture.id,
+            "faces": faces.len(),
+            "expectedFaces": usize::from(fixture.subject.is_some()),
+            "detections": faces.iter().map(|face| &face.detection).collect::<Vec<_>>()
+        }));
+        if let (Some(subject), [face]) = (fixture.subject.as_deref(), faces.as_slice()) {
             embeddings.push((&fixture.id, subject, face.embedding.clone()));
         }
     }

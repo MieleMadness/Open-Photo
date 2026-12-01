@@ -21,7 +21,7 @@ The expanded local manifest contains 11 public-domain portraits and five English
 | Same-person pairs above cosine cutoff | 4/4 | 4/4 |
 | Different-person pairs above cosine cutoff | 0/41 | 0/41 |
 
-Two controlled images reached full expected-token coverage. `Sync complete` and `MARKET RECEIPT` now retain their spaces. One controlled word still reads `statys`, and expected words are missing from both photographed signs. A separate recognizer probe read `I AM AN AMERICAN` from a tight crop of the Oakland sign at the current input width, while wider crops missed the opening letter. This points to crop handling as a useful next diagnostic. The full-photo detector missed the oblique 2008 Katherine Johnson portrait.
+Two controlled images reached full expected-token coverage. `Sync complete` and `MARKET RECEIPT` now retain their spaces. One controlled word still reads `statys`, and expected words are missing from both photographed signs. A separate recognizer probe read `I AM AN AMERICAN` from a tight crop of the Oakland sign at the current input width, while wider crops missed the opening letter. The later box-level report clarified that the 2008 Katherine Johnson photo contained one correct detection and one false positive. [Updated quality evidence](AI_QUALITY_0_56_166.md)
 
 Fixture attribution and hashes are in `audit-output/ai-people-ocr-real-v3/fixtures.json`. Matched reports are `ai-people-ocr-quality-v3-0.56.164.json` and `ai-people-ocr-quality-v3-0.56.165.json`. The crop probe is in `ocr-oakland-crop-diagnostic-0.56.165.json`.
 

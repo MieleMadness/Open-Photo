@@ -498,9 +498,15 @@ mod tests {
             crate::image_decode::POLICY,
             crate::ai_models::SUPPORTED_OCR_RECOGNIZER_SHA256
         );
+        let previous_crop = format!(
+            "ppocrv4-en-rec-mobile:{}:ctc-v2:{}",
+            crate::image_decode::POLICY,
+            crate::ai_models::SUPPORTED_OCR_RECOGNIZER_SHA256
+        );
         for (root, path, model, text) in [
             ("other", "foreign", key.as_str(), "burger"),
             ("r", "stale", legacy.as_str(), "burger"),
+            ("r", "previous-crop", previous_crop.as_str(), "burger"),
             ("r", "one", key.as_str(), "BURGER at lunch"),
         ] {
             db.execute(
@@ -515,7 +521,7 @@ mod tests {
             params![text, key],
         )
         .unwrap();
-        db.execute_batch("INSERT INTO current_media.media(root,path,modified_unix) VALUES('r','one',10),('r','two',10),('r','stale',10);")
+        db.execute_batch("INSERT INTO current_media.media(root,path,modified_unix) VALUES('r','one',10),('r','two',10),('r','stale',10),('r','previous-crop',10);")
             .unwrap();
         let roots = vec!["r".into()];
         seed_versions(&db);

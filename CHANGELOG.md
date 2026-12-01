@@ -1,3 +1,7 @@
+## 0.56.166 — improve wide OCR crops (unreleased)
+
+- Expand wide, thin text regions vertically with a bound based on neighboring lines. Reindex OCR produced by earlier crop policies. [Scope and verification](docs/AI_QUALITY_0_56_166.md)
+
 ## 0.56.165 — restore OCR spaces and separate ambiguous faces (unreleased)
 
 - Decode both space classes from the pinned English OCR recognizer. Schedule OCR rows made with the prior decoder for reindexing.

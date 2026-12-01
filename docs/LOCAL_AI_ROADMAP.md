@@ -1,6 +1,10 @@
+## Wider OCR crops in local 0.56.166
+
+Item 9 extends wide, thin OCR regions vertically while limiting the new margin near neighboring lines. The native comparison improved photographed-sign and dense-line recognition. Face box diagnostics isolated false positives for the next detector pass. [Quality evidence](AI_QUALITY_0_56_166.md)
+
 ## OCR word boundaries and People grouping in local 0.56.165
 
-Item 9 corrected the pinned English recognizer's second space class and made automatic People grouping decline competing matches. Matched fixture runs verified the OCR improvement and exposed two photographed-sign misses and one missed face for follow-up. [Quality evidence](AI_QUALITY_0_56_165.md)
+Item 9 corrected the pinned English recognizer's second space class and made automatic People grouping decline competing matches. Matched fixture runs verified the OCR improvement and exposed two photographed-sign errors and an extra face box for follow-up. [Quality evidence](AI_QUALITY_0_56_165.md)
 
 ## Workspace checks at AI publication in local 0.56.164
 

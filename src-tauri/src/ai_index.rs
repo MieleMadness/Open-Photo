@@ -806,9 +806,12 @@ mod tests {
         reconcile(&mut db, "a", &items, &[]).unwrap();
         db.execute("UPDATE jobs SET status='indexed'", []).unwrap();
         db.execute(
-            "UPDATE jobs SET model=?1 WHERE service='ocr'",
+            "UPDATE jobs SET model=CASE WHEN path LIKE '%one.jpg' THEN ?1 ELSE ?2 END WHERE service='ocr'",
             [format!(
                 "{}:{SUPPORTED_OCR_DETECTOR_SHA256}:{SUPPORTED_OCR_RECOGNIZER_SHA256}",
+                crate::image_decode::POLICY
+            ), format!(
+                "{SUPPORTED_OCR_DETECTOR_SHA256}:ppocrv4-en-rec-mobile:{}:ctc-v2:{SUPPORTED_OCR_RECOGNIZER_SHA256}",
                 crate::image_decode::POLICY
             )],
         )
