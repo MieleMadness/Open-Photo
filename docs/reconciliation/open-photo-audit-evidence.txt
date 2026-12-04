@@ -1,0 +1,79 @@
+Open-Photo source reconciliation, 2026-12-04
+
+The preserved development source is 0.56.166
+(baa952c089147b011c489213bbe79355d10a1ec6). This archive records
+historical local findings and test evidence. It does not update application
+source, version files, workflows, or release gates.
+
+Audit worktree (0.56.23)
+
+The uncommitted README and changelog captured these remediation notes:
+- Drain queued settings before exit or update, block new settings writes
+  during the exit barrier, and retain settings-save failures when discarding
+  project edits. If settings cannot be saved, keep the app open and retry.
+- Include the AI work database and its SQLite companions in explicit
+  uninstall cleanup.
+- Manual Sync Now is the documented folder update path for this snapshot.
+  Automatic timers and watchers are disabled. Incomplete scans retain
+  known offline media.
+
+The audit copies of the installer acceptance script and hooks match the
+published desktop history. The audit userData.ts and appExit.test.ts match
+published settings remediation (f14934b5180e4078d982b682ed77748d09bda293).
+The inventory test is also published. The consolidated 0.56.95 frontend
+log records three app-exit tests and one app-data inventory test passing
+as part of 413 tests across 78 files.
+
+Mixed integration worktree (historical 0.56.93)
+
+This checkpoint combined the local Phase J work and gated Phase K vault.
+Its notes recorded full staged-backup authentication, verified image
+headers, native Unicode credential limits, cold-process and persistent
+sharing-denial tests, and session-scoped authentication/revocation.
+The implementation is already in the 0.56.95 consolidation
+(ede53f1f997158cefef8a267d6ab55aee0c098cf, PR #124).
+The old manifests differ from the consolidation by version only. The
+old workflow and installer script predate the consolidated feature
+compile and installed vault checks. Neither should replace its successor.
+The roadmap, changelog, README and Phase J/Phase K documents were
+superseded by consolidated versions that retain the historical context.
+
+Existing local test record excerpts
+
+phase-k-backup-native-final.log
+SHA-256 ec56ae616ffbc0867a4e4932a40091f31c70ff86702345f366f2c2249982dc35
+497 passed, 0 failed, 9 ignored, including 31 vault cases in the full run.
+
+phase-k-mime-frontend.log
+SHA-256 6919e97550fc12d49544dad9c92ec17efbd0ae13d15c7204dd7d981c51730305
+78 test files passed, 413 tests passed. The source notes this frontend
+result was inherited from 0.56.92.
+
+phase-k-mime-ui.log
+SHA-256 aa90c25b10be38e811dfea1ba01732ac3f708a942a5b7d00e8fff2ed06483b57
+2 vault UI test files passed, 15 tests passed.
+
+phase-k-backup-feature.log
+SHA-256 454c7055781be55b40d21a93eee8517fdcdf17d92563cecd8d0f2b0667162999
+Explicit private-vault feature check completed.
+
+phase-k-backup-clippy.log
+SHA-256 d33dde3c7ee4cdab19b0036fa63754ed8c78ab15723964c09f5046ff43f42a89
+All-targets Clippy completed with warnings denied.
+
+phase-k-backup-build.log
+SHA-256 e0cb35f0552d19b4e23866d142dd34ea8e5a864fde92ce244f460e65d81c9da4
+Vite production build completed.
+
+The archived browser result was produced with mocked native IPC and
+synthetic media. The 0.56.93 installed-app acceptance script was parsed
+without running it. These local results are distinct from exact-head CI
+and do not establish hands-on, signed-upgrade, or installed acceptance.
+
+Legacy source-only 0.53.1 snapshot
+
+The two differing files, src/App.tsx and src-tauri/tauri.conf.json,
+match the first parent of 5115f5690bb87fd085d6315e02eaa39a30097a81 after
+line-ending normalization. The snapshot has no extra files. It omitted
+CHANGELOG.md and src/styles.css from the reference tree; the omissions
+were not carried forward as deletions.
