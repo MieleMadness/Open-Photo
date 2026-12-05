@@ -15,3 +15,11 @@ The focused Windows run passed four native tests. It covers cold reopen with pre
 The active workspace and the SQLite settings data version are observed through one native connection. At publication, the code reserves the settings writer slot, rechecks the active workspace and version, and holds the reservation through the genealogy commit. A separate settings connection that changes away from the workspace and then back still invalidates the old operation. Unrelated external settings commits also conservatively require a fresh attempt. A busy settings writer prevents a pending genealogy write from being published.
 
 The six native tests include a two-connection fixture for the round-trip workspace switch and a competing writer, plus refusal of future schemas and writes with foreign keys disabled. Formatting and all-target Clippy with warnings denied passed. Production path ownership, recovery and backup, command delivery, and installed multi-instance acceptance remain open. The module is still test-gated.
+
+## December 5, 2026 — verified snapshots and restore to a new file
+
+The test-gated snapshot path admits the current saved workspace and verifies the SQLite application ID, schema version, exact genealogy schema, owner, integrity, and foreign keys. It writes a consistent SQLite copy into an owned staging file, syncs and closes it, then reopens it read-only for verification. Publication uses the existing no-overwrite output writer inside the native workspace fence. Restore accepts a snapshot belonging to that saved workspace and publishes to a fresh path. [SQLite snapshot behavior](https://sqlite.org/lang_vacuum.html)
+
+The snapshot uses plaintext SQLite for ordinary genealogy records. F8 medical records require a separate authenticated encrypted format. Production path ownership, portable workspace remapping, command delivery, and installed crash recovery remain separate gates.
+
+Nine native Family Tree tests and two shared output safety tests passed. The snapshot tests cover Unicode filenames, stable restored IDs, preservation of existing destinations, malformed files, wrong workspaces, extra schema objects, and committed WAL rows with a competing uncommitted write. Formatting and all-target Clippy with warnings denied passed.

@@ -2,6 +2,7 @@
 
 - Add native SQLite groundwork for workspace-owned datasets and people with independent identities, transactional migrations and a workspace publication check.
 - Refuse a pending genealogy write if a separate settings connection changed the workspace or still holds the SQLite writer slot. Require a current schema and foreign-key enforcement before creating records.
+- Add test-gated SQLite snapshots and restore into a new destination. Refuse unrecognized schemas, corrupt files, other workspaces, and existing destinations.
 
 ## 0.56.166 — improve wide OCR crops (unreleased)
 

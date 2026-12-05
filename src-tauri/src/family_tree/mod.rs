@@ -6,6 +6,8 @@ use std::time::Duration;
 
 const APPLICATION_ID: i64 = 0x4f504654; // OPFT
 const SCHEMA_VERSION: i64 = 2;
+const ARCHIVE_PERSONS: &str =
+    "ALTER TABLE persons ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1));";
 
 struct WorkspaceScope<'a> {
     settings: &'a Connection,
@@ -39,6 +41,13 @@ impl<'a> WorkspaceScope<'a> {
     }
 
     fn publish<T>(self, tx: Transaction<'_>, value: T) -> Result<T, String> {
+        self.publish_checked(|| {
+            tx.commit().map_err(|error| error.to_string())?;
+            Ok(value)
+        })
+    }
+
+    fn publish_checked<T>(self, publish: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         let policy = crate::ai_index::manual_policy_guard()?;
         if *policy != self.generation {
             return Err("The active workspace changed. Reopen Family Tree.".into());
@@ -52,8 +61,7 @@ impl<'a> WorkspaceScope<'a> {
         {
             return Err("The active workspace changed. Reopen Family Tree.".into());
         }
-        tx.commit().map_err(|error| error.to_string())?;
-        Ok(value)
+        publish()
     }
 }
 
@@ -97,11 +105,15 @@ fn migrate_schema(tx: &Transaction<'_>, scope: &WorkspaceScope) -> rusqlite::Res
     }
     check_owner(tx, scope)?;
     if version < 2 {
-        tx.execute_batch("ALTER TABLE persons ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1));")?;
+        tx.execute_batch(ARCHIVE_PERSONS)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
-    let integrity: String = tx.pragma_query_value(None, "quick_check", |row| row.get(0))?;
-    let mut foreign_keys = tx.prepare("PRAGMA foreign_key_check")?;
+    check_integrity(tx)
+}
+
+fn check_integrity(db: &Connection) -> rusqlite::Result<()> {
+    let integrity: String = db.pragma_query_value(None, "quick_check", |row| row.get(0))?;
+    let mut foreign_keys = db.prepare("PRAGMA foreign_key_check")?;
     if integrity != "ok" || foreign_keys.exists([])? {
         return Err(rusqlite::Error::InvalidQuery);
     }
@@ -184,6 +196,8 @@ fn create_person(
         .map_err(|error| error.to_string())?;
     scope.publish(tx, id)
 }
+
+mod snapshot;
 
 #[cfg(test)]
 mod tests;

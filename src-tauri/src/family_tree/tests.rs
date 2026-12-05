@@ -191,3 +191,112 @@ fn failed_migration_rolls_back_schema_changes() {
     assert_eq!(version, 1);
     assert!(db.prepare("SELECT archived FROM persons").is_err());
 }
+
+#[test]
+fn snapshots_restore_earlier_ids_and_data_without_overwrite() {
+    let settings = settings();
+    let mut db = Connection::open_in_memory().unwrap();
+    migrate(&mut db, &settings).unwrap();
+    let dataset = create_dataset(&mut db, &settings, "Fictional Tree").unwrap();
+    let person = create_person(&mut db, &settings, &dataset, "Avery").unwrap();
+    let directory = std::env::temp_dir().join(format!(
+        "open-photo-family-snapshot-{}",
+        crate::video_project::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let backup = directory.join("Family's été.sqlite");
+    let restored = directory.join("restored.sqlite");
+
+    snapshot::backup(&db, &settings, &backup).unwrap();
+    let backup_bytes = std::fs::read(&backup).unwrap();
+    db.execute("UPDATE persons SET display_name='Changed'", [])
+        .unwrap();
+    assert!(snapshot::backup(&db, &settings, &backup).is_err());
+    assert_eq!(std::fs::read(&backup).unwrap(), backup_bytes);
+    snapshot::restore(&backup, &settings, &restored).unwrap();
+    let restored_bytes = std::fs::read(&restored).unwrap();
+    let copy = Connection::open(&restored).unwrap();
+    let row: (String, String, String) = copy
+        .query_row(
+            "SELECT dataset_id,id,display_name FROM persons",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(row, (dataset, person, "Avery".into()));
+    assert!(snapshot::restore(&backup, &settings, &restored).is_err());
+    assert_eq!(std::fs::read(&restored).unwrap(), restored_bytes);
+    drop(copy);
+    let denied = directory.join("denied.sqlite");
+    switch(&settings, "two");
+    assert!(snapshot::restore(&backup, &settings, &denied).is_err());
+    assert!(!denied.exists());
+    assert_eq!(std::fs::read(&backup).unwrap(), backup_bytes);
+    std::fs::remove_file(backup).unwrap();
+    std::fs::remove_file(restored).unwrap();
+    std::fs::remove_dir(directory).unwrap();
+}
+
+#[test]
+fn corrupt_or_modified_snapshots_leave_sources_and_destinations_intact() {
+    let settings = settings();
+    let directory = std::env::temp_dir().join(format!(
+        "open-photo-family-snapshot-{}",
+        crate::video_project::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let backup = directory.join("modified.sqlite");
+    let restored = directory.join("restore.sqlite");
+    let corrupt = directory.join("corrupt.sqlite");
+    let mut db = Connection::open(&backup).unwrap();
+    migrate(&mut db, &settings).unwrap();
+    db.execute_batch("CREATE TABLE extra(value TEXT); INSERT INTO extra VALUES('unexpected');")
+        .unwrap();
+    drop(db);
+    let modified_bytes = std::fs::read(&backup).unwrap();
+    std::fs::write(&corrupt, b"Invalid SQLite file").unwrap();
+    assert!(snapshot::restore(&backup, &settings, &restored).is_err());
+    assert!(snapshot::restore(&corrupt, &settings, &restored).is_err());
+    assert!(!restored.exists());
+    assert_eq!(std::fs::read(&backup).unwrap(), modified_bytes);
+    assert_eq!(std::fs::read(&corrupt).unwrap(), b"Invalid SQLite file");
+    assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 2);
+    std::fs::remove_file(backup).unwrap();
+    std::fs::remove_file(corrupt).unwrap();
+    std::fs::remove_dir(directory).unwrap();
+}
+
+#[test]
+fn file_backed_snapshot_includes_committed_wal_rows_only() {
+    let settings = settings();
+    let directory = std::env::temp_dir().join(format!(
+        "open-photo-family-snapshot-{}",
+        crate::video_project::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let live = directory.join("live.sqlite");
+    let destination = directory.join("backup.sqlite");
+    let mut writer = Connection::open(&live).unwrap();
+    migrate(&mut writer, &settings).unwrap();
+    writer.pragma_update(None, "journal_mode", "WAL").unwrap();
+    let reader = Connection::open(&live).unwrap();
+    create_dataset(&mut writer, &settings, "Committed").unwrap();
+    let tx = writer.transaction().unwrap();
+    tx.execute("INSERT INTO datasets(name) VALUES('Pending')", [])
+        .unwrap();
+    snapshot::backup(&reader, &settings, &destination).unwrap();
+    let backup = Connection::open(&destination).unwrap();
+    let names: String = backup
+        .query_row("SELECT group_concat(name) FROM datasets", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(names, "Committed");
+    tx.rollback().unwrap();
+    drop(backup);
+    drop(reader);
+    drop(writer);
+    std::fs::remove_file(destination).unwrap();
+    std::fs::remove_file(live).unwrap();
+    std::fs::remove_dir(directory).unwrap();
+}
