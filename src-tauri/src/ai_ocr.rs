@@ -741,6 +741,12 @@ pub(crate) fn bundled_inference_acceptance() -> Result<(), String> {
 }
 
 #[cfg(test)]
+#[path = "ai_ocr_tile_probe.rs"]
+mod tile_probe;
+#[cfg(test)]
+pub(crate) use tile_probe::tile_quality_report;
+
+#[cfg(test)]
 pub(crate) fn quality_report(
     root: &Path,
     fixtures: &[&crate::ai_quality_tests::QualityFixture],

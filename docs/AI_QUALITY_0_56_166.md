@@ -50,3 +50,19 @@ All eight dense-control lines already had individual detection boxes. Their crop
 The retained source hashes and labels are identical. OCR cache identity includes the new width policy, so older OCR records become eligible for reindexing. Small, distant lettering and fused sign words remain acceptance gaps.
 
 The local native build passed 13 focused OCR tests, 19 AI index and search-provider tests, formatting and all-target Clippy with warnings denied. Both CPU corpora and the independent Windows Automatic-mode run passed. Automatic mode matched the six independent CPU fixture scores. These runs did not attribute the execution provider. The reports are in `audit-output/ocr-width-v1-*.json`.
+
+## December 5, 2026 — distant-sign tile comparison
+
+The opt-in Windows CPU probe used the same four labeled sign photos and six earlier swan and tulip controls, with source hashes checked before and after inference. It compared full-image recognition to two overlapping grids. Assigning regions to a tile by their center limits duplicate candidates in the overlap.
+
+| Policy | Sign terms | Campton terms | No-text median |
+| --- | ---: | ---: | ---: |
+| Full image | 19 / 32 | 0 / 4 | 0.41 s |
+| Four tiles | 18 / 32 | 0 / 4 | 1.16 s |
+| Nine tiles | 19 / 32 | 1 / 4 | 2.38 s |
+
+None of the controls returned text. The nine-tile Campton result matched OFFICE with neighboring recognition errors and still missed POST, CAMPTON, and ALE. The tile timings start after image decode. An automatic empty-result retry would add them to the full-image pass. The measured recovery and cost leave tiling in the opt-in probe and the production index uses its existing full-image path.
+
+The fixture manifest is in `audit-output/ai-ocr-tile-controls-20261205` and hashes to `83e691382ea5e1436c4438fd55ed280b6028777925821acf5a1c8b349ea94a35`. The report is `audit-output/ai-ocr-tile-controls-20261205.json`. Run with `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib ocr_tile_quality_probe -- --ignored --nocapture` and the existing quality fixture and model environment variables.
+
+The opt-in probe and 13 focused native OCR tests passed. Formatting and all-target Clippy with warnings denied passed.

@@ -101,6 +101,24 @@ fn authorized_people_and_ocr_quality_probe() {
 }
 
 #[test]
+#[ignore = "explicit labeled OCR fixtures and pinned model bundle required"]
+fn ocr_tile_quality_probe() {
+    let (root, bytes, fixtures) = load_quality_fixtures();
+    assert!(fixtures.iter().all(|fixture| fixture.kind == "ocr"));
+    let result = crate::ai_ocr::tile_quality_report(&root, &fixtures).unwrap();
+    finish_quality_probe(
+        &root,
+        &bytes,
+        &fixtures,
+        serde_json::json!({
+            "provider": "cpu",
+            "fixtureSha256": format!("{:x}", Sha256::digest(&bytes)),
+            "result": result,
+        }),
+    );
+}
+
+#[test]
 #[ignore = "explicit labeled People fixtures and pinned model bundle required"]
 fn face_resolution_confirmation_probe() {
     let (root, bytes, fixtures) = load_quality_fixtures();
