@@ -15,6 +15,7 @@ pub(crate) enum WorkCheckpoint {
     Ready,
     Decode,
     Detection,
+    DetectionRecovery,
     DetectionFinished,
     Item,
     ItemFinished,

@@ -105,7 +105,8 @@ fn face_resolution_confirmation_probe() {
         .filter(|fixture| fixture.kind == "face")
         .collect();
     assert!(!images.is_empty());
-    let result = crate::ai_faces::confirmation_quality_report(&root, &images).unwrap();
+    let device = std::env::var("OPENPHOTO_PEOPLE_PROBE_DEVICE").unwrap_or_else(|_| "cpu".into());
+    let result = crate::ai_faces::confirmation_quality_report(&root, &images, &device).unwrap();
     finish_quality_probe(
         &root,
         &bytes,
@@ -113,7 +114,8 @@ fn face_resolution_confirmation_probe() {
         serde_json::json!({
             "appVersion": env!("CARGO_PKG_VERSION"),
             "fixtureSha256": format!("{:x}", Sha256::digest(&bytes)),
-            "provider": "cpu",
+            "requestedDevice": device,
+            "provider": (device == "cpu").then_some("cpu"),
             "result": result
         }),
     );

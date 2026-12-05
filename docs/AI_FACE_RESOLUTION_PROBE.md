@@ -55,3 +55,13 @@ Four additional unscaled group photos used the pinned Windows CPU probe. The arc
 The 320-pixel Group 13 output also contained one duplicate. Weak-box confirmation removed it, recovered five faces, and preserved all 18 reviewed face links during the native reindex fixture. Two genuine field photos returned empty first passes. The 0.80 threshold accepted six recovery boxes on those photos. Their direct 640-pixel runs found 24 faces and took 789 ms and 275 ms in the debug CPU probe. The established detector remains active while empty-result recovery tradeoffs and separate negative controls are reviewed.
 
 The new manifest SHA-256 is `b8438083be587f82274439bb3d9fe0a3b0573abfb1fcc7c57219b3b157424cec`. Evidence is in `audit-output/ai-people-nasa-holdout-20261205.json` and the adjacent `ai-people-nasa-holdout-20261205` directory. The existing holdout also passed when rerun. The OCR rerun retained the previous failure on fused PORTUGAL lettering and the three missed dense-control terms. No new OCR images were used in that rerun.
+
+## December 5, 2026 — weak-box recovery wired into indexing
+
+The local candidate runs one 640-pixel pass when a 320-pixel result contains a box below 0.80 confidence. It keeps strong boxes and confirms weak boxes at the 0.30 overlap threshold. It appends distinct recovery candidates scoring at least 0.80 and retains the existing 100-box cap. Retained faces use their original geometry and landmarks. The detector policy changes the queue and cache keys so current sources can be reindexed. The SFace key continues to identify reviewed embeddings.
+
+The background generation fence checks cancellation before the extra pass and before embedding or publication. Manual batches continue to honor cancellation at image admission. An admitted manual image can finish its detector passes.
+
+The actual production detector matched the probe policy across all 44 CPU fixtures. Seven scheduled second passes recovered eight faces and removed five extra boxes. The reviewed reindex probes retained all 26 tested identity links. Windows Automatic mode completed the four-photo NASA corpus with the same 37 detections and 18 retained reviewed links. The Automatic run did not identify the provider used by each operation. The results do not establish DirectML performance or forced-fallback behavior.
+
+Focused checks passed 16 People tests, the separately run bundled-model cancellation test, 10 AI index tests, four real-model corpus runs, formatting, and all-target Clippy with warnings denied. Reports are in `audit-output/weak-recovery-*.json`. Empty first passes remain a single-pass result while the cost and acceptance of a separate retry are evaluated.

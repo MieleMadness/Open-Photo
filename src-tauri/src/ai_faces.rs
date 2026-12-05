@@ -13,9 +13,12 @@ use std::{
 };
 
 const DETECTOR_SIZE: usize = 320;
+const RECOVERY_SIZE: usize = 640;
 const EMBED_SIZE: usize = 112;
 const FACE_SCORE_THRESHOLD: f32 = 0.65;
+const RECOVERY_CONFIDENCE: f32 = 0.80;
 const NMS_THRESHOLD: f32 = 0.30;
+const MAX_DETECTIONS: usize = 100;
 const PEOPLE_COSINE_THRESHOLD: f32 = 0.42;
 const MAX_BATCH: usize = 512;
 const MAX_GROUP_FACES: usize = 10_000;
@@ -305,7 +308,7 @@ fn non_max_suppression(mut faces: Vec<FaceDetection>) -> Vec<FaceDetection> {
             continue;
         }
         kept.push(face);
-        if kept.len() >= 100 {
+        if kept.len() >= MAX_DETECTIONS {
             break;
         }
     }
@@ -315,8 +318,49 @@ fn non_max_suppression(mut faces: Vec<FaceDetection>) -> Vec<FaceDetection> {
 fn detect_faces(
     session: &mut Session,
     image: &image::DynamicImage,
+    check: impl FnMut(WorkCheckpoint) -> Result<(), String>,
 ) -> Result<Vec<FaceDetection>, String> {
-    detect_faces_at_size(session, image, DETECTOR_SIZE)
+    detect_with_recovery(|size| detect_faces_at_size(session, image, size), check)
+}
+
+fn needs_recovery(primary: &[FaceDetection]) -> bool {
+    primary.iter().any(|face| face.score < RECOVERY_CONFIDENCE)
+}
+
+fn confirmed_face(face: &FaceDetection, higher: &[FaceDetection]) -> bool {
+    face.score >= RECOVERY_CONFIDENCE
+        || higher
+            .iter()
+            .any(|candidate| iou(face, candidate) >= NMS_THRESHOLD)
+}
+
+fn recovery_candidates<'a>(
+    primary: &'a [FaceDetection],
+    higher: &'a [FaceDetection],
+) -> impl Iterator<Item = &'a FaceDetection> {
+    higher.iter().filter(move |candidate| {
+        candidate.score >= RECOVERY_CONFIDENCE
+            && primary
+                .iter()
+                .all(|face| iou(face, candidate) < NMS_THRESHOLD)
+    })
+}
+
+fn detect_with_recovery(
+    mut detect: impl FnMut(usize) -> Result<Vec<FaceDetection>, String>,
+    mut check: impl FnMut(WorkCheckpoint) -> Result<(), String>,
+) -> Result<Vec<FaceDetection>, String> {
+    let mut primary = detect(DETECTOR_SIZE)?;
+    if !needs_recovery(&primary) {
+        return Ok(primary);
+    }
+    check(WorkCheckpoint::DetectionRecovery)?;
+    let higher = detect(RECOVERY_SIZE)?;
+    let recovered: Vec<_> = recovery_candidates(&primary, &higher).cloned().collect();
+    primary.retain(|face| confirmed_face(face, &higher));
+    // Retained faces keep their original geometry, landmarks, and relative order.
+    primary.extend(recovered.into_iter().take(MAX_DETECTIONS - primary.len()));
+    Ok(primary)
 }
 
 fn detect_faces_at_size(
@@ -586,7 +630,7 @@ fn process_image_checked(
     let image = crate::image_decode::decode(&source)?;
     check(WorkCheckpoint::Detection)?;
     let rgb = image.to_rgb8();
-    let detections = detect_faces(detector, &image)?;
+    let detections = detect_faces(detector, &image, &mut check)?;
     check(WorkCheckpoint::DetectionFinished)?;
     let faces = crate::ai_runtime::collect_checked(detections, &mut check, |detection| {
         let crop = aligned_crop(&rgb, &detection)?;
@@ -940,7 +984,7 @@ pub async fn ai_detect_faces(
         let (mut detector, _, _, _) = face_sessions(device.as_deref())?;
         let source = crate::safe_media_path(&root, &path)?;
         let image = crate::image_decode::decode(&source)?;
-        detect_faces(&mut detector, &image)
+        detect_faces(&mut detector, &image, |_| Ok(()))
     })
     .await
 }
@@ -955,7 +999,7 @@ pub(crate) fn bundled_inference_acceptance() -> Result<(), String> {
     let (mut detector, mut embedder, _, _) = face_sessions(Some("cpu"))?;
     let image =
         image::DynamicImage::ImageRgb8(RgbImage::from_pixel(320, 320, image::Rgb([120, 140, 160])));
-    let _ = detect_faces(&mut detector, &image)?;
+    let _ = detect_faces(&mut detector, &image, |_| Ok(()))?;
     let crop = RgbImage::from_pixel(
         EMBED_SIZE as u32,
         EMBED_SIZE as u32,
@@ -1318,6 +1362,91 @@ impl IndexWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn candidate(x: f32, score: f32) -> FaceDetection {
+        FaceDetection {
+            x,
+            y: 0.,
+            width: 20.,
+            height: 20.,
+            score,
+            landmarks: [x; 10],
+        }
+    }
+
+    #[test]
+    fn weak_box_recovery_is_bounded_and_preserves_primary_geometry() {
+        for primary in [vec![], vec![candidate(0., 0.8)]] {
+            let size = primary.len();
+            let faces = detect_with_recovery(
+                |pass| {
+                    assert_eq!(pass, DETECTOR_SIZE);
+                    Ok(primary.clone())
+                },
+                |_| panic!("Recovery must not run for empty or strong results"),
+            )
+            .unwrap();
+            assert_eq!(faces.len(), size);
+        }
+        let primary = [candidate(0., 0.9), candidate(40., 0.7), candidate(80., 0.7)];
+        let higher = [
+            candidate(41., 0.9),
+            candidate(120., 0.8),
+            candidate(160., 0.79),
+        ];
+        let mut passes = Vec::new();
+        let result = detect_with_recovery(
+            |size| {
+                passes.push(size);
+                Ok(if size == DETECTOR_SIZE {
+                    primary.to_vec()
+                } else {
+                    higher.to_vec()
+                })
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(passes, [DETECTOR_SIZE, RECOVERY_SIZE]);
+        assert_eq!(
+            result.iter().map(|face| face.x).collect::<Vec<_>>(),
+            [0., 40., 120.]
+        );
+        assert_eq!(result[1].landmarks, primary[1].landmarks);
+
+        let previous = vec![candidate(0., 0.9); MAX_DETECTIONS - 1];
+        let mut full = previous.clone();
+        full.push(candidate(20., 0.7));
+        let result = detect_with_recovery(
+            |size| {
+                Ok(if size == DETECTOR_SIZE {
+                    full.clone()
+                } else {
+                    vec![candidate(20., 0.9), candidate(50., 0.88)]
+                })
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(result.len(), MAX_DETECTIONS);
+        assert_eq!(result.last().unwrap().score, 0.7);
+    }
+
+    #[test]
+    fn cancelled_recovery_stops_before_the_second_detector_pass() {
+        let error = detect_with_recovery(
+            |size| {
+                assert_eq!(size, DETECTOR_SIZE);
+                Ok(vec![candidate(0., 0.7)])
+            },
+            |checkpoint| {
+                assert_eq!(checkpoint, WorkCheckpoint::DetectionRecovery);
+                Err("cancelled".into())
+            },
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error, "cancelled");
+    }
     #[test]
     fn status_counts_only_current_visible_face_results() {
         let db = Connection::open_in_memory().unwrap();

@@ -1,3 +1,8 @@
+## Unreleased — recover distant faces from weak detections
+
+- Run one 640-pixel confirmation and recovery pass for low-confidence 320-pixel results. Preserve retained face geometry and check cancellation before running the extra inference.
+- Version the People detector and queue policy so older People results are reindexed. The SFace model and reviewed identity key format remain compatible.
+
 ## Unreleased — current People and AI report totals
 
 - Count People results only when their source ledger matches the current visible photo. Retain verified zero-face results.

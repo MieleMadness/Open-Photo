@@ -2,6 +2,10 @@
 
 See the [numbered roadmap](docs/ROADMAP_EXECUTION_CHECKLIST.md) for milestone progress and the [project execution pipeline](docs/PROJECT_EXECUTION_PIPELINE.md) for the bug queue, dependencies, acceptance criteria, and agent handoffs.
 
+## People face recovery
+
+People runs a second detector pass when a face box has low confidence. Confirmed faces retain their original crop geometry, and the pass can add distinct faces missed at the first resolution. Older People cache entries become eligible for reindexing. [Quality evidence](docs/AI_FACE_RESOLUTION_PROBE.md)
+
 ## People and AI report freshness
 
 People totals require the visible source version to match the face cache ledger. AI failure pages and their totals share the queue’s current-source rule, including Sync failures for sources without a verified version. Failed jobs are retained.

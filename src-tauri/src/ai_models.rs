@@ -153,6 +153,10 @@ pub(crate) fn validate_supported_ocr_bundle() -> Result<(String, String), String
     ))
 }
 
+pub(crate) fn face_detector_key() -> String {
+    format!("yunet-2026may:{POLICY}:weak-recovery-v1:{SUPPORTED_YUNET_SHA256}")
+}
+
 pub(crate) fn validate_supported_face_bundle() -> Result<(String, String), String> {
     let detector = installed_model_sha256("faces")?;
     let embedder = installed_model_sha256("face_embedder")?;
@@ -163,7 +167,7 @@ pub(crate) fn validate_supported_face_bundle() -> Result<(String, String), Strin
         );
     }
     Ok((
-        format!("yunet-2026may:{POLICY}:{detector}"),
+        face_detector_key(),
         format!("sface-2021dec:{POLICY}:{embedder}"),
     ))
 }

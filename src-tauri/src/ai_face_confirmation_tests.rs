@@ -1,10 +1,7 @@
-//! Native comparison only. The production detector still uses its original input size.
+//! Native comparison between the first pass and the production recovery policy.
 use super::*;
 use crate::ai_quality_tests::QualityFixture;
 use std::time::Instant;
-
-const CONFIRMATION_SIZE: usize = 640;
-const CONFIDENCE_REQUIRING_CONFIRMATION: f32 = 0.80;
 
 fn best_overlap<'a>(
     primary: &FaceDetection,
@@ -23,17 +20,18 @@ fn best_overlap<'a>(
 pub(crate) fn quality_report(
     root: &Path,
     fixtures: &[&QualityFixture],
+    device: &str,
 ) -> Result<serde_json::Value, String> {
-    let (mut detector, mut embedder, detector_key, embedder_key) = face_sessions(Some("cpu"))?;
+    let (mut detector, mut embedder, detector_key, embedder_key) = face_sessions(Some(device))?;
     let mut observations = Vec::new();
     for fixture in fixtures {
         let path = root.join(&fixture.file);
         let image = crate::image_decode::decode(&path)?;
         let started = Instant::now();
-        let primary = detect_faces(&mut detector, &image)?;
+        let primary = detect_faces_at_size(&mut detector, &image, DETECTOR_SIZE)?;
         let primary_micros = started.elapsed().as_micros();
         let started = Instant::now();
-        let higher = detect_faces_at_size(&mut detector, &image, CONFIRMATION_SIZE)?;
+        let higher = detect_faces_at_size(&mut detector, &image, RECOVERY_SIZE)?;
         let higher_micros = started.elapsed().as_micros();
 
         let mut kept_indices = Vec::new();
@@ -43,7 +41,7 @@ pub(crate) fn quality_report(
         let rgb = image.to_rgb8();
         for (index, face) in primary.iter().enumerate() {
             let matched = best_overlap(face, &higher);
-            if face.score >= CONFIDENCE_REQUIRING_CONFIRMATION || matched.is_some() {
+            if confirmed_face(face, &higher) {
                 kept_indices.push(index);
                 retained.push(face);
             }
@@ -58,23 +56,22 @@ pub(crate) fn quality_report(
                 }
             }
         }
-        let additional_pass = primary
-            .iter()
-            .any(|face| face.score < CONFIDENCE_REQUIRING_CONFIRMATION);
-        let available_recovery: Vec<_> = higher
-            .iter()
-            .filter(|candidate| {
-                candidate.score >= CONFIDENCE_REQUIRING_CONFIRMATION
-                    && !primary
-                        .iter()
-                        .any(|face| iou(face, candidate) >= NMS_THRESHOLD)
-            })
-            .collect();
+        let additional_pass = needs_recovery(&primary);
+        let available_recovery: Vec<_> = recovery_candidates(&primary, &higher).collect();
+        let output = detect_faces(&mut detector, &image, |_| Ok(()))?;
         let recovered = if additional_pass {
-            available_recovery.as_slice()
+            &available_recovery[..available_recovery
+                .len()
+                .min(MAX_DETECTIONS - retained.len())]
         } else {
             &[]
         };
+        assert_eq!(
+            serde_json::to_value(&output).unwrap(),
+            serde_json::to_value(retained.iter().chain(recovered).collect::<Vec<_>>()).unwrap(),
+            "Production detections differ from the probe policy for {}",
+            fixture.id
+        );
         let publication = if recovered.is_empty() {
             None
         } else {
@@ -97,6 +94,7 @@ pub(crate) fn quality_report(
             "additionalPassWouldRun": additional_pass,
             "availableRecovery": available_recovery,
             "recovered": recovered,
+            "productionFaces": output.len(),
             "reviewedReindex": publication,
             "overlappingPrimaryBoxes": geometry_matches,
             "matchingKeyAfterReplacingGeometry": same_keys,
@@ -108,8 +106,8 @@ pub(crate) fn quality_report(
         "detectorKey": detector_key,
         "embedderKey": embedder_key,
         "primarySize": DETECTOR_SIZE,
-        "confirmationSize": CONFIRMATION_SIZE,
-        "confirmationBelowScore": CONFIDENCE_REQUIRING_CONFIRMATION,
+        "confirmationSize": RECOVERY_SIZE,
+        "confirmationBelowScore": RECOVERY_CONFIDENCE,
         "confirmationMinimumIoU": NMS_THRESHOLD,
         "observations": observations
     }))

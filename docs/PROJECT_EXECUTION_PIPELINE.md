@@ -13,7 +13,7 @@ Review baseline `8227f7bd2a600dcb32870cd98c5c521afcdfecbc` on `feature/people-fa
 | [OP-01](#op-01--people-status-counts-an-old-source) | P2 | Implemented locally | Bind People status totals to the current source version. |
 | [OP-02](#op-02--ai-failure-list-includes-an-old-source) | P2 | Implemented locally | Apply the same source-version rule to AI failure rows and their total. |
 | [OP-03](#op-03--indexed-text-matching-normalizes-differently) | P2 | Confirmed | Align native indexed-name and OCR matching with frontend Unicode normalization. |
-| [OP-04](#op-04--distant-face-recovery-and-reviewed-links) | Item 9 | In evaluation | Establish when to run recovery and validate it on real group photos. |
+| [OP-04](#op-04--distant-face-recovery-and-reviewed-links) | Item 9 | Weak-box pass implemented locally | Review empty first passes, false positives, and automatic-provider performance. |
 | [OP-05](#op-05--measure-repeated-search-scope-work) | Improvement | Measure first | Profile repeated exclusion-scope work with a large synthetic library. |
 
 Start with OP-01 and OP-02 in one focused checkpoint. Both concern freshness of displayed index state and use the same fixture pattern, with separate regression assertions. OP-03 can proceed independently if it stays in the search code. OP-04 shares `ai_faces.rs` with OP-01, so sequence edits to that file or reconcile the overlap before integration. OP-05 can gather measurements independently.

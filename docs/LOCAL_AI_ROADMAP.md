@@ -1,6 +1,6 @@
 ## Native People face resolution probe
 
-Item 9 compared the existing 320-pixel detector, a 640-pixel confirmation and recovery pass for images with low-confidence boxes, and direct 640-pixel detection. Across 40 fixtures, scheduled recovery added three faces and removed four extra boxes. Reindexing the two images with additions kept all eight reviewed assignments. The holdout exposed an open case when the first pass returns zero faces. The recovery rule remains test-only. [Results and remaining acceptance](AI_FACE_RESOLUTION_PROBE.md)
+Item 9 now uses the weak-box confirmation and recovery rule in the local People indexing candidate. The new detector policy makes older People results eligible for reindexing. The SFace embedding key stays compatible with retained boxes. Empty first passes and the cost of background recovery remain open. [Results and remaining acceptance](AI_FACE_RESOLUTION_PROBE.md)
 
 ## Wider OCR crops in local 0.56.166
 

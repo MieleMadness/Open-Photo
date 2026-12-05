@@ -222,8 +222,8 @@ fn model(service: &str) -> String {
         "semantic" => crate::ai_gemma::key(),
         "ocr" => format!("{SUPPORTED_OCR_DETECTOR_SHA256}:{}", ocr_recognizer_key()),
         _ => format!(
-            "{}:{SUPPORTED_YUNET_SHA256}:{SUPPORTED_SFACE_SHA256}",
-            crate::image_decode::POLICY
+            "{}:{SUPPORTED_SFACE_SHA256}",
+            crate::ai_models::face_detector_key()
         ),
     }
 }
@@ -896,6 +896,34 @@ mod tests {
             |row| Ok((row.get(0)?, row.get(1)?)),
         ).unwrap();
         assert_eq!(pending, (2, 2));
+    }
+
+    #[test]
+    fn weak_box_recovery_requeues_the_old_people_model_only() {
+        let mut db = memory();
+        let items = files();
+        reconcile(&mut db, "a", &items, &[]).unwrap();
+        db.execute("UPDATE jobs SET status='indexed'", []).unwrap();
+        db.execute(
+            "UPDATE jobs SET model=?1 WHERE service='people' AND path LIKE '%one.jpg'",
+            [format!(
+                "{}:{}:{}",
+                crate::image_decode::POLICY,
+                crate::ai_models::SUPPORTED_YUNET_SHA256,
+                crate::ai_models::SUPPORTED_SFACE_SHA256
+            )],
+        )
+        .unwrap();
+        reconcile(&mut db, "a", &items, &[]).unwrap();
+        let mut statement = db
+            .prepare("SELECT service, path FROM jobs WHERE status='pending'")
+            .unwrap();
+        let pending = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<(String, String)>>>()
+            .unwrap();
+        assert_eq!(pending, [("people".into(), items[0].1.clone())]);
     }
 
     #[test]
