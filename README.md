@@ -6,7 +6,7 @@ See the [numbered roadmap](docs/ROADMAP_EXECUTION_CHECKLIST.md) for milestone pr
 
 The test-gated native schema stores separate genealogy dataset and person identities. It verifies the current workspace and reserves the settings writer slot while committing. Family Tree commands and the sidebar entry remain gated.
 
-The native foundation can create and validate a workspace-owned genealogy snapshot and restore it into a new database without overwriting an existing file. [Storage verification](docs/FAMILY_TREE_NATIVE_FOUNDATION.md)
+The native foundation checks the expected genealogy schema before migrating, writing, or copying a store. A verified workspace-owned snapshot can be restored into a new database without overwriting an existing file. [Storage verification](docs/FAMILY_TREE_NATIVE_FOUNDATION.md)
 
 ## Wider OCR crops in local 0.56.166
 

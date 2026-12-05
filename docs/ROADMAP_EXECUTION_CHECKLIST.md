@@ -37,7 +37,7 @@ Use the [project execution pipeline](PROJECT_EXECUTION_PIPELINE.md) for the prio
 
 ## Working rules
 
-Family Tree runs as a parallel F-series track. The [native storage checkpoint](FAMILY_TREE_NATIVE_FOUNDATION.md) records the first F1 implementation and the gates ahead of commands or UI activation.
+Family Tree runs as a parallel F-series track. F1 has test-gated storage, workspace fencing, migration validation, and no-overwrite snapshot recovery. Native storage-path ownership and command delivery remain prerequisites for activation. [Native storage checkpoint](FAMILY_TREE_NATIVE_FOUNDATION.md)
 
 Continue local coding and focused verification. Update the progress table and numbered entries at each checkpoint, report the active number and completed count, then advance to the next unblocked number. A deferred/manual acceptance item remains pending; it is not silently marked complete. Where a prerequisite prevents progress, record it and continue independent authorized work. No routine push, PR, installer publication or merging is implied by this checklist. Original media, XMP, previous indexes and existing worktrees remain protected.
 

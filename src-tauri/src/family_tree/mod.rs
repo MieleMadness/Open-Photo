@@ -77,7 +77,7 @@ fn migrate(db: &mut Connection, settings: &Connection) -> Result<(), String> {
     let scope = WorkspaceScope::admit(settings)?;
     db.busy_timeout(Duration::from_secs(5))
         .map_err(|error| error.to_string())?;
-    db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")
+    db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;")
         .map_err(|error| error.to_string())?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -100,8 +100,11 @@ fn migrate_schema(tx: &Transaction<'_>, scope: &WorkspaceScope) -> rusqlite::Res
         tx.execute_batch(include_str!("schema.sql"))?;
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
         tx.execute("INSERT INTO family_owner VALUES(1, ?1)", [&scope.id])?;
-    } else if application_id != APPLICATION_ID || !(1..=SCHEMA_VERSION).contains(&version) {
-        return Err(rusqlite::Error::InvalidQuery);
+    } else {
+        if application_id != APPLICATION_ID || !(1..=SCHEMA_VERSION).contains(&version) {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        check_schema(tx, version)?;
     }
     check_owner(tx, scope)?;
     if version < 2 {
@@ -120,9 +123,32 @@ fn check_integrity(db: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+type SchemaEntry = (String, String, String, Option<String>);
+
+fn schema(db: &Connection) -> rusqlite::Result<Vec<SchemaEntry>> {
+    let mut statement =
+        db.prepare("SELECT type,name,tbl_name,sql FROM main.sqlite_schema ORDER BY type,name")?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    })?;
+    rows.collect()
+}
+
+fn check_schema(db: &Connection, version: i64) -> rusqlite::Result<()> {
+    let expected = Connection::open_in_memory()?;
+    expected.execute_batch(include_str!("schema.sql"))?;
+    if version >= 2 {
+        expected.execute_batch(ARCHIVE_PERSONS)?;
+    }
+    if schema(db)? != schema(&expected)? {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    Ok(())
+}
+
 fn check_owner(db: &Connection, scope: &WorkspaceScope) -> rusqlite::Result<()> {
     let owner: String = db.query_row(
-        "SELECT workspace_id FROM family_owner WHERE singleton=1",
+        "SELECT workspace_id FROM main.family_owner WHERE singleton=1",
         [],
         |row| row.get(0),
     )?;
@@ -153,7 +179,9 @@ fn check_writable_store(db: &Connection, scope: &WorkspaceScope) -> Result<(), S
             "Open a current Family Tree store with foreign keys enabled before writing.".into(),
         );
     }
-    check_owner(db, scope).map_err(|error| error.to_string())
+    check_schema(db, version)
+        .and_then(|()| check_owner(db, scope))
+        .map_err(|error| error.to_string())
 }
 
 fn create_dataset(
@@ -168,7 +196,7 @@ fn create_dataset(
     check_writable_store(&tx, &scope)?;
     let id = tx
         .query_row(
-            "INSERT INTO datasets(name) VALUES(?1) RETURNING id",
+            "INSERT INTO main.datasets(name) VALUES(?1) RETURNING id",
             [name.trim()],
             |row| row.get(0),
         )
@@ -189,7 +217,7 @@ fn create_person(
     check_writable_store(&tx, &scope)?;
     let id = tx
         .query_row(
-            "INSERT INTO persons(dataset_id,display_name) VALUES(?1,?2) RETURNING id",
+            "INSERT INTO main.persons(dataset_id,display_name) VALUES(?1,?2) RETURNING id",
             rusqlite::params![dataset_id, name.trim()],
             |row| row.get(0),
         )

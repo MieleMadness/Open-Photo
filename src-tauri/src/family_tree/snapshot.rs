@@ -1,6 +1,6 @@
 //! Verified, no-overwrite copies for the test-gated genealogy store.
 use super::{
-    check_integrity, check_owner, WorkspaceScope, APPLICATION_ID, ARCHIVE_PERSONS, SCHEMA_VERSION,
+    check_integrity, check_owner, check_schema, WorkspaceScope, APPLICATION_ID, SCHEMA_VERSION,
 };
 use crate::safe_output::StagedOutput;
 use rusqlite::{Connection, OpenFlags};
@@ -52,17 +52,6 @@ fn write_snapshot(
     scope.publish_checked(|| staged.commit())
 }
 
-type SchemaEntry = (String, String, String, Option<String>);
-
-fn schema(db: &Connection) -> rusqlite::Result<Vec<SchemaEntry>> {
-    let mut statement =
-        db.prepare("SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name")?;
-    let rows = statement.query_map([], |row| {
-        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-    })?;
-    rows.collect()
-}
-
 fn validate(db: &Connection, scope: &WorkspaceScope<'_>) -> rusqlite::Result<()> {
     let application: i64 = db.pragma_query_value(None, "application_id", |row| row.get(0))?;
     let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -71,12 +60,7 @@ fn validate(db: &Connection, scope: &WorkspaceScope<'_>) -> rusqlite::Result<()>
     }
     // Only the known genealogy schema may enter this copy path. Extra tables,
     // views, and triggers would make a portable copy an unintended export.
-    let expected = Connection::open_in_memory()?;
-    expected.execute_batch(include_str!("schema.sql"))?;
-    expected.execute_batch(ARCHIVE_PERSONS)?;
-    if schema(db)? != schema(&expected)? {
-        return Err(rusqlite::Error::InvalidQuery);
-    }
+    check_schema(db, version)?;
     check_owner(db, scope)?;
     check_integrity(db)
 }

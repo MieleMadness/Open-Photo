@@ -23,3 +23,9 @@ The test-gated snapshot path admits the current saved workspace and verifies the
 The snapshot uses plaintext SQLite for ordinary genealogy records. F8 medical records require a separate authenticated encrypted format. Production path ownership, portable workspace remapping, command delivery, and installed crash recovery remain separate gates.
 
 Nine native Family Tree tests and two shared output safety tests passed. The snapshot tests cover Unicode filenames, stable restored IDs, preservation of existing destinations, malformed files, wrong workspaces, extra schema objects, and committed WAL rows with a competing uncommitted write. Formatting and all-target Clippy with warnings denied passed.
+
+## December 5, 2026 — schema verification across storage entry points
+
+On `feature/family-tree-snapshot` at base `080193340`, migration and record writes now use the same exact schema check as snapshots. The SQLite application ID and version identify the expected schema. The check compares the stored DDL and rejects unknown views, triggers, tables, and indexes. Migration disables SQLite trusted schema and checks version 1 before changing it. The new regression covers refusal of an older store with an unexpected view and refusal of writes to a current store after an unexpected trigger was added. All ten focused native Family Tree tests passed on Windows.
+
+Formatting, all-target Clippy with warnings denied, and `git diff --check` passed. The broader native run in the sandbox had 880 passed, 49 failed, and 21 ignored. All 49 Windows filesystem cases passed in a targeted rerun with normal process permissions and disposable fixtures. The preview disk-cache identity case stayed filtered to avoid using the shared application cache. This is native synthetic verification. Production path ownership, command delivery fencing, and installed crash recovery remain open.

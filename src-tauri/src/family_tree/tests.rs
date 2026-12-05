@@ -193,6 +193,44 @@ fn failed_migration_rolls_back_schema_changes() {
 }
 
 #[test]
+fn unexpected_schema_objects_block_migration_and_writes() {
+    let settings = settings();
+    let mut old = Connection::open_in_memory().unwrap();
+    old.execute_batch(include_str!("schema.sql")).unwrap();
+    old.pragma_update(None, "application_id", APPLICATION_ID)
+        .unwrap();
+    old.pragma_update(None, "user_version", 1).unwrap();
+    old.execute_batch(
+        "INSERT INTO family_owner VALUES(1, 'one');
+         CREATE VIEW unexpected AS SELECT display_name FROM persons;",
+    )
+    .unwrap();
+    assert!(migrate(&mut old, &settings).is_err());
+    let version: i64 = old
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 1);
+    assert!(old.prepare("SELECT archived FROM persons").is_err());
+    assert!(old.prepare("SELECT * FROM unexpected").is_ok());
+
+    let mut current = Connection::open_in_memory().unwrap();
+    migrate(&mut current, &settings).unwrap();
+    let dataset = create_dataset(&mut current, &settings, "Fictional").unwrap();
+    current
+        .execute_batch(
+            "CREATE TRIGGER rewrite_person AFTER INSERT ON persons
+             BEGIN UPDATE persons SET display_name = 'Unexpected'; END;",
+        )
+        .unwrap();
+    assert!(migrate(&mut current, &settings).is_err());
+    assert!(create_person(&mut current, &settings, &dataset, "Avery").is_err());
+    let people: i64 = current
+        .query_row("SELECT COUNT(*) FROM persons", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(people, 0);
+}
+
+#[test]
 fn snapshots_restore_earlier_ids_and_data_without_overwrite() {
     let settings = settings();
     let mut db = Connection::open_in_memory().unwrap();
