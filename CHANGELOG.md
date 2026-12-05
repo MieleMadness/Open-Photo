@@ -1,3 +1,7 @@
+## Unreleased — test-gated Family Tree storage
+
+- Add native SQLite groundwork for workspace-owned datasets and people with independent identities, transactional migrations and a workspace publication check.
+
 ## 0.56.166 — improve wide OCR crops (unreleased)
 
 - Expand wide, thin text regions vertically with a bound based on neighboring lines. Reindex OCR produced by earlier crop policies. [Scope and verification](docs/AI_QUALITY_0_56_166.md)

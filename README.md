@@ -2,6 +2,10 @@
 
 See the [numbered roadmap](docs/ROADMAP_EXECUTION_CHECKLIST.md) for milestone progress and the [project execution pipeline](docs/PROJECT_EXECUTION_PIPELINE.md) for the bug queue, dependencies, acceptance criteria, and agent handoffs.
 
+## Native Family Tree groundwork
+
+The test-gated native schema stores separate genealogy dataset and person identities and checks saved workspace ownership around writes. Family Tree commands and the sidebar entry remain gated.
+
 ## Wider OCR crops in local 0.56.166
 
 Wide text regions preserve more vertical context when the ordinary crop would compress the line. The extra margin stops short of neighboring text. [Scope and verification](docs/AI_QUALITY_0_56_166.md)

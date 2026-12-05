@@ -37,6 +37,8 @@ Use the [project execution pipeline](PROJECT_EXECUTION_PIPELINE.md) for the prio
 
 ## Working rules
 
+Family Tree runs as a parallel F-series track. The [native storage checkpoint](FAMILY_TREE_NATIVE_FOUNDATION.md) records the first F1 implementation and the gates ahead of commands or UI activation.
+
 Continue local coding and focused verification. Update the progress table and numbered entries at each checkpoint, report the active number and completed count, then advance to the next unblocked number. A deferred/manual acceptance item remains pending; it is not silently marked complete. Where a prerequisite prevents progress, record it and continue independent authorized work. No routine push, PR, installer publication or merging is implied by this checklist. Original media, XMP, previous indexes and existing worktrees remain protected.
 
 Near-V1 installed/hardware tests are deliberately later in the sequence. The release requirements in [pre-1.0 acceptance](PRE_1_0_ACCEPTANCE.md), [AI roadmap](LOCAL_AI_ROADMAP.md), [cleanup roadmap](RECYCLE_BIN_ROADMAP.md), [video roadmap](VIDEO_ROADMAP.md) and [vault acceptance](PHASE_K_WINDOWS_ACCEPTANCE.md) remain authoritative for their detailed gates.

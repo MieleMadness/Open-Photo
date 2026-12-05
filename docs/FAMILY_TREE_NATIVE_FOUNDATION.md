@@ -1,0 +1,11 @@
+# Family Tree native storage checkpoint
+
+December 5, 2026. Branch `feature/family-tree-native-foundation` starts from the 0.56.166 handoff at `baa952c089147b011c489213bbe79355d10a1ec6`. The documented native patch, F1–F8 reference files and UI images were absent from the supplied attachments, searched local download and development folders, and connected Drive results. The implementation here is independently authored from the [Family Tree product roadmap](https://docs.google.com/document/d/1VYE-pQoulMvb89KPK-XAskW6IZyxeJrk-Y3VrNNfFZE/edit) and the existing Rust/SQLite patterns. The cited patch checksum, 304 prototype checks, and 23 prior browser checks could not be reproduced.
+
+- A dedicated SQLite schema stores workspace ownership, datasets, and people. Random IDs are independent of files and AI face groups. A composite person key is scoped to its dataset.
+- Setup accepts an empty database and rejects unrecognized or future versions. A transactional migration adds the archive state and checks integrity and foreign keys before committing. Fixture migration preserves existing IDs and records across a cold reopen.
+- Authorization resolves the active workspace from native saved settings and checks that the workspace still exists. The database is bound to that workspace. The existing process policy generation and a final workspace read fence publication while settings writes are serialized in the same process.
+- The test-only module keeps storage off normal application entry points. Production storage-path ownership, backup and restore, cross-process authorization, and command delivery fencing remain F1 gates. F2 relationship history and F3 UI are queued behind them.
+- The ordinary schema has no structured medical data or health existence indicators. F8 keeps its own review and installed-Windows acceptance gates before activation. A production encryption or portable recovery format remains undecided.
+
+The focused Windows run passed four native tests. It covers cold reopen with preserved genealogy identities, rollback when integrity validation finds an orphan, refusal of foreign and future databases, and a pending write discarded across a workspace switch. Rust formatting and all-target Clippy with warnings denied passed. These are synthetic native checks against the complete Open-Photo crate.
