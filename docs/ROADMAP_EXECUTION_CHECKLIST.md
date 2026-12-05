@@ -37,6 +37,8 @@ Use the [project execution pipeline](PROJECT_EXECUTION_PIPELINE.md) for the prio
 
 ## Working rules
 
+OP-03 and OP-05 have local verification on the independent search branch. Item 9 remains open for the People empty-pass policy, photographed-sign OCR and verification of the combined checkpoint. [Branch and board reconciliation](PROJECT_EXECUTION_PIPELINE.md#december-5-2026--reconciliation-after-the-local-branch-handoff)
+
 December 5 local follow-up to item 9. The [execution pipeline](PROJECT_EXECUTION_PIPELINE.md#december-5-2026--local-reporting-checkpoint) records the reporting fixes and SuperStack reconciliation. [Weak-box recovery](AI_FACE_RESOLUTION_PROBE.md#december-5-2026--weak-box-recovery-wired-into-indexing) is wired and verified in the local candidate. [Wider OCR inputs](AI_QUALITY_0_56_166.md#december-5-2026--bounded-recognizer-widths) recovered the missing terms on both new dense-text controls. The [tile comparison](AI_QUALITY_0_56_166.md#december-5-2026--distant-sign-tile-comparison) leaves distant-lettering recovery open, alongside photographed-sign fusion and empty People results.
 
 Continue local coding and focused verification. Update the progress table and numbered entries at each checkpoint, report the active number and completed count, then advance to the next unblocked number. A deferred/manual acceptance item remains pending; it is not silently marked complete. Where a prerequisite prevents progress, record it and continue independent authorized work. No routine push, PR, installer publication or merging is implied by this checklist. Original media, XMP, previous indexes and existing worktrees remain protected.

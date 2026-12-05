@@ -12,9 +12,9 @@ Review baseline `8227f7bd2a600dcb32870cd98c5c521afcdfecbc` on `feature/people-fa
 | --- | --- | --- | --- |
 | [OP-01](#op-01--people-status-counts-an-old-source) | P2 | Implemented locally | Bind People status totals to the current source version. |
 | [OP-02](#op-02--ai-failure-list-includes-an-old-source) | P2 | Implemented locally | Apply the same source-version rule to AI failure rows and their total. |
-| [OP-03](#op-03--indexed-text-matching-normalizes-differently) | P2 | Confirmed | Align native indexed-name and OCR matching with frontend Unicode normalization. |
+| [OP-03](#op-03--indexed-text-matching-normalizes-differently) | P2 | Verified on the local search branch | Native People and OCR use the frontend normalization contract. Combined checkpoint pending. |
 | [OP-04](#op-04--distant-face-recovery-and-reviewed-links) | Item 9 | Weak-box pass implemented locally | Review empty first passes, false positives, and automatic-provider performance. |
-| [OP-05](#op-05--measure-repeated-search-scope-work) | Improvement | Measure first | Profile repeated exclusion-scope work with a large synthetic library. |
+| [OP-05](#op-05--measure-repeated-search-scope-work) | Improvement | Profiled and optimized on the local search branch | Cancellation, normalization reuse, and prepared insert verified on a 10,000-row synthetic index. |
 
 Start with OP-01 and OP-02 in one focused checkpoint. Both concern freshness of displayed index state and use the same fixture pattern, with separate regression assertions. OP-03 can proceed independently if it stays in the search code. OP-04 shares `ai_faces.rs` with OP-01, so sequence edits to that file or reconcile the overlap before integration. OP-05 can gather measurements independently.
 
@@ -80,6 +80,14 @@ People native tests passed 14 with one opt-in ignored, and AI index tests passed
 SuperStack pipeline 565 lists item 9 In Progress and items 10–16 as pending cards, with 11–12 and 13–14 grouped. Installed Windows and release acceptance are tracked on a combined held card for items 17–20. The older standalone waveform candidate card is still To Do. The repository already documents full selected-track waveforms at 0.56.96. Family Tree and the encrypted health gate remain on their existing separate cards. The numbered checklist retains priority and completion authority.
 
 Rust formatting and all-target Clippy with warnings denied passed. The local branch retains the 0.56.166 app and workflow version for review. A release version will be assigned at integration.
+
+### December 5, 2026 — reconciliation after the local branch handoff
+
+`feature/ocr-distant-sign-recovery` contains OP-01/02 at `f9dafa989`, weak-box recovery at `d671c9267`, wider OCR input at `7332a5249`, and the tile evaluation at `9c455e9bf`. `fix/cancel-search-scope` holds OP-03 and OP-05 independently, from Unicode matching and the synthetic profile at `f4594b79b` through scope cancellation at `104984ce5` and the scope performance change at `63d3c5bb9`. The performance change reduced preparation from 50.93 to 14.61 ms in the paired Windows debug profile with three exclusions.
+
+On `9c455e9bf`, formatting and all-target Clippy passed, along with 16 People, 10 AI index, and 13 OCR tests. The opt-in native CPU People and OCR holdouts and OCR tile probe passed with hash-checked fixtures. The production detector found 37 of 68 labeled faces and the reindex check preserved all 18 reviewed Group 13 links. Independent OCR remained at 19/32 sign terms and 34/34 dense-text terms. Empty first passes and photographed signs remain open.
+
+SuperStack card 31683 includes the weak-box and wider OCR work and records the tile evaluation. It remains In Progress, in agreement with the numbered checklist. The waveform candidate card 31444 remains To Do while the repository already records selected-track cached waveforms. Card 31443 groups the held acceptance work for items 17–20. The F-series and its encryption review remain separate from the numbered count.
 
 1. Read the workspace preferences, [repository instructions](../AGENTS.md), and the numbered item before editing. Record the worktree, branch, baseline SHA, relevant files, and dependencies. Use a focused local branch or continue the owning branch. Reconcile competing work from separate worktrees before modifying shared files.
 2. Reproduce with synthetic or licensed copies, keep originals and foreign sidecars read-only, and isolate test databases and destinations. Verify previous cached data, publication failure, or rollback where the code changes those paths.
