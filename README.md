@@ -4,7 +4,7 @@ See the [numbered roadmap](docs/ROADMAP_EXECUTION_CHECKLIST.md) for milestone pr
 
 ## Native Family Tree groundwork
 
-The test-gated native schema stores separate genealogy dataset and person identities and checks saved workspace ownership around writes. Family Tree commands and the sidebar entry remain gated.
+The test-gated native schema stores separate genealogy dataset and person identities. It verifies the current workspace and reserves the settings writer slot while committing. Family Tree commands and the sidebar entry remain gated.
 
 ## Wider OCR crops in local 0.56.166
 

@@ -2,6 +2,11 @@ use super::*;
 
 fn settings() -> Connection {
     let db = Connection::open_in_memory().unwrap();
+    seed_settings(&db);
+    db
+}
+
+fn seed_settings(db: &Connection) {
     db.execute_batch(
         r#"CREATE TABLE user_data(key TEXT PRIMARY KEY,value TEXT NOT NULL);
          INSERT INTO user_data VALUES
@@ -9,7 +14,6 @@ fn settings() -> Connection {
             ('openphoto.activeWorkspace','one');"#,
     )
     .unwrap();
-    db
 }
 
 fn switch(settings: &Connection, workspace: &str) {
@@ -98,7 +102,7 @@ fn rejects_other_workspaces_and_discards_pending_writes_after_switch() {
     tx.execute("INSERT INTO datasets(name) VALUES('Fictional')", [])
         .unwrap();
     switch(&settings, "two");
-    assert!(scope.publish(&settings, tx, ()).is_err());
+    assert!(scope.publish(tx, ()).is_err());
     assert!(migrate(&mut db, &settings).is_err());
     assert!(create_dataset(&mut db, &settings, "Wrong workspace").is_err());
     let count: i64 = db
@@ -107,6 +111,63 @@ fn rejects_other_workspaces_and_discards_pending_writes_after_switch() {
     assert_eq!(count, 0);
     switch(&settings, "invented");
     assert!(WorkspaceScope::admit(&settings).is_err());
+}
+
+#[test]
+fn independent_settings_writer_cannot_bypass_workspace_fence() {
+    let path = std::env::temp_dir().join(format!(
+        "open-photo-family-settings-{}.sqlite",
+        crate::video_project::id()
+    ));
+    let settings = Connection::open(&path).unwrap();
+    settings.busy_timeout(Duration::ZERO).unwrap();
+    seed_settings(&settings);
+    let writer = Connection::open(&path).unwrap();
+    let mut family = Connection::open_in_memory().unwrap();
+    migrate(&mut family, &settings).unwrap();
+
+    let scope = WorkspaceScope::admit(&settings).unwrap();
+    let pending = family.transaction().unwrap();
+    pending
+        .execute("INSERT INTO datasets(name) VALUES('Wrong generation')", [])
+        .unwrap();
+    switch(&writer, "two");
+    switch(&writer, "one");
+    assert!(scope.publish(pending, ()).is_err());
+
+    let scope = WorkspaceScope::admit(&settings).unwrap();
+    let pending = family.transaction().unwrap();
+    pending
+        .execute("INSERT INTO datasets(name) VALUES('No writer slot')", [])
+        .unwrap();
+    let settings_write =
+        Transaction::new_unchecked(&writer, TransactionBehavior::Immediate).unwrap();
+    assert!(scope.publish(pending, ()).is_err());
+    settings_write.rollback().unwrap();
+
+    let remaining: i64 = family
+        .query_row("SELECT COUNT(*) FROM datasets", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(remaining, 0);
+    assert!(create_dataset(&mut family, &settings, "Fresh operation").is_ok());
+    drop(writer);
+    drop(settings);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn writes_require_current_schema_and_foreign_key_enforcement() {
+    let settings = settings();
+    let mut db = Connection::open_in_memory().unwrap();
+    migrate(&mut db, &settings).unwrap();
+    let dataset = create_dataset(&mut db, &settings, "Fictional").unwrap();
+    db.pragma_update(None, "foreign_keys", false).unwrap();
+    assert!(create_person(&mut db, &settings, &dataset, "No constraints").is_err());
+    db.pragma_update(None, "foreign_keys", true).unwrap();
+    db.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+        .unwrap();
+    assert!(create_dataset(&mut db, &settings, "Future schema").is_err());
+    assert!(create_person(&mut db, &settings, &dataset, "Future schema").is_err());
 }
 
 #[test]

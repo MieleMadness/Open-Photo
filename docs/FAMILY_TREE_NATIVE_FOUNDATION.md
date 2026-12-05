@@ -9,3 +9,9 @@ December 5, 2026. Branch `feature/family-tree-native-foundation` starts from the
 - The ordinary schema has no structured medical data or health existence indicators. F8 keeps its own review and installed-Windows acceptance gates before activation. A production encryption or portable recovery format remains undecided.
 
 The focused Windows run passed four native tests. It covers cold reopen with preserved genealogy identities, rollback when integrity validation finds an orphan, refusal of foreign and future databases, and a pending write discarded across a workspace switch. Rust formatting and all-target Clippy with warnings denied passed. These are synthetic native checks against the complete Open-Photo crate.
+
+## December 5, 2026 — independent settings connections
+
+The active workspace and the SQLite settings data version are observed through one native connection. At publication, the code reserves the settings writer slot, rechecks the active workspace and version, and holds the reservation through the genealogy commit. A separate settings connection that changes away from the workspace and then back still invalidates the old operation. Unrelated external settings commits also conservatively require a fresh attempt. A busy settings writer prevents a pending genealogy write from being published.
+
+The six native tests include a two-connection fixture for the round-trip workspace switch and a competing writer, plus refusal of future schemas and writes with foreign keys disabled. Formatting and all-target Clippy with warnings denied passed. Production path ownership, recovery and backup, command delivery, and installed multi-instance acceptance remain open. The module is still test-gated.
