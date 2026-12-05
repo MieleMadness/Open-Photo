@@ -37,7 +37,7 @@ Use the [project execution pipeline](PROJECT_EXECUTION_PIPELINE.md) for the prio
 
 ## Working rules
 
-OP-03 and OP-05 have local verification on the independent search branch. Item 9 remains open for the People empty-pass policy, photographed-sign OCR and verification of the combined checkpoint. [Branch and board reconciliation](PROJECT_EXECUTION_PIPELINE.md#december-5-2026--reconciliation-after-the-local-branch-handoff)
+OP-01 through OP-03 and OP-05 passed combined local verification at `107082b8c`. OP-04 now supports a user-initiated higher-resolution rescan for a verified zero-face photo. Item 9 remains open for broader difficult-photo coverage and photographed-sign OCR. [Branch and board reconciliation](PROJECT_EXECUTION_PIPELINE.md#december-5-2026--reconciliation-after-the-local-branch-handoff)
 
 December 5 local follow-up to item 9. The [execution pipeline](PROJECT_EXECUTION_PIPELINE.md#december-5-2026--local-reporting-checkpoint) records the reporting fixes and SuperStack reconciliation. [Weak-box recovery](AI_FACE_RESOLUTION_PROBE.md#december-5-2026--weak-box-recovery-wired-into-indexing) is wired and verified in the local candidate. [Wider OCR inputs](AI_QUALITY_0_56_166.md#december-5-2026--bounded-recognizer-widths) recovered the missing terms on both new dense-text controls. The [tile comparison](AI_QUALITY_0_56_166.md#december-5-2026--distant-sign-tile-comparison) leaves distant-lettering recovery open, alongside photographed-sign fusion and empty People results.
 

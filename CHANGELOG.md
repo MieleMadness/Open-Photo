@@ -1,3 +1,7 @@
+## Unreleased — rescan a photo for distant faces
+
+- Add a higher-resolution People rescan from the photo viewer for a current photo with a verified zero-face result. Preserve existing nonempty results and reviewed identities.
+
 ## Unreleased — preserve long text lines during OCR
 
 - Use one bounded wider recognizer input for text lines that would be compressed at 320 pixels. Update the OCR cache and queue policy so affected results can be reindexed.

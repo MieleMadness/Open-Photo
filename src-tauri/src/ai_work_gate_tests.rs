@@ -272,6 +272,7 @@ fn direct_commands_validate_and_queue_without_premature_work() {
                 "unused".into(),
                 vec![],
                 Some("cuda".into()),
+                None,
                 None
             )
             .await
