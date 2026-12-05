@@ -1203,27 +1203,35 @@ pub fn ai_face_index_status(roots: Vec<String>) -> Result<FaceIndexStatus, Strin
     let allowed: HashSet<String> = roots.into_iter().collect();
     let db = database()?;
     crate::search_providers::attach_current(&db, &crate::index::current_database_path()?)?;
-    crate::search_providers::prepare_scope(&db, &crate::ai_index::active_exclusions()?)?;
+    let excluded = crate::ai_index::active_exclusions()?;
+    crate::search_providers::prepare_scope(&db, &excluded)?;
+    face_index_status_from(&db, &allowed, &detector_key, &embedder_key)
+}
+
+fn face_index_status_from(
+    db: &Connection,
+    allowed: &HashSet<String>,
+    detector_key: &str,
+    embedder_key: &str,
+) -> Result<FaceIndexStatus, String> {
     let mut statement = db
         .prepare(
-            "SELECT f.root,faces,f.path FROM face_index_state f JOIN visible_media m ON m.root=f.root AND m.path=f.path AND m.modified_unix=f.modified_unix WHERE detector_key=?1 AND embedder_key=?2",
+            "SELECT f.root,f.faces FROM face_index_state f
+             JOIN visible_media m ON m.root=f.root AND m.path=f.path AND m.modified_unix=f.modified_unix
+             JOIN ai_source_versions sv ON sv.root=f.root AND sv.path=f.path AND sv.version=m.source_version
+             WHERE f.detector_key=?1 AND f.embedder_key=?2",
         )
         .map_err(|e| e.to_string())?;
     let rows = statement
         .query_map(params![detector_key, embedder_key], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, String>(2)?,
-            ))
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
         })
         .map_err(|e| e.to_string())?;
-    let excluded = crate::ai_index::active_exclusions()?;
     let mut indexed_images = 0usize;
     let mut faces = 0usize;
     for row in rows {
-        let (root, face_count, path) = row.map_err(|e| e.to_string())?;
-        if allowed.contains(&root) && crate::ai_index::allowed(&path, &excluded) {
+        let (root, face_count) = row.map_err(|e| e.to_string())?;
+        if allowed.contains(&root) {
             indexed_images += 1;
             faces += face_count.max(0) as usize;
         }
@@ -1310,6 +1318,40 @@ impl IndexWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn status_counts_only_current_visible_face_results() {
+        let db = Connection::open_in_memory().unwrap();
+        initialize_database(&db).unwrap();
+        db.execute_batch(
+            "ATTACH ':memory:' AS current_media;
+             CREATE TABLE current_media.media(root TEXT,path TEXT,modified_unix INTEGER,source_version TEXT);
+             INSERT INTO current_media.media VALUES
+                ('r','r/current',10,'v2'),('r','r/stale',10,'v2'),('r','r/missing',10,'v2'),
+                ('r','r/empty',10,'v2'),('r','r/excluded/file',10,'v2'),('other','other/file',10,'v2');
+             INSERT INTO face_index_state VALUES
+                ('r','r/current',10,'d','e',2),('r','r/stale',10,'d','e',3),
+                ('r','r/missing',10,'d','e',4),('r','r/empty',10,'d','e',0),
+                ('r','r/excluded/file',10,'d','e',5),('other','other/file',10,'d','e',6);
+             INSERT INTO ai_source_versions(root,path,version) VALUES
+                ('r','r/current','v2'),('r','r/stale','v1'),('r','r/empty','v2'),
+                ('r','r/excluded/file','v2'),('other','other/file','v2');",
+        )
+        .unwrap();
+        crate::search_providers::prepare_scope(&db, &["r/excluded".into()]).unwrap();
+        let roots = HashSet::from(["r".into()]);
+        let status = face_index_status_from(&db, &roots, "d", "e").unwrap();
+        assert_eq!((status.indexed_images, status.faces), (2, 2));
+        db.execute(
+            "UPDATE ai_source_versions SET version='v2' WHERE path='r/stale'",
+            [],
+        )
+        .unwrap();
+        let status = face_index_status_from(&db, &roots, "d", "e").unwrap();
+        assert_eq!((status.indexed_images, status.faces), (3, 5));
+        let status = face_index_status_from(&db, &roots, "d", "old").unwrap();
+        assert_eq!((status.indexed_images, status.faces), (0, 0));
+    }
+
     #[test]
     fn cancelled_people_construction_stops_before_model_or_database_access() {
         let (fence, invalidate) = crate::ai_index::test_generation_fence();

@@ -37,6 +37,8 @@ Use the [project execution pipeline](PROJECT_EXECUTION_PIPELINE.md) for the prio
 
 ## Working rules
 
+December 5 local follow-up to item 9. The [execution pipeline](PROJECT_EXECUTION_PIPELINE.md#december-5-2026--local-reporting-checkpoint) records the reporting fixes and SuperStack reconciliation. An [independent four-photo People holdout](AI_FACE_RESOLUTION_PROBE.md#december-5-2026--independent-group-photo-holdout) confirms the weak-box gains and leaves empty-result recovery open. Independent photographed-sign and dense-text OCR acceptance remains pending.
+
 Continue local coding and focused verification. Update the progress table and numbered entries at each checkpoint, report the active number and completed count, then advance to the next unblocked number. A deferred/manual acceptance item remains pending; it is not silently marked complete. Where a prerequisite prevents progress, record it and continue independent authorized work. No routine push, PR, installer publication or merging is implied by this checklist. Original media, XMP, previous indexes and existing worktrees remain protected.
 
 Near-V1 installed/hardware tests are deliberately later in the sequence. The release requirements in [pre-1.0 acceptance](PRE_1_0_ACCEPTANCE.md), [AI roadmap](LOCAL_AI_ROADMAP.md), [cleanup roadmap](RECYCLE_BIN_ROADMAP.md), [video roadmap](VIDEO_ROADMAP.md) and [vault acceptance](PHASE_K_WINDOWS_ACCEPTANCE.md) remain authoritative for their detailed gates.

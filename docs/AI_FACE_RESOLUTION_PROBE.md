@@ -39,3 +39,19 @@ The probe ran both resolutions on each fixture for comparison. The weak-box poli
 For the two images with scheduled additions, the probe used the normal publication and grouping functions with an in-memory database. It independently embedded the retained faces before and after reindexing and seeded them with reviewed assignments. All eight faces retained their original reviewed IDs, names, and face indices when three faces were appended. Production detection still uses 320 pixels. Item 9 remains open for real distant-photo coverage and a decision on when to retry empty results given the added cost on photos without people. GPU and installed performance remain later acceptance items.
 
 Both native CPU corpus runs, 13 focused People tests, formatting, and all-target Clippy with warnings denied passed. Local evidence is in `audit-output/ai-people-native-recovery-v5.json`, `audit-output/ai-people-native-recovery-holdout-v1.json`, and the box overlay `audit-output/ai-people-native-recovery-holdout-v1.png`. The holdout manifest SHA-256 is `2e40757e6d35bd1c08dd822a1061d03cd7523fe4dc8f12e6e4477db287214bbf`.
+
+## December 5, 2026 — independent group photo holdout
+
+Four additional unscaled group photos used the pinned Windows CPU probe. The archive labels came from the published rosters. The two training photographs were labeled by counting visible faces before inference. The hillside label excludes a fourth person's occluded face. Local fixtures include source links, original and converted checksums, and reviewed box overlays. [NASA Group 13](https://www.nasa.gov/history/35-years-ago-nasa-selects-its-13th-group-of-astronauts/) · [NASA Group 19](https://www.nasa.gov/history/20-years-ago-nasa-selects-its-19th-group-of-astronauts/) · [NASA field training](https://www.nasa.gov/centers-and-facilities/johnson/summer-training-catching-up-with-nasas-astronaut-candidates/)
+
+| Photo | Labeled | 320 px | Weak-box recovery | Add empty-result recovery, simulated | Direct 640 px |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Group 13 | 23 | 18 | 23 | 23 | 23 |
+| Group 19 | 14 | 14 | 14 | 14 | 14 |
+| Field team | 28 | 0 | 0 | 5 | 21 |
+| Rocky hillside | 3 | 0 | 0 | 1 | 3 |
+| Total | 68 | 32 | 37 | 43 | 61 |
+
+The 320-pixel Group 13 output also contained one duplicate. Weak-box confirmation removed it, recovered five faces, and preserved all 18 reviewed face links during the native reindex fixture. Two genuine field photos returned empty first passes. The 0.80 threshold accepted six recovery boxes on those photos. Their direct 640-pixel runs found 24 faces and took 789 ms and 275 ms in the debug CPU probe. The established detector remains active while empty-result recovery tradeoffs and separate negative controls are reviewed.
+
+The new manifest SHA-256 is `b8438083be587f82274439bb3d9fe0a3b0573abfb1fcc7c57219b3b157424cec`. Evidence is in `audit-output/ai-people-nasa-holdout-20261205.json` and the adjacent `ai-people-nasa-holdout-20261205` directory. The existing holdout also passed when rerun. The OCR rerun retained the previous failure on fused PORTUGAL lettering and the three missed dense-control terms. No new OCR images were used in that rerun.

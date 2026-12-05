@@ -10,8 +10,8 @@ Review baseline `8227f7bd2a600dcb32870cd98c5c521afcdfecbc` on `feature/people-fa
 
 | ID | Priority | State | Work |
 | --- | --- | --- | --- |
-| [OP-01](#op-01--people-status-counts-an-old-source) | P2 | Confirmed | Bind People status totals to the current source version. |
-| [OP-02](#op-02--ai-failure-list-includes-an-old-source) | P2 | Confirmed | Apply the same source-version rule to AI failure rows and their total. |
+| [OP-01](#op-01--people-status-counts-an-old-source) | P2 | Implemented locally | Bind People status totals to the current source version. |
+| [OP-02](#op-02--ai-failure-list-includes-an-old-source) | P2 | Implemented locally | Apply the same source-version rule to AI failure rows and their total. |
 | [OP-03](#op-03--indexed-text-matching-normalizes-differently) | P2 | Confirmed | Align native indexed-name and OCR matching with frontend Unicode normalization. |
 | [OP-04](#op-04--distant-face-recovery-and-reviewed-links) | Item 9 | In evaluation | Establish when to run recovery and validate it on real group photos. |
 | [OP-05](#op-05--measure-repeated-search-scope-work) | Improvement | Measure first | Profile repeated exclusion-scope work with a large synthetic library. |
@@ -70,6 +70,16 @@ On a generated 10,000-item index, measure time in scope preparation separately f
 | **20 · V1** | Reconcile outstanding gates and owner-approved exclusions against the final integrated SHA. | Record evidence for each release blocker and obtain owner approval before release. |
 
 ## Checkpoint and handoff
+
+### December 5, 2026 — local reporting checkpoint
+
+The source checkout and version match the handoff at `baa952c089147b011c489213bbe79355d10a1ec6`, 0.56.166. The preservation ref is referenced by the board and absent from this clone's local refs. OP-01 and OP-02 were implemented from the documented SQL rules on `fix/people-ai-source-freshness`. The earlier sparse candidate patch was unavailable locally and from the connected roadmap. Its reported assertions remain historical evidence.
+
+People native tests passed 14 with one opt-in ignored, and AI index tests passed 9. The sandboxed full library run finished with 872 passed, 50 failed, and 21 ignored. A narrowly scoped rerun with normal Windows process access and disposable fixtures passed all 49 failed filesystem cases. The remaining preview-cache check uses the shared app cache and was left unverified outside the sandbox. Keep installed Windows and release acceptance pending.
+
+SuperStack pipeline 565 lists item 9 In Progress and items 10–16 as pending cards, with 11–12 and 13–14 grouped. Installed Windows and release acceptance are tracked on a combined held card for items 17–20. The older standalone waveform candidate card is still To Do. The repository already documents full selected-track waveforms at 0.56.96. Family Tree and the encrypted health gate remain on their existing separate cards. The numbered checklist retains priority and completion authority.
+
+Rust formatting and all-target Clippy with warnings denied passed. The local branch retains the 0.56.166 app and workflow version for review. A release version will be assigned at integration.
 
 1. Read the workspace preferences, [repository instructions](../AGENTS.md), and the numbered item before editing. Record the worktree, branch, baseline SHA, relevant files, and dependencies. Use a focused local branch or continue the owning branch. Reconcile competing work from separate worktrees before modifying shared files.
 2. Reproduce with synthetic or licensed copies, keep originals and foreign sidecars read-only, and isolate test databases and destinations. Verify previous cached data, publication failure, or rollback where the code changes those paths.

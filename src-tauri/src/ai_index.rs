@@ -663,16 +663,58 @@ pub async fn ai_index_report(
     for root in &roots {let root_files=files.iter().filter(|(r,_,_,_,_)|r==root).cloned().collect::<Vec<_>>();let note=database.query_row("SELECT error FROM jobs WHERE workspace=?1 AND root=?2 AND status='blocked' LIMIT 1",params![workspace_id,root],|r|r.get::<_,String>(0)).optional().map_err(|e|e.to_string())?;folders.push(Folder{note,excluded:!allowed(root,&excluded),inherited:!allowed(root,&excluded)&&!excluded.iter().any(|folder|normalized(folder)==normalized(root)),counts:counts(&states,&root_files,&excluded),path:root.clone()});}
     crate::search_providers::attach_current(&database,&crate::index::database_path()?)?;
     crate::search_providers::prepare_scope(&database,&excluded)?;
-    let roots_json=serde_json::to_string(&roots).map_err(|e|e.to_string())?;
-
-    let predicate="FROM jobs j JOIN visible_media m ON m.root=j.root AND m.path=j.path AND m.modified_unix=j.modified AND m.bytes=j.bytes WHERE j.workspace=?1 AND j.status='failed' AND j.root IN (SELECT value FROM json_each(?2)) AND instr(lower(j.path||' '||j.service||' '||coalesce(j.error,'')),lower(?3))>0";
-    let mut statement=database.prepare(&format!("SELECT j.root,j.path,j.service,j.error,j.attempted {predicate} ORDER BY j.attempted DESC,j.path LIMIT 100 OFFSET ?4")).map_err(|e|e.to_string())?;
-    let failures=statement.query_map(params![workspace_id,roots_json,query,offset],|r|Ok(Failure{root:r.get(0)?,path:r.get(1)?,service:r.get(2)?,error:r.get(3)?,attempted:r.get(4)?})).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
-    let failure_total=database.query_row(&format!("SELECT COUNT(*) {predicate}"),params![workspace_id,roots_json,query],|r|r.get(0)).map_err(|e|e.to_string())?;
+    let (failures, failure_total) = failure_page(&database, &workspace_id, &roots, &query, offset)?;
     let control=copy.0.lock().map_err(|e|e.to_string())?;if control.generation!=generation{return Err("Index state changed; refresh status".into());}
     let current=control.config.as_ref().is_some_and(|c|c.workspace==workspace_id);
     Ok(Report{counts:counts(&states,&files,&excluded),folders,failures,failure_total,running:current&&control.running,error:if current{control.error.clone()}else{None},revision:control.revision,generation})
  }).await.map_err(|e|e.to_string())?
+}
+
+fn failure_page(
+    db: &Connection,
+    workspace: &str,
+    roots: &[String],
+    query: &str,
+    offset: usize,
+) -> Result<(Vec<Failure>, usize), String> {
+    let roots_json = serde_json::to_string(roots).map_err(|e| e.to_string())?;
+    // The worker records a Sync failure with an empty version for an unverified source.
+    let predicate = "FROM jobs j JOIN visible_media m ON m.root=j.root AND m.path=j.path
+        AND m.modified_unix=j.modified AND m.bytes=j.bytes AND j.source_version=coalesce(m.source_version,'')
+        WHERE j.workspace=?1 AND j.status='failed' AND j.root IN (SELECT value FROM json_each(?2))
+        AND instr(lower(j.path||' '||j.service||' '||coalesce(j.error,'')),lower(?3))>0";
+    // Pin the same jobs and media snapshots for both pagination queries.
+    let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+    let failures = {
+        let mut statement = tx
+            .prepare(&format!(
+                "SELECT j.root,j.path,j.service,j.error,j.attempted {predicate}
+                ORDER BY j.attempted DESC,j.path,j.root,j.service LIMIT 100 OFFSET ?4"
+            ))
+            .map_err(|e| e.to_string())?;
+        let rows = statement
+            .query_map(params![workspace, roots_json, query, offset], |row| {
+                Ok(Failure {
+                    root: row.get(0)?,
+                    path: row.get(1)?,
+                    service: row.get(2)?,
+                    error: row.get(3)?,
+                    attempted: row.get(4)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
+    };
+    let total = tx
+        .query_row(
+            &format!("SELECT COUNT(*) {predicate}"),
+            params![workspace, roots_json, query],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok((failures, total))
 }
 #[tauri::command]
 pub fn ai_index_exclude(
@@ -757,6 +799,37 @@ mod tests {
         initialize(&db).unwrap();
         db
     }
+    #[test]
+    fn failure_page_matches_current_source_versions_and_keeps_total_on_empty_pages() {
+        let db = memory();
+        db.execute_batch(
+            "CREATE TEMP TABLE visible_media(root TEXT,path TEXT,modified_unix INTEGER,bytes INTEGER,source_version TEXT);
+             INSERT INTO visible_media VALUES
+                ('r','current',10,42,'v2'),('r','stale',10,42,'v2'),
+                ('r','legacy',10,42,'v2'),('r','unknown',10,42,NULL);
+             INSERT INTO jobs(workspace,root,path,modified,bytes,service,model,status,error,attempted,source_version)
+             VALUES
+                ('w','r','current',10,42,'ocr','m','failed','Decode error',1,'v2'),
+                ('w','r','stale',10,42,'ocr','m','failed','Decode error',4,'v1'),
+                ('w','r','legacy',10,42,'ocr','m','failed','Decode error',3,''),
+                ('w','r','unknown',10,42,'ocr','m','failed','Sync required',2,'');",
+        )
+        .unwrap();
+        let roots = ["r".to_string()];
+        let (page, total) = failure_page(&db, "w", &roots, "", 0).unwrap();
+        assert_eq!(total, 2);
+        assert_eq!(
+            page.iter().map(|row| row.path.as_str()).collect::<Vec<_>>(),
+            ["unknown", "current"]
+        );
+        let (page, total) = failure_page(&db, "w", &roots, "DECODE", 0).unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(page[0].path, "current");
+        let (page, total) = failure_page(&db, "w", &roots, "DECODE", 100).unwrap();
+        assert!(page.is_empty());
+        assert_eq!(total, 1);
+    }
+
     fn files() -> Vec<Media> {
         vec![
             (

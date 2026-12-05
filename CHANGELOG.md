@@ -1,3 +1,8 @@
+## Unreleased — current People and AI report totals
+
+- Count People results only when their source ledger matches the current visible photo. Retain verified zero-face results.
+- Apply the same current-source predicate and SQLite snapshot to AI failure rows and their pagination total. Keep Sync errors for sources that still lack a version.
+
 ## 0.56.166 — improve wide OCR crops (unreleased)
 
 - Expand wide, thin text regions vertically with a bound based on neighboring lines. Reindex OCR produced by earlier crop policies. [Scope and verification](docs/AI_QUALITY_0_56_166.md)

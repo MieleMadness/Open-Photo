@@ -2,6 +2,10 @@
 
 See the [numbered roadmap](docs/ROADMAP_EXECUTION_CHECKLIST.md) for milestone progress and the [project execution pipeline](docs/PROJECT_EXECUTION_PIPELINE.md) for the bug queue, dependencies, acceptance criteria, and agent handoffs.
 
+## People and AI report freshness
+
+People totals require the visible source version to match the face cache ledger. AI failure pages and their totals share the queue’s current-source rule, including Sync failures for sources without a verified version. Failed jobs are retained.
+
 ## Wider OCR crops in local 0.56.166
 
 Wide text regions preserve more vertical context when the ordinary crop would compress the line. The extra margin stops short of neighboring text. [Scope and verification](docs/AI_QUALITY_0_56_166.md)
