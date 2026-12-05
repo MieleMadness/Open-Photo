@@ -85,11 +85,15 @@ fn authorized_people_and_ocr_quality_probe() {
     assert!(portraits.len() >= 2 && !text.is_empty());
     assert!(text.iter().all(|fixture| fixture.kind == "ocr"));
     let faces = crate::ai_faces::quality_report(&root, &portraits).unwrap();
-    let ocr = crate::ai_ocr::quality_report(&root, &text).unwrap();
+    let device = std::env::var("OPENPHOTO_OCR_PROBE_DEVICE").unwrap_or_else(|_| "cpu".into());
+    let ocr = crate::ai_ocr::quality_report(&root, &text, &device).unwrap();
     let report = serde_json::json!({
         "appVersion": env!("CARGO_PKG_VERSION"),
         "fixtureSha256": format!("{:x}", Sha256::digest(&bytes)),
-        "provider": "cpu",
+        "provider": (device == "cpu").then_some("cpu"),
+        "facesProvider": "cpu",
+        "ocrRequestedDevice": device,
+        "ocrProvider": (device == "cpu").then_some("cpu"),
         "faces": faces,
         "ocr": ocr
     });

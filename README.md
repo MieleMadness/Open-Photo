@@ -2,6 +2,10 @@
 
 See the [numbered roadmap](docs/ROADMAP_EXECUTION_CHECKLIST.md) for milestone progress and the [project execution pipeline](docs/PROJECT_EXECUTION_PIPELINE.md) for the bug queue, dependencies, acceptance criteria, and agent handoffs.
 
+## Wider OCR recognition for long lines
+
+Long text lines can use a wider input to the pinned OCR recognizer. Ordinary crops keep the 320-pixel input. Longer crops can use up to 960 pixels, which reduces horizontal compression without making a second recognition call. Older OCR results become eligible for reindexing. [Quality evidence](docs/AI_QUALITY_0_56_166.md)
+
 ## People face recovery
 
 People runs a second detector pass when a face box has low confidence. Confirmed faces retain their original crop geometry, and the pass can add distinct faces missed at the first resolution. Older People cache entries become eligible for reindexing. [Quality evidence](docs/AI_FACE_RESOLUTION_PROBE.md)

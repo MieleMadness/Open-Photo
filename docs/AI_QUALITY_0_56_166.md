@@ -35,3 +35,18 @@ An independent Windows CPU run used four unaltered public-domain sign photograph
 | Dense schedule | 1 / 15 | Returned fragments and fused words. |
 
 The independent holdout leaves OCR quality open. Keep the dense cases for region and crop diagnosis. The fixture manifest in `audit-output/ai-ocr-independent-20261205` hashes to `fcf4e12c56d31520497b87710d885d56283885a4e6ffc973169634ac27dda2da`. The report is `audit-output/ai-ocr-independent-20261205.json`. [Washington billboard](https://www.loc.gov/pictures/item/2017827038/) · [Ohio roadside sign](https://www.loc.gov/pictures/item/2017861715/) · [Lincoln seed store](https://www.loc.gov/pictures/item/2017877923/) · [Campton street](https://www.loc.gov/pictures/item/2017877554/)
+
+## December 5, 2026 — bounded recognizer widths
+
+All eight dense-control lines already had individual detection boxes. Their crops were too wide for a 320-pixel recognition tensor at the 48-pixel input height. The pinned model accepts a variable width, so the local candidate chooses the smallest fitting width from 320, 480, 640 and 960 pixels. It still makes one recognition call per crop. Lines above the cap still use bounded horizontal compression.
+
+| Existing labeled fixture set | 320-pixel input | Bounded widths |
+| --- | ---: | ---: |
+| Independent dense memo and schedule | 2 / 34 | 34 / 34 |
+| Independent photographed signs | 19 / 32 | 19 / 32 |
+| Earlier five-fixture sample | 25 / 26 | 25 / 26 |
+| Earlier dense-text control | 10 / 13 | 11 / 13 |
+
+The retained source hashes and labels are identical. OCR cache identity includes the new width policy, so older OCR records become eligible for reindexing. Small, distant lettering and fused sign words remain acceptance gaps.
+
+The local native build passed 13 focused OCR tests, 19 AI index and search-provider tests, formatting and all-target Clippy with warnings denied. Both CPU corpora and the independent Windows Automatic-mode run passed. Automatic mode matched the six independent CPU fixture scores. These runs did not attribute the execution provider. The reports are in `audit-output/ocr-width-v1-*.json`.

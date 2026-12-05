@@ -1,3 +1,7 @@
+## Unreleased — preserve long text lines during OCR
+
+- Use one bounded wider recognizer input for text lines that would be compressed at 320 pixels. Update the OCR cache and queue policy so affected results can be reindexed.
+
 ## Unreleased — recover distant faces from weak detections
 
 - Run one 640-pixel confirmation and recovery pass for low-confidence 320-pixel results. Preserve retained face geometry and check cancellation before running the extra inference.

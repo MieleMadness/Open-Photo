@@ -13,6 +13,7 @@ const MIN_COMPONENT_PIXELS: usize = 18;
 const MAX_REGIONS: usize = 64;
 const RECOGNIZER_HEIGHT: usize = 48;
 const RECOGNIZER_WIDTH: usize = 320;
+const RECOGNIZER_WIDTH_BUCKETS: [usize; 4] = [RECOGNIZER_WIDTH, 480, 640, 960];
 const MAX_BATCH: usize = 256;
 // The pinned model has a space in its embedded dictionary and a second
 // space class appended by RapidOCR, in addition to the leading CTC blank.
@@ -306,35 +307,43 @@ fn detect_regions(
         .collect())
 }
 
-fn recognizer_tensor(crop: &RgbImage) -> Vec<f32> {
-    let width = crop.width().max(1);
-    let height = crop.height().max(1);
-    let scale = RECOGNIZER_HEIGHT as f32 / height as f32;
-    let resized_width = ((width as f32 * scale).round() as usize).clamp(1, RECOGNIZER_WIDTH);
+fn recognition_width(crop: &RgbImage) -> (usize, usize) {
+    let scale = RECOGNIZER_HEIGHT as f32 / crop.height().max(1) as f32;
+    let scaled = (crop.width().max(1) as f32 * scale).round() as usize;
+    // Bound allocations and the number of shapes used by the runtime.
+    let tensor_width = RECOGNIZER_WIDTH_BUCKETS
+        .into_iter()
+        .find(|width| *width >= scaled)
+        .unwrap_or(RECOGNIZER_WIDTH_BUCKETS[RECOGNIZER_WIDTH_BUCKETS.len() - 1]);
+    (scaled.clamp(1, tensor_width), tensor_width)
+}
+
+fn recognizer_tensor(crop: &RgbImage) -> (usize, Vec<f32>) {
+    let (resized_width, tensor_width) = recognition_width(crop);
     let resized = image::imageops::resize(
         crop,
         resized_width as u32,
         RECOGNIZER_HEIGHT as u32,
         FilterType::Triangle,
     );
-    let plane = RECOGNIZER_HEIGHT * RECOGNIZER_WIDTH;
+    let plane = RECOGNIZER_HEIGHT * tensor_width;
     let mut values = vec![0.0_f32; plane * 3];
     for y in 0..RECOGNIZER_HEIGHT {
         for x in 0..resized_width {
             let pixel = resized.get_pixel(x as u32, y as u32);
-            let index = y * RECOGNIZER_WIDTH + x;
+            let index = y * tensor_width + x;
             for channel in 0..3 {
                 values[index + plane * channel] = f32::from(pixel[channel]) / 127.5 - 1.0;
             }
         }
     }
-    values
+    (tensor_width, values)
 }
 
 fn recognize_region(session: &mut Session, crop: &RgbImage) -> Result<(String, f32), String> {
-    let values = recognizer_tensor(crop);
+    let (tensor_width, values) = recognizer_tensor(crop);
     let tensor = ort::value::Tensor::from_array((
-        [1usize, 3, RECOGNIZER_HEIGHT, RECOGNIZER_WIDTH],
+        [1usize, 3, RECOGNIZER_HEIGHT, tensor_width],
         values.into_boxed_slice(),
     ))
     .map_err(|e| e.to_string())?;
@@ -735,8 +744,9 @@ pub(crate) fn bundled_inference_acceptance() -> Result<(), String> {
 pub(crate) fn quality_report(
     root: &Path,
     fixtures: &[&crate::ai_quality_tests::QualityFixture],
+    device: &str,
 ) -> Result<serde_json::Value, String> {
-    let (mut detector, mut recognizer, detector_key, recognizer_key) = sessions(Some("cpu"))?;
+    let (mut detector, mut recognizer, detector_key, recognizer_key) = sessions(Some(device))?;
     let mut observations = Vec::new();
     for fixture in fixtures {
         let expected = fixture
@@ -764,7 +774,8 @@ pub(crate) fn quality_report(
             .filter(|word| !words.contains(*word))
             .collect();
         observations.push(serde_json::json!({
-            "id": fixture.id, "expected": expected, "recognized": recognized, "missing": missing
+            "id": fixture.id, "expected": expected, "recognized": recognized, "missing": missing,
+            "regions": regions
         }));
     }
     Ok(serde_json::json!({
@@ -1136,12 +1147,17 @@ mod tests {
     }
 
     #[test]
-    fn recognizer_tensor_has_fixed_shape() {
+    fn recognizer_tensor_uses_bounded_widths_and_preserves_wide_glyph_geometry() {
         let image = RgbImage::from_pixel(100, 40, image::Rgb([255, 255, 255]));
-        assert_eq!(
-            recognizer_tensor(&image).len(),
-            3 * RECOGNIZER_HEIGHT * RECOGNIZER_WIDTH
-        );
+        let (width, tensor) = recognizer_tensor(&image);
+        assert_eq!(width, RECOGNIZER_WIDTH);
+        assert_eq!(tensor.len(), 3 * RECOGNIZER_HEIGHT * width);
+        let wide = RgbImage::from_pixel(900, 90, image::Rgb([255, 255, 255]));
+        assert_eq!(recognition_width(&wide), (480, 480));
+        let (width, tensor) = recognizer_tensor(&wide);
+        assert_eq!(width, 480);
+        assert_eq!(tensor.len(), 3 * RECOGNIZER_HEIGHT * width);
+        assert_eq!(recognition_width(&RgbImage::new(2_000, 10)), (960, 960));
     }
 
     #[test]

@@ -1,3 +1,7 @@
+## Bounded recognizer widths for OCR
+
+Item 9 now passes wider crops through bounded input shapes supported by the pinned recognizer. The independent dense-text fixtures improved from 2/34 to 34/34 labeled terms. The historical OCR benchmark retained 25/26 and the earlier dense control improved from 10/13 to 11/13. Photographed-sign word fusion and small lettering remain the next quality targets. [Results](AI_QUALITY_0_56_166.md)
+
 ## Native People face resolution probe
 
 Item 9 now uses the weak-box confirmation and recovery rule in the local People indexing candidate. The new detector policy makes older People results eligible for reindexing. The SFace embedding key stays compatible with retained boxes. Empty first passes and the cost of background recovery remain open. [Results and remaining acceptance](AI_FACE_RESOLUTION_PROBE.md)
