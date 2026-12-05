@@ -1,4 +1,5 @@
 //! Adapters over existing local indexes; these queries never regroup People or index source files.
+use crate::ai_index::normalized;
 use crate::search::{self, Batch, Evidence, Kind, MAX_MATCHES, MAX_SCAN};
 use rusqlite::{params, Connection};
 use std::collections::{HashMap, HashSet};
@@ -23,50 +24,87 @@ pub(crate) fn attach_current(db: &Connection, path: &std::path::Path) -> Result<
 
 /// Exclude before ranking/scan caps. Normal filesystem metadata remains untouched.
 pub(crate) fn prepare_scope(db: &Connection, excluded: &[String]) -> Result<(), String> {
+    prepare_scope_until(db, excluded, || false).map(|_| ())
+}
+
+fn prepare_scope_until(
+    db: &Connection,
+    excluded: &[String],
+    cancelled: impl Fn() -> bool,
+) -> Result<bool, String> {
+    if cancelled() {
+        return Ok(false);
+    }
+    // Keep the previous scope usable when a refresh is cancelled partway through.
+    let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
     // SQLite lower() is ASCII-only. Resolve Windows/Unicode path policy in Rust,
     // then apply indexed anti-joins before provider limits.
-    db.execute_batch("CREATE TEMP TABLE IF NOT EXISTS blocked_ai_roots(root TEXT PRIMARY KEY); CREATE TEMP TABLE IF NOT EXISTS blocked_ai_paths(root TEXT,path TEXT,PRIMARY KEY(root,path)); DELETE FROM blocked_ai_roots; DELETE FROM blocked_ai_paths;").map_err(|e|e.to_string())?;
+    tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS blocked_ai_roots(root TEXT PRIMARY KEY); CREATE TEMP TABLE IF NOT EXISTS blocked_ai_paths(root TEXT,path TEXT,PRIMARY KEY(root,path)); DELETE FROM blocked_ai_roots; DELETE FROM blocked_ai_paths;").map_err(|e|e.to_string())?;
     if !excluded.is_empty() {
-        let mut statement = db
+        let folders: Vec<_> = excluded.iter().map(|folder| normalized(folder)).collect();
+        let blocked = |path: &str| {
+            folders
+                .iter()
+                .any(|folder| path == folder || below_folder(path, folder))
+        };
+        let mut block_path = tx
+            .prepare("INSERT OR IGNORE INTO blocked_ai_paths VALUES(?1,?2)")
+            .map_err(|e| e.to_string())?;
+        let mut statement = tx
             .prepare("SELECT DISTINCT root FROM current_media.media")
             .map_err(|e| e.to_string())?;
         let roots = statement
             .query_map([], |r| r.get::<_, String>(0))
-            .map_err(|e| e.to_string())?
-            .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
         for root in roots {
-            if !crate::ai_index::allowed(&root, excluded) {
-                db.execute("INSERT INTO blocked_ai_roots VALUES(?1)", [&root])
+            if cancelled() {
+                return Ok(false);
+            }
+            let root = root.map_err(|e| e.to_string())?;
+            let normalized_root = normalized(&root);
+            if blocked(&normalized_root) {
+                tx.execute("INSERT INTO blocked_ai_roots VALUES(?1)", [&root])
                     .map_err(|e| e.to_string())?;
                 continue;
             }
-            if !excluded.iter().any(|folder| {
-                crate::ai_index::normalized(folder)
-                    .starts_with(&(crate::ai_index::normalized(&root) + "/"))
-            }) {
+            if !folders
+                .iter()
+                .any(|folder| below_folder(folder, &normalized_root))
+            {
                 continue;
             }
-            let mut paths = db
+            let mut paths = tx
                 .prepare("SELECT path FROM current_media.media WHERE root=?1")
                 .map_err(|e| e.to_string())?;
             for row in paths
                 .query_map([&root], |r| r.get::<_, String>(0))
                 .map_err(|e| e.to_string())?
             {
+                if cancelled() {
+                    return Ok(false);
+                }
                 let path = row.map_err(|e| e.to_string())?;
-                if !crate::ai_index::allowed(&path, excluded) {
-                    db.execute(
-                        "INSERT OR IGNORE INTO blocked_ai_paths VALUES(?1,?2)",
-                        params![root, path],
-                    )
-                    .map_err(|e| e.to_string())?;
+                if blocked(&normalized(&path)) {
+                    block_path
+                        .execute(params![root, path])
+                        .map_err(|e| e.to_string())?;
                 }
             }
         }
     }
-    db.execute_batch("CREATE TEMP VIEW IF NOT EXISTS visible_media AS SELECT * FROM current_media.media m WHERE NOT EXISTS(SELECT 1 FROM blocked_ai_roots b WHERE b.root=m.root) AND NOT EXISTS(SELECT 1 FROM blocked_ai_paths b WHERE b.root=m.root AND b.path=m.path);").map_err(|e|e.to_string())
+    tx.execute_batch("CREATE TEMP VIEW IF NOT EXISTS visible_media AS SELECT * FROM current_media.media m WHERE NOT EXISTS(SELECT 1 FROM blocked_ai_roots b WHERE b.root=m.root) AND NOT EXISTS(SELECT 1 FROM blocked_ai_paths b WHERE b.root=m.root AND b.path=m.path);").map_err(|e|e.to_string())?;
+    if cancelled() {
+        return Ok(false);
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(true)
 }
+
+fn below_folder(path: &str, folder: &str) -> bool {
+    path.strip_prefix(folder)
+        .is_some_and(|suffix| suffix.starts_with('/'))
+}
+
 pub(crate) fn ocr(
     roots: &[String],
     query: &[String],
@@ -76,7 +114,9 @@ pub(crate) fn ocr(
     {
         let db = crate::ai_ocr::database()?;
         attach_current(&db, &crate::index::current_database_path()?)?;
-        prepare_scope(&db, excluded)?;
+        if !prepare_scope_until(&db, excluded, &cancelled)? {
+            return Ok(Batch::default());
+        }
         ocr_from(&db, roots, query, cancelled)
     }
 }
@@ -88,7 +128,7 @@ fn ocr_from(
 ) -> Result<Batch, String> {
     let words: Vec<String> = query
         .iter()
-        .map(|term| term.to_lowercase())
+        .map(|term| search::normalize_text(term))
         .filter(|term| !term.is_empty())
         .collect();
     let key = crate::ai_models::ocr_recognizer_key();
@@ -120,10 +160,10 @@ fn ocr_from(
             break;
         }
         let (root, path, modified_unix, text) = row.map_err(|e| e.to_string())?;
-        let lower = text.to_lowercase();
+        let normalized = search::normalize_text(&text);
         let matched_terms: Vec<String> = words
             .iter()
-            .filter(|w| lower.contains(w.as_str()))
+            .filter(|w| normalized.contains(w.as_str()))
             .cloned()
             .collect();
         if !matched_terms.is_empty() {
@@ -154,7 +194,9 @@ pub(crate) fn people(
     {
         let db = crate::ai_faces::database()?;
         attach_current(&db, &crate::index::current_database_path()?)?;
-        prepare_scope(&db, excluded)?;
+        if !prepare_scope_until(&db, excluded, &cancelled)? {
+            return Ok(Batch::default());
+        }
         people_from(&db, roots, query, cancelled)
     }
 }
@@ -217,7 +259,10 @@ fn people_from(
     };
     let names: HashMap<_, _> = names
         .into_iter()
-        .filter(|(_, name)| words.iter().any(|w| name.to_lowercase().contains(w)))
+        .filter(|(_, name)| {
+            let normalized = search::normalize_text(name);
+            words.iter().any(|word| normalized.contains(word))
+        })
         .collect();
     let mut seen = HashSet::new();
     for (root, path, modified_unix, key) in candidates {
@@ -254,8 +299,13 @@ pub(crate) fn semantic(
     {
         let db = crate::ai_embeddings::database()?;
         attach_current(&db, &crate::index::current_database_path()?)?;
-        prepare_scope(&db, excluded)?;
+        if !prepare_scope_until(&db, excluded, &cancelled)? {
+            return Ok(Batch::default());
+        }
         let mut photos = semantic_from(&db, roots, vector, &cancelled)?;
+        if cancelled() {
+            return Ok(Batch::default());
+        }
         let videos = video_semantic_from(&db, roots, vector, &cancelled)?;
         photos.truncated |= videos.truncated;
         photos.evidence.extend(videos.evidence);
@@ -489,6 +539,35 @@ mod tests {
             3
         );
     }
+
+    #[test]
+    fn cancelled_scope_restores_the_previous_exclusions_and_can_be_retried() {
+        let db = db();
+        db.execute_batch(
+            "INSERT INTO current_media.media(root,path,modified_unix) VALUES
+               ('C:/Photos','C:/Photos/Private/one.jpg',10),
+               ('C:/Photos','C:/Photos/Public/two.jpg',10),
+               ('C:/Photos','C:/Photos/Public/three.jpg',10);",
+        )
+        .unwrap();
+        prepare_scope(&db, &["C:/Photos/Public".into()]).unwrap();
+        let visible = || {
+            db.query_row("SELECT min(path), count(*) FROM visible_media", [], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, usize>(1)?))
+            })
+            .unwrap()
+        };
+        let polls = std::cell::Cell::new(0);
+        let excluded = ["c:/photos/private".into()];
+        assert!(!prepare_scope_until(&db, &excluded, || {
+            polls.set(polls.get() + 1);
+            polls.get() == 4
+        })
+        .unwrap());
+        assert_eq!(visible(), ("C:/Photos/Private/one.jpg".into(), 1));
+        assert!(prepare_scope_until(&db, &excluded, || false).unwrap());
+        assert_eq!(visible(), ("C:/Photos/Public/three.jpg".into(), 2));
+    }
     #[test]
     fn ocr_scope_model_keys_cancellation_and_long_text_terms_are_preserved() {
         let db = db();
@@ -507,7 +586,7 @@ mod tests {
             ("other", "foreign", key.as_str(), "burger"),
             ("r", "stale", legacy.as_str(), "burger"),
             ("r", "previous-crop", previous_crop.as_str(), "burger"),
-            ("r", "one", key.as_str(), "BURGER at lunch"),
+            ("r", "one", key.as_str(), "ＢＵＲＧＥＲ at lunch"),
         ] {
             db.execute(
                 "INSERT INTO ocr_index VALUES(?1,?2,10,?3,?4)",
@@ -528,6 +607,7 @@ mod tests {
         let batch = ocr_from(&db, &roots, &search::terms("burger cream"), || false).unwrap();
         assert_eq!(batch.evidence.len(), 2);
         assert_eq!(batch.evidence[0].path, "one");
+        assert!(batch.evidence[0].text.contains("ＢＵＲＧＥＲ"));
         assert_eq!(batch.evidence[1].matched_terms, vec!["cream"]);
         assert!(batch.evidence[1].text.contains("cream"));
         assert!(ocr_from(&db, &roots, &search::terms("burger"), || true)
@@ -549,7 +629,7 @@ mod tests {
         );
         let blob = vector(1.0, 128);
         let face_key = crate::ai_faces::face_key(&key, &blob);
-        db.execute("INSERT INTO people VALUES('person','Zoë Lee')", [])
+        db.execute("INSERT INTO people VALUES('person','Ｚｏｅ̈   Lee')", [])
             .unwrap();
         db.execute("INSERT INTO person_faces VALUES(?1,'person')", [face_key])
             .unwrap();
@@ -568,7 +648,7 @@ mod tests {
         let batch = people_from(&db, &["r".into()], "ZOË", || false).unwrap();
         assert_eq!(batch.evidence.len(), 1);
         assert_eq!(batch.evidence[0].path, "local");
-        assert_eq!(batch.evidence[0].text, "Zoë Lee");
+        assert_eq!(batch.evidence[0].text, "Ｚｏｅ̈   Lee");
         assert!(people_from(&db, &["r".into()], "Unknown", || false)
             .unwrap()
             .evidence
@@ -670,6 +750,161 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    #[ignore = "opt-in native timing with 10,000 synthetic media rows"]
+    fn profile_search_scope_and_provider_scans() {
+        use std::{cell::Cell, time::Instant};
+
+        let mut db = db();
+        let roots = ["C:/ФОТО".to_owned(), "D:/Pictures".to_owned()];
+        let people_key = format!(
+            "sface-2021dec:{}:{}",
+            crate::image_decode::POLICY,
+            crate::ai_models::SUPPORTED_SFACE_SHA256
+        );
+        let face = vector(1.0, 128);
+        let face_key = crate::ai_faces::face_key(&people_key, &face);
+        let semantic = vector(1.0, 512);
+        let tx = db.transaction().unwrap();
+        tx.execute("INSERT INTO people VALUES('person','Profile Subject')", [])
+            .unwrap();
+        tx.execute("INSERT INTO person_faces VALUES(?1,'person')", [face_key])
+            .unwrap();
+        for i in 0..10_000 {
+            let root = &roots[i / 5_000];
+            let folder = i % 10;
+            let subfolder = i / 10 % 10;
+            let path = format!("{root}/folder{folder}/sub{subfolder}/{i:05}.jpg");
+            tx.execute(
+                "INSERT INTO current_media.media(root,path,modified_unix) VALUES(?1,?2,10)",
+                params![root, path],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO ocr_index VALUES(?1,?2,10,?3,?4)",
+                params![
+                    root,
+                    path,
+                    if folder == 0 {
+                        "profile subject"
+                    } else {
+                        "ordinary caption"
+                    },
+                    crate::ai_models::ocr_recognizer_key()
+                ],
+            )
+            .unwrap();
+            if folder == 0 {
+                tx.execute(
+                    "INSERT INTO face_embeddings VALUES(?1,?2,10,?3,?4,128,0)",
+                    params![root, path, face, people_key],
+                )
+                .unwrap();
+                tx.execute(
+                    "INSERT INTO semantic_embeddings VALUES(?1,?2,10,?3,?4,512)",
+                    params![root, path, semantic, crate::ai_gemma::key()],
+                )
+                .unwrap();
+            }
+        }
+        tx.commit().unwrap();
+        seed_versions(&db);
+
+        let terms = ["subject".into()];
+        let query_vector = [1.0; 512];
+        for (label, excluded, expected_visible, expected_matches) in [
+            ("no exclusions", vec![], 10_000, 1_000),
+            (
+                "three exclusions",
+                vec![
+                    "c:/фото/folder0/sub0".into(),
+                    "c:/фото/folder1".into(),
+                    "d:/pictures/folder0/sub1".into(),
+                ],
+                9_400,
+                900,
+            ),
+        ] {
+            let mut samples = [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+            let mut cancelled_scope_samples = Vec::new();
+            for round in 0..=15 {
+                let start = Instant::now();
+                prepare_scope(&db, &excluded).unwrap();
+                let scope = start.elapsed();
+                let start = Instant::now();
+                let ocr = ocr_from(&db, &roots, &terms, || false).unwrap();
+                let ocr_time = start.elapsed();
+                let start = Instant::now();
+                let people = people_from(&db, &roots, "subject", || false).unwrap();
+                let people_time = start.elapsed();
+                let start = Instant::now();
+                let matches = semantic_from(&db, &roots, &query_vector, || false).unwrap();
+                let semantic_time = start.elapsed();
+                let start = Instant::now();
+                let polls = Cell::new(0);
+                let cancelled = ocr_from(&db, &roots, &terms, || {
+                    polls.set(polls.get() + 1);
+                    polls.get() >= 100
+                })
+                .unwrap();
+                let cancel_time = start.elapsed();
+                assert!(cancelled.evidence.is_empty());
+                assert_eq!(polls.get(), 100);
+                let visible: usize = db
+                    .query_row("SELECT COUNT(*) FROM visible_media", [], |row| row.get(0))
+                    .unwrap();
+                assert_eq!(visible, expected_visible);
+                assert_eq!(ocr.evidence.len(), expected_matches);
+                assert_eq!(people.evidence.len(), expected_matches);
+                assert_eq!(matches.evidence.len(), 200);
+                if !excluded.is_empty() {
+                    let polls = Cell::new(0);
+                    let start = Instant::now();
+                    assert!(!prepare_scope_until(&db, &excluded, || {
+                        polls.set(polls.get() + 1);
+                        polls.get() >= 100
+                    })
+                    .unwrap());
+                    if round != 0 {
+                        cancelled_scope_samples.push(start.elapsed());
+                    }
+                    assert_eq!(polls.get(), 100);
+                }
+                if round != 0 {
+                    for (sample, elapsed) in samples.iter_mut().zip([
+                        scope,
+                        ocr_time,
+                        people_time,
+                        semantic_time,
+                        cancel_time,
+                    ]) {
+                        sample.push(elapsed);
+                    }
+                }
+            }
+            for (metric, sample) in [
+                "scope",
+                "OCR scan",
+                "People scan",
+                "semantic scan",
+                "OCR cancelled at row 100",
+            ]
+            .into_iter()
+            .zip(&mut samples)
+            {
+                sample.sort_unstable();
+                println!("{label}: {metric} median {:?}", sample[sample.len() / 2]);
+            }
+            if !cancelled_scope_samples.is_empty() {
+                cancelled_scope_samples.sort_unstable();
+                println!(
+                    "{label}: scope cancelled at poll 100 median {:?}",
+                    cancelled_scope_samples[cancelled_scope_samples.len() / 2]
+                );
+            }
+        }
     }
 
     #[test]

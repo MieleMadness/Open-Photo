@@ -2,6 +2,10 @@
 
 See the [numbered roadmap](docs/ROADMAP_EXECUTION_CHECKLIST.md) for milestone progress and the [project execution pipeline](docs/PROJECT_EXECUTION_PIPELINE.md) for the bug queue, dependencies, acceptance criteria, and agent handoffs.
 
+## Indexed People and OCR search
+
+Native matching follows the search field’s Unicode normalization and preserves stored names and OCR spelling in the results. Indexed search can cancel during folder exclusion setup, and each scope normalizes the saved exclusions once.
+
 ## Wider OCR recognition for long lines
 
 Long text lines can use a wider input to the pinned OCR recognizer. Ordinary crops keep the 320-pixel input. Longer crops can use up to 960 pixels, which reduces horizontal compression without making a second recognition call. Older OCR results become eligible for reindexing. [Quality evidence](docs/AI_QUALITY_0_56_166.md)

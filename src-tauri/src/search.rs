@@ -97,28 +97,84 @@ impl Requests {
         self.active == id && self.serial == serial
     }
 }
-pub(crate) fn terms(value: &str) -> Vec<String> {
-    value.split_whitespace().map(str::to_lowercase).collect()
+// Keep the ECMAScript whitespace set used by unifiedSearch.ts.
+fn search_space(ch: char) -> bool {
+    matches!(ch, '\t'..='\r' | ' ' | '\u{00a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'
+        | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
 }
-pub(crate) fn excerpt(value: &str, query: &[String]) -> String {
-    let chars: Vec<char> = value.chars().take(16_384).collect();
-    let lower: Vec<char> = chars.iter().flat_map(|c| c.to_lowercase()).collect();
-    let needle: Vec<char> = query.first().map_or("", String::as_str).chars().collect();
-    let start = if needle.is_empty() {
-        0
+
+pub(crate) fn normalize_text(value: &str) -> String {
+    let lower = if value.is_ascii() {
+        value.to_ascii_lowercase()
     } else {
-        lower
-            .windows(needle.len())
-            .position(|w| w == needle)
-            .unwrap_or(0)
-            .saturating_sub(40)
+        let mut normalized = tokenizers::NormalizedString::from(value);
+        normalized.nfkc().get().to_lowercase()
     };
-    chars
-        .iter()
-        .skip(start)
+    lower
+        .split(search_space)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub(crate) fn terms(value: &str) -> Vec<String> {
+    normalize_text(value)
+        .split(' ')
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn excerpt_anchor(value: &str, needle: &str) -> Option<usize> {
+    use tokenizers::tokenizer::normalizer::Range;
+
+    let offset = normalize_text(value).find(needle)?;
+    let mut normalized = tokenizers::NormalizedString::from(value);
+    normalized.nfkc();
+    let mut folded_offset = 0;
+    let mut previous_space = false;
+    for (byte, ch) in normalized.get().char_indices() {
+        if search_space(ch) {
+            previous_space = folded_offset != 0;
+            continue;
+        }
+        folded_offset += usize::from(previous_space);
+        previous_space = false;
+        // Whole-string lowercasing changes Greek sigma by context but preserves its byte length.
+        folded_offset += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+        if folded_offset > offset {
+            return normalized
+                .convert_offsets(Range::Normalized(byte..byte + ch.len_utf8()))
+                .map(|range| range.start);
+        }
+    }
+    None
+}
+
+pub(crate) fn excerpt(value: &str, query: &[String]) -> String {
+    let end = value
+        .char_indices()
+        .nth(16_384)
+        .map_or(value.len(), |(byte, _)| byte);
+    let value = &value[..end];
+    let start = query
+        .first()
+        .filter(|term| !term.is_empty())
+        .and_then(|term| excerpt_anchor(value, term))
+        .and_then(|byte| value.get(..byte))
+        .map_or(0, |prefix| {
+            prefix
+                .char_indices()
+                .rev()
+                .nth(39)
+                .map_or(0, |(byte, _)| byte)
+        });
+    value[start..]
+        .chars()
         .take(400)
         .collect::<String>()
-        .split_whitespace()
+        .split(search_space)
+        .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -287,6 +343,18 @@ pub async fn search_workspace_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unicode_search_matches_frontend_contract_and_preserves_excerpt_spelling() {
+        assert_eq!(normalize_text("  ＣＡＦＥ\u{feff}ﬁ  "), "cafe fi");
+        assert_eq!(normalize_text("Cafe\u{301}"), "café");
+        assert_eq!(normalize_text(" ΟΣ "), "ος");
+        assert_eq!(normalize_text("a\u{85}b"), "a\u{85}b");
+        let text = "   ﬃ   ".repeat(800) + " Ｃａｆｅ\u{301}   menu";
+        let snippet = excerpt(&text, &["café menu".into()]);
+        assert!(snippet.contains("Ｃａｆｅ\u{301} menu"));
+        assert!(snippet.chars().count() <= 400);
+    }
+
     #[test]
     fn cancelled_or_replaced_query_cannot_start_semantic_lookup() {
         assert!(semantic_batch(
