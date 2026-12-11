@@ -72,6 +72,31 @@ pub(crate) fn quality_report(
             "Production detections differ from the probe policy for {}",
             fixture.id
         );
+        let empty_rescan_faces = if primary.is_empty() {
+            let (_, records) = process_image_checked(
+                &mut detector,
+                &mut embedder,
+                root.to_str().ok_or("Invalid fixture root")?,
+                path.to_str().ok_or("Invalid fixture path")?,
+                true,
+                |_| Ok(()),
+            )?;
+            assert_eq!(
+                serde_json::to_value(
+                    records
+                        .iter()
+                        .map(|record| &record.detection)
+                        .collect::<Vec<_>>()
+                )
+                .unwrap(),
+                serde_json::to_value(&available_recovery).unwrap(),
+                "Explicit rescan detections differ for {}",
+                fixture.id
+            );
+            Some(records.len())
+        } else {
+            None
+        };
         let publication = if recovered.is_empty() {
             None
         } else {
@@ -95,6 +120,7 @@ pub(crate) fn quality_report(
             "availableRecovery": available_recovery,
             "recovered": recovered,
             "productionFaces": output.len(),
+            "emptyRescanFaces": empty_rescan_faces,
             "reviewedReindex": publication,
             "overlappingPrimaryBoxes": geometry_matches,
             "matchingKeyAfterReplacingGeometry": same_keys,

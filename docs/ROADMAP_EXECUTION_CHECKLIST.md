@@ -4,7 +4,7 @@ This is the forward execution order requested by the owner. The starting point i
 
 **8 of 20 complete. Item 9 is in quality evaluation.** Latest verified app checkpoint is **0.56.166**.
 
-Use the [project execution pipeline](PROJECT_EXECUTION_PIPELINE.md) for the prioritized bug queue, dependencies, acceptance steps, and agent handoffs. This checklist tracks the numbered milestones.
+Use the [project execution pipeline](PROJECT_EXECUTION_PIPELINE.md) for the prioritized bug queue, dependencies, acceptance steps, and agent handoffs. This checklist tracks the numbered milestones. The GitHub Project [Open Photo Roadmap](https://github.com/users/MieleMadness/projects/2) is the authoritative development tracker, with [#158](https://github.com/MieleMadness/Open-Photo/issues/158) as its master index. Items 9–20 are issues #126–#137, and those issues hold the requirements and acceptance criteria. Keep the issue checklists, board status and this file in agreement at each checkpoint. SuperStack is retired, and references to it below are kept as historical recovery evidence.
 
 ## Progress at a glance
 
@@ -37,9 +37,11 @@ Use the [project execution pipeline](PROJECT_EXECUTION_PIPELINE.md) for the prio
 
 ## Working rules
 
-OP-01 through OP-03 and OP-05 passed local combined verification. Item 9 remains open for the People empty-pass policy and photographed-sign OCR. [Branch and board reconciliation](PROJECT_EXECUTION_PIPELINE.md#december-5-2026--reconciliation-after-the-local-branch-handoff)
+OP-01 through OP-03 and OP-05 passed combined local verification at `107082b8c`. OP-04 now supports a user-initiated higher-resolution rescan for a verified zero-face photo. Item 9 remains open for broader difficult-photo coverage and photographed-sign OCR. [Branch and board reconciliation](PROJECT_EXECUTION_PIPELINE.md#december-5-2026--reconciliation-after-the-local-branch-handoff)
 
-December 5 local follow-up to item 9. The [execution pipeline](PROJECT_EXECUTION_PIPELINE.md#december-5-2026--local-reporting-checkpoint) records the reporting fixes and SuperStack reconciliation. [Weak-box recovery](AI_FACE_RESOLUTION_PROBE.md#december-5-2026--weak-box-recovery-wired-into-indexing) is wired and verified in the local candidate. [Wider OCR inputs](AI_QUALITY_0_56_166.md#december-5-2026--bounded-recognizer-widths) recovered the missing terms on both new dense-text controls. The [tile comparison](AI_QUALITY_0_56_166.md#december-5-2026--distant-sign-tile-comparison) leaves distant-lettering recovery open, alongside photographed-sign fusion and empty People results.
+December 11 integration passed local Windows verification. Photographed-sign OCR and broader People quality remain open. [Integrated checkpoint](PROJECT_EXECUTION_PIPELINE.md#december-11-2026--integrated-milestone-9-windows-verification)
+
+December 5 local follow-up to item 9. The [execution pipeline](PROJECT_EXECUTION_PIPELINE.md#december-5-2026--local-reporting-checkpoint) records the reporting fixes and the historical SuperStack reconciliation, since replaced by the [GitHub Projects migration](PROJECT_EXECUTION_PIPELINE.md#december-7-2026--roadmap-moved-to-github-projects). [Weak-box recovery](AI_FACE_RESOLUTION_PROBE.md#december-5-2026--weak-box-recovery-wired-into-indexing) is wired and verified in the local candidate. [Wider OCR inputs](AI_QUALITY_0_56_166.md#december-5-2026--bounded-recognizer-widths) recovered the missing terms on both new dense-text controls. The [tile comparison](AI_QUALITY_0_56_166.md#december-5-2026--distant-sign-tile-comparison) leaves distant-lettering recovery open, alongside photographed-sign fusion and empty People results.
 
 Continue local coding and focused verification. Update the progress table and numbered entries at each checkpoint, report the active number and completed count, then advance to the next unblocked number. A deferred/manual acceptance item remains pending; it is not silently marked complete. Where a prerequisite prevents progress, record it and continue independent authorized work. No routine push, PR, installer publication or merging is implied by this checklist. Original media, XMP, previous indexes and existing worktrees remain protected.
 

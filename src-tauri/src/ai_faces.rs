@@ -3,7 +3,7 @@
 use crate::ai_runtime::WorkCheckpoint;
 use image::{imageops::FilterType, GenericImageView, Rgb, RgbImage};
 use ort::session::Session;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -50,6 +50,13 @@ pub struct FaceIndexResult {
     failed_images: usize,
     faces: usize,
     errors: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmptyPhotoRescan {
+    workspace_id: String,
+    source_version: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -609,19 +616,21 @@ fn face_embedding(session: &mut Session, crop: &RgbImage) -> Result<Vec<f32>, St
     Ok(embedding)
 }
 
+#[cfg(test)]
 fn process_image(
     detector: &mut Session,
     embedder: &mut Session,
     root: &str,
     path: &str,
 ) -> Result<(i64, Vec<FaceRecord>), String> {
-    process_image_checked(detector, embedder, root, path, |_| Ok(()))
+    process_image_checked(detector, embedder, root, path, false, |_| Ok(()))
 }
 fn process_image_checked(
     detector: &mut Session,
     embedder: &mut Session,
     root: &str,
     path: &str,
+    retry_empty: bool,
     mut check: impl FnMut(WorkCheckpoint) -> Result<(), String>,
 ) -> Result<(i64, Vec<FaceRecord>), String> {
     check(WorkCheckpoint::Decode)?;
@@ -630,7 +639,14 @@ fn process_image_checked(
     let image = crate::image_decode::decode(&source)?;
     check(WorkCheckpoint::Detection)?;
     let rgb = image.to_rgb8();
-    let detections = detect_faces(detector, &image, &mut check)?;
+    let detections = if retry_empty {
+        detect_faces_at_size(detector, &image, RECOVERY_SIZE)?
+            .into_iter()
+            .filter(|face| face.score >= RECOVERY_CONFIDENCE)
+            .collect()
+    } else {
+        detect_faces(detector, &image, &mut check)?
+    };
     check(WorkCheckpoint::DetectionFinished)?;
     let faces = crate::ai_runtime::collect_checked(detections, &mut check, |detection| {
         let crop = aligned_crop(&rgb, &detection)?;
@@ -689,7 +705,7 @@ pub(crate) fn quality_report(
     }))
 }
 
-fn index_state_is_current(
+fn current_face_count(
     db: &Connection,
     root: &str,
     path: &str,
@@ -697,20 +713,18 @@ fn index_state_is_current(
     detector_key: &str,
     embedder_key: &str,
     version: &str,
-) -> Result<bool, String> {
+) -> Result<Option<usize>, String> {
     if !crate::source_version::matches(db, root, path, version)? {
-        return Ok(false);
+        return Ok(None);
     }
     db.query_row(
-        "SELECT EXISTS(
-            SELECT 1 FROM face_index_state
+        "SELECT faces FROM face_index_state
             WHERE root=?1 AND path=?2 AND modified_unix=?3
-              AND detector_key=?4 AND embedder_key=?5
-        )",
+              AND detector_key=?4 AND embedder_key=?5",
         params![root, path, modified, detector_key, embedder_key],
-        |row| row.get::<_, i64>(0),
+        |row| row.get::<_, usize>(0),
     )
-    .map(|exists| exists != 0)
+    .optional()
     .map_err(|e| e.to_string())
 }
 
@@ -762,6 +776,35 @@ impl PreparedFacePublication<'_> {
 }
 impl FacePublication<'_> {
     fn stage<'db>(&self, db: &'db mut Connection) -> Result<PreparedFacePublication<'db>, String> {
+        self.stage_in(db.transaction().map_err(|e| e.to_string())?)
+    }
+
+    fn stage_empty_retry<'db>(
+        &self,
+        db: &'db mut Connection,
+    ) -> Result<Option<PreparedFacePublication<'db>>, String> {
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        if current_face_count(
+            &tx,
+            self.root,
+            self.path,
+            self.modified,
+            self.detector_key,
+            self.embedder_key,
+            self.version,
+        )? != Some(0)
+        {
+            return Ok(None);
+        }
+        self.stage_in(tx).map(Some)
+    }
+
+    fn stage_in<'db>(
+        &self,
+        transaction: Transaction<'db>,
+    ) -> Result<PreparedFacePublication<'db>, String> {
         let Self {
             root,
             path,
@@ -771,7 +814,6 @@ impl FacePublication<'_> {
             faces,
             version,
         } = *self;
-        let transaction = db.transaction().map_err(|e| e.to_string())?;
         transaction
             .execute(
                 "DELETE FROM face_embeddings WHERE root=?1 AND path=?2",
@@ -837,6 +879,7 @@ fn index_batch_blocking(
     device: Option<String>,
     batch: crate::ai_batch::Batch,
     workspace: String,
+    expected_empty_source_version: Option<String>,
 ) -> Result<FaceIndexResult, String> {
     use crate::ai_index::{ManualBatchPolicy, ManualImage};
     let mut result = FaceIndexResult {
@@ -899,7 +942,18 @@ fn index_batch_blocking(
                 continue;
             }
         };
-        match index_state_is_current(
+        if expected_empty_source_version
+            .as_ref()
+            .is_some_and(|expected| expected != &version)
+        {
+            result.failed_images += 1;
+            result
+                .errors
+                .push("Source changed; Sync the library before rescanning for faces".into());
+            continue;
+        }
+        let retry_empty = expected_empty_source_version.is_some();
+        match current_face_count(
             &db,
             &root,
             &path,
@@ -908,11 +962,17 @@ fn index_batch_blocking(
             &embedder_key,
             &version,
         ) {
-            Ok(true) => {
+            Ok(count)
+                if if retry_empty {
+                    count != Some(0)
+                } else {
+                    count.is_some()
+                } =>
+            {
                 result.skipped_images += 1;
                 continue;
             }
-            Ok(false) => {}
+            Ok(_) => {}
             Err(error) => {
                 result.failed_images += 1;
                 result.errors.push(format!("{path}: {error}"));
@@ -920,9 +980,16 @@ fn index_batch_blocking(
             }
         }
 
-        match process_image(&mut detector, &mut embedder, &root, &path) {
+        match process_image_checked(
+            &mut detector,
+            &mut embedder,
+            &root,
+            &path,
+            retry_empty,
+            |_| Ok(()),
+        ) {
             Ok((processed_modified, faces)) => {
-                let write = FacePublication {
+                let update = FacePublication {
                     root: &root,
                     path: &path,
                     modified: processed_modified,
@@ -930,15 +997,26 @@ fn index_batch_blocking(
                     embedder_key: &embedder_key,
                     faces: &faces,
                     version: &version,
-                }
-                .stage(&mut db)
-                .and_then(|prepared| publication.commit(|| prepared.commit()));
-                if let Err(error) = write {
-                    result.failed_images += 1;
-                    result.errors.push(format!("{path}: {error}"));
+                };
+                let staged = if retry_empty {
+                    update.stage_empty_retry(&mut db)
                 } else {
-                    result.indexed_images += 1;
-                    result.faces += faces.len();
+                    update.stage(&mut db).map(Some)
+                };
+                match staged.and_then(|pending| {
+                    pending
+                        .map(|prepared| publication.commit(|| prepared.commit()))
+                        .transpose()
+                }) {
+                    Ok(Some(())) => {
+                        result.indexed_images += 1;
+                        result.faces += faces.len();
+                    }
+                    Ok(None) => result.skipped_images += 1,
+                    Err(error) => {
+                        result.failed_images += 1;
+                        result.errors.push(format!("{path}: {error}"));
+                    }
                 }
             }
             Err(error) => {
@@ -957,6 +1035,7 @@ pub async fn ai_index_faces_batch(
     paths: Vec<String>,
     device: Option<String>,
     job_id: Option<String>,
+    rescan: Option<EmptyPhotoRescan>,
 ) -> Result<FaceIndexResult, String> {
     crate::ai_runtime::normalized_device(device.as_deref())?;
     let batch = crate::ai_batch::Batch::claim(job_id.as_deref())?;
@@ -966,8 +1045,17 @@ pub async fn ai_index_faces_batch(
             "Select between 1 and {MAX_BATCH} photos per People indexing batch"
         ));
     }
+    if let Some(request) = &rescan {
+        if paths.len() != 1 || request.source_version.is_empty() {
+            return Err("Choose one synced photo to rescan for faces".into());
+        }
+        if request.workspace_id != workspace {
+            return Err("The active workspace changed before the rescan".into());
+        }
+    }
+    let source_version = rescan.map(|request| request.source_version);
     tauri::async_runtime::spawn_blocking(move || {
-        index_batch_blocking(root, paths, device, batch, workspace)
+        index_batch_blocking(root, paths, device, batch, workspace, source_version)
     })
     .await
     .map_err(|e| format!("People indexing worker failed: {e}"))?
@@ -1055,7 +1143,6 @@ pub(crate) fn face_key(model: &str, vector: &[u8]) -> String {
 }
 
 fn person_for_face(db: &Connection, key: &str) -> Result<Option<(String, String)>, String> {
-    use rusqlite::OptionalExtension;
     db.query_row("SELECT p.id,p.name FROM people p JOIN person_faces f ON p.id=f.person_id WHERE f.face_key=?1",[key],|row| Ok((row.get(0)?,row.get(1)?)))
         .optional().map_err(|e|e.to_string())
 }
@@ -1323,7 +1410,7 @@ impl IndexWorker {
         }
         let version = crate::source_version::capture(root, path)?;
         crate::ai_index::verify_source(root, path, modified, bytes)?;
-        if index_state_is_current(
+        if current_face_count(
             &self.db,
             root,
             path,
@@ -1331,11 +1418,13 @@ impl IndexWorker {
             &self.first_key,
             &self.second_key,
             &version,
-        )? {
+        )?
+        .is_some()
+        {
             return Ok(true);
         }
         let (processed, records) =
-            process_image_checked(&mut self.first, &mut self.second, root, path, |_| {
+            process_image_checked(&mut self.first, &mut self.second, root, path, false, |_| {
                 fence.check()
             })?;
         if fence.cancelled() {
@@ -1535,6 +1624,7 @@ mod tests {
             &mut second,
             folder.to_str().unwrap(),
             file.to_str().unwrap(),
+            false,
             |point| {
                 points.push(point);
                 if point == WorkCheckpoint::DetectionFinished {

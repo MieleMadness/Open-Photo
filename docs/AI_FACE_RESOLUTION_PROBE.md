@@ -17,7 +17,7 @@ The group fixtures use three NASA originals and two derivatives. The derivatives
 
 ## Verification and open work
 
-The ignored native test `ai_quality_tests::face_resolution_confirmation_probe` uses the licensed manifest and pinned YuNet/SFace models. The local evidence is in `audit-output/ai-people-confirmation-v5/fixtures.json` and `audit-output/ai-people-native-confirmation-v5.json`. The probe verifies fixture hashes before and after inference. The manifest SHA-256 is `d5af57f91ae52d29f044cc1cac5cfbd458170c1e72865edb9c2cef7391d2b9d`.
+The ignored native test `ai_quality_tests::face_resolution_confirmation_probe` uses the licensed manifest and pinned YuNet/SFace models. The local evidence is in `audit-output/ai-people-confirmation-v5/fixtures.json` and `audit-output/ai-people-native-confirmation-v5.json`. The probe verifies fixture hashes before and after inference. The manifest SHA-256 is `d5af57f91ae52d29f044cc1cac5cbfbd458170c1e72865edb9c2cef7391d2b9d`.
 
 The CPU probe, 13 focused People tests, formatting, and all-target Clippy with warnings denied passed. The prepared-model cancellation acceptance test retains its separate opt-in.
 
@@ -65,3 +65,11 @@ The background generation fence checks cancellation before the extra pass and be
 The actual production detector matched the probe policy across all 44 CPU fixtures. Seven scheduled second passes recovered eight faces and removed five extra boxes. The reviewed reindex probes retained all 26 tested identity links. Windows Automatic mode completed the four-photo NASA corpus with the same 37 detections and 18 retained reviewed links. The Automatic run did not identify the provider used by each operation. The results do not establish DirectML performance or forced-fallback behavior.
 
 Focused checks passed 16 People tests, the separately run bundled-model cancellation test, 10 AI index tests, four real-model corpus runs, formatting, and all-target Clippy with warnings denied. Reports are in `audit-output/weak-recovery-*.json`. Empty first passes remain a single-pass result while the cost and acceptance of a separate retry are evaluated.
+
+## December 5, 2026 — explicit higher-resolution photo rescan
+
+The photo viewer offers **Rescan for faces** under **Local AI** for supported, synced photos. Native admission requires the saved active workspace, the selected source version, and a current zero-face People result. An eligible request runs YuNet once at 640 pixels and keeps boxes scoring at least 0.80. The normal background policy and cache key remain the same. Before replacing a result, an immediate SQLite transaction checks the source ledger and confirms that the previous result still has zero faces. A competing nonempty result or a changed source prevents publication. The operation uses the existing manual AI workspace publication fence and read-only source path.
+
+On the pinned CPU fixtures, the rescan recovered 5 of 28 labeled faces in the field-team photo and 1 of 3 in the hillside photo, where the ordinary run found zero. No faces appeared in the ten negative controls in the confirmation corpus that were eligible for an empty-result rescan. The Group 13 reindex check retained all 18 reviewed links and the confirmation corpus retained six more. The crop, detector and embedder keys and fixture checksums appear in `audit-output/face-rescan-ai-people-*.json`.
+
+The 17 focused native People cases, 22 admission cases, bundled-model cancellation check, and both corpus probes passed, along with formatting and warnings-denied all-target Clippy. The fixture results cover the higher-resolution detection path and a separate SQLite publication regression. The 33 frontend tests include the photo viewer route, the selected folder and source version, the response status and a closed viewer with a request still waiting for saved settings. The TypeScript/Vite build passed with its existing chunk-size advisory. Installed viewer and broader quality acceptance remain pending.
