@@ -3,6 +3,7 @@ import {createPortal} from "react-dom";
 import {invoke} from "@tauri-apps/api/core";
 import {FolderOpen} from "lucide-react";
 import {useScopedTask} from "./useScopedTask";
+import {flushSettings} from "./userData";
 import {revealMenuPosition} from "./revealMenuPosition";
 import "./fileRevealMenu.css";
 
@@ -74,9 +75,13 @@ export function useFileRevealMenu(workspaceId:string,scope:string,enabled:boolea
     else if(["ArrowUp","ArrowDown","Home","End"].includes(event.key)){event.preventDefault();action.current?.focus();}
   }}><button ref={action} type="button" role="menuitem" tabIndex={-1} disabled={task.busy} onClick={()=>{
     if(!active.trigger.isConnected){dismiss(false);return;}
-    const {root,path}=active;
+    const {root,path,trigger}=active;
     dismiss(true);
-    void task.run(()=>invoke<void>("reveal_file_location",{workspaceId,root,path}));
+    void task.run(async isCurrent=>{
+      await flushSettings(["openphoto.activeWorkspace","openphoto.workspaces"]);
+      if(!isCurrent()||!trigger.isConnected)return;
+      await invoke<void>("reveal_file_location",{workspaceId,root,path});
+    });
   }}><FolderOpen aria-hidden="true" size={17}/>Open File Location</button></div>,document.body):null;
   return {bindings,menu,error:task.error};
 }

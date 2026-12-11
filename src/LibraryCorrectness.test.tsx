@@ -5,6 +5,7 @@ vi.hoisted(()=>{(window as unknown as Record<string,unknown>).__TAURI_INTERNALS_
 import {invoke} from "@tauri-apps/api/core";
 import {open} from "@tauri-apps/plugin-dialog";
 import App from "./App";
+import {saveSetting} from "./userData";
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn(),convertFileSrc:(path:string)=>path}));
 vi.mock("@tauri-apps/api/app",()=>({getVersion:async()=>"0.56.2"}));
 vi.mock("@tauri-apps/plugin-dialog",()=>({open:vi.fn(),save:vi.fn()}));
@@ -142,4 +143,26 @@ it("opens the list action by keyboard, restores focus on Escape, and reports an 
   expect(invoke).toHaveBeenCalledWith("reveal_file_location", {
     workspaceId: "library", root: A, path: A + "\\photo-0.jpg",
   });
+});
+
+
+it("waits for native workspace settings and drops a reveal after leaving the library", async () => {
+  let finishSave!: () => void;
+  render(<App />);
+  const trigger = await screen.findByRole("button", {name: /alpha-0\.jpg/});
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "save_user_data" && (args as {key: string}).key === "openphoto.activeWorkspace") {
+      return new Promise<void>(resolve => { finishSave = resolve; });
+    }
+    return fallback(command, args);
+  });
+  saveSetting("openphoto.activeWorkspace", "library");
+  await waitFor(() => expect(finishSave).toBeTypeOf("function"));
+  fireEvent.contextMenu(trigger);
+  fireEvent.click(screen.getByRole("menuitem", {name: "Open File Location"}));
+  expect(invoke).not.toHaveBeenCalledWith("reveal_file_location", expect.anything());
+
+  openFolders();
+  await act(async () => finishSave());
+  expect(invoke).not.toHaveBeenCalledWith("reveal_file_location", expect.anything());
 });
