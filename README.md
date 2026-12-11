@@ -2,6 +2,10 @@
 
 See the [numbered roadmap](docs/ROADMAP_EXECUTION_CHECKLIST.md) for milestone progress and the [project execution pipeline](docs/PROJECT_EXECUTION_PIPELINE.md) for the bug queue, dependencies, acceptance criteria, and agent handoffs.
 
+## Open File Location
+
+In the Windows library, right-click a photo or video in grid or list view and choose **Open File Location** to reveal its original in Explorer. With the item focused, press Shift+F10 or the Menu key to open the same action.
+
 ## Indexed People and OCR search
 
 Native matching follows the search field’s Unicode normalization and preserves stored names and OCR spelling in the results. Indexed search can cancel during folder exclusion setup, and each scope normalizes the saved exclusions once.

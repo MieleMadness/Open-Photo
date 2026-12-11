@@ -104,3 +104,42 @@ it("folder filter excludes a neighboring folder",async()=>{
  fireEvent.click(screen.getByRole("button",{name:"Trips"}));
  expect(screen.queryByText("other.jpg")).toBeNull();
 });
+
+it("reveals the right-clicked grid item's original without opening the viewer or changing selection", async () => {
+  render(<App />);
+  const trigger = await screen.findByRole("button", {name: /beta-0\.jpg/});
+  fireEvent.contextMenu(trigger, {clientX: 120, clientY: 100});
+  const action = screen.getByRole("menuitem", {name: "Open File Location"});
+  expect(document.activeElement).toBe(action);
+  fireEvent.click(action);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("reveal_file_location", {
+    workspaceId: "library", root: B, path: B + "\\photo-0.jpg",
+  }));
+  expect(screen.queryByRole("dialog", {name: "File details"})).toBeNull();
+  expect((screen.getByRole("checkbox", {name: "Select beta-0.jpg"}) as HTMLInputElement).checked).toBe(false);
+  expect(document.activeElement).toBe(trigger);
+});
+
+it("opens the list action by keyboard, restores focus on Escape, and reports an unavailable original", async () => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "reveal_file_location") throw new Error("Photo not found");
+    return fallback(command, args);
+  });
+  render(<App />);
+  await screen.findByRole("button", {name: /alpha-0\.jpg/});
+  fireEvent.click(screen.getByRole("button", {name: "List view"}));
+  const trigger = screen.getByRole("button", {name: /alpha-0\.jpg/});
+  trigger.focus();
+  fireEvent.keyDown(trigger, {key: "F10", shiftKey: true});
+  const action = screen.getByRole("menuitem", {name: "Open File Location"});
+  fireEvent.keyDown(action, {key: "Escape"});
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  expect(invoke).not.toHaveBeenCalledWith("reveal_file_location", expect.anything());
+  fireEvent.keyDown(trigger, {key: "ContextMenu"});
+  fireEvent.click(screen.getByRole("menuitem", {name: "Open File Location"}));
+  await screen.findByText("The file location could not open");
+  expect(invoke).toHaveBeenCalledWith("reveal_file_location", {
+    workspaceId: "library", root: A, path: A + "\\photo-0.jpg",
+  });
+});

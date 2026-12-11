@@ -1,3 +1,7 @@
+## Unreleased — Open File Location
+
+- Reveal a saved photo or video in Windows Explorer from the library grid or list. The action is available by right-click and keyboard.
+
 ## Unreleased — Unicode matching and cancellable indexed search
 
 - Match People names and OCR evidence with the frontend Unicode normalization while preserving stored spelling in results.
