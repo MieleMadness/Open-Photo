@@ -2,6 +2,8 @@
 
 Review baseline `8227f7bd2a600dcb32870cd98c5c521afcdfecbc` on `feature/people-face-confirmation-probe`, app version 0.56.166, December 1, 2026. The [numbered roadmap](ROADMAP_EXECUTION_CHECKLIST.md) owns milestone order and completion. This pipeline records findings, dependencies, and handoff instructions.
 
+**Roadmap tracking.** The GitHub Project [Open Photo Roadmap](https://github.com/users/MieleMadness/projects/2) is the authoritative development tracker. Issue [#158](https://github.com/MieleMadness/Open-Photo/issues/158) is its master index. The board tracks status and priority in the numbered order. Individual GitHub issues hold requirements and acceptance criteria. Google Drive and the AI Brain hold durable project knowledge and business documentation. This document and the numbered checklist keep engineering evidence and checkpoint history. SuperStack is inaccessible and was retired on December 7, 2026. The SuperStack pipeline and card numbers below are kept as historical recovery evidence.
+
 | ✅ Verified | 🟡 Active | ⬜ Pending |
 | --- | --- | --- |
 | Roadmap 1–8 | Roadmap 9 · People and OCR, plus the queue below | Roadmap 10–20 · integration and release work |
@@ -12,8 +14,8 @@ Review baseline `8227f7bd2a600dcb32870cd98c5c521afcdfecbc` on `feature/people-fa
 | --- | --- | --- | --- |
 | [OP-01](#op-01--people-status-counts-an-old-source) | P2 | Implemented locally | Bind People status totals to the current source version. |
 | [OP-02](#op-02--ai-failure-list-includes-an-old-source) | P2 | Implemented locally | Apply the same source-version rule to AI failure rows and their total. |
-| [OP-03](#op-03--indexed-text-matching-normalizes-differently) | P2 | Verified in the local combined checkpoint | Native People and OCR use the frontend normalization contract. |
-| [OP-04](#op-04--distant-face-recovery-and-reviewed-links) | Item 9 | Weak-box pass implemented locally | Review empty first passes, false positives, and automatic-provider performance. |
+| [OP-03](#op-03--indexed-text-matching-normalizes-differently) | P2 | Verified in the December 5 combined checkpoint | Native People and OCR use the frontend normalization contract. |
+| [OP-04](#op-04--distant-face-recovery-and-reviewed-links) | Item 9 | Weak-box recovery and explicit rescan implemented locally | Verify broader difficult-photo coverage and installed interaction. |
 | [OP-05](#op-05--measure-repeated-search-scope-work) | Improvement | Profiled and optimized on the local search branch | Cancellation, normalization reuse, and prepared insert verified on a 10,000-row synthetic index. |
 
 Start with OP-01 and OP-02 in one focused checkpoint. Both concern freshness of displayed index state and use the same fixture pattern, with separate regression assertions. OP-03 can proceed independently if it stays in the search code. OP-04 shares `ai_faces.rs` with OP-01, so sequence edits to that file or reconcile the overlap before integration. OP-05 can gather measurements independently.
@@ -77,7 +79,7 @@ The source checkout and version match the handoff at `baa952c089147b011c489213bb
 
 People native tests passed 14 with one opt-in ignored, and AI index tests passed 9. The sandboxed full library run finished with 872 passed, 50 failed, and 21 ignored. A narrowly scoped rerun with normal Windows process access and disposable fixtures passed all 49 failed filesystem cases. The remaining preview-cache check uses the shared app cache and was left unverified outside the sandbox. Keep installed Windows and release acceptance pending.
 
-SuperStack pipeline 565 lists item 9 In Progress and items 10–16 as pending cards, with 11–12 and 13–14 grouped. Installed Windows and release acceptance are tracked on a combined held card for items 17–20. The older standalone waveform candidate card is still To Do. The repository already documents full selected-track waveforms at 0.56.96. Family Tree and the encrypted health gate remain on their existing separate cards. The numbered checklist retains priority and completion authority.
+*Historical — SuperStack retired; see the December 7 migration entry below.* SuperStack pipeline 565 lists item 9 In Progress and items 10–16 as pending cards, with 11–12 and 13–14 grouped. Installed Windows and release acceptance are tracked on a combined held card for items 17–20. The older standalone waveform candidate card is still To Do. The repository already documents full selected-track waveforms at 0.56.96. Family Tree and the encrypted health gate remain on their existing separate cards. The numbered checklist retains priority and completion authority.
 
 Rust formatting and all-target Clippy with warnings denied passed. The local branch retains the 0.56.166 app and workflow version for review. A release version will be assigned at integration.
 
@@ -87,13 +89,47 @@ Rust formatting and all-target Clippy with warnings denied passed. The local bra
 
 On `9c455e9bf`, formatting and all-target Clippy passed, along with 16 People, 10 AI index, and 13 OCR tests. The opt-in native CPU People and OCR holdouts and OCR tile probe passed with hash-checked fixtures. The production detector found 37 of 68 labeled faces and the reindex check preserved all 18 reviewed Group 13 links. Independent OCR remained at 19/32 sign terms and 34/34 dense-text terms. Empty first passes and photographed signs remain open.
 
-SuperStack card 31683 includes the weak-box and wider OCR work and records the tile evaluation. It remains In Progress, in agreement with the numbered checklist. The waveform candidate card 31444 remains To Do while the repository already records selected-track cached waveforms. Card 31443 groups the held acceptance work for items 17–20. The F-series and its encryption review remain separate from the numbered count.
+*Historical — SuperStack retired; see the December 7 migration entry below.* SuperStack card 31683 includes the weak-box and wider OCR work and records the tile evaluation. It remains In Progress, in agreement with the numbered checklist. Card 31444 tracks integrated waveform verification under item 15 in Review, since full selected-track cached waveforms are already in the local baseline. Card 31443 groups the held acceptance work for items 17–20. Family Tree Batch A is In Progress and its architecture review remains in Review. The F-series and its encryption review remain separate from the numbered count.
 
 ### December 5, 2026 — combined local verification
 
 The local integration checkout combines the People/OCR source at 9c455e9bf with the native search source at 63d3c5bb9. The two search source files applied cleanly. Native Windows checks passed 22 search, 16 People, 10 AI index, and 13 OCR tests. The separate bundled-model cancellation tests and the 10,000-row search profile passed. The combined profile measured 15.96 ms for scope preparation with three exclusions and 0.84 ms to cancel at poll 100. Rust formatting and all-target Clippy passed. The search branch also passed 31 frontend tests and TypeScript/Vite build verification.
 
 Item 9 remains open for People empty-pass recovery and photographed-sign OCR. The next quality decision is how to offer an explicit high-resolution retry given the cost of an automatic retry on negative photos. GPU attribution and fallback remain item 10 work. The combined checkout is local 0.56.166. GitHub CI and installed acceptance remain publication and release gates.
+
+### December 5, 2026 — selected-photo face rescan
+
+The local People branch adds an explicit higher-resolution retry for synced photos with a verified zero-face result. The native CPU holdouts recovered six faces across two real photos that formerly returned zero and returned zero detections on all ten eligible negative controls. [Native results and publication checks](AI_FACE_RESOLUTION_PROBE.md#december-5-2026--explicit-higher-resolution-photo-rescan)
+
+### December 7, 2026 — roadmap moved to GitHub Projects
+
+The [Open Photo Roadmap](https://github.com/users/MieleMadness/projects/2) project replaces SuperStack, with #158 as the master index. It uses the same Status columns as the TinypageOS Roadmap project: Backlog, Ready, In Progress, Testing, Review, Blocked, Done and On Hold. All 35 open issues are on the board. No issues were closed and no application code changed.
+
+Card placement was checked against the local worktrees. `feature/ocr-distant-sign-recovery` at `a80f41f59` keeps item 9 active, and `feature/family-tree-snapshot` at `57fa27fe3` keeps Ancestry Batch A active. Both branches are local only.
+
+| Former SuperStack tracking | GitHub issue | Board status |
+| --- | --- | --- |
+| Card 31683 · item 9 People and OCR | #126 | In Progress |
+| Pending cards for items 10–16 | #127–#133 | Blocked, in sequence order |
+| Card 31444 · integrated waveform verification under item 15 | #132, with #90 and #20 to reconcile there | Blocked |
+| Card 31443 · held acceptance for items 17–20 | #134–#137 | On Hold |
+| Family Tree Batch A | #138 | In Progress |
+| Later F-series batches | #139–#144 | Blocked, in batch order |
+| Encrypted health gate | #145 | On Hold |
+| UX backlog | #146–#148 | Backlog |
+| Deferred video and creator tools | #149–#157 | Backlog |
+
+### December 11, 2026 — integrated Milestone 9 Windows verification
+
+The local P0 branch combines `107082b8c` and `a80f41f59` on the preserved December 1 development baseline `baa952c08`. The current published development branch at `6f91e5e96` is an ancestor. Both implementations merged without code conflicts. The documentation incorporates the GitHub Project migration from the local roadmap branch. The app stays at 0.56.166 for local verification.
+
+The Windows suite passed 929 native tests with 23 opt-in tests skipped in the default run. Formatting, warnings-denied all-target Clippy, 845 frontend tests and the TypeScript/Vite build passed. The preview identity and parallel cache tests use per-test disposable directories. Unit tests have no implicit disk preview cache.
+
+Pinned CPU holdouts reproduced 34/34 dense-text terms and 19/32 photographed-sign terms. People matched 37 of 68 labeled faces before explicit rescans on the NASA holdout. Higher-resolution rescans recovered six additional faces across the two empty group photos. The ten eligible negative controls stayed empty and 24 reviewed identities were preserved across the two fixture sets. Separate bundled People and OCR cancellation tests passed. In the 10,000-row synthetic search profile, median scope preparation with three exclusions was 19.90 ms and cancellation at poll 100 was 1.15 ms.
+
+[Milestone 9](https://github.com/MieleMadness/Open-Photo/issues/126) remains in progress for photographed-sign accuracy, broader difficult-photo coverage and installed acceptance. [DirectML attribution and fallback](https://github.com/MieleMadness/Open-Photo/issues/127) follow Milestone 9. [Family Tree](https://github.com/MieleMadness/Open-Photo/issues/138) stays on its independent branch.
+
+## Checkpoint procedure
 
 1. Read the workspace preferences, [repository instructions](../AGENTS.md), and the numbered item before editing. Record the worktree, branch, baseline SHA, relevant files, and dependencies. Use a focused local branch or continue the owning branch. Reconcile competing work from separate worktrees before modifying shared files.
 2. Reproduce with synthetic or licensed copies, keep originals and foreign sidecars read-only, and isolate test databases and destinations. Verify previous cached data, publication failure, or rollback where the code changes those paths.

@@ -233,6 +233,55 @@ impl Fixture {
         self.assert_reviewed_identity_preserved();
     }
 }
+
+#[test]
+fn empty_rescan_only_replaces_a_current_zero_face_result() {
+    let mut fixture = Fixture::new();
+    let update = FacePublication {
+        root: &fixture.root,
+        path: &fixture.path,
+        modified: 20,
+        detector_key: "new-detector",
+        embedder_key: "new",
+        faces: &fixture.records,
+        version: &fixture.version,
+    };
+    assert!(update.stage_empty_retry(&mut fixture.db).unwrap().is_none());
+    fixture.assert_preserved();
+    store_faces(
+        &mut fixture.db,
+        &fixture.root,
+        &fixture.path,
+        20,
+        "new-detector",
+        "new",
+        &[],
+        &fixture.version,
+    )
+    .unwrap();
+    update
+        .stage_empty_retry(&mut fixture.db)
+        .unwrap()
+        .unwrap()
+        .commit()
+        .unwrap();
+    assert!(update.stage_empty_retry(&mut fixture.db).unwrap().is_none());
+    assert_eq!(
+        current_face_count(
+            &fixture.db,
+            &fixture.root,
+            &fixture.path,
+            20,
+            "new-detector",
+            "new",
+            &fixture.version,
+        )
+        .unwrap(),
+        Some(fixture.records.len()),
+    );
+    fixture.assert_reviewed_identity_preserved();
+    assert_eq!(std::fs::read(&fixture.path).unwrap(), b"new face source");
+}
 impl Drop for Fixture {
     fn drop(&mut self) {
         std::fs::remove_file(&self.path).unwrap();

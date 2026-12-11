@@ -8,6 +8,46 @@ use std::{
 const MAX_DISK_ITEMS: usize = 256;
 const MAX_CACHED_BYTES: usize = 8 * 1024 * 1024;
 
+// Only synchronous tests can override the cache root; never change process-wide
+// environment variables or touch the user's preview cache from these fixtures.
+#[cfg(test)]
+std::thread_local! {
+    static TEST_DIRECTORY: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+#[must_use]
+pub(crate) struct TestDirectory {
+    previous: Option<PathBuf>,
+    _thread_bound: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+#[cfg(test)]
+pub(crate) fn test_directory(path: PathBuf) -> TestDirectory {
+    let previous = TEST_DIRECTORY.with(|directory| directory.replace(Some(path)));
+    TestDirectory {
+        previous,
+        _thread_bound: std::marker::PhantomData,
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestDirectory {
+    fn drop(&mut self) {
+        TEST_DIRECTORY.with(|directory| {
+            let _ = directory.replace(self.previous.take());
+        });
+    }
+}
+
+#[cfg(test)]
+fn directory() -> Option<PathBuf> {
+    let path = TEST_DIRECTORY.with(|directory| directory.borrow().clone())?;
+    fs::create_dir_all(&path).ok()?;
+    Some(path)
+}
+
+#[cfg(not(test))]
 fn directory() -> Option<PathBuf> {
     let path = dirs::cache_dir()?.join("Open-Photo").join("previews-v1");
     fs::create_dir_all(&path).ok()?;
@@ -83,8 +123,37 @@ mod tests {
 
     #[test]
     fn oversized_previews_are_not_cached() {
-        let key = format!("too-large-{}", std::process::id());
-        write(&key, &vec![0_u8; MAX_CACHED_BYTES + 1]);
-        assert!(read(&key).is_none());
+        let root = crate::tests::temp_root();
+        let _directory = test_directory(root.join("cache"));
+        let key = "too-large";
+        write(key, &vec![0_u8; MAX_CACHED_BYTES + 1]);
+        assert!(read(key).is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn scoped_cache_directories_restore_and_isolate_parallel_writers() {
+        let root = crate::tests::temp_root();
+        let _directory = test_directory(root.join("outer"));
+        write("same-key", b"outer");
+        {
+            let _nested = test_directory(root.join("nested"));
+            assert!(read("same-key").is_none());
+            write("same-key", b"nested");
+            assert_eq!(read("same-key").as_deref(), Some(&b"nested"[..]));
+        }
+        assert_eq!(read("same-key").as_deref(), Some(&b"outer"[..]));
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                let _worker_directory = test_directory(root.join("worker"));
+                assert!(read("same-key").is_none());
+                write("same-key", b"worker");
+                assert_eq!(read("same-key").as_deref(), Some(&b"worker"[..]));
+            });
+            assert_eq!(read("same-key").as_deref(), Some(&b"outer"[..]));
+            worker.join().unwrap();
+        });
+        assert_eq!(read("same-key").as_deref(), Some(&b"outer"[..]));
+        fs::remove_dir_all(root).unwrap();
     }
 }

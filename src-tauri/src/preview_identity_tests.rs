@@ -5,6 +5,7 @@ use std::fs::FileTimes;
 #[test]
 fn preview_content_identity_survives_warm_and_cold_caches_and_preserved_timestamps() {
     let root = tests::temp_root();
+    let _cache_directory = cache_disk::test_directory(root.join("preview-cache"));
     let file = root.join("identity.bmp");
     let render = |color| RgbImage::from_pixel(4, 4, Rgb(color)).save(&file).unwrap();
     render([255, 0, 0]);
