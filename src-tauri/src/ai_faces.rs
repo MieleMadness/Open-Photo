@@ -719,6 +719,96 @@ fn process_image_checked(
 }
 
 #[cfg(test)]
+pub(crate) fn compare_providers(
+    cpu: &mut (Session, Session),
+    auto: &mut (Session, Session),
+    (root, path): (&str, &str),
+    check_cancel: bool,
+) -> serde_json::Value {
+    let run = |(detector, secondary): &mut (Session, Session)| {
+        if check_cancel {
+            let cancelled = process_image_checked(detector, secondary, root, path, None, |point| {
+                if point == WorkCheckpoint::DetectionFinished {
+                    Err("cancelled".into())
+                } else {
+                    Ok(())
+                }
+            });
+            assert_eq!(cancelled.err().as_deref(), Some("cancelled"));
+        }
+        let start = std::time::Instant::now();
+        let (_, records) =
+            process_image_checked(detector, secondary, root, path, None, |_| Ok(())).unwrap();
+        (start.elapsed().as_micros(), records)
+    };
+    let (cpu_micros, a) = run(cpu);
+    let (auto_micros, b) = run(auto);
+    // Reindex into an isolated database with the same embedder and a changed
+    // detector key. Normal preference changes alone skip current photos.
+    let groups = publication_tests::reindexed_groups(
+        Path::new(root),
+        Path::new(path),
+        "paired-sface",
+        &a,
+        &b,
+    )
+    .unwrap();
+    let reverse = publication_tests::reindexed_groups(
+        Path::new(root),
+        Path::new(path),
+        "paired-sface",
+        &b,
+        &a,
+    )
+    .unwrap();
+    // Compare by geometry, never by score order. Keep vectors in memory.
+    let mut available: Vec<_> = b.iter().enumerate().collect();
+    let mut pairs = Vec::new();
+    for (left_index, left) in a.iter().enumerate() {
+        let Some((index, overlap)) = available
+            .iter()
+            .enumerate()
+            .map(|(index, (_, right))| (index, iou(&left.detection, &right.detection)))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .filter(|(_, overlap)| *overlap >= 0.5)
+        else {
+            continue;
+        };
+        let (right_index, right) = available.swap_remove(index);
+        let delta = left
+            .detection
+            .landmarks
+            .iter()
+            .zip(right.detection.landmarks)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0_f32, f32::max);
+        let similarity = cosine_similarity(&left.embedding, &right.embedding);
+        assert!(similarity.is_finite());
+        let preserved = |groups: &[WorkingGroup], before: usize, after: usize| {
+            let review = format!("reviewed-{before}");
+            groups.iter().any(|group| {
+                group.id == review
+                    && group.name == review
+                    && group.members.len() == 1
+                    && group.members[0].face.face_index == after
+            })
+        };
+        let vector_delta = left
+            .embedding
+            .iter()
+            .zip(&right.embedding)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0_f32, f32::max);
+        pairs.push(serde_json::json!({"iou":overlap,"maxLandmarkDelta":delta,
+            "reviewedPreserved":preserved(&groups,left_index,right_index),
+            "reversePreserved":preserved(&reverse,right_index,left_index),"maxVectorDelta":vector_delta,
+            "cosine":similarity,"sameVectorBytes":encode_f32(&left.embedding)==encode_f32(&right.embedding)}));
+    }
+    serde_json::json!({"cpuMicros":cpu_micros,"autoMicros":auto_micros,
+        "cpuCount":a.len(),"autoCount":b.len(),"matched":pairs, "cancelChecked":check_cancel})
+}
+
+#[cfg(test)]
 pub(crate) fn quality_report(
     root: &Path,
     fixtures: &[&crate::ai_quality_tests::QualityFixture],
@@ -851,6 +941,9 @@ fn store_faces(
     .stage(db)?
     .commit()
 }
+#[path = "ai_face_identity.rs"]
+mod identity;
+
 struct FacePublication<'a> {
     root: &'a str,
     path: &'a str,
@@ -875,7 +968,11 @@ impl PreparedFacePublication<'_> {
 }
 impl FacePublication<'_> {
     fn stage<'db>(&self, db: &'db mut Connection) -> Result<PreparedFacePublication<'db>, String> {
-        self.stage_in(db.transaction().map_err(|e| e.to_string())?)
+        // Acquire the writer slot before reading prior identity links.
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        self.stage_in(tx)
     }
 
     fn stage_rescan<'db>(
@@ -906,26 +1003,28 @@ impl FacePublication<'_> {
         if existing.len() + self.faces.len() > MAX_DETECTIONS {
             return Err("Too many faces in one photo".into());
         }
-        self.insert_in(tx, existing.len()).map(Some)
+        self.insert_in(tx, existing.len(), HashMap::new()).map(Some)
     }
 
     fn stage_in<'db>(
         &self,
         transaction: Transaction<'db>,
     ) -> Result<PreparedFacePublication<'db>, String> {
+        let linked = self.linked_vectors(&transaction)?;
         transaction
             .execute(
                 "DELETE FROM face_embeddings WHERE root=?1 AND path=?2",
                 params![self.root, self.path],
             )
             .map_err(|e| e.to_string())?;
-        self.insert_in(transaction, 0)
+        self.insert_in(transaction, 0, linked)
     }
 
     fn insert_in<'db>(
         &self,
         transaction: Transaction<'db>,
         offset: usize,
+        mut linked: HashMap<usize, Vec<u8>>,
     ) -> Result<PreparedFacePublication<'db>, String> {
         let Self {
             root,
@@ -957,7 +1056,9 @@ impl FacePublication<'_> {
                         face.detection.score,
                         encode_f32(&face.detection.landmarks),
                         face.embedding.len() as i64,
-                        encode_f32(&face.embedding)
+                        linked
+                            .remove(&face_index)
+                            .unwrap_or_else(|| encode_f32(&face.embedding))
                     ],
                 )
                 .map_err(|e| e.to_string())?;

@@ -7,6 +7,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "ai_provider_tests.rs"]
+mod providers;
+
 #[derive(Deserialize)]
 pub(crate) struct QualityFixture {
     pub id: String,

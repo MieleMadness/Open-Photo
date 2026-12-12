@@ -1,0 +1,42 @@
+# Windows People and OCR provider checks
+
+December 12, 2026 · [Issue #127](https://github.com/MieleMadness/Open-Photo/issues/127) · Local evidence while [#126](https://github.com/MieleMadness/Open-Photo/issues/126) is in review.
+
+## What ran
+
+The paired native probe used the same pinned v4 manifest for both modes, with 23 face photos and six OCR photos. The host reported NVIDIA GeForce RTX 3060, driver 32.0.16.1088 and DirectML.dll 1.15.4. Rust ort was 2.0.0-rc.15. ONNX Runtime reported rel-1.31.0, build 402979a. Sessions used the app's runtime configuration, loaded the verified model files, and called the actual image processing paths. Only the opt-in test enables profiling. Gemma stays on CPU and is outside this probe.
+
+| Model | Explicit CPU kernels | Automatic DirectML kernels | Automatic CPU kernels |
+| --- | ---: | ---: | ---: |
+| YuNet | 2,862 | 2,457 | 0 |
+| SFace | 957 | 11 | 0 |
+| PP-OCR detector | 973 | 1,134 | 0 |
+| PP-OCR recognizer | 9,022 | 7,540 | 52 |
+
+Counts are completed ONNX Runtime node kernel events and include the cancellation checks. Automatic ran DirectML compute for all four models. SFace used fused nodes. The recognizer also ran Slice and Concat on CPU. Kernel counts change with graph fusion. They cannot measure speedup or establish which adapter executed a kernel in a multi-adapter system.
+
+One instrumented debug pass with loaded models took 6.150 seconds for CPU People and 6.124 seconds for Automatic People. OCR took 3.534 and 3.522 seconds respectively. These totals cover image processing only, excluding model loading, cancellation trials and grouping. CPU ran first for each pair. The measurements do not establish a performance advantage. Each mode honored a cooperative cancellation at DetectionFinished on the first fixture per service. In-flight native calls remain non-interruptible.
+
+## Identity regression and fix
+
+All 11 matched face vectors differed at the byte level even though minimum cosine similarity was 0.99999988. A changed detector key forced a reindex of the same source in a disposable database. The previous implementation preserved zero of 11 synthetic reviewed names from CPU to Automatic because identity keys include exact vector bytes. A preference change alone skips already-current items.
+
+The replacement transaction now retains the linked vector only for the same source version, modification timestamp and embedder. A unique match is required in both directions. All four box coordinates and ten landmark coordinates must agree within 0.01 source pixels and all 128 vector components within 0.0002. These are local roundoff limits for the same crop. An incoming vector with its own assignment takes precedence. No names are inferred across photos. Appending a rescan leaves prior rows untouched. This prevention does not reconstruct previously lost associations.
+
+With the fix, 11/11 names remained attached in each direction. Minimum box IoU was 0.99999946, maximum landmark difference 0.0000611 pixels and maximum vector component difference 0.0001352. Both modes produced identical text in 26 ordered OCR regions. Independent CPU group checks still matched 83/83 locations after rescans and kept 29 reviewed links. Local tests passed with 938 native tests, 25 ignored, formatting and all-target Clippy. The opt-in paired probe and group checks ran separately.
+
+## Reproduce
+
+Use the verified model directory, the unchanged `ai-people-ocr-real-v4` fixture directory and an unused JSON output path outside it. The probe creates a fresh sibling directory ending in `.traces`. Keep all local reports and raw traces outside the repository. It uses in-memory databases and omits embeddings and text from the summary.
+
+```powershell
+$env:OPENPHOTO_AI_BUNDLE_DIRECTORY = $bundle
+$env:OPENPHOTO_QUALITY_FIXTURES = $fixtures
+$env:OPENPHOTO_QUALITY_REPORT = $report
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib ai_quality_tests::providers -- --include-ignored --nocapture --test-threads=1
+node scripts/check-provider-traces.mjs $report directml
+```
+
+The checker pins the fixture and model SHA-256 hashes, rehashes every trace, recounts kernels and checks the two modes for equivalent results and reviewed links. The final report is `m10-verified-1212.json`. The pre-fix reproduction is `m10-before-1212.json`. Neither raw report contains user-library inputs.
+
+Repeat on an independently confirmed unsupported Windows machine and use `fallback` in place of `directml`. Record that machine's adapter, driver, runtime, hardware support and any initialization errors. A CPU-only run on a supported machine cannot complete this gate. The RTX run correctly failed the fallback checker. Remote CI, installed Windows acceptance and packaging remain open.

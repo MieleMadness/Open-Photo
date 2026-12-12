@@ -9,6 +9,43 @@ pub(super) fn probe_reviewed_reindex(
     retained: &[&FaceDetection],
     recovered: &[&FaceDetection],
 ) -> Result<usize, String> {
+    let mut embed_faces = |detections: &[&FaceDetection]| -> Result<Vec<_>, String> {
+        detections
+            .iter()
+            .map(|&detection| {
+                Ok(FaceRecord {
+                    detection: detection.clone(),
+                    embedding: face_embedding(embedder, &aligned_crop(rgb, detection)?)?,
+                })
+            })
+            .collect()
+    };
+    let original = embed_faces(retained)?;
+    let mut next = embed_faces(retained)?;
+    next.extend(embed_faces(recovered)?);
+    let groups = reindexed_groups(root, path, embedder_key, &original, &next)?;
+    for index in 0..original.len() {
+        let person = format!("reviewed-{index}");
+        assert!(
+            groups.iter().any(|group| {
+                group.id == person
+                    && group.name == person
+                    && group.members.len() == 1
+                    && group.members[0].face.face_index == index
+            }),
+            "Reviewed identity changed at face {index} in {path:?}"
+        );
+    }
+    Ok(original.len())
+}
+
+pub(super) fn reindexed_groups(
+    root: &Path,
+    path: &Path,
+    embedder_key: &str,
+    original: &[FaceRecord],
+    next: &[FaceRecord],
+) -> Result<Vec<WorkingGroup>, String> {
     let root = root.to_str().ok_or("Invalid fixture root")?;
     let modified = modified_unix(path)?;
     let path = path.to_str().ok_or("Invalid fixture path")?;
@@ -25,18 +62,6 @@ pub(super) fn probe_reviewed_reindex(
     )
     .map_err(|e| e.to_string())?;
 
-    let mut embed_faces = |detections: &[&FaceDetection]| -> Result<Vec<_>, String> {
-        detections
-            .iter()
-            .map(|&detection| {
-                Ok(FaceRecord {
-                    detection: detection.clone(),
-                    embedding: face_embedding(embedder, &aligned_crop(rgb, detection)?)?,
-                })
-            })
-            .collect()
-    };
-    let original = embed_faces(retained)?;
     store_faces(
         &mut db,
         root,
@@ -44,7 +69,7 @@ pub(super) fn probe_reviewed_reindex(
         modified,
         "320",
         embedder_key,
-        &original,
+        original,
         &version,
     )?;
     let reviewed: Vec<_> = (0..original.len())
@@ -60,8 +85,6 @@ pub(super) fn probe_reviewed_reindex(
         )
         .map_err(|e| e.to_string())?;
     }
-    let mut next = embed_faces(retained)?;
-    next.extend(embed_faces(recovered)?);
     store_faces(
         &mut db,
         root,
@@ -69,7 +92,7 @@ pub(super) fn probe_reviewed_reindex(
         modified,
         "320-with-recovery",
         embedder_key,
-        &next,
+        next,
         &version,
     )?;
     let (tx, groups) = stage_people_groups(&mut db, embedder_key, &[root.into()], None, &[])?;
@@ -80,19 +103,8 @@ pub(super) fn probe_reviewed_reindex(
             .sum::<usize>(),
         next.len()
     );
-    for (index, person) in reviewed.iter().enumerate() {
-        assert!(
-            groups.iter().any(|group| {
-                group.id == *person
-                    && group.name == *person
-                    && group.members.len() == 1
-                    && group.members[0].face.face_index == index
-            }),
-            "Reviewed identity changed at face {index} in {path}"
-        );
-    }
     tx.commit().map_err(|e| e.to_string())?;
-    Ok(reviewed.len())
+    Ok(groups)
 }
 
 pub(super) fn probe_group_append(
@@ -190,6 +202,102 @@ fn face(index: usize) -> FaceRecord {
         embedding,
     }
 }
+#[test]
+fn reindex_keeps_reviewed_name_across_numerical_drift() {
+    let fixture = Fixture::new();
+    let mut new = face(0);
+    new.embedding[1] = 0.000001;
+    new.detection.landmarks[0] += 0.0001;
+    let groups = reindexed_groups(
+        Path::new(&fixture.root),
+        Path::new(&fixture.path),
+        "model",
+        &[face(0)],
+        &[new],
+    )
+    .unwrap();
+    assert_eq!(groups[0].name, "reviewed-0");
+}
+
+#[test]
+fn reindex_matches_by_location_instead_of_score_order() {
+    let fixture = Fixture::new();
+    let mut one = face(1);
+    one.embedding[4] = 0.00015;
+    let mut zero = face(0);
+    zero.embedding[4] = -0.00015;
+    let groups = reindexed_groups(
+        Path::new(&fixture.root),
+        Path::new(&fixture.path),
+        "model",
+        &[face(0), face(1)],
+        &[one, zero],
+    )
+    .unwrap();
+    for index in 0..2 {
+        let group = groups
+            .iter()
+            .find(|g| g.id == format!("reviewed-{index}"))
+            .unwrap();
+        assert_eq!(group.members[0].face.face_index, 1 - index);
+    }
+}
+
+#[test]
+fn reindex_rejects_ambiguous_or_changed_evidence() {
+    let fixture = Fixture::new();
+    let check = |db: &Connection, faces: &[FaceRecord], version: &str, model: &str| {
+        FacePublication {
+            root: &fixture.root,
+            path: &fixture.path,
+            modified: 10,
+            detector_key: "next",
+            embedder_key: model,
+            faces,
+            version,
+        }
+        .linked_vectors(db)
+        .unwrap()
+    };
+    let mut candidate = face(0);
+    candidate.embedding[1] = 0.00001;
+    let records = std::slice::from_ref(&candidate);
+    assert_eq!(
+        check(&fixture.db, records, &fixture.old_version, "old").len(),
+        1
+    );
+    assert!(check(&fixture.db, records, &fixture.version, "old").is_empty());
+    assert!(check(&fixture.db, records, &fixture.old_version, "new").is_empty());
+    let mut moved = face(0);
+    moved.detection.x += 1.0;
+    moved.embedding[1] = 0.00001;
+    assert!(check(&fixture.db, &[moved], &fixture.old_version, "old").is_empty());
+    let mut changed = face(0);
+    changed.embedding[1] = 0.01;
+    assert!(check(&fixture.db, &[changed], &fixture.old_version, "old").is_empty());
+    let mut duplicate = face(0);
+    duplicate.embedding[2] = 0.00001;
+    let incoming = face_key("old", &encode_f32(&candidate.embedding));
+    assert!(check(
+        &fixture.db,
+        &[candidate, duplicate],
+        &fixture.old_version,
+        "old"
+    )
+    .is_empty());
+    fixture
+        .db
+        .execute("INSERT INTO people VALUES('other','Other')", [])
+        .unwrap();
+    fixture
+        .db
+        .execute("INSERT INTO person_faces VALUES(?1,'other')", [incoming])
+        .unwrap();
+    let mut assigned = face(0);
+    assigned.embedding[1] = 0.00001;
+    assert!(check(&fixture.db, &[assigned], &fixture.old_version, "old").is_empty());
+}
+
 fn embedding_snapshot(db: &Connection) -> String {
     db.query_row("SELECT json_group_array(json_array(face_index,modified_unix,detector_key,embedder_key,x,y,width,height,score,hex(landmarks),dimensions,hex(vector))) FROM (SELECT * FROM face_embeddings ORDER BY root,path,face_index)",[],|r|r.get(0)).unwrap()
 }

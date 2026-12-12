@@ -1,3 +1,7 @@
+## Unreleased — preserve People names across AI devices
+
+- Keep reviewed names during reindexing when CPU and Automatic return slightly different numbers for the same face. Existing assignments and original photos stay unchanged.
+
 ## Unreleased — OCR word spacing
 
 - Separate joined words on photographed signs when the recognizer repeatedly suggests a space. Existing OCR entries refresh through the indexing queue.

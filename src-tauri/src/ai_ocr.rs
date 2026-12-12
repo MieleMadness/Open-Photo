@@ -775,6 +775,36 @@ mod tile_probe;
 pub(crate) use tile_probe::tile_quality_report;
 
 #[cfg(test)]
+pub(crate) fn compare_providers(
+    cpu: &mut (Session, Session),
+    auto: &mut (Session, Session),
+    (root, path): (&str, &str),
+    check_cancel: bool,
+) -> serde_json::Value {
+    let run = |(detector, secondary): &mut (Session, Session)| {
+        if check_cancel {
+            let cancelled = process_photo_checked(detector, secondary, root, path, |point| {
+                if point == WorkCheckpoint::DetectionFinished {
+                    Err("cancelled".into())
+                } else {
+                    Ok(())
+                }
+            });
+            assert_eq!(cancelled.err().as_deref(), Some("cancelled"));
+        }
+        let start = std::time::Instant::now();
+        let (_, records) =
+            process_photo_checked(detector, secondary, root, path, |_| Ok(())).unwrap();
+        (start.elapsed().as_micros(), records)
+    };
+    let (cpu_micros, a) = run(cpu);
+    let (auto_micros, b) = run(auto);
+    let same_text = a.iter().map(|r| &r.text).eq(b.iter().map(|r| &r.text));
+    serde_json::json!({"cpuMicros":cpu_micros,"autoMicros":auto_micros,
+        "cpuCount":a.len(),"autoCount":b.len(),"sameText":same_text,"cancelChecked":check_cancel})
+}
+
+#[cfg(test)]
 pub(crate) fn quality_report(
     root: &Path,
     fixtures: &[&crate::ai_quality_tests::QualityFixture],
