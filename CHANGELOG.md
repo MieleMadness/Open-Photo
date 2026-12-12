@@ -1,3 +1,7 @@
+## Unreleased — AI diagnostics
+
+- Show which AI tools use the selected processor setting. Search stays on CPU. Automatic mode tries DirectML for People and text recognition when available.
+
 ## Unreleased — Windows AI startup
 
 - Retry a People or OCR model once on CPU if Automatic mode fails to initialize it. Cancelling the job stops the retry.

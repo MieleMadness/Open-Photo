@@ -69,6 +69,16 @@ impl GemmaSession {
     ) -> Result<Self, String> {
         Self::load_checked(root, device, with_vision, threads, |_| Ok(()))
     }
+    fn session_options(
+        device: Option<&str>,
+        with_vision: bool,
+        threads: usize,
+    ) -> Result<miele_photo_ai_native::SessionOptions, String> {
+        let options = miele_photo_ai_native::SessionOptions::new(with_vision, threads)?;
+        crate::ai_runtime::normalized_device(device)?;
+        Ok(options)
+    }
+
     fn load_checked(
         root: &Path,
         device: Option<&str>,
@@ -76,8 +86,7 @@ impl GemmaSession {
         threads: usize,
         check: impl FnMut(Checkpoint) -> Result<(), String>,
     ) -> Result<Self, String> {
-        let options = miele_photo_ai_native::SessionOptions::new(with_vision, threads)?;
-        crate::ai_runtime::normalized_device(device)?;
+        let options = Self::session_options(device, with_vision, threads)?;
         Ok(Self {
             inner: miele_photo_ai_native::Session::load_checked(
                 root,

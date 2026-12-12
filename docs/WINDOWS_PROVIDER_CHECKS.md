@@ -1,4 +1,4 @@
-# Windows People and OCR provider checks
+# Windows AI provider checks
 
 December 12, 2026 · [Issue #127](https://github.com/MieleMadness/Open-Photo/issues/127) · Local evidence while [#126](https://github.com/MieleMadness/Open-Photo/issues/126) is in review.
 
@@ -48,3 +48,26 @@ node scripts/check-provider-traces.mjs $report directml
 The checker pins the manifest hash, full model and preprocessing keys, fixture IDs and per-photo baseline counts. It rehashes every trace, recounts kernels and checks equivalent results and reviewed links. It rejected altered copies with a renamed fixture, a missed portrait offset by a false positive, shifted OCR counts, a negative vector difference and a changed detector key. The original post-fix report is `m10-verified-1212.json`. The pre-fix reproduction is `m10-before-1212.json`. Neither raw report contains user-library inputs.
 
 Repeat on an independently confirmed unsupported Windows machine and use `fallback` in place of `directml`. Record that machine's adapter, driver, runtime, hardware support and any initialization errors. A CPU-only run on a supported machine cannot complete this gate. The RTX run correctly failed the fallback checker. Remote CI, installed Windows acceptance and packaging remain open.
+
+## Gemma search
+
+On December 12, 2026 the same RTX 3060 machine ran the pinned Gemma text and vision graphs under both preferences. Each image session encoded a generated red square and a query. A separate text-only session encoded the same query. Every completed node kernel used the CPU provider. The checker also required matrix multiplication or equivalent compute in each trace.
+
+| Graph and workload | CPU setting | Automatic setting |
+| --- | ---: | ---: |
+| Text graph in the image session | 2,132 | 2,132 |
+| Vision graph in the image session | 707 | 707 |
+| Text graph in the query-only session | 1,066 | 1,066 |
+
+The 512-component vectors were finite and normalized. The maximum component difference across settings and between equivalent query paths was zero. The compiled manifest hash on this Windows checkout was `dccf23948764fc017a1a7e1639ab702cd2136582fe14a96413d48c7d5e572d01`. The loader verified the pinned bundle before each load and the probe verified it again at the end. No user library or vector index was involved.
+
+The probe uses the app's Gemma session options, shared graph loader and retained runtime. Only the diagnostics build can enable profiles. Supply the verified Gemma directory and an unused directory outside it, with an existing parent.
+
+```powershell
+$env:OPENPHOTO_GEMMA_BUNDLE = $gemmaDirectory
+$env:OPENPHOTO_GEMMA_TRACES = $newTraceDirectory
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib gemma_provider_profiles -- --ignored --test-threads=1
+node scripts/check-gemma-providers.mjs $newTraceDirectory
+```
+
+The checker rehashed all six traces and recounted the events. It rejected a changed trace and a copy with a DirectML event even after updating that copy's digest. Gemma stays on CPU. These results do not establish fallback behavior for People or OCR on unsupported hardware.

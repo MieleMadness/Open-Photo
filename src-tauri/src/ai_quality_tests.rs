@@ -8,7 +8,7 @@ use std::{
 };
 
 #[path = "ai_provider_tests.rs"]
-mod providers;
+pub(crate) mod providers;
 
 #[derive(Deserialize)]
 pub(crate) struct QualityFixture {

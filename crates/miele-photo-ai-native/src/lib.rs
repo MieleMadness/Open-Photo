@@ -98,7 +98,58 @@ impl Session {
         root: &Path,
         options: SessionOptions,
         environment: impl FnOnce() -> Result<ort::environment::Environment, String>,
+        check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        Self::load_graphs(
+            root,
+            options,
+            environment,
+            check,
+            #[cfg(feature = "diagnostics")]
+            None,
+        )
+    }
+
+    /// Only opt-in diagnostics builds can write ORT traces. Use a new directory
+    /// for each session so query-only and multimodal profiles cannot collide.
+    #[cfg(feature = "diagnostics")]
+    pub fn load_profiled(
+        root: &Path,
+        options: SessionOptions,
+        environment: impl FnOnce() -> Result<ort::environment::Environment, String>,
+        directory: &Path,
+    ) -> Result<Self, String> {
+        let parent = directory
+            .parent()
+            .ok_or("Missing trace parent")?
+            .canonicalize()
+            .map_err(|e| e.to_string())?;
+        if parent.starts_with(root.canonicalize().map_err(|e| e.to_string())?) {
+            return Err("Keep Gemma traces outside the model bundle".into());
+        }
+        fs::create_dir(directory).map_err(|e| e.to_string())?;
+        Self::load_graphs(root, options, environment, |_| Ok(()), Some(directory))
+    }
+
+    #[cfg(feature = "diagnostics")]
+    pub fn finish_profiles(&mut self) -> Result<Vec<PathBuf>, String> {
+        std::iter::once(&mut self.text)
+            .chain(self.vision.iter_mut())
+            .map(|session| {
+                session
+                    .end_profiling()
+                    .map(PathBuf::from)
+                    .map_err(|e| e.to_string())
+            })
+            .collect()
+    }
+
+    fn load_graphs(
+        root: &Path,
+        options: SessionOptions,
+        environment: impl FnOnce() -> Result<ort::environment::Environment, String>,
         mut check: impl FnMut(Checkpoint) -> Result<(), String>,
+        #[cfg(feature = "diagnostics")] directory: Option<&Path>,
     ) -> Result<Self, String> {
         #[cfg(feature = "diagnostics")]
         let phase = std::time::Instant::now();
@@ -112,15 +163,22 @@ impl Session {
         #[cfg(feature = "diagnostics")]
         let environment_ms = phase.elapsed().as_millis();
         let load = |name: &str| -> Result<ort::session::Session, String> {
-            configure_session_pool(
+            let mut builder = configure_session_pool(
                 ort::session::Session::builder(&environment).map_err(|e| e.to_string())?,
             )?
             .with_no_environment_execution_providers()
             .map_err(|e| e.to_string())?
             .with_intra_threads(options.intra_threads)
-            .map_err(|e| e.to_string())?
-            .commit_from_file(root.join("onnx").join(name))
-            .map_err(|e| format!("Cannot load Gemma {name}: {e}"))
+            .map_err(|e| e.to_string())?;
+            #[cfg(feature = "diagnostics")]
+            if let Some(dir) = directory {
+                builder = builder
+                    .with_profiling(dir.join(name))
+                    .map_err(|e| e.to_string())?;
+            }
+            builder
+                .commit_from_file(root.join("onnx").join(name))
+                .map_err(|e| format!("Cannot load Gemma {name}: {e}"))
         };
         #[cfg(feature = "diagnostics")]
         let phase = std::time::Instant::now();

@@ -49,7 +49,11 @@ fn kernel_counts(events: &[Value]) -> BTreeMap<String, usize> {
 }
 
 fn finish(session: &mut Session, dir: &Path) -> Value {
-    let file = fs::canonicalize(session.end_profiling().unwrap()).unwrap();
+    summarize_trace(Path::new(&session.end_profiling().unwrap()), dir)
+}
+
+pub(crate) fn summarize_trace(file: &Path, dir: &Path) -> Value {
+    let file = fs::canonicalize(file).unwrap();
     assert_eq!(file.parent(), Some(dir));
     let bytes = fs::read(&file).unwrap();
     let events: Vec<Value> = serde_json::from_slice(&bytes).unwrap();

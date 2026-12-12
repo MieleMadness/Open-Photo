@@ -139,3 +139,87 @@ fn native_cpu_phase_profile() {
         .unwrap();
     file.sync_all().unwrap();
 }
+
+#[test]
+#[ignore = "requires the pinned Gemma bundle and a new directory for generated-only CPU profiles"]
+fn gemma_provider_profiles() {
+    use crate::ai_quality_tests::providers::summarize_trace;
+    use serde_json::json;
+    let root = PathBuf::from(std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").expect("bundle"));
+    let output = PathBuf::from(std::env::var_os("OPENPHOTO_GEMMA_TRACES").expect("new directory"));
+    assert!(!output
+        .parent()
+        .unwrap()
+        .canonicalize()
+        .unwrap()
+        .starts_with(root.canonicalize().unwrap()));
+    fs::create_dir(&output).unwrap();
+    let output = output.canonicalize().unwrap();
+    let mut runs = Vec::new();
+    let mut images = Vec::new();
+    let mut queries = Vec::new();
+    for device in ["cpu", "auto"] {
+        for vision in [true, false] {
+            let scope = if vision { "image" } else { "query" };
+            let directory = output.join(format!("{device}-{scope}"));
+            let options = GemmaSession::session_options(Some(device), vision, 1).unwrap();
+            let mut session = GemmaSession {
+                inner: miele_photo_ai_native::Session::load_profiled(
+                    &root,
+                    options,
+                    crate::ai_runtime::environment,
+                    &directory,
+                )
+                .unwrap(),
+            };
+            assert_eq!(session.inner.has_vision(), vision);
+            if vision {
+                images.push(session.image(fixture(0)).unwrap());
+            }
+            queries.push(session.query("a completely red square").unwrap());
+            let profiles = session.inner.finish_profiles().unwrap();
+            assert_eq!(profiles.len(), if vision { 2 } else { 1 });
+            let mut traces = Vec::new();
+            for path in profiles {
+                let trace = summarize_trace(&path, &directory);
+                let kernels = trace["kernels"].as_object().unwrap();
+                assert_eq!(kernels.len(), 1, "{trace}");
+                assert!(kernels["CPUExecutionProvider"].as_u64().unwrap() > 0);
+                traces.push(trace);
+            }
+            runs.push(json!({"device": device, "scope": scope, "traces": traces}));
+        }
+    }
+    let mut max_delta = 0.0_f32;
+    for group in [&images, &queries] {
+        for vector in group {
+            assert_eq!(vector.len(), 512);
+            assert!(vector.iter().all(|v| v.is_finite()));
+            let norm = vector
+                .iter()
+                .map(|v| f64::from(*v).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            assert!((norm - 1.0).abs() < 1e-5);
+            for (a, b) in vector.iter().zip(&group[0]) {
+                max_delta = max_delta.max((a - b).abs());
+            }
+        }
+    }
+    assert!(max_delta < 1e-5);
+    verify_bundle(&root).unwrap();
+    let report = json!({
+        "kind":"gemma-provider-profiles", "appVersion":env!("CARGO_PKG_VERSION"),
+        "runtime":ort::info(), "key":key(), "syntheticOnly":true,
+        "manifestSha256":format!("{:x}", Sha256::digest(miele_photo_ai_native::PINNED_MANIFEST_JSON)),
+        "maxDelta":max_delta, "runs":runs
+    });
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output.join("summary.json"))
+        .unwrap();
+    file.write_all(&serde_json::to_vec_pretty(&report).unwrap())
+        .unwrap();
+    file.sync_all().unwrap();
+}
