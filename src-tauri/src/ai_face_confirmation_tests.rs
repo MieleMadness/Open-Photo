@@ -58,7 +58,17 @@ pub(crate) fn quality_report(
         }
         let additional_pass = needs_recovery(&primary);
         let available_recovery: Vec<_> = recovery_candidates(&primary, &higher).collect();
-        let output = detect_faces(&mut detector, &image, |_| Ok(()))?;
+        // Match the explicit rescan timer: include decode, detection and
+        // embedding, but exclude model loading and database publication.
+        let started = Instant::now();
+        let (_, records) = process_image(
+            &mut detector,
+            &mut embedder,
+            root.to_str().ok_or("Invalid fixture root")?,
+            path.to_str().ok_or("Invalid fixture path")?,
+        )?;
+        let production_micros = started.elapsed().as_micros();
+        let output: Vec<_> = records.into_iter().map(|record| record.detection).collect();
         let recovered = if additional_pass {
             &available_recovery[..available_recovery
                 .len()
@@ -180,6 +190,7 @@ pub(crate) fn quality_report(
             "availableRecovery": available_recovery,
             "recovered": recovered,
             "productionFaces": output.len(),
+            "productionMicros": production_micros,
             "emptyRescanFaces": empty_rescan.as_ref().map(|(faces, _)| faces.len()),
             "emptyRescanDetections": empty_rescan.as_ref().map(|(faces, _)| faces),
             "emptyRescanDetailPass": empty_rescan.is_some() && needs_recovery(&higher),

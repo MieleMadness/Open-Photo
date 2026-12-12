@@ -6,7 +6,7 @@ Review baseline `8227f7bd2a600dcb32870cd98c5c521afcdfecbc` on `feature/people-fa
 
 | ✅ Verified | 🟡 Active | ⬜ Pending |
 | --- | --- | --- |
-| Roadmap 1–8 | Roadmap 9 · People and OCR, plus the queue below | Roadmap 10–20 · integration and release work |
+| Roadmap 1–9 | Roadmap 10 · Windows GPU execution and fallback | Roadmap 11–20 · integration and release work |
 
 ## Review queue
 
@@ -15,7 +15,7 @@ Review baseline `8227f7bd2a600dcb32870cd98c5c521afcdfecbc` on `feature/people-fa
 | [OP-01](#op-01--people-status-counts-an-old-source) | P2 | Implemented locally | Bind People status totals to the current source version. |
 | [OP-02](#op-02--ai-failure-list-includes-an-old-source) | P2 | Implemented locally | Apply the same source-version rule to AI failure rows and their total. |
 | [OP-03](#op-03--indexed-text-matching-normalizes-differently) | P2 | Verified in the December 5 combined checkpoint | Native People and OCR use the frontend normalization contract. |
-| [OP-04](#op-04--distant-face-recovery-and-reviewed-links) | Item 9 | Weak-box recovery, empty-result retries and [append-only group rescans](AI_FACE_RESOLUTION_PROBE.md#december-11-2026--append-missing-faces-to-an-indexed-group) implemented locally | Verify broader difficult-photo coverage and installed interaction. |
+| [OP-04](#op-04--distant-face-recovery-and-reviewed-links) | Item 9 | Weak-box recovery, empty-result retries and [append-only group rescans](AI_FACE_RESOLUTION_PROBE.md#december-11-2026--append-missing-faces-to-an-indexed-group) implemented locally | Independent groups passed. Verify installed interaction near V1. |
 | [OP-05](#op-05--measure-repeated-search-scope-work) | Improvement | Profiled and optimized on the local search branch | Cancellation, normalization reuse, and prepared insert verified on a 10,000-row synthetic index. |
 
 Start with OP-01 and OP-02 in one focused checkpoint. Both concern freshness of displayed index state and use the same fixture pattern, with separate regression assertions. OP-03 can proceed independently if it stays in the search code. OP-04 shares `ai_faces.rs` with OP-01, so sequence edits to that file or reconcile the overlap before integration. OP-05 can gather measurements independently.
@@ -134,6 +134,12 @@ Pinned CPU holdouts reproduced 34/34 dense-text terms and 19/32 photographed-sig
 On `integration/milestone-9-p0` starting from `ea571417a`, the CPU decoder recovered three additional labeled sign words. The [quality report](AI_QUALITY_0_56_166.md#december-12-2026--ocr-word-spacing) covers the three frozen manifests, full line comparison and remaining errors. The recognizer key now uses `ctc-v3`. Reconciliation schedules previous OCR jobs for refresh while leaving other services alone.
 
 The 29 focused OCR tests and 20 index/search tests passed (overlapping selections). The opt-in cancellation check, three CPU quality runs, formatting and warnings-denied all-target Clippy passed. Keep [#126](https://github.com/MieleMadness/Open-Photo/issues/126) open for independent sign and group-photo checks. The next OCR check needs fresh labeled signs including tightly spaced words and single long words. Remote CI, packaging and installed tests remain deferred.
+
+### December 12, 2026 — milestone 9 local verification
+
+The Windows branch `integration/milestone-9-p0` passed 934 native tests with 24 ignored and 849 frontend tests across 90 files. The opt-in People probes and sign probe ran separately. Formatting, all-target Clippy with warnings denied, TypeScript and the Vite production build passed. Vite reported large chunks. The production logic is unchanged from `dbe1ed9a7`. The probe now times the full image processing call for both indexing and explicit rescans.
+
+[Independent group verification](AI_FACE_RESOLUTION_PROBE.md#december-12-2026--independent-windows-cpu-verification) and [park signs](AI_QUALITY_0_56_166.md#december-12-2026--independent-sign-checks) complete the local checks for #126. The next item, #127, needs actual provider traces. This machine reports an NVIDIA GeForce RTX 3060, driver 32.0.16.1088, DirectML.dll 1.15.4 and Rust ort 2.0.0-rc.15. Hardware presence alone says nothing about which nodes ran on the adapter. Keep unsupported-device fallback, installed tests, exact-head CI and packaging open.
 
 ## Checkpoint procedure
 
