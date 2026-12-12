@@ -8,6 +8,7 @@
 
 ## Unreleased — preserve People names across AI devices
 
+- Preserve reviewed names on unchanged group photos when a few components of an otherwise matching face vector differ between CPU and Automatic. Reject broad drift across the vector.
 - Keep reviewed names during reindexing when CPU and Automatic return slightly different numbers for the same face. Existing assignments and original photos stay unchanged.
 
 ## Unreleased — OCR word spacing

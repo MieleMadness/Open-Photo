@@ -220,6 +220,46 @@ fn reindex_keeps_reviewed_name_across_numerical_drift() {
 }
 
 #[test]
+fn reindex_preserves_small_crop_rounding_only_with_precise_geometry() {
+    let fixture = Fixture::new();
+    let retained = |next: FaceRecord| {
+        let groups = reindexed_groups(
+            Path::new(&fixture.root),
+            Path::new(&fixture.path),
+            "model",
+            &[face(0)],
+            &[next],
+        )
+        .unwrap();
+        groups.iter().any(|group| group.id == "reviewed-0")
+    };
+    let drift = || {
+        let mut item = face(0);
+        item.embedding[1] = 0.000295;
+        item.detection.landmarks[0] += 0.0001221;
+        item
+    };
+    let mut distributed = drift();
+    distributed.embedding[2..].fill(0.00012);
+    assert!(retained(distributed));
+    let mut distributed = drift();
+    distributed.embedding[2..].fill(0.000125);
+    assert!(!retained(distributed));
+    let mut shifted = drift();
+    shifted.detection.x += 0.0001;
+    assert!(!retained(shifted));
+    let mut changed = drift();
+    changed.detection.landmarks[2] += 0.002;
+    assert!(!retained(changed));
+    let mut outlier = drift();
+    outlier.embedding[1] = 0.0005;
+    assert!(!retained(outlier));
+    let mut widespread = face(0);
+    widespread.embedding[1..].fill(0.00015);
+    assert!(!retained(widespread));
+}
+
+#[test]
 fn reindex_matches_by_location_instead_of_score_order() {
     let fixture = Fixture::new();
     let mut one = face(1);

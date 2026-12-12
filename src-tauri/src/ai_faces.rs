@@ -728,6 +728,7 @@ pub(crate) fn compare_providers(
     auto: &mut (Session, Session),
     (root, path): (&str, &str),
     check_cancel: bool,
+    rescan: bool,
 ) -> serde_json::Value {
     let run = |(detector, secondary): &mut (Session, Session)| {
         if check_cancel {
@@ -741,12 +742,31 @@ pub(crate) fn compare_providers(
             assert_eq!(cancelled.err().as_deref(), Some("cancelled"));
         }
         let start = std::time::Instant::now();
-        let (_, records) =
+        let (_, mut records) =
             process_image_checked(detector, secondary, root, path, None, |_| Ok(())).unwrap();
-        (start.elapsed().as_micros(), records)
+        let indexed = records.len();
+        let index_micros = start.elapsed().as_micros();
+        let details = rescan.then(|| {
+            let prior: Vec<_> = records.iter().map(|f| f.detection.clone()).collect();
+            let start = std::time::Instant::now();
+            let (_, added) =
+                process_image_checked(detector, secondary, root, path, Some(&prior), |_| Ok(()))
+                    .unwrap();
+            let micros = start.elapsed().as_micros();
+            records.extend(added);
+            let boxes: Vec<_> = records
+                .iter()
+                .map(|f| {
+                    let d = &f.detection;
+                    [d.x, d.y, d.width, d.height]
+                })
+                .collect();
+            serde_json::json!({"indexed":indexed, "rescanMicros":micros, "boxes":boxes})
+        });
+        (index_micros, records, details)
     };
-    let (cpu_micros, a) = run(cpu);
-    let (auto_micros, b) = run(auto);
+    let (cpu_micros, a, cpu_details) = run(cpu);
+    let (auto_micros, b, auto_details) = run(auto);
     // Reindex into an isolated database with the same embedder and a changed
     // detector key. Normal preference changes alone skip current photos.
     let groups = publication_tests::reindexed_groups(
@@ -803,12 +823,21 @@ pub(crate) fn compare_providers(
             .zip(&right.embedding)
             .map(|(x, y)| (x - y).abs())
             .fold(0.0_f32, f32::max);
-        pairs.push(serde_json::json!({"iou":overlap,"maxLandmarkDelta":delta,
+        let distance_squared = left
+            .embedding
+            .iter()
+            .zip(&right.embedding)
+            .map(|(a, b)| f64::from(a - b).powi(2))
+            .sum::<f64>();
+        pairs.push(serde_json::json!({"cpuIndex":left_index,"autoIndex":right_index,
+            "distanceSquared":distance_squared,
+            "iou":overlap,"maxLandmarkDelta":delta,
             "reviewedPreserved":preserved(&groups,left_index,right_index),
             "reversePreserved":preserved(&reverse,right_index,left_index),"maxVectorDelta":vector_delta,
             "cosine":similarity,"sameVectorBytes":encode_f32(&left.embedding)==encode_f32(&right.embedding)}));
     }
     serde_json::json!({"cpuMicros":cpu_micros,"autoMicros":auto_micros,
+        "cpuRescan":cpu_details,"autoRescan":auto_details,
         "cpuCount":a.len(),"autoCount":b.len(),"matched":pairs, "cancelChecked":check_cancel})
 }
 

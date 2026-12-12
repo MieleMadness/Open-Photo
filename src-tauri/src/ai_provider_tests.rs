@@ -86,7 +86,10 @@ fn profile_counts_use_complete_node_events_only() {
 fn paired_provider_probe() {
     let (root, bytes, fixtures) = load_quality_fixtures();
     let face_keys = ai_models::validate_supported_face_bundle().unwrap();
-    let ocr_keys = ai_models::validate_supported_ocr_bundle().unwrap();
+    // The independent group corpus is People-only and exercises explicit
+    // rescans as well as the regular index path.
+    let groups = fixtures.iter().all(|f| f.kind == "face");
+    let ocr_keys = (!groups).then(|| ai_models::validate_supported_ocr_bundle().unwrap());
     let trace_dir = configured_path("OPENPHOTO_QUALITY_REPORT").with_extension("traces");
     fs::create_dir(&trace_dir).unwrap();
     let dir = fs::canonicalize(trace_dir).unwrap();
@@ -96,6 +99,9 @@ fn paired_provider_probe() {
         ("face", "faces", "face_embedder"),
         ("ocr", "ocr", "ocr_recognizer"),
     ] {
+        if groups && kind == "ocr" {
+            continue;
+        }
         let mut cpu = (
             profiled_session(&dir, "cpu", first),
             profiled_session(&dir, "cpu", second),
@@ -109,12 +115,11 @@ fn paired_provider_probe() {
         for (index, item) in images.enumerate() {
             let path = root.join(&item.file);
             let input = (root.to_str().unwrap(), path.to_str().unwrap());
-            let compare = if kind == "face" {
-                ai_faces::compare_providers
+            let result = if kind == "face" {
+                ai_faces::compare_providers(&mut cpu, &mut auto, input, index == 0, groups)
             } else {
-                ai_ocr::compare_providers
+                ai_ocr::compare_providers(&mut cpu, &mut auto, input, index == 0)
             };
-            let result = compare(&mut cpu, &mut auto, input, index == 0);
             observations.push(json!({"id": item.id, "kind": kind, "result":result}));
         }
         for (device, (mut detector, mut secondary)) in [("cpu", cpu), ("auto", auto)] {

@@ -4,7 +4,7 @@ See the [numbered roadmap](docs/ROADMAP_EXECUTION_CHECKLIST.md) for milestone pr
 
 ## Indexed People and OCR search
 
-When the same photo needs reindexing, Open Photo keeps reviewed names across small CPU and Automatic differences. The match must be unique and use the same source and embedding model. [Windows provider checks](docs/WINDOWS_PROVIDER_CHECKS.md)
+When the same photo needs reindexing, Open Photo keeps reviewed names across small CPU and Automatic differences. The match must be unique and use the same source and embedding model. For group photos, Open Photo checks the position and facial landmarks as well as the overall change in the face vector. A distant group may still need **Rescan for faces**. [Windows provider checks](docs/WINDOWS_PROVIDER_CHECKS.md)
 
 Native matching follows the search field’s Unicode normalization and preserves stored names and OCR spelling in the results. Indexed search can cancel during folder exclusion setup, and each scope normalizes the saved exclusions once.
 

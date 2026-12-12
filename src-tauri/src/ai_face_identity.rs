@@ -4,6 +4,13 @@ use super::*;
 // Allow only roundoff on a single, unchanged crop.
 const POSITION_EPSILON: f32 = 0.01; // source pixels
 const VECTOR_EPSILON: f32 = 0.0002;
+// A subpixel landmark change can round an aligned RGB sample differently.
+// Bound the total drift of the normalized 128-vector, including when every
+// individual component passes. Only identical boxes get an outlier allowance.
+// For unit embeddings, squared distance = 2 * (1 - cosine). Sum the
+// differences in f64 to avoid subtracting two nearly equal f32 values.
+// Require agreement to one part per million, even for an identical box.
+const MAX_DISTANCE_SQUARED: f64 = 2.0e-6;
 
 struct Prior {
     bounds: [f32; 4],
@@ -12,6 +19,34 @@ struct Prior {
 }
 
 impl Prior {
+    fn same_embedding(&self, next: &FaceRecord) -> Result<bool, String> {
+        if next.embedding.len() != 128 {
+            return Ok(false);
+        }
+        let face = &next.detection;
+        let exact_box = self.bounds == [face.x, face.y, face.width, face.height];
+        let close_landmarks = self
+            .landmarks
+            .iter()
+            .zip(face.landmarks)
+            .all(|(a, b)| (a - b).abs() <= 0.001);
+        let limit = if exact_box && close_landmarks {
+            2.0 * VECTOR_EPSILON
+        } else {
+            VECTOR_EPSILON
+        };
+        let prior = decode_f32(&self.vector)?;
+        let mut distance_squared = 0.0;
+        for (a, b) in prior.iter().zip(&next.embedding) {
+            let delta = (a - b).abs();
+            if !delta.is_finite() || delta > limit {
+                return Ok(false);
+            }
+            distance_squared += f64::from(delta).powi(2);
+        }
+        Ok(distance_squared <= MAX_DISTANCE_SQUARED)
+    }
+
     fn same_location(&self, face: &FaceDetection) -> bool {
         let bounds = [face.x, face.y, face.width, face.height];
         self.bounds
@@ -87,13 +122,7 @@ impl FacePublication<'_> {
                 continue;
             }
             let bytes = encode_f32(&next.embedding);
-            if bytes == old.vector
-                || next.embedding.len() != 128
-                || !decode_f32(&old.vector)?
-                    .iter()
-                    .zip(&next.embedding)
-                    .all(|(a, b)| (a - b).abs() <= VECTOR_EPSILON)
-            {
+            if bytes == old.vector || !old.same_embedding(next)? {
                 continue;
             }
             // An exact assignment on the incoming vector always takes priority.

@@ -143,7 +143,7 @@ The Windows branch `integration/milestone-9-p0` passed 934 native tests with 24 
 
 ### December 12, 2026 — Windows provider evidence during milestone 9 review
 
-[Provider verification](WINDOWS_PROVIDER_CHECKS.md) reproduced a reviewed-name regression when reindexing unchanged sources across CPU and Automatic. The fix preserved all 11 reviewed names in both directions and passed the independent group check. The session loader now retries a failed Automatic initialization once on CPU after checking for cancellation. The paired RTX run reproduced the earlier kernel counts and passed the stricter per-photo comparison. Keep #126 in review and #127 gated pending review and unsupported-device evidence.
+[Provider verification](WINDOWS_PROVIDER_CHECKS.md) reproduced a reviewed-name regression when reindexing unchanged sources across CPU and Automatic. The fix preserved all 11 reviewed names in both directions and passed the independent group check. The session loader now retries a failed Automatic initialization once on CPU after checking for cancellation. The paired RTX run reproduced the earlier kernel counts and passed the stricter per-photo comparison. The [paired group follow-up](WINDOWS_PROVIDER_CHECKS.md#group-photos-across-providers) preserved all 126 seeded assignments in both directions. The Windows verification script records adapter and driver information alongside the mixed-corpus traces. Keep #126 in review and #127 gated pending review and unsupported-device evidence.
 
 ## Checkpoint procedure
 
