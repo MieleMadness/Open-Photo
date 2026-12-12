@@ -66,3 +66,20 @@ None of the controls returned text. The nine-tile Campton result matched OFFICE 
 The fixture manifest is in `audit-output/ai-ocr-tile-controls-20261205` and hashes to `83e691382ea5e1436c4438fd55ed280b6028777925821acf5a1c8b349ea94a35`. The report is `audit-output/ai-ocr-tile-controls-20261205.json`. Run with `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib ocr_tile_quality_probe -- --ignored --nocapture` and the existing quality fixture and model environment variables.
 
 The opt-in probe and 13 focused native OCR tests passed. Formatting and all-target Clippy with warnings denied passed.
+
+## December 11, 2026 — sign crop trials on Windows CPU
+
+The new `ocr_recognition_quality_probe` uses the production recognition path on OCR rows of mixed or OCR-only manifests. It checks every source hash and the manifest before and after inference. Set `OPENPHOTO_AI_BUNDLE_DIRECTORY`, `OPENPHOTO_QUALITY_FIXTURES` and a fresh `OPENPHOTO_QUALITY_REPORT` outside the fixture directory. Run `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib ocr_recognition_quality_probe -- --ignored --nocapture` once for each manifest.
+
+The trials kept the existing wide-line rule. For other lines, each trial added vertical padding proportional to the detected height, with the existing midpoint constraint on added space. The bounded variant also capped horizontal padding at 45% of line height with a two-pixel minimum.
+
+| Crop | Sign terms | Dense terms | Negative photos with text |
+| --- | ---: | ---: | ---: |
+| Production | 19/32 | 34/34 | 0/6 |
+| 40% vertical | 19/32 | 34/34 | 0/6 |
+| 40% vertical and bounded horizontal | 18/32 | 32/34 | 0/6 |
+| 65% vertical | 20/32 | 34/34 | 0/6 |
+
+The two manifests above share the same four sign photos. Count those signs once. Both the production and 65% runs also matched 25/26 on the older five-photo sample and 11/13 on its dense control. The 65% run separated ORANGES from adjacent text, but joined “Prices Low” into “PricesLow” on the same photo. The frozen labels omit those two words. Campton still returned no text. Keep production cropping and cache keys unchanged pending a broader comparison.
+
+Local reports are in `audit-output/m9-crop-{base,medium,bounded,large}1211-{independent,controls}.json` and `m9-crop-{base,large}1211-v4.json`. Compare two reports for the same manifest with `node scripts/compare-ocr.mjs baseline.json candidate.json`. The command rejects mismatched manifests or labels and exits nonzero for lost reference terms or text on empty-label controls. Review `removedWordsForReview` manually. This list uses alphanumeric tokens and includes recognition noise. It does not change the native score.

@@ -73,3 +73,20 @@ The photo viewer offers **Rescan for faces** under **Local AI** for supported, s
 On the pinned CPU fixtures, the rescan recovered 5 of 28 labeled faces in the field-team photo and 1 of 3 in the hillside photo, where the ordinary run found zero. No faces appeared in the ten negative controls in the confirmation corpus that were eligible for an empty-result rescan. The Group 13 reindex check retained all 18 reviewed links and the confirmation corpus retained six more. The crop, detector and embedder keys and fixture checksums appear in `audit-output/face-rescan-ai-people-*.json`.
 
 The 17 focused native People cases, 22 admission cases, bundled-model cancellation check, and both corpus probes passed, along with formatting and warnings-denied all-target Clippy. The fixture results cover the higher-resolution detection path and a separate SQLite publication regression. The 33 frontend tests include the photo viewer route, the selected folder and source version, the response status and a closed viewer with a request still waiting for saved settings. The TypeScript/Vite build passed with its existing chunk-size advisory. Installed viewer and broader quality acceptance remain pending.
+
+## December 11, 2026 — corrected rescan coverage
+
+The previous probe used the raw first-pass count to decide whether to exercise a rescan. That skipped the mallard (3020713) and sunflower (54888329) controls because confirmation removed their weak detections. The viewer uses the published count. The corrected probe now exercises every zero-result photo and checks the rescan against all high-resolution detections meeting the rescan threshold.
+
+On Windows CPU, the three existing manifests covered 44 fixtures. All 12 confirmation negatives and six recovery holdout negatives remained empty on rescan. The reviewed reindex checks retained 6, 2 and 18 links in the confirmation, recovery and NASA sets respectively. The four positive fixtures with zero production detections gave the following results.
+
+| Photo | Labeled faces | Rescan detections | Rescan time |
+| --- | ---: | ---: | ---: |
+| Field team | 28 | 5 | 1,088 ms |
+| Rocky hillside | 3 | 1 | 392 ms |
+| STS-107 at 30% | 7 | 7 | 458 ms |
+| STS-135 at 30% | 4 | 2 | 393 ms |
+
+Each `emptyRescanMicros` sample covers one local image processing call with loaded models, including decode, detection and embedding. Viewer admission and database publication are outside the timing. These are counts from existing fixtures. They do not establish individual face matches or independent acceptance on new photographs.
+
+Run `face_resolution_confirmation_probe` with the same environment variables as the OCR probe and a new report path for each manifest. Local reports are in `audit-output/m9-retry1211-ai-people-{confirmation-v5,recovery-holdout-v1,nasa-holdout-20261205}.json`. Production detection and publication policies are unchanged.

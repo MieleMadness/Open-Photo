@@ -72,7 +72,10 @@ pub(crate) fn quality_report(
             "Production detections differ from the probe policy for {}",
             fixture.id
         );
-        let empty_rescan_faces = if primary.is_empty() {
+        // The viewer can retry a published zero even if weak first-pass
+        // candidates were discarded during confirmation.
+        let empty_rescan = if output.is_empty() {
+            let started = Instant::now();
             let (_, records) = process_image_checked(
                 &mut detector,
                 &mut embedder,
@@ -81,6 +84,11 @@ pub(crate) fn quality_report(
                 true,
                 |_| Ok(()),
             )?;
+            let elapsed = started.elapsed().as_micros();
+            let expected: Vec<_> = higher
+                .iter()
+                .filter(|face| face.score >= RECOVERY_CONFIDENCE)
+                .collect();
             assert_eq!(
                 serde_json::to_value(
                     records
@@ -89,11 +97,11 @@ pub(crate) fn quality_report(
                         .collect::<Vec<_>>()
                 )
                 .unwrap(),
-                serde_json::to_value(&available_recovery).unwrap(),
+                serde_json::to_value(&expected).unwrap(),
                 "Explicit rescan detections differ for {}",
                 fixture.id
             );
-            Some(records.len())
+            Some((records.len(), elapsed))
         } else {
             None
         };
@@ -120,7 +128,8 @@ pub(crate) fn quality_report(
             "availableRecovery": available_recovery,
             "recovered": recovered,
             "productionFaces": output.len(),
-            "emptyRescanFaces": empty_rescan_faces,
+            "emptyRescanFaces": empty_rescan.map(|(count, _)| count),
+            "emptyRescanMicros": empty_rescan.map(|(_, elapsed)| elapsed),
             "reviewedReindex": publication,
             "overlappingPrimaryBoxes": geometry_matches,
             "matchingKeyAfterReplacingGeometry": same_keys,

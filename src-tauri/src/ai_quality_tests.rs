@@ -142,3 +142,23 @@ fn face_resolution_confirmation_probe() {
         }),
     );
 }
+
+#[test]
+#[ignore = "explicit labeled OCR fixtures and pinned model bundle required"]
+fn ocr_recognition_quality_probe() {
+    let (root, bytes, fixtures) = load_quality_fixtures();
+    let text: Vec<_> = fixtures.iter().filter(|item| item.kind == "ocr").collect();
+    assert!(!text.is_empty());
+    let ocr = crate::ai_ocr::quality_report(&root, &text, "cpu").unwrap();
+    finish_quality_probe(
+        &root,
+        &bytes,
+        &fixtures,
+        serde_json::json!({
+            "appVersion": env!("CARGO_PKG_VERSION"),
+            "fixtureSha256": format!("{:x}", Sha256::digest(&bytes)),
+            "ocrProvider": "cpu",
+            "ocr": ocr,
+        }),
+    );
+}
