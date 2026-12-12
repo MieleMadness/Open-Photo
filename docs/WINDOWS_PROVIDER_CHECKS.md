@@ -1,6 +1,6 @@
 # Windows AI provider checks
 
-December 12, 2026 · [Issue #127](https://github.com/MieleMadness/Open-Photo/issues/127) · [#126](https://github.com/MieleMadness/Open-Photo/issues/126) is complete. Item 10 is ready for unsupported-device verification.
+December 12, 2026 · [Issue #127](https://github.com/MieleMadness/Open-Photo/issues/127) · [#126](https://github.com/MieleMadness/Open-Photo/issues/126) is complete. Item 10 is blocked on access to a Windows machine without a supported DirectML adapter.
 
 ## What ran
 
@@ -41,7 +41,7 @@ Use the verified model directory, the unchanged `ai-people-ocr-real-v4` fixture 
 $env:OPENPHOTO_AI_BUNDLE_DIRECTORY = $bundle
 $env:OPENPHOTO_QUALITY_FIXTURES = $fixtures
 $env:OPENPHOTO_QUALITY_REPORT = $report
-cargo test --locked --manifest-path src-tauri/Cargo.toml --lib ai_quality_tests::providers -- --include-ignored --nocapture --test-threads=1
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib ai_quality_tests::providers::paired_provider_probe -- --exact --ignored --nocapture --test-threads=1
 node scripts/check-provider-traces.mjs $report directml
 ```
 
@@ -120,3 +120,36 @@ The paired group probe now also replaces each complete named set with only the o
 - All nine group controls and 12 mixed controls stayed empty. The 11 portrait names and 26 ordered OCR regions matched. All four Automatic model profiles contained DirectML compute on the RTX 3060. Unsupported-device verification remains open.
 - Eight changed reports failed as expected for dropped, swapped, duplicated or missing refresh evidence in either direction. The new reports are `m9-m10-groups-refresh-1212.json`, `m9-m10-additional-refresh-1212.json` and `m9-m10-mixed-refresh-1212.json`.
 - The native suite passed 945 tests with 26 ignored. The three paired probes ran separately. Rust formatting and all-target Clippy with warnings denied passed.
+
+## Unavailable adapter exercise
+
+December 12, 2026. The Windows-only test requests the nonexistent ordinal i32::MAX. The regular app and ordinary paired probe still use default device selection. An explicit ordinal uses a different DirectML registration entry point. This exercise tests recovery after a real registration error. It cannot verify default selection on unsupported hardware.
+
+With the mixed v4 fixtures, pinned bundle and a fresh report path as above, run
+
+```powershell
+cargo test --locked --offline --manifest-path src-tauri/Cargo.toml --lib ai_quality_tests::providers::unavailable_adapter_probe -- --exact --ignored --test-threads=1 --nocapture
+node scripts/check-provider-traces.mjs $env:OPENPHOTO_QUALITY_REPORT absent
+```
+
+On the RTX 3060, DirectML returned 0x887A0002 on all four registrations. Each Automatic attempt retried once on CPU. Explicit CPU and retry traces both contained 2,862 face detector, 957 face embedder, 973 OCR detector and 9,022 OCR recognizer CPU kernels. The 11 face embeddings matched byte for byte and all 26 ordered OCR regions agreed. The probe also checks cancellation and reviewed names. The local report is `m10-absent-checked-1212.json`.
+
+Both the adapter selection and the trace names identify the test-only run. The checker verifies the session attempts against the trace names and rejects it in hardware modes. Historical DirectML reports remain readable. Fallback reports must include default selection and startup evidence. Eleven negative checks rejected four incorrect mode claims, three altered collection files and four inconsistent startup histories. Eleven focused runtime tests, formatting and warnings-denied all-target Clippy passed.
+
+## Offline Windows kit
+
+Use only on owner-controlled Windows x64 machines. Build from the checkout on a prepared development PC with cached dependencies, the pinned bundle, mixed v4 fixture directory and a fresh destination outside the inputs.
+
+```powershell
+node scripts/build-windows-provider-kit.mjs $bundle $fixtures $kit
+```
+
+Keep the original kit and its manifest hash. Copy a ZIP containing the entire kit folder. Extract it on a writable local drive. Follow [the included instructions](WINDOWS_PROVIDER_KIT.txt) in PowerShell 7 with local scripts permitted. The collector needs the x64 Visual C++ runtime. Leave script policy unchanged. The diagnostic uses a private library test executable, DirectML, four models and licensed samples. It collects local measurements without using the app library. Do not publish the kit. Inspect the logs for local paths before sharing.
+
+Bring the entire new results folder back and run the verifier on the development PC.
+
+```powershell
+node scripts/check-windows-provider-run.mjs $kit $results fallback
+```
+
+The verifier compares the kit manifest digest, machine and report checksums, startup log and raw profiles. Review the recorded adapters, drivers, startup errors and independent reason the machine lacks suitable hardware before accepting fallback. CPU-only traces alone cannot prove this. A fresh ZIP extraction on the supported RTX 3060 passed the same command with `directml`, with no startup errors, and failed the fallback check as expected. No second PC was available. The offline run is separate from the installed application and release checks.

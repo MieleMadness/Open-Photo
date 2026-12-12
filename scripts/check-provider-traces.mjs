@@ -6,8 +6,8 @@ import {readFileSync} from "node:fs";
 import {basename, join} from "node:path";
 
 const [path, mode, groupsDir] = process.argv.slice(2);
-assert.ok(path?.endsWith(".json") && ["directml", "fallback"].includes(mode),
-  "Usage: node scripts/check-provider-traces.mjs report.json directml|fallback [group-fixture-directory]");
+assert.ok(path?.endsWith(".json") && ["directml", "fallback", "absent"].includes(mode),
+  "Usage: node scripts/check-provider-traces.mjs report.json directml|fallback|absent [group-fixture-directory]");
 const report = JSON.parse(readFileSync(path, "utf8"));
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const groupHash = "aecf770c42412d96946427dee902b9e5c494c0d38400f0f4a095bf972ee8d571";
@@ -17,6 +17,15 @@ if (groupsDir) assert.ok([groupHash, additionalHash].includes(report.fixtureSha2
 else assert.equal(report.fixtureSha256, mixedHash);
 const models = ["faces", "face_embedder"];
 if (!groupsDir) models.push("ocr", "ocr_recognizer");
+// Missing-adapter exercises never qualify as a default hardware run.
+// Only historical DirectML reports can omit the session history.
+const exercise = mode === "absent";
+const keys = models.flatMap(model => [model + "-cpu", model + "-auto"]).sort();
+assert.deepEqual(Object.keys(report.traces).sort(), keys);
+if (mode !== "directml" || "sessionStarts" in report || "adapterSelection" in report) {
+  assert.equal(report.adapterSelection, exercise ? "unavailable-test-only" : "default", "adapter selection");
+  assert.deepEqual(Object.keys(report.sessionStarts).sort(), keys);
+}
 assert.deepEqual(report.faceKeys, [
   "yunet-2026may:oriented-v2:weak-recovery-v1:ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0",
   "sface-2021dec:oriented-v2:0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
@@ -139,6 +148,7 @@ for (const kind of groupsDir ? ["face"] : ["face", "ocr"]) {
         && pair.maxLandmarkDelta >= 0 && pair.maxLandmarkDelta <= 0.01
         && pair.iou >= 0.99 && pair.iou <= 1.000001
         && pair.cosine >= 0.99999 && pair.cosine <= 1.000001, id);
+      if (mode === "absent") assert.equal(pair.sameVectorBytes, true, id);
       assert.equal(pair.reviewedPreserved, true, id);
       assert.equal(pair.reversePreserved, true, id);
     }
@@ -154,6 +164,22 @@ for (const model of models) {
     const key = `${model}-${device}`;
     const {file, sha256, kernels} = report.traces[key];
     assert.ok(file === basename(file) && file.startsWith(key + "_") && file.endsWith(".json"), key);
+    assert.equal(file.includes("_absent_"), exercise, key + " test-only trace");
+    if (report.sessionStarts) {
+      const attempts = report.sessionStarts[key];
+      const retry = device === "auto" && attempts.length === 2;
+      assert.equal(file.includes("_cpu_retry_"), retry, key + " retry trace");
+      if (retry) {
+        assert.notEqual(mode, "directml", key);
+        const reason = attempts[0].result;
+        assert.ok(["directml-registration-failed", "model-failed"].includes(reason), key + " startup cause");
+        if (exercise) assert.equal(reason, "directml-registration-failed", key);
+        assert.deepEqual(attempts, [{mode: "auto", result: reason}, {mode: "cpu", result: "ready"}], key);
+      } else {
+        assert.ok(!exercise || device === "cpu", key + " missing retry");
+        assert.deepEqual(attempts, [{mode: device, result: "ready"}], key);
+      }
+    }
     const bytes = readFileSync(join(path.slice(0, -5) + ".traces", file));
     assert.equal(digest(bytes), sha256, key);
     assert.ok(!hashes.has(sha256), `Repeated trace for ${key}`);
@@ -172,6 +198,9 @@ for (const model of models) {
       assert.ok(dmlCompute > 0, `No DirectML compute kernels for ${key}`);
     } else {
       assert.ok(counts.CPUExecutionProvider > 0 && !counts.DmlExecutionProvider, key);
+    }
+    if (exercise && device === "auto") {
+      assert.deepEqual(counts, report.traces[model + "-cpu"].kernels, key + " CPU workload");
     }
     console.log(key, counts);
   }

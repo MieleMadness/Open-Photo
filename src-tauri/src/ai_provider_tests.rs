@@ -6,21 +6,54 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, path::Path};
 
-fn profiled_session(dir: &Path, device: &str, model: &str) -> Session {
+fn profiled_session(
+    dir: &Path,
+    device: &str,
+    model: &str,
+    missing_adapter: bool,
+    starts: &mut BTreeMap<String, Vec<Value>>,
+) -> Session {
+    let attempts = starts.entry(format!("{model}-{device}")).or_default();
     let env = ai_runtime::environment().unwrap();
     let path = ai_models::installed_model_path(model).unwrap();
     ai_runtime::with_cpu_fallback(
         Some(device),
         || Ok(()),
         |mode| {
-            let builder = Session::builder(&env).map_err(|e| e.to_string())?;
-            // Keep a failed attempt's profile separate from the successful retry.
-            let suffix = if mode == device { "" } else { "_cpu_retry" };
-            ai_runtime::configure_session(builder, Some(mode))?
-                .with_profiling(dir.join(format!("{model}-{device}{suffix}")))
-                .map_err(|e| e.to_string())?
-                .commit_from_file(&path)
-                .map_err(|e| e.to_string())
+            let mut stage = "builder";
+            let attempt = (|| {
+                let builder = Session::builder(&env).map_err(|e| e.to_string())?;
+                // Keep a failed attempt's profile separate from the successful retry.
+                let suffix = if mode == device { "" } else { "_cpu_retry" };
+                let exercise = if missing_adapter { "_absent" } else { "" };
+                stage = "configuration";
+                let builder = if missing_adapter && mode == "auto" {
+                    ai_runtime::configure_with_provider(
+                        builder,
+                        Some(mode),
+                        ort::ep::DirectML::default().with_device_id(i32::MAX),
+                    )
+                } else {
+                    ai_runtime::configure_session(builder, Some(mode))
+                }
+                .inspect_err(|error| {
+                    if error.starts_with("Unable to configure DirectML execution provider:") {
+                        stage = "directml-registration";
+                    }
+                })?;
+                stage = "profiling";
+                let mut builder = builder
+                    .with_profiling(dir.join(format!("{model}-{device}{suffix}{exercise}")))
+                    .map_err(|e| e.to_string())?;
+                stage = "model";
+                builder.commit_from_file(&path).map_err(|e| e.to_string())
+            })();
+            // Never put source paths or platform error strings in the public summary.
+            attempts.push(json!({"mode":mode,"result": if attempt.is_ok() {"ready".to_owned()} else {format!("{stage}-failed")}}));
+            if let Err(error) = &attempt {
+                eprintln!("{model}/{mode} {stage}: {error}");
+            }
+            attempt
         },
     )
     .unwrap()
@@ -84,6 +117,18 @@ fn profile_counts_use_complete_node_events_only() {
 #[test]
 #[ignore = "requires a verified mixed corpus, pinned models and a fresh report path"]
 fn paired_provider_probe() {
+    run_paired_probe(false);
+}
+
+#[test]
+#[cfg(windows)]
+#[ignore = "explicit Windows DirectML unavailable-adapter exercise, never hardware acceptance"]
+fn unavailable_adapter_probe() {
+    run_paired_probe(true);
+}
+
+fn run_paired_probe(missing_adapter: bool) {
+    let mut starts = BTreeMap::new();
     let (root, bytes, fixtures) = load_quality_fixtures();
     let face_keys = ai_models::validate_supported_face_bundle().unwrap();
     // The independent group corpus is People-only and exercises explicit
@@ -103,12 +148,12 @@ fn paired_provider_probe() {
             continue;
         }
         let mut cpu = (
-            profiled_session(&dir, "cpu", first),
-            profiled_session(&dir, "cpu", second),
+            profiled_session(&dir, "cpu", first, missing_adapter, &mut starts),
+            profiled_session(&dir, "cpu", second, missing_adapter, &mut starts),
         );
         let mut auto = (
-            profiled_session(&dir, "auto", first),
-            profiled_session(&dir, "auto", second),
+            profiled_session(&dir, "auto", first, missing_adapter, &mut starts),
+            profiled_session(&dir, "auto", second, missing_adapter, &mut starts),
         );
         let mut images = fixtures.iter().filter(|f| f.kind == kind).peekable();
         assert!(images.peek().is_some(), "Missing {kind} fixtures");
@@ -134,7 +179,8 @@ fn paired_provider_probe() {
         json!({
             "fixtureSha256":format!("{:x}",Sha256::digest(&bytes)), "runtime":ort::info(),
             "appVersion":env!("CARGO_PKG_VERSION"), "faceKeys":face_keys, "ocrKeys":ocr_keys,
-            "traces":traces,"observations":observations
+            "adapterSelection":if missing_adapter {"unavailable-test-only"} else {"default"},
+            "sessionStarts":starts, "traces":traces,"observations":observations
         }),
     );
 }

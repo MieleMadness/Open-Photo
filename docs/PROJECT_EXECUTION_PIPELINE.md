@@ -4,9 +4,9 @@ Review baseline `8227f7bd2a600dcb32870cd98c5c521afcdfecbc` on `feature/people-fa
 
 **Roadmap tracking.** The GitHub Project [Open Photo Roadmap](https://github.com/users/MieleMadness/projects/2) is the authoritative development tracker. Issue [#158](https://github.com/MieleMadness/Open-Photo/issues/158) is its master index. The board tracks status and priority in the numbered order. Individual GitHub issues hold requirements and acceptance criteria. Google Drive and the AI Brain hold durable project knowledge and business documentation. This document and the numbered checklist keep engineering evidence and checkpoint history. SuperStack is inaccessible and was retired on December 7, 2026. The SuperStack pipeline and card numbers below are kept as historical recovery evidence.
 
-| ✅ Verified | 🟡 Ready | ⬜ Pending |
+| ✅ Verified | 🟡 Blocked | ⬜ Pending |
 | --- | --- | --- |
-| Roadmap 1–9 | Roadmap 10 · Windows GPU and CPU fallback | Roadmap 11–20 · integration and release work |
+| Roadmap 1–9 | Roadmap 10 · needs a Windows machine without supported DirectML hardware | Roadmap 11–20 · integration and release work |
 
 ## Review queue
 
@@ -162,6 +162,10 @@ December 12, 2026. The owner approved closing [#126](https://github.com/MieleMad
 The six fresh reports are under `audit-output/m9-review-ffb59e4b1`. Use the [holdout instructions](AI_FACE_RESOLUTION_PROBE.md#december-12-2026--independent-windows-cpu-verification) with the report folder as the optional second argument to `node scripts/check-quality-holdouts.mjs`. Run `node scripts/compare-ocr.mjs <baseline> <candidate>` for each of independent, controls and v4 using the corresponding December 11 baseline and fresh JSON. All three lists of observations matched the December 12 word-gap results exactly. Native runs checked source hashes before and after. Both scripts now verify the word score against region text. Run `node --test scripts/check-ocr-observation.test.mjs` for the scoring checks.
 
 Unsupported-device fallback belongs to item 10. No remote CI, packaging, installed testing or release was performed. Those gates remain in force.
+
+## Milestone 10 Windows fallback verification
+
+December 12, 2026. [#127](https://github.com/MieleMadness/Open-Photo/issues/127) is blocked on access to an independently confirmed unsupported Windows device. The local RTX 3060 passed ordinary DirectML, explicit CPU and a [test-only unavailable adapter exercise](WINDOWS_PROVIDER_CHECKS.md#unavailable-adapter-exercise). DirectML rejected the missing adapter for all four models. Each started once on CPU and matched its explicit CPU kernel count. The owner has no second PC available. Keep the hardware check open and retain the [offline kit instructions](WINDOWS_PROVIDER_CHECKS.md#offline-windows-kit). Gemma stays on CPU. No remote CI, installer or release.
 
 ## Checkpoint procedure
 

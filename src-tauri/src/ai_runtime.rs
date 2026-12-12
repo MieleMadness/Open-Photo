@@ -73,6 +73,16 @@ pub(crate) fn configure_session(
     builder: SessionBuilder,
     device: Option<&str>,
 ) -> Result<SessionBuilder, String> {
+    configure_with_provider(builder, device, DirectML::default())
+}
+
+// The paired tests can pass a nonexistent adapter without changing application
+// preferences, environment variables, or the device chosen in production.
+pub(crate) fn configure_with_provider(
+    builder: SessionBuilder,
+    device: Option<&str>,
+    provider: DirectML,
+) -> Result<SessionBuilder, String> {
     let device = normalized_device(device)?;
     // Bound ORT-managed CPU work, including nodes that fall back from DirectML.
     // Provider/library workers are outside this session setting.
@@ -88,7 +98,7 @@ pub(crate) fn configure_session(
             .with_no_environment_execution_providers()
             .map_err(|e| e.to_string()),
         "auto" => builder
-            .with_execution_providers([DirectML::default().build().error_on_failure()])
+            .with_execution_providers([provider.build().error_on_failure()])
             .map_err(|e| format!("Unable to configure DirectML execution provider: {e}")),
         _ => unreachable!(),
     }
