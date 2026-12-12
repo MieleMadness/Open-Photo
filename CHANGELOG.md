@@ -1,3 +1,7 @@
+## Unreleased — OCR word spacing
+
+- Separate joined words on photographed signs when the recognizer repeatedly suggests a space. Existing OCR entries refresh through the indexing queue.
+
 ## Unreleased — missing faces in group photos
 
 - **Rescan for faces** can now add missed faces to an indexed photo without replacing earlier detections or reviewed identities. The viewer reports how many new faces it found.

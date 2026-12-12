@@ -378,6 +378,12 @@ fn decode_recognizer_output(data: &[f32], shape: &[i64]) -> Result<(String, f32)
     let mut text = String::new();
     let mut confidence_sum = 0.0_f32;
     let mut confidence_count = 0usize;
+    // Both trailing classes represent a space. Across a run of CTC blanks,
+    // combine their probability of appearing at least once. Require support
+    // at multiple steps so a single ambiguous blank cannot split a word.
+    let mut blank_steps = 0;
+    let mut space_votes = 0;
+    let mut no_space = 1.0_f32;
     for row in data.chunks_exact(expected_classes) {
         let (class, score) = row
             .iter()
@@ -385,8 +391,30 @@ fn decode_recognizer_output(data: &[f32], shape: &[i64]) -> Result<(String, f32)
             .enumerate()
             .max_by(|left, right| left.1.total_cmp(&right.1))
             .ok_or("OCR recognizer returned an empty timestep")?;
-        if class != 0 && class != previous {
-            text.push(char::from(characters[class - 1]));
+        if class == 0 {
+            let space = row[expected_classes - 2] + row[expected_classes - 1];
+            blank_steps += 1;
+            space_votes += usize::from(space >= 0.10);
+            no_space *= 1.0 - space;
+        } else if class != previous {
+            let next = characters[class - 1];
+            let space_confidence = 1.0 - no_space;
+            if blank_steps >= 3
+                && space_votes >= 2
+                && space_confidence >= 0.35
+                && next.is_ascii_alphabetic()
+                && text.as_bytes().last().is_some_and(|last| {
+                    last.is_ascii_alphabetic() && !last.eq_ignore_ascii_case(&next)
+                })
+            {
+                text.push(' ');
+                confidence_sum += space_confidence;
+                confidence_count += 1;
+            }
+            blank_steps = 0;
+            space_votes = 0;
+            no_space = 1.0;
+            text.push(char::from(next));
             confidence_sum += score;
             confidence_count += 1;
         }
@@ -1150,6 +1178,34 @@ mod tests {
         assert_eq!(text, "A B OO");
         assert!((confidence - 0.9).abs() < 1e-6);
         assert!(decode_recognizer_output(&data, &[1, labels.len() as i64, 96]).is_err());
+    }
+
+    #[test]
+    fn decoder_combines_space_evidence_only_across_supported_letter_gaps() {
+        let classes = OCR_CHARS.len() + 1;
+        let decode = |before: char, after: char, gaps: &[f32]| {
+            let mut data = vec![0.; (gaps.len() + 2) * classes];
+            data[OCR_CHARS.find(before).unwrap() + 1] = 1.0;
+            for (i, &p) in gaps.iter().enumerate() {
+                let start = (i + 1) * classes;
+                data[start] = 1.0 - p;
+                data[start + classes - 2] = p / 2.0;
+                data[start + classes - 1] = p / 2.0;
+            }
+            data[(gaps.len() + 1) * classes + OCR_CHARS.find(after).unwrap() + 1] = 1.0;
+            decode_recognizer_output(&data, &[1, gaps.len() as i64 + 2, classes as i64]).unwrap()
+        };
+        let supported = &[0.2, 0.1, 0.2];
+        let (text, confidence) = decode('X', 'Y', supported);
+        assert_eq!(text, "X Y");
+        assert!((confidence - (2.0 + 0.424) / 3.0).abs() < 1e-6);
+        assert_eq!(decode('X', 'Y', &[0.0, 0.45, 0.0]).0, "XY");
+        assert_eq!(decode('X', 'Y', &[0.1, 0.1, 0.1]).0, "XY");
+        assert_eq!(decode('X', 'Y', &[0.3, 0.3]).0, "XY");
+        assert_eq!(decode('O', 'O', supported).0, "OO");
+        assert_eq!(decode('A', '3', supported).0, "A3");
+        assert_eq!(decode('.', 'Z', supported).0, ".Z");
+        assert_eq!(decode('A', ' ', supported).0, "A");
     }
 
     #[test]

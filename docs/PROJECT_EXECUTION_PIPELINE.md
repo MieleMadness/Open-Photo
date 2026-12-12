@@ -129,6 +129,12 @@ Pinned CPU holdouts reproduced 34/34 dense-text terms and 19/32 photographed-sig
 
 [Milestone 9](https://github.com/MieleMadness/Open-Photo/issues/126) remains in progress for photographed-sign accuracy, broader difficult-photo coverage and installed acceptance. [DirectML attribution and fallback](https://github.com/MieleMadness/Open-Photo/issues/127) follow Milestone 9. [Family Tree](https://github.com/MieleMadness/Open-Photo/issues/138) stays on its independent branch.
 
+### December 12, 2026 — photographed signs and OCR indexing
+
+On `integration/milestone-9-p0` starting from `ea571417a`, the CPU decoder recovered three additional labeled sign words. The [quality report](AI_QUALITY_0_56_166.md#december-12-2026--ocr-word-spacing) covers the three frozen manifests, full line comparison and remaining errors. The recognizer key now uses `ctc-v3`. Reconciliation schedules previous OCR jobs for refresh while leaving other services alone.
+
+The 29 focused OCR tests and 20 index/search tests passed (overlapping selections). The opt-in cancellation check, three CPU quality runs, formatting and warnings-denied all-target Clippy passed. Keep [#126](https://github.com/MieleMadness/Open-Photo/issues/126) open for independent sign and group-photo checks. The next OCR check needs fresh labeled signs including tightly spaced words and single long words. Remote CI, packaging and installed tests remain deferred.
+
 ## Checkpoint procedure
 
 1. Read the workspace preferences, [repository instructions](../AGENTS.md), and the numbered item before editing. Record the worktree, branch, baseline SHA, relevant files, and dependencies. Use a focused local branch or continue the owning branch. Reconcile competing work from separate worktrees before modifying shared files.

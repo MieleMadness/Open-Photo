@@ -83,3 +83,19 @@ The trials kept the existing wide-line rule. For other lines, each trial added v
 The two manifests above share the same four sign photos. Count those signs once. Both the production and 65% runs also matched 25/26 on the older five-photo sample and 11/13 on its dense control. The 65% run separated ORANGES from adjacent text, but joined “Prices Low” into “PricesLow” on the same photo. The frozen labels omit those two words. Campton still returned no text. Keep production cropping and cache keys unchanged pending a broader comparison.
 
 Local reports are in `audit-output/m9-crop-{base,medium,bounded,large}1211-{independent,controls}.json` and `m9-crop-{base,large}1211-v4.json`. Compare two reports for the same manifest with `node scripts/compare-ocr.mjs baseline.json candidate.json`. The command rejects mismatched manifests or labels and exits nonzero for lost reference terms or text on empty-label controls. Review `removedWordsForReview` manually. This list uses alphanumeric tokens and includes recognition noise. It does not change the native score.
+
+## December 12, 2026 — OCR word spacing
+
+In the previous decoder, a CTC blank won each step in the gap between GARAGE and BATH. The two space classes still carried evidence across that gap. The new decoder combines their scores over consecutive blanks as one minus the product of the per-step complements. It requires at least three blanks, at least two steps scoring 0.10 or above, and a combined score of 0.35 or above. It only inserts a space between different ASCII letters. A directly emitted space, punctuation, a number or a repeated letter precludes this insertion at that boundary. The score contributes to the region confidence. No extra model call, label lookup or crop change is involved.
+
+| Frozen CPU check | Before | After |
+| --- | ---: | ---: |
+| Four photographed signs | 19/32 | 22/32 |
+| Dense letter and schedule | 34/34 | 34/34 |
+| Older five-photo sample | 25/26 | 25/26 |
+| Older dense control | 11/13 | 11/13 |
+| Negative photos returning text | 0/6 | 0/6 |
+
+Across the 18 distinct OCR fixtures and 93 output regions, only three lines changed. Ohio gained GARAGE and BATH. The seed store gained ORANGES without losing “Prices Low”. The second word in “ORANGES GRAPEERU” remains incorrect. On the Oakland storefront, a second “WANTO CO” now matches the visible lettering. Campton still returned no text. These results measure development data used to choose the rule. Check fresh photos for false word splits before closing milestone 9.
+
+Use the December 11 probe commands above and compare `m9-crop-base1211-{independent,v4,controls}.json` with `m9-wordgap1212-{independent,v4,controls}.json` in local `audit-output`. The new baseline run `m9-spaces-probe1212-independent.json` reproduced the previous observations exactly. Compare complete lines as well as the native score. The manifests and originals were hash-checked before and after each run. The detector and recognizer models are unchanged. Their SHA-256 prefixes are `ea07c15d38ac` and `e8770c967605`. Manifest SHA-256 prefixes are `fcf4e12c56d3` (independent), `4844bf194b56` (v4) and `83e691382ea5` (controls). The controls repeat the four sign photos.

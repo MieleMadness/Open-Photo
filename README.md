@@ -6,6 +6,10 @@ See the [numbered roadmap](docs/ROADMAP_EXECUTION_CHECKLIST.md) for milestone pr
 
 Native matching follows the search field’s Unicode normalization and preserves stored names and OCR spelling in the results. Indexed search can cancel during folder exclusion setup, and each scope normalizes the saved exclusions once.
 
+## Word spacing on photographed signs
+
+Open Photo can separate words that were previously joined, such as “GARAGE BATH”. The recognizer checks for a repeated space signal between letters in the same pass. Older OCR entries need reindexing before they appear in search again. Original photos stay unchanged.
+
 ## Wider OCR recognition for long lines
 
 Long text lines can use a wider input to the pinned OCR recognizer. Ordinary crops keep the 320-pixel input. Longer crops can use up to 960 pixels, which reduces horizontal compression without making a second recognition call. Older OCR results become eligible for reindexing. [Quality evidence](docs/AI_QUALITY_0_56_166.md)

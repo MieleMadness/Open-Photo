@@ -136,7 +136,7 @@ pub(crate) fn validate_semantic_bundle() -> Result<String, String> {
 
 pub(crate) fn ocr_recognizer_key() -> String {
     format!(
-        "ppocrv4-en-rec-mobile:{POLICY}:ctc-v2:crop-v2:width-v1:{SUPPORTED_OCR_RECOGNIZER_SHA256}"
+        "ppocrv4-en-rec-mobile:{POLICY}:ctc-v3:crop-v2:width-v1:{SUPPORTED_OCR_RECOGNIZER_SHA256}"
     )
 }
 
