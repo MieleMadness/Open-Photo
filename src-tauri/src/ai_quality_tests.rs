@@ -19,7 +19,11 @@ pub(crate) struct QualityFixture {
 }
 
 fn verify_fixture(root: &Path, fixture: &QualityFixture) {
-    assert_eq!(fixture.file, format!("{}.png", fixture.id));
+    // Keep the original encoded bytes for licensed group photos.
+    assert!(
+        fixture.file == format!("{}.png", fixture.id)
+            || (fixture.kind == "face" && fixture.file == format!("{}.jpg", fixture.id))
+    );
     assert!(!fixture.id.is_empty() && fixture.id.len() <= 80);
     assert!(fixture
         .id

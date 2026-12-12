@@ -90,3 +90,26 @@ On Windows CPU, the three existing manifests covered 44 fixtures. All 12 confirm
 Each `emptyRescanMicros` sample covers one local image processing call with loaded models, including decode, detection and embedding. Viewer admission and database publication are outside the timing. These are counts from existing fixtures. They do not establish individual face matches or independent acceptance on new photographs.
 
 Run `face_resolution_confirmation_probe` with the same environment variables as the OCR probe and a new report path for each manifest. Local reports are in `audit-output/m9-retry1211-ai-people-{confirmation-v5,recovery-holdout-v1,nasa-holdout-20261205}.json`. Production detection and publication policies are unchanged.
+
+## December 11, 2026 — additional detail on explicit rescans
+
+After a current zero-face result, the viewer's **Rescan for faces** runs the existing 640-pixel pass. If it finds a candidate below 0.80, it runs YuNet once more at 1,600 pixels. It retains strong 640-pixel boxes and their landmarks, then appends new boxes scoring at least 0.80 with overlap below 0.30 against every retained box. The combined cap stays at 100. Empty or entirely strong 640-pixel results skip the extra pass. The larger input tensor uses about 29.3 MiB before runtime buffers. This change applies only to explicit retries. Background indexing, source verification, cancellation policy, publication checks and model keys stay unchanged. Previously published nonempty results are ineligible.
+
+In exploratory CPU trials, a single 960, 1,280 or 1,600 pixel pass at the same threshold returned 36, 39 or 42 boxes respectively across the four labeled group fixtures. The selected policy produced these results through the production image processing function.
+
+| Group fixture | Labeled | Previous rescan | Updated rescan | Previous CPU time | Updated CPU time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Field team | 28 | 5 | 28 | 1,088 ms | 3,243 ms |
+| Rocky hillside | 3 | 1 | 3 | 392 ms | 1,489 ms |
+| STS-107 at 30% | 7 | 7 | 7 | 458 ms | 472 ms |
+| STS-135 at 30% | 4 | 2 | 4 | 393 ms | 1,598 ms |
+
+These times cover one debug CPU call per photo with loaded models and include embedding the added faces. Only STS-107 skipped the detail pass among these four. All 18 original negative controls stayed empty without a detail pass. The three original manifests retained 26 seeded reviewed links in their separate reindex checks. Windows Automatic mode also produced 28 and 3 detections for the two NASA retries. The provider actually executing each operation was not measured.
+
+Run `node scripts/check-face-rescans.mjs <confirmation-report> <nasa-report> <recovery-report>` with fresh `face_resolution_confirmation_probe` reports. This verifies distinct boxes at all 42 manually checked locations and rejects extra boxes or a missing negative rescan. These locations were recorded during development on the same four photos used to choose the resolution. The result measures regression coverage on this sample. Local reports use `audit-output/m9-detail1211-ai-people-*.json`, `m9-detail-auto1211-nasa.json` and the exploratory `m9-sizes1211-*.json`.
+
+### Independent check after policy selection
+
+The additional manifest in `audit-output/ai-people-extra-1211` has SHA-256 `d8c049c9daa8d2840de0132df555f4c3a5683a759d165d922f599e13989a3fa7`. Its original JPEG is [NASA S96-12956, 1996 astronaut candidate class](https://commons.wikimedia.org/wiki/File:Group_photo_of_the_1996_ASCAN_class.jpg) (NASA, public domain in the US). We recorded 43 foreground face locations before inference. The nine additional negative PNGs are four kayak scenes, four Tower Bridge scenes and tulip-59787292 from the [licensed retrieval set](GEMMA_RETRIEVAL_512_768.md). The manifest retains attribution, license links and source hashes. The fixture loader now permits original JPG bytes for People alongside PNG fixtures.
+
+In `audit-output/m9-extra1211.json`, background indexing matched 42 distinct labeled locations with no extra boxes and preserved 21 seeded links. The remaining face scored approximately 0.79 at 640 pixels. A nonempty photo cannot use this rescan. All nine additional controls stayed empty on both paths. This new group tests ordinary detection and illustrates the remaining partial-group gap. Independent positive coverage of the new zero-result path and installed resource use remain open.

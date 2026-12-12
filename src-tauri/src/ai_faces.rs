@@ -14,6 +14,7 @@ use std::{
 
 const DETECTOR_SIZE: usize = 320;
 const RECOVERY_SIZE: usize = 640;
+const RESCAN_DETAIL_SIZE: usize = 1600;
 const EMBED_SIZE: usize = 112;
 const FACE_SCORE_THRESHOLD: f32 = 0.65;
 const RECOVERY_CONFIDENCE: f32 = 0.80;
@@ -370,6 +371,27 @@ fn detect_with_recovery(
     Ok(primary)
 }
 
+// Only an explicit retry of a current zero-face result can use the larger tensor.
+// Keep the original strong boxes and require full confidence for every addition.
+fn detect_empty_rescan(
+    mut detect: impl FnMut(usize) -> Result<Vec<FaceDetection>, String>,
+    mut check: impl FnMut(WorkCheckpoint) -> Result<(), String>,
+) -> Result<Vec<FaceDetection>, String> {
+    let mut faces = detect(RECOVERY_SIZE)?;
+    let retry = needs_recovery(&faces);
+    faces.retain(|face| face.score >= RECOVERY_CONFIDENCE);
+    if retry {
+        check(WorkCheckpoint::DetectionRecovery)?;
+        let detail = detect(RESCAN_DETAIL_SIZE)?;
+        let additional: Vec<_> = recovery_candidates(&faces, &detail)
+            .take(MAX_DETECTIONS - faces.len())
+            .cloned()
+            .collect();
+        faces.extend(additional);
+    }
+    Ok(faces)
+}
+
 fn detect_faces_at_size(
     session: &mut Session,
     image: &image::DynamicImage,
@@ -640,10 +662,10 @@ fn process_image_checked(
     check(WorkCheckpoint::Detection)?;
     let rgb = image.to_rgb8();
     let detections = if retry_empty {
-        detect_faces_at_size(detector, &image, RECOVERY_SIZE)?
-            .into_iter()
-            .filter(|face| face.score >= RECOVERY_CONFIDENCE)
-            .collect()
+        detect_empty_rescan(
+            |size| detect_faces_at_size(detector, &image, size),
+            &mut check,
+        )?
     } else {
         detect_faces(detector, &image, &mut check)?
     };
@@ -1518,6 +1540,81 @@ mod tests {
         .unwrap();
         assert_eq!(result.len(), MAX_DETECTIONS);
         assert_eq!(result.last().unwrap().score, 0.7);
+    }
+
+    #[test]
+    fn explicit_rescan_only_escalates_uncertain_results_and_keeps_strong_boxes() {
+        for first in [vec![], vec![candidate(0., 0.8)]] {
+            let result = detect_empty_rescan(
+                |size| {
+                    assert_eq!(size, RECOVERY_SIZE);
+                    Ok(first.clone())
+                },
+                |_| panic!("Unexpected second pass"),
+            )
+            .unwrap();
+            assert_eq!(result.len(), first.len());
+        }
+        let mut passes = Vec::new();
+        let result = detect_empty_rescan(
+            |size| {
+                passes.push(size);
+                Ok(if size == RECOVERY_SIZE {
+                    vec![candidate(0., 0.82), candidate(40., 0.71)]
+                } else {
+                    vec![
+                        candidate(1., 0.95),
+                        candidate(41., 0.90),
+                        candidate(80., 0.80),
+                        candidate(120., 0.79),
+                    ]
+                })
+            },
+            |point| {
+                assert_eq!(point, WorkCheckpoint::DetectionRecovery);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(passes, [640, 1600]);
+        assert_eq!(
+            result.iter().map(|face| face.x).collect::<Vec<_>>(),
+            [0., 41., 80.]
+        );
+        assert_eq!(result[0].landmarks, [0.; 10]);
+        assert_eq!(result[1].landmarks, [41.; 10]);
+    }
+
+    #[test]
+    fn explicit_rescan_honors_cancellation_and_combined_face_limit() {
+        let error = detect_empty_rescan(
+            |size| {
+                assert_eq!(size, RECOVERY_SIZE);
+                Ok(vec![candidate(0., 0.7)])
+            },
+            |_| Err("cancelled".into()),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error, "cancelled");
+
+        let result = detect_empty_rescan(
+            |size| {
+                if size == RECOVERY_SIZE {
+                    let mut first: Vec<_> = (0..MAX_DETECTIONS - 1)
+                        .map(|n| candidate(40. * n as f32, 0.9))
+                        .collect();
+                    first.push(candidate(4000., 0.7));
+                    Ok(first)
+                } else {
+                    Ok(vec![candidate(4000., 0.95), candidate(4040., 0.9)])
+                }
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(result.len(), MAX_DETECTIONS);
+        assert_eq!(result.last().unwrap().x, 4000.);
     }
 
     #[test]

@@ -85,9 +85,23 @@ pub(crate) fn quality_report(
                 |_| Ok(()),
             )?;
             let elapsed = started.elapsed().as_micros();
-            let expected: Vec<_> = higher
+            let detail = if needs_recovery(&higher) {
+                detect_faces_at_size(&mut detector, &image, RESCAN_DETAIL_SIZE)?
+            } else {
+                Vec::new()
+            };
+            let strong: Vec<_> = higher
                 .iter()
                 .filter(|face| face.score >= RECOVERY_CONFIDENCE)
+                .collect();
+            let expected: Vec<_> = strong
+                .iter()
+                .copied()
+                .chain(detail.iter().filter(|face| {
+                    face.score >= RECOVERY_CONFIDENCE
+                        && strong.iter().all(|prior| iou(prior, face) < NMS_THRESHOLD)
+                }))
+                .take(MAX_DETECTIONS)
                 .collect();
             assert_eq!(
                 serde_json::to_value(
@@ -101,7 +115,13 @@ pub(crate) fn quality_report(
                 "Explicit rescan detections differ for {}",
                 fixture.id
             );
-            Some((records.len(), elapsed))
+            Some((
+                records
+                    .into_iter()
+                    .map(|record| record.detection)
+                    .collect::<Vec<_>>(),
+                elapsed,
+            ))
         } else {
             None
         };
@@ -128,8 +148,10 @@ pub(crate) fn quality_report(
             "availableRecovery": available_recovery,
             "recovered": recovered,
             "productionFaces": output.len(),
-            "emptyRescanFaces": empty_rescan.map(|(count, _)| count),
-            "emptyRescanMicros": empty_rescan.map(|(_, elapsed)| elapsed),
+            "emptyRescanFaces": empty_rescan.as_ref().map(|(faces, _)| faces.len()),
+            "emptyRescanDetections": empty_rescan.as_ref().map(|(faces, _)| faces),
+            "emptyRescanDetailPass": empty_rescan.is_some() && needs_recovery(&higher),
+            "emptyRescanMicros": empty_rescan.as_ref().map(|(_, elapsed)| elapsed),
             "reviewedReindex": publication,
             "overlappingPrimaryBoxes": geometry_matches,
             "matchingKeyAfterReplacingGeometry": same_keys,
@@ -142,6 +164,7 @@ pub(crate) fn quality_report(
         "embedderKey": embedder_key,
         "primarySize": DETECTOR_SIZE,
         "confirmationSize": RECOVERY_SIZE,
+        "rescanDetailSize": RESCAN_DETAIL_SIZE,
         "confirmationBelowScore": RECOVERY_CONFIDENCE,
         "confirmationMinimumIoU": NMS_THRESHOLD,
         "observations": observations

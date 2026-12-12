@@ -1,3 +1,7 @@
+## Unreleased — distant group faces
+
+- Improve **Rescan for faces** on photos previously indexed with zero faces. A second pass checks uncertain detections while preserving high-confidence results. Background indexing stays unchanged.
+
 ## Unreleased — photo viewer
 
 - Keep AI similarity results and indexing feedback with the selected photo. Ignore late replies after navigation or closing the viewer.

@@ -14,7 +14,7 @@ Long text lines can use a wider input to the pinned OCR recognizer. Ordinary cro
 
 People runs a second detector pass when a face box has low confidence. Confirmed faces retain their original crop geometry, and the pass can add distinct faces missed at the first resolution. Older People cache entries become eligible for reindexing. [Quality evidence](docs/AI_FACE_RESOLUTION_PROBE.md)
 
-In the photo viewer, choose **Rescan for faces** under **Local AI** to try higher-resolution detection on a photo that People already indexed with zero faces. New detections appear in People suggestions.
+In the photo viewer, choose **Rescan for faces** under **Local AI** to try higher-resolution detection on a photo that People already indexed with zero faces. If the first rescan finds uncertain faces, Open Photo checks the photo again at higher resolution. This can take a few extra seconds. New detections appear in People suggestions.
 
 ## People and AI report freshness
 

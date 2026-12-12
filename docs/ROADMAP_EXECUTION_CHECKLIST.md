@@ -37,7 +37,7 @@ Use the [project execution pipeline](PROJECT_EXECUTION_PIPELINE.md) for the prio
 
 ## Working rules
 
-OP-01 through OP-03 and OP-05 passed combined local verification at `107082b8c`. OP-04 now supports a user-initiated higher-resolution rescan for a verified zero-face photo. Item 9 remains open for broader difficult-photo coverage and photographed-sign OCR. [Branch and board reconciliation](PROJECT_EXECUTION_PIPELINE.md#december-5-2026--reconciliation-after-the-local-branch-handoff)
+OP-01 through OP-03 and OP-05 passed combined local verification at `107082b8c`. OP-04 now supports a user-initiated higher-resolution rescan for a verified zero-face photo. [Explicit rescan checks](AI_FACE_RESOLUTION_PROBE.md#december-11-2026--additional-detail-on-explicit-rescans) matched 42 distinct face locations on four development fixtures. Item 9 remains open for independent distant-photo validation, partial groups and photographed-sign OCR. [Branch and board reconciliation](PROJECT_EXECUTION_PIPELINE.md#december-5-2026--reconciliation-after-the-local-branch-handoff)
 
 December 11 integration passed local Windows verification. Photographed-sign OCR and broader People quality remain open. [Integrated checkpoint](PROJECT_EXECUTION_PIPELINE.md#december-11-2026--integrated-milestone-9-windows-verification)
 
