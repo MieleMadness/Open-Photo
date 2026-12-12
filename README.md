@@ -891,7 +891,7 @@ After photos have current embeddings:
 1. Open an indexed photo.
 2. Choose **Find AI-similar photos**.
 3. Open-Photo compares local 512-value embeddings with cosine similarity.
-4. Results are ranked locally.
+4. Results are ranked locally. Changing photos or closing the viewer clears the matches and indexing messages.
 
 This is different from the non-AI dHash similar-photo tool.
 

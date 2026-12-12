@@ -1,3 +1,7 @@
+## Unreleased — photo viewer
+
+- Keep AI similarity results and indexing feedback with the selected photo. Ignore late replies after navigation or closing the viewer.
+
 ## Unreleased — Unicode matching and cancellable indexed search
 
 - Match People names and OCR evidence with the frontend Unicode normalization while preserving stored spelling in results.
