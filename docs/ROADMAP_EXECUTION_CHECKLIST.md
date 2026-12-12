@@ -10,7 +10,7 @@ Use the [project execution pipeline](PROJECT_EXECUTION_PIPELINE.md) for the prio
 
 | ✅ Verified | 🟡 In progress | ⬜ Pending |
 | --- | --- | --- |
-| **1–9** · AI ownership, indexing, CPU policy, Gemma retrieval, People and OCR | **10** · Windows GPU execution and fallback | **11–20** · Offline, cleanup, video, vault and Windows release acceptance |
+| **1–8** · AI ownership, indexing, CPU policy and Gemma retrieval | **9** · People and OCR local checks passed, in review | **10–20** · Windows GPU, Offline, cleanup, video, vault and Windows release acceptance |
 
 ## Numbered checklist
 
@@ -22,8 +22,8 @@ Use the [project execution pipeline](PROJECT_EXECUTION_PIPELINE.md) for the prio
 6. **Complete — refresh batch exclusions and workspace policy.** Manual batches recheck workspace, opt-in, root and exclusions after startup and image admission. Passed 107 focused AI tests, 2 settings tests, Clippy and formatting. [Scope and verification](AI_BATCH_POLICY_0_56_162.md)
 7. **Complete — review remaining AI publication paths.** Intermediate video staging uses the generation gate. Direct and manual cache commits and People grouping verify the saved workspace policy revision before committing. The bundled video resume test, 916 native tests, 100 focused frontend tests, TypeScript and Clippy passed. [Video staging verification](VIDEO_AI_STAGE_FENCE_0_56_163.md) · [Workspace publication verification](AI_WORKSPACE_PUBLICATION_0_56_164.md)
 8. **Complete — validate Gemma retrieval quality.** Compared both dimensions on 32 licensed photos and 16 frozen queries. Hit@1 was 16/16 and mean Recall@3 was 0.9063 for both. Two first results changed among relevant photos. [Comparison and storage tradeoff](GEMMA_RETRIEVAL_512_768.md)
-9. **Complete — verify People and OCR quality locally.** Independent groups reached 83/83 distinct locations after explicit rescan with 29 reviewed links retained. Sign recognition improved from 19/32 to 22/32 terms and dense controls stayed at 34/34. Two fresh signs yielded 8/8 labeled terms. See [recognition limits](AI_QUALITY_0_56_166.md), [group and latency evidence](AI_FACE_RESOLUTION_PROBE.md) and the [integrated test results](PROJECT_EXECUTION_PIPELINE.md#december-12-2026--milestone-9-local-verification). Installed acceptance remains in the release gates.
-10. **In progress — validate Windows GPU behavior.** Check supported providers, CPU fallback and numerical/quality tolerances; retain Gemma CPU-only status until its GPU path is implemented and accepted or explicitly excluded from V1.
+9. **In review — verify People and OCR quality locally.** Independent groups reached 83/83 distinct locations after explicit rescan with 29 reviewed links retained. Sign recognition improved from 19/32 to 22/32 terms and dense controls stayed at 34/34. Two fresh signs yielded 8/8 labeled terms. See [recognition limits](AI_QUALITY_0_56_166.md), [group and latency evidence](AI_FACE_RESOLUTION_PROBE.md) and the [integrated test results](PROJECT_EXECUTION_PIPELINE.md#december-12-2026--milestone-9-local-verification). Installed acceptance remains in the release gates.
+10. **Pending — validate Windows GPU behavior.** Check supported providers, CPU fallback and numerical/quality tolerances; retain Gemma CPU-only status until its GPU path is implemented and accepted or explicitly excluded from V1.
 11. **Pending — adopt the shared native engine in Offline.** Use a pinned adapter and shared implementation while preserving each app's source/privacy boundaries; do not publish packages incidentally.
 12. **Pending — verify Offline migration and isolation.** Keep encrypted storage, old vector spaces, rollback and independent app acceptance intact.
 13. **Pending — complete safe-cleanup impact inventory.** Resolve remaining project/recovery ownership, aliases, work lifetimes and cross-process limitations; fail closed on incomplete evidence.

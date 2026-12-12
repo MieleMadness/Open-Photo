@@ -6,7 +6,7 @@ Review baseline `8227f7bd2a600dcb32870cd98c5c521afcdfecbc` on `feature/people-fa
 
 | ✅ Verified | 🟡 Active | ⬜ Pending |
 | --- | --- | --- |
-| Roadmap 1–9 | Roadmap 10 · Windows GPU execution and fallback | Roadmap 11–20 · integration and release work |
+| Roadmap 1–8 | Roadmap 9 · local checks passed, in review | Roadmap 10–20 · Windows GPU, integration and release work |
 
 ## Review queue
 
@@ -139,7 +139,7 @@ The 29 focused OCR tests and 20 index/search tests passed (overlapping selection
 
 The Windows branch `integration/milestone-9-p0` passed 934 native tests with 24 ignored and 849 frontend tests across 90 files. The opt-in People probes and sign probe ran separately. Formatting, all-target Clippy with warnings denied, TypeScript and the Vite production build passed. Vite reported large chunks. The production logic is unchanged from `dbe1ed9a7`. The probe now times the full image processing call for both indexing and explicit rescans.
 
-[Independent group verification](AI_FACE_RESOLUTION_PROBE.md#december-12-2026--independent-windows-cpu-verification) and [park signs](AI_QUALITY_0_56_166.md#december-12-2026--independent-sign-checks) complete the local checks for #126. The next item, #127, needs actual provider traces. This machine reports an NVIDIA GeForce RTX 3060, driver 32.0.16.1088, DirectML.dll 1.15.4 and Rust ort 2.0.0-rc.15. Hardware presence alone says nothing about which nodes ran on the adapter. Keep unsupported-device fallback, installed tests, exact-head CI and packaging open.
+[Independent group verification](AI_FACE_RESOLUTION_PROBE.md#december-12-2026--independent-windows-cpu-verification) and [park signs](AI_QUALITY_0_56_166.md#december-12-2026--independent-sign-checks) complete the local checks for #126 at `1641089f1`. Review remains open. Item #127 depends on #126 and needs actual provider traces. This machine reports an NVIDIA GeForce RTX 3060, driver 32.0.16.1088, DirectML.dll 1.15.4 and Rust ort 2.0.0-rc.15. Hardware presence alone says nothing about which nodes ran on the adapter. Keep unsupported-device fallback, installed tests, exact-head CI and packaging open.
 
 ## Checkpoint procedure
 
