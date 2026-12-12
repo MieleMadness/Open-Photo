@@ -37,7 +37,7 @@ it("rescans just the selected photo and keeps the control busy through the respo
     root: photo.root,
     paths: [photo.path],
     device: photo.device,
-    rescan: {workspaceId: photo.workspaceId, sourceVersion: photo.sourceVersion},
+    rescan: {workspaceId: photo.workspaceId, sourceVersion: photo.sourceVersion, findAdditional: true},
   });
   await act(async () => finish({indexed_images: 1, faces: 5, errors: []}));
   expect(screen.getByRole("status").textContent).toContain("Found 5 faces");
@@ -49,7 +49,25 @@ it("explains why a rescan was skipped before refreshing People", async () => {
   vi.mocked(invoke).mockResolvedValue({indexed_images: 0, faces: 0, errors: []});
   render(<PeoplePhotoRescan {...photo} onRecovered={onRecovered} />);
   fireEvent.click(screen.getByRole("button", {name: "Rescan for faces"}));
-  await waitFor(() => expect(screen.getByRole("status").textContent).toContain("finds zero faces"));
+  await waitFor(() => expect(screen.getByRole("status").textContent).toContain("needs a current result"));
+  expect(onRecovered).not.toHaveBeenCalled();
+});
+
+it("reports only the additions to an indexed group and refreshes People once", async () => {
+  const onRecovered = vi.fn(async () => {});
+  vi.mocked(invoke).mockResolvedValueOnce({indexed_images: 1, existing_faces: 42, faces: 1, errors: []});
+  render(<PeoplePhotoRescan {...photo} onRecovered={onRecovered} />);
+  fireEvent.click(screen.getByRole("button", {name: "Rescan for faces"}));
+  await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Found 1 additional face."));
+  expect(onRecovered).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the existing group when a repeat scan finds no additions", async () => {
+  const onRecovered = vi.fn(async () => {});
+  vi.mocked(invoke).mockResolvedValueOnce({indexed_images: 1, existing_faces: 43, faces: 0, errors: []});
+  render(<PeoplePhotoRescan {...photo} onRecovered={onRecovered} />);
+  fireEvent.click(screen.getByRole("button", {name: "Rescan for faces"}));
+  await waitFor(() => expect(screen.getByRole("status").textContent).toContain("No additional faces found"));
   expect(onRecovered).not.toHaveBeenCalled();
 });
 

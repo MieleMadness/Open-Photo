@@ -13,6 +13,7 @@ type Props = {
 };
 type RescanResult = {
   indexed_images: number;
+  existing_faces: number;
   faces: number;
   errors: string[];
 };
@@ -37,16 +38,20 @@ export function PeoplePhotoRescan({root, path, workspaceId, sourceVersion, devic
         await flushSettings(["openphoto.activeWorkspace", "openphoto.workspaces", "openphoto.ai.optin"]);
         if (!mounted.current) return;
         const result = await invoke<RescanResult>("ai_index_faces_batch", {
-          root, paths: [path], device, rescan: {workspaceId, sourceVersion},
+          root, paths: [path], device, rescan: {workspaceId, sourceVersion, findAdditional: true},
         });
         if (result.errors.length) {
           setMessage(result.errors[0]);
         } else if (!result.indexed_images) {
-          setMessage("Rescan is available after People indexes this version of the photo and finds zero faces.");
+          setMessage("People needs a current result for this photo. Wait for indexing to finish and try again.");
         } else if (result.faces === 0) {
-          setMessage("No faces found in the higher-resolution scan.");
+          setMessage(result.existing_faces
+            ? "No additional faces found. Existing faces are unchanged."
+            : "No faces found in the higher-resolution scan.");
         } else {
-          setMessage(`Found ${result.faces} ${result.faces === 1 ? "face" : "faces"}. See the suggestions in People.`);
+          const noun = result.faces === 1 ? "face" : "faces";
+          const description = result.existing_faces ? "additional " + noun : noun;
+          setMessage(`Found ${result.faces} ${description}. See the suggestions in People.`);
           await onRecovered();
         }
       } catch (error) {

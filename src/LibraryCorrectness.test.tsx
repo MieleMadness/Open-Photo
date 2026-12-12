@@ -96,7 +96,7 @@ it("rescans the photo opened in the viewer using its own folder and source versi
   await dialog.findByText("No faces found in the higher-resolution scan.");
   expect(invoke).toHaveBeenCalledWith("ai_index_faces_batch", {
     root: B, paths: [B+"\\photo-0.jpg"], device: "auto",
-    rescan: {workspaceId: "library", sourceVersion: `source:${B}`},
+    rescan: {workspaceId: "library", sourceVersion: `source:${B}`, findAdditional: true},
   });
 });
 

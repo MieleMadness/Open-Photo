@@ -1,3 +1,7 @@
+## Unreleased — missing faces in group photos
+
+- **Rescan for faces** can now add missed faces to an indexed photo without replacing earlier detections or reviewed identities. The viewer reports how many new faces it found.
+
 ## Unreleased — distant group faces
 
 - Improve **Rescan for faces** on photos previously indexed with zero faces. A second pass checks uncertain detections while preserving high-confidence results. Background indexing stays unchanged.

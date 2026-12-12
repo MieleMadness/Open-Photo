@@ -14,6 +14,7 @@ use std::{
 
 const DETECTOR_SIZE: usize = 320;
 const RECOVERY_SIZE: usize = 640;
+const GROUP_RESCAN_SIZE: usize = 960;
 const RESCAN_DETAIL_SIZE: usize = 1600;
 const EMBED_SIZE: usize = 112;
 const FACE_SCORE_THRESHOLD: f32 = 0.65;
@@ -32,7 +33,7 @@ const ARCFACE_TEMPLATE: [[f64; 2]; 5] = [
     [70.7299, 92.2041],
 ];
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 pub struct FaceDetection {
     pub(crate) x: f32,
     pub(crate) y: f32,
@@ -50,14 +51,17 @@ pub struct FaceIndexResult {
     skipped_images: usize,
     failed_images: usize,
     faces: usize,
+    existing_faces: usize,
     errors: Vec<String>,
 }
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct EmptyPhotoRescan {
+pub struct PhotoRescan {
     workspace_id: String,
     source_version: String,
+    #[serde(default)]
+    find_additional: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -392,6 +396,34 @@ fn detect_empty_rescan(
     Ok(faces)
 }
 
+// Existing boxes may already belong to reviewed people. Only propose new,
+// high-confidence locations independently visible at both resolutions.
+fn detect_additional_faces(
+    existing: &[FaceDetection],
+    mut detect: impl FnMut(usize) -> Result<Vec<FaceDetection>, String>,
+    mut check: impl FnMut(WorkCheckpoint) -> Result<(), String>,
+) -> Result<Vec<FaceDetection>, String> {
+    let detail = detect(GROUP_RESCAN_SIZE)?;
+    let candidates: Vec<_> = recovery_candidates(existing, &detail).collect();
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    check(WorkCheckpoint::DetectionRecovery)?;
+    let mut confirmations = detect(RECOVERY_SIZE)?;
+    confirmations.retain(|face| existing.iter().all(|old| iou(old, face) < NMS_THRESHOLD));
+    Ok(candidates
+        .into_iter()
+        .filter_map(|face| {
+            let index = confirmations
+                .iter()
+                .position(|other| iou(other, face) >= NMS_THRESHOLD)?;
+            confirmations.swap_remove(index);
+            Some(face.clone())
+        })
+        .take(MAX_DETECTIONS.saturating_sub(existing.len()))
+        .collect())
+}
+
 fn detect_faces_at_size(
     session: &mut Session,
     image: &image::DynamicImage,
@@ -645,14 +677,14 @@ fn process_image(
     root: &str,
     path: &str,
 ) -> Result<(i64, Vec<FaceRecord>), String> {
-    process_image_checked(detector, embedder, root, path, false, |_| Ok(()))
+    process_image_checked(detector, embedder, root, path, None, |_| Ok(()))
 }
 fn process_image_checked(
     detector: &mut Session,
     embedder: &mut Session,
     root: &str,
     path: &str,
-    retry_empty: bool,
+    rescan: Option<&[FaceDetection]>,
     mut check: impl FnMut(WorkCheckpoint) -> Result<(), String>,
 ) -> Result<(i64, Vec<FaceRecord>), String> {
     check(WorkCheckpoint::Decode)?;
@@ -661,13 +693,17 @@ fn process_image_checked(
     let image = crate::image_decode::decode(&source)?;
     check(WorkCheckpoint::Detection)?;
     let rgb = image.to_rgb8();
-    let detections = if retry_empty {
-        detect_empty_rescan(
+    let detections = match rescan {
+        Some([]) => detect_empty_rescan(
             |size| detect_faces_at_size(detector, &image, size),
             &mut check,
-        )?
-    } else {
-        detect_faces(detector, &image, &mut check)?
+        )?,
+        Some(existing) => detect_additional_faces(
+            existing,
+            |size| detect_faces_at_size(detector, &image, size),
+            &mut check,
+        )?,
+        None => detect_faces(detector, &image, &mut check)?,
     };
     check(WorkCheckpoint::DetectionFinished)?;
     let faces = crate::ai_runtime::collect_checked(detections, &mut check, |detection| {
@@ -750,6 +786,47 @@ fn current_face_count(
     .map_err(|e| e.to_string())
 }
 
+// Read only the geometry needed for duplicate suppression. Keep saved vectors
+// and their identity links in SQLite throughout the operation.
+fn saved_detections(
+    db: &Connection,
+    root: &str,
+    path: &str,
+    count: usize,
+) -> Result<Vec<FaceDetection>, String> {
+    let mut statement = db
+        .prepare(
+            "SELECT face_index,x,y,width,height,score,landmarks FROM face_embeddings
+         WHERE root=?1 AND path=?2 ORDER BY face_index LIMIT ?3",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut rows = statement
+        .query(params![root, path, MAX_DETECTIONS + 1])
+        .map_err(|e| e.to_string())?;
+    let mut faces = Vec::new();
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        if row.get::<_, usize>(0).map_err(|e| e.to_string())? != faces.len() {
+            return Err("The saved face indices are inconsistent".into());
+        }
+        let coordinates = |index: usize| row.get::<_, f32>(index).map_err(|e| e.to_string());
+        let bytes: Vec<u8> = row.get(6).map_err(|e| e.to_string())?;
+        faces.push(FaceDetection {
+            x: coordinates(1)?,
+            y: coordinates(2)?,
+            width: coordinates(3)?,
+            height: coordinates(4)?,
+            score: coordinates(5)?,
+            landmarks: decode_f32(&bytes)?
+                .try_into()
+                .map_err(|_| "Invalid saved face landmarks")?,
+        });
+    }
+    if faces.len() != count {
+        return Err("The saved face count changed. Please retry the scan.".into());
+    }
+    Ok(faces)
+}
+
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)] // Publication includes the captured source version.
 fn store_faces(
@@ -801,9 +878,10 @@ impl FacePublication<'_> {
         self.stage_in(db.transaction().map_err(|e| e.to_string())?)
     }
 
-    fn stage_empty_retry<'db>(
+    fn stage_rescan<'db>(
         &self,
         db: &'db mut Connection,
+        existing: &[FaceDetection],
     ) -> Result<Option<PreparedFacePublication<'db>>, String> {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -816,16 +894,38 @@ impl FacePublication<'_> {
             self.detector_key,
             self.embedder_key,
             self.version,
-        )? != Some(0)
+        )? != Some(existing.len())
+            || saved_detections(&tx, self.root, self.path, existing.len())? != existing
         {
             return Ok(None);
         }
-        self.stage_in(tx).map(Some)
+        if self.faces.is_empty() {
+            crate::source_version::verify(self.root, self.path, self.version)?;
+            return Ok(Some(PreparedFacePublication { transaction: tx }));
+        }
+        if existing.len() + self.faces.len() > MAX_DETECTIONS {
+            return Err("Too many faces in one photo".into());
+        }
+        self.insert_in(tx, existing.len()).map(Some)
     }
 
     fn stage_in<'db>(
         &self,
         transaction: Transaction<'db>,
+    ) -> Result<PreparedFacePublication<'db>, String> {
+        transaction
+            .execute(
+                "DELETE FROM face_embeddings WHERE root=?1 AND path=?2",
+                params![self.root, self.path],
+            )
+            .map_err(|e| e.to_string())?;
+        self.insert_in(transaction, 0)
+    }
+
+    fn insert_in<'db>(
+        &self,
+        transaction: Transaction<'db>,
+        offset: usize,
     ) -> Result<PreparedFacePublication<'db>, String> {
         let Self {
             root,
@@ -836,12 +936,6 @@ impl FacePublication<'_> {
             faces,
             version,
         } = *self;
-        transaction
-            .execute(
-                "DELETE FROM face_embeddings WHERE root=?1 AND path=?2",
-                params![root, path],
-            )
-            .map_err(|e| e.to_string())?;
         for (face_index, face) in faces.iter().enumerate() {
             transaction
                 .execute(
@@ -852,7 +946,7 @@ impl FacePublication<'_> {
                     params![
                         root,
                         path,
-                        face_index as i64,
+                        (offset + face_index) as i64,
                         modified,
                         detector_key,
                         embedder_key,
@@ -883,7 +977,7 @@ impl FacePublication<'_> {
                 modified,
                 detector_key,
                 embedder_key,
-                faces.len() as i64
+                (offset + faces.len()) as i64
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -901,7 +995,7 @@ fn index_batch_blocking(
     device: Option<String>,
     batch: crate::ai_batch::Batch,
     workspace: String,
-    expected_empty_source_version: Option<String>,
+    rescan: Option<PhotoRescan>,
 ) -> Result<FaceIndexResult, String> {
     use crate::ai_index::{ManualBatchPolicy, ManualImage};
     let mut result = FaceIndexResult {
@@ -911,6 +1005,7 @@ fn index_batch_blocking(
         skipped_images: 0,
         failed_images: 0,
         faces: 0,
+        existing_faces: 0,
         errors: Vec::new(),
     };
     let Some((_residency, startup)) = batch.start() else {
@@ -964,9 +1059,9 @@ fn index_batch_blocking(
                 continue;
             }
         };
-        if expected_empty_source_version
+        if rescan
             .as_ref()
-            .is_some_and(|expected| expected != &version)
+            .is_some_and(|request| request.source_version != version)
         {
             result.failed_images += 1;
             result
@@ -974,8 +1069,7 @@ fn index_batch_blocking(
                 .push("Source changed; Sync the library before rescanning for faces".into());
             continue;
         }
-        let retry_empty = expected_empty_source_version.is_some();
-        match current_face_count(
+        let current = match current_face_count(
             &db,
             &root,
             &path,
@@ -984,30 +1078,42 @@ fn index_batch_blocking(
             &embedder_key,
             &version,
         ) {
-            Ok(count)
-                if if retry_empty {
-                    count != Some(0)
-                } else {
-                    count.is_some()
-                } =>
-            {
-                result.skipped_images += 1;
-                continue;
-            }
-            Ok(_) => {}
+            Ok(count) => count,
             Err(error) => {
                 result.failed_images += 1;
                 result.errors.push(format!("{path}: {error}"));
                 continue;
             }
-        }
+        };
+        let existing = match (&rescan, current) {
+            (None, None) => None,
+            (Some(request), Some(count)) if count == 0 || request.find_additional => {
+                if count >= MAX_DETECTIONS {
+                    result.failed_images += 1;
+                    result.errors.push(format!("People already reached the limit of {MAX_DETECTIONS} faces for this photo."));
+                    continue;
+                }
+                match saved_detections(&db, &root, &path, count) {
+                    Ok(faces) => Some(faces),
+                    Err(error) => {
+                        result.failed_images += 1;
+                        result.errors.push(error);
+                        continue;
+                    }
+                }
+            }
+            _ => {
+                result.skipped_images += 1;
+                continue;
+            }
+        };
 
         match process_image_checked(
             &mut detector,
             &mut embedder,
             &root,
             &path,
-            retry_empty,
+            existing.as_deref(),
             |_| Ok(()),
         ) {
             Ok((processed_modified, faces)) => {
@@ -1020,8 +1126,8 @@ fn index_batch_blocking(
                     faces: &faces,
                     version: &version,
                 };
-                let staged = if retry_empty {
-                    update.stage_empty_retry(&mut db)
+                let staged = if let Some(prior) = &existing {
+                    update.stage_rescan(&mut db, prior)
                 } else {
                     update.stage(&mut db).map(Some)
                 };
@@ -1033,6 +1139,7 @@ fn index_batch_blocking(
                     Ok(Some(())) => {
                         result.indexed_images += 1;
                         result.faces += faces.len();
+                        result.existing_faces += existing.as_ref().map_or(0, Vec::len);
                     }
                     Ok(None) => result.skipped_images += 1,
                     Err(error) => {
@@ -1057,7 +1164,7 @@ pub async fn ai_index_faces_batch(
     paths: Vec<String>,
     device: Option<String>,
     job_id: Option<String>,
-    rescan: Option<EmptyPhotoRescan>,
+    rescan: Option<PhotoRescan>,
 ) -> Result<FaceIndexResult, String> {
     crate::ai_runtime::normalized_device(device.as_deref())?;
     let batch = crate::ai_batch::Batch::claim(job_id.as_deref())?;
@@ -1075,9 +1182,8 @@ pub async fn ai_index_faces_batch(
             return Err("The active workspace changed before the rescan".into());
         }
     }
-    let source_version = rescan.map(|request| request.source_version);
     tauri::async_runtime::spawn_blocking(move || {
-        index_batch_blocking(root, paths, device, batch, workspace, source_version)
+        index_batch_blocking(root, paths, device, batch, workspace, rescan)
     })
     .await
     .map_err(|e| format!("People indexing worker failed: {e}"))?
@@ -1446,7 +1552,7 @@ impl IndexWorker {
             return Ok(true);
         }
         let (processed, records) =
-            process_image_checked(&mut self.first, &mut self.second, root, path, false, |_| {
+            process_image_checked(&mut self.first, &mut self.second, root, path, None, |_| {
                 fence.check()
             })?;
         if fence.cancelled() {
@@ -1618,6 +1724,56 @@ mod tests {
     }
 
     #[test]
+    fn group_rescan_requires_distinct_confirmed_additions() {
+        let old = [candidate(0., 0.9)];
+        let result = detect_additional_faces(
+            &old,
+            |size| {
+                Ok(if size == GROUP_RESCAN_SIZE {
+                    vec![
+                        candidate(1., 0.95),
+                        candidate(40., 0.90),
+                        candidate(80., 0.79),
+                        candidate(120., 0.85),
+                    ]
+                } else {
+                    assert_eq!(size, RECOVERY_SIZE);
+                    vec![
+                        candidate(0., 0.93),
+                        candidate(41., 0.71),
+                        candidate(80., 0.85),
+                    ]
+                })
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].x, 40.);
+        let none = detect_additional_faces(
+            &old,
+            |size| {
+                assert_eq!(size, GROUP_RESCAN_SIZE);
+                Ok(vec![candidate(1., 0.95)])
+            },
+            |_| panic!("no new locations to confirm"),
+        )
+        .unwrap();
+        assert!(none.is_empty());
+        let cancelled = detect_additional_faces(
+            &old,
+            |size| {
+                assert_eq!(size, GROUP_RESCAN_SIZE);
+                Ok(vec![candidate(40., 0.95)])
+            },
+            |_| Err("cancelled".into()),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(cancelled, "cancelled");
+    }
+
+    #[test]
     fn cancelled_recovery_stops_before_the_second_detector_pass() {
         let error = detect_with_recovery(
             |size| {
@@ -1721,7 +1877,7 @@ mod tests {
             &mut second,
             folder.to_str().unwrap(),
             file.to_str().unwrap(),
-            false,
+            None,
             |point| {
                 points.push(point);
                 if point == WorkCheckpoint::DetectionFinished {

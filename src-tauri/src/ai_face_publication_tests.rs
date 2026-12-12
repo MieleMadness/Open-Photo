@@ -95,6 +95,86 @@ pub(super) fn probe_reviewed_reindex(
     Ok(reviewed.len())
 }
 
+pub(super) fn probe_group_append(
+    root: &Path,
+    path: &Path,
+    embedder_key: &str,
+    rgb: &RgbImage,
+    embedder: &mut Session,
+    existing: &[FaceDetection],
+    additions: &[FaceRecord],
+) -> Result<usize, String> {
+    let root = root.to_str().unwrap();
+    let modified = modified_unix(path)?;
+    let path = path.to_str().unwrap();
+    let version = crate::source_version::capture(root, path)?;
+    let mut db = Connection::open_in_memory().unwrap();
+    initialize_database(&db)?;
+    let mut original = Vec::new();
+    for detection in existing {
+        original.push(FaceRecord {
+            detection: detection.clone(),
+            embedding: face_embedding(embedder, &aligned_crop(rgb, detection)?)?,
+        });
+    }
+    store_faces(
+        &mut db,
+        root,
+        path,
+        modified,
+        "current",
+        embedder_key,
+        &original,
+        &version,
+    )?;
+    for (index, record) in original.iter().enumerate() {
+        let key = face_key(embedder_key, &encode_f32(&record.embedding));
+        let person = format!("reviewed-{index}");
+        db.execute("INSERT INTO people VALUES(?1,?1)", [&person])
+            .unwrap();
+        db.execute(
+            "INSERT INTO person_faces VALUES(?1,?2)",
+            params![key, person],
+        )
+        .unwrap();
+    }
+    let before = saved_detections(&db, root, path, existing.len())?;
+    let update = FacePublication {
+        root,
+        path,
+        modified,
+        detector_key: "current",
+        embedder_key,
+        faces: additions,
+        version: &version,
+    };
+    update.stage_rescan(&mut db, &before)?.unwrap().commit()?;
+    assert!(update.stage_rescan(&mut db, &before)?.is_none());
+    let count = original.len() + additions.len();
+    let saved = saved_detections(&db, root, path, count)?;
+    assert!(saved.starts_with(existing));
+    assert_eq!(
+        current_face_count(&db, root, path, modified, "current", embedder_key, &version)?,
+        Some(count)
+    );
+    for (index, record) in original.iter().enumerate() {
+        let bytes: Vec<u8> = db
+            .query_row(
+                "SELECT vector FROM face_embeddings WHERE face_index=?1",
+                [index],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(bytes, encode_f32(&record.embedding));
+        let person = format!("reviewed-{index}");
+        assert_eq!(
+            person_for_face(&db, &face_key(embedder_key, &bytes))?,
+            Some((person.clone(), person))
+        );
+    }
+    Ok(original.len())
+}
+
 fn face(index: usize) -> FaceRecord {
     let mut embedding = vec![0.; 128];
     embedding[index] = 1.;
@@ -246,7 +326,7 @@ fn empty_rescan_only_replaces_a_current_zero_face_result() {
         faces: &fixture.records,
         version: &fixture.version,
     };
-    assert!(update.stage_empty_retry(&mut fixture.db).unwrap().is_none());
+    assert!(update.stage_rescan(&mut fixture.db, &[]).unwrap().is_none());
     fixture.assert_preserved();
     store_faces(
         &mut fixture.db,
@@ -260,12 +340,12 @@ fn empty_rescan_only_replaces_a_current_zero_face_result() {
     )
     .unwrap();
     update
-        .stage_empty_retry(&mut fixture.db)
+        .stage_rescan(&mut fixture.db, &[])
         .unwrap()
         .unwrap()
         .commit()
         .unwrap();
-    assert!(update.stage_empty_retry(&mut fixture.db).unwrap().is_none());
+    assert!(update.stage_rescan(&mut fixture.db, &[]).unwrap().is_none());
     assert_eq!(
         current_face_count(
             &fixture.db,
@@ -492,5 +572,67 @@ fn valid_no_face_result_clears_cache_but_preserves_reviewed_identity() {
         &fixture.version
     )
     .unwrap());
+    fixture.assert_reviewed_identity_preserved();
+}
+
+#[test]
+fn group_rescan_does_not_replace_an_existing_face_or_publish_against_changed_rows() {
+    let mut fixture = Fixture::new();
+    let mut added = face(1);
+    added.detection.x = 120.;
+    store_faces(
+        &mut fixture.db,
+        &fixture.root,
+        &fixture.path,
+        20,
+        "new-detector",
+        "old",
+        &[face(0)],
+        &fixture.version,
+    )
+    .unwrap();
+    let existing = saved_detections(&fixture.db, &fixture.root, &fixture.path, 1).unwrap();
+    let update = FacePublication {
+        root: &fixture.root,
+        path: &fixture.path,
+        modified: 20,
+        detector_key: "new-detector",
+        embedder_key: "old",
+        faces: std::slice::from_ref(&added),
+        version: &fixture.version,
+    };
+    let before = embedding_snapshot(&fixture.db);
+    drop(
+        update
+            .stage_rescan(&mut fixture.db, &existing)
+            .unwrap()
+            .unwrap(),
+    );
+    assert_eq!(before, embedding_snapshot(&fixture.db));
+    fixture
+        .db
+        .execute("UPDATE face_embeddings SET x=x+5", [])
+        .unwrap();
+    assert!(update
+        .stage_rescan(&mut fixture.db, &existing)
+        .unwrap()
+        .is_none());
+    fixture
+        .db
+        .execute("UPDATE face_embeddings SET x=x-5", [])
+        .unwrap();
+    update
+        .stage_rescan(&mut fixture.db, &existing)
+        .unwrap()
+        .unwrap()
+        .commit()
+        .unwrap();
+    assert!(update
+        .stage_rescan(&mut fixture.db, &existing)
+        .unwrap()
+        .is_none());
+    let after = saved_detections(&fixture.db, &fixture.root, &fixture.path, 2).unwrap();
+    assert!(after.starts_with(&existing));
+    assert!(after[1] == added.detection);
     fixture.assert_reviewed_identity_preserved();
 }

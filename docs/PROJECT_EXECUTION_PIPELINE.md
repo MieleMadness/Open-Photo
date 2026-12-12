@@ -15,7 +15,7 @@ Review baseline `8227f7bd2a600dcb32870cd98c5c521afcdfecbc` on `feature/people-fa
 | [OP-01](#op-01--people-status-counts-an-old-source) | P2 | Implemented locally | Bind People status totals to the current source version. |
 | [OP-02](#op-02--ai-failure-list-includes-an-old-source) | P2 | Implemented locally | Apply the same source-version rule to AI failure rows and their total. |
 | [OP-03](#op-03--indexed-text-matching-normalizes-differently) | P2 | Verified in the December 5 combined checkpoint | Native People and OCR use the frontend normalization contract. |
-| [OP-04](#op-04--distant-face-recovery-and-reviewed-links) | Item 9 | Weak-box recovery and explicit rescan implemented locally | Verify broader difficult-photo coverage and installed interaction. |
+| [OP-04](#op-04--distant-face-recovery-and-reviewed-links) | Item 9 | Weak-box recovery, empty-result retries and [append-only group rescans](AI_FACE_RESOLUTION_PROBE.md#december-11-2026--append-missing-faces-to-an-indexed-group) implemented locally | Verify broader difficult-photo coverage and installed interaction. |
 | [OP-05](#op-05--measure-repeated-search-scope-work) | Improvement | Profiled and optimized on the local search branch | Cancellation, normalization reuse, and prepared insert verified on a 10,000-row synthetic index. |
 
 Start with OP-01 and OP-02 in one focused checkpoint. Both concern freshness of displayed index state and use the same fixture pattern, with separate regression assertions. OP-03 can proceed independently if it stays in the search code. OP-04 shares `ai_faces.rs` with OP-01, so sequence edits to that file or reconcile the overlap before integration. OP-05 can gather measurements independently.

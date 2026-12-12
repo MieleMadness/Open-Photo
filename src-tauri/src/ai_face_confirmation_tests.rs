@@ -81,7 +81,7 @@ pub(crate) fn quality_report(
                 &mut embedder,
                 root.to_str().ok_or("Invalid fixture root")?,
                 path.to_str().ok_or("Invalid fixture path")?,
-                true,
+                Some(&[]),
                 |_| Ok(()),
             )?;
             let elapsed = started.elapsed().as_micros();
@@ -138,8 +138,40 @@ pub(crate) fn quality_report(
                 recovered,
             )?)
         };
+        let partial_rescan = if !output.is_empty() && output.len() < MAX_DETECTIONS {
+            let started = Instant::now();
+            let (_, records) = process_image_checked(
+                &mut detector,
+                &mut embedder,
+                root.to_str().ok_or("Invalid fixture root")?,
+                path.to_str().ok_or("Invalid fixture path")?,
+                Some(&output),
+                |_| Ok(()),
+            )?;
+            let elapsed = started.elapsed().as_micros();
+            let preserved = if records.is_empty() {
+                None
+            } else {
+                Some(super::publication_tests::probe_group_append(
+                    root,
+                    &path,
+                    &embedder_key,
+                    &rgb,
+                    &mut embedder,
+                    &output,
+                    &records,
+                )?)
+            };
+            Some(serde_json::json!({
+                "added": records.iter().map(|record| &record.detection).collect::<Vec<_>>(),
+                "micros": elapsed,
+                "reviewedPreserved": preserved,
+            }))
+        } else {
+            None
+        };
         observations.push(serde_json::json!({
-            "id": fixture.id,
+            "id": fixture.id, "groupRescan": partial_rescan,
             "expectedFaces": fixture.expected_faces.unwrap_or(usize::from(fixture.subject.is_some())),
             "primary": primary,
             "higher": higher,

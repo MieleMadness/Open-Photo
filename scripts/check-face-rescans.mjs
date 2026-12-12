@@ -1,10 +1,19 @@
-// Offline regression check for the three Windows face_resolution_confirmation_probe reports.
+// Offline regression check for the Windows face_resolution_confirmation_probe reports.
 // Approximate face centers were checked on the four existing zero-result group fixtures.
 // Coordinates for the field team use the 1500px-wide review image, scaled to source pixels.
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 
 const centers = {
+  "ascan-1996": [
+    [830,376], [930,410], [1120,385], [1211,430], [1367,405], [1540,416], [1715,356],
+    [1875,372], [2070,369], [2240,374], [2446,385], [2652,444], [2817,423], [3005,414],
+    [3210,372], [238,600], [352,541], [572,552], [702,562], [886,613], [1135,552],
+    [1380,564], [1610,638], [1890,529], [2160,600], [2424,546], [2642,617], [2816,558],
+    [3040,586], [3222,492], [3475,627], [458,810], [715,861], [980,876], [1208,856],
+    [1466,845], [1717,828], [1991,862], [2250,864], [2517,899], [2785,876], [3080,904],
+    [3389,891],
+  ],
   "field-team": [
     [123,365], [173,330], [237,334], [305,340], [370,359], [421,358], [451,355],
     [488,375], [526,372], [574,385], [609,370], [658,386], [694,346], [750,384],
@@ -21,6 +30,9 @@ const manifests = new Set([
   "b8438083be587f82274439bb3d9fe0a3b0573abfb1fcc7c57219b3b157424cec",
   "2e40757e6d35bd1c08dd822a1061d03cd7523fe4dc8f12e6e4477db287214bbf",
 ]);
+// The optional fourth report enables the partial-group and duplicate checks.
+const includeGroups = process.argv.length === 6;
+if (includeGroups) manifests.add("d8c049c9daa8d2840de0132df555f4c3a5683a759d165d922f599e13989a3fa7");
 const seen = new Set();
 let negatives = 0;
 let matched = 0;
@@ -28,14 +40,30 @@ for (const path of process.argv.slice(2)) {
   const report = JSON.parse(readFileSync(path, "utf8"));
   assert.ok(manifests.delete(report.fixtureSha256), `Unexpected or duplicate manifest in ${path}`);
   for (const row of report.result.observations) {
-    const {id, emptyRescanDetections: boxes} = row;
+    const {id, groupRescan} = row;
     assert.ok(!seen.has(id), `Repeated fixture ${id}`);
     seen.add(id);
+    if (includeGroups && row.productionFaces > 0) {
+      assert.ok(Array.isArray(groupRescan?.added), `Rerun the group rescan probe for ${id}`);
+      assert.equal(row.productionFaces + groupRescan.added.length, row.expectedFaces, id);
+      if (id !== "ascan-1996") assert.equal(groupRescan.added.length, 0, id);
+    }
     if (row.expectedFaces !== 0 && !Object.hasOwn(centers, id)) continue;
     const points = centers[id] ?? [];
     assert.equal(row.expectedFaces, points.length, id);
-    assert.equal(row.productionFaces, 0, `Review changed rescan eligibility for ${id}`);
-    assert.equal(row.emptyRescanFaces, points.length, id);
+    let boxes = row.emptyRescanDetections;
+    if (id === "ascan-1996") {
+      assert.equal(row.productionFaces, 42, id);
+      assert.equal(groupRescan.reviewedPreserved, 42, id);
+      boxes = [
+        ...row.keptPrimaryIndices.map(index => row.primary[index]),
+        ...row.recovered,
+        ...groupRescan.added,
+      ];
+    } else {
+      assert.equal(row.productionFaces, 0, id);
+      assert.equal(row.emptyRescanFaces, points.length, id);
+    }
     assert.equal(boxes.length, points.length, id);
     if (!points.length) negatives++;
     const used = new Set();
@@ -50,7 +78,7 @@ for (const path of process.argv.slice(2)) {
   }
 }
 assert.equal(manifests.size, 0, "Supply the confirmation, NASA and recovery holdout reports");
-assert.equal(seen.size, 44);
-assert.equal(negatives, 18);
-assert.equal(matched, 42);
+assert.equal(seen.size, includeGroups ? 54 : 44);
+assert.equal(negatives, includeGroups ? 27 : 18);
+assert.equal(matched, includeGroups ? 85 : 42);
 console.log(`${matched} distinct face locations matched, ${negatives} negative controls stayed empty`);
