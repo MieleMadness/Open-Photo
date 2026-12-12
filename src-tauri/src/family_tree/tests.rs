@@ -338,3 +338,222 @@ fn file_backed_snapshot_includes_committed_wal_rows_only() {
     std::fs::remove_file(live).unwrap();
     std::fs::remove_dir(directory).unwrap();
 }
+
+#[test]
+fn migration_accepts_the_same_schema_with_windows_or_unix_line_endings() {
+    let settings = settings();
+    for newline in ["\r\n", "\n"] {
+        let mut db = Connection::open_in_memory().unwrap();
+        let ddl = include_str!("schema.sql")
+            .replace("\r\n", "\n")
+            .replace('\n', newline);
+        db.execute_batch(&ddl).unwrap();
+        db.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        db.pragma_update(None, "user_version", 1).unwrap();
+        db.execute_batch(
+            "INSERT INTO family_owner VALUES(1,'one');
+            INSERT INTO datasets VALUES('original','Original');",
+        )
+        .unwrap();
+        migrate(&mut db, &settings).unwrap();
+        create_person(&mut db, &settings, "original", "Avery").unwrap();
+        migrate(&mut db, &settings).unwrap();
+    }
+}
+
+#[test]
+fn snapshot_destinations_must_not_reuse_sqlite_recovery_files() {
+    let settings = settings();
+    let mut db = Connection::open_in_memory().unwrap();
+    migrate(&mut db, &settings).unwrap();
+    let directory = std::env::temp_dir().join(format!(
+        "open-photo-family-recovery-{}",
+        crate::video_project::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let backup = directory.join("source.sqlite");
+    snapshot::backup(&db, &settings, &backup).unwrap();
+    let output = directory.join("new.sqlite");
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let sidecar = directory.join(format!("new.sqlite{suffix}"));
+        std::fs::write(&sidecar, b"pending recovery").unwrap();
+        assert!(snapshot::backup(&db, &settings, &output).is_err());
+        assert!(snapshot::restore(&backup, &settings, &output).is_err());
+        assert!(!output.exists());
+        assert_eq!(std::fs::read(&sidecar).unwrap(), b"pending recovery");
+        std::fs::remove_file(sidecar).unwrap();
+    }
+    for name in ["db.sqlite-WAL", "db.sqlite-shm", "db.sqlite-journal"] {
+        let sidecar = directory.join(name);
+        assert!(snapshot::backup(&db, &settings, &sidecar).is_err());
+        assert!(snapshot::restore(&backup, &settings, &sidecar).is_err());
+        assert!(!sidecar.exists());
+    }
+    std::fs::remove_file(backup).unwrap();
+    std::fs::remove_dir(directory).unwrap();
+}
+
+#[test]
+fn restore_requires_a_standalone_snapshot() {
+    let settings = settings();
+    let mut db = Connection::open_in_memory().unwrap();
+    migrate(&mut db, &settings).unwrap();
+    let directory = std::env::temp_dir().join(format!(
+        "open-photo-family-standalone-{}",
+        crate::video_project::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let backup = directory.join("backup.sqlite");
+    snapshot::backup(&db, &settings, &backup).unwrap();
+    let bytes = std::fs::read(&backup).unwrap();
+    let output = directory.join("restore.sqlite");
+    for suffix in ["-shm", "-wal", "-journal"] {
+        let sidecar = directory.join(format!("backup.sqlite{suffix}"));
+        std::fs::write(&sidecar, b"pending recovery").unwrap();
+        assert!(snapshot::restore(&backup, &settings, &output).is_err());
+        assert!(!output.exists());
+        assert_eq!(std::fs::read(&sidecar).unwrap(), b"pending recovery");
+        assert_eq!(std::fs::read(&backup).unwrap(), bytes);
+        std::fs::remove_file(sidecar).unwrap();
+    }
+    snapshot::restore(&backup, &settings, &output).unwrap();
+    std::fs::remove_file(output).unwrap();
+    std::fs::remove_file(backup).unwrap();
+    std::fs::remove_dir(directory).unwrap();
+}
+
+#[test]
+fn restore_does_not_open_a_wal_database_as_a_portable_snapshot() {
+    let settings = settings();
+    let directory = std::env::temp_dir().join(format!(
+        "open-photo-family-wal-{}",
+        crate::video_project::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let live = directory.join("live.sqlite");
+    let output = directory.join("restored.sqlite");
+    let mut db = Connection::open(&live).unwrap();
+    migrate(&mut db, &settings).unwrap();
+    db.pragma_update(None, "journal_mode", "WAL").unwrap();
+    create_dataset(&mut db, &settings, "Live data").unwrap();
+    drop(db);
+    let bytes = std::fs::read(&live).unwrap();
+    assert!(snapshot::restore(&live, &settings, &output).is_err());
+    assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
+    assert_eq!(std::fs::read(&live).unwrap(), bytes);
+    std::fs::remove_file(live).unwrap();
+    std::fs::remove_dir(directory).unwrap();
+}
+
+// Stage in the parent and run a competing process to completion before
+// publication. The ordering is deterministic even on a slow filesystem.
+#[test]
+fn competing_restore_process() {
+    let Some(folder) = std::env::var_os("OPENPHOTO_FAMILY_RESTORE_FIXTURE") else {
+        return;
+    };
+    let directory = std::path::PathBuf::from(folder);
+    assert_eq!(directory.parent(), Some(std::env::temp_dir().as_path()));
+    assert!(directory
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .starts_with("open-photo-family-race-"));
+    let settings = Connection::open_with_flags(
+        directory.join("settings.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )
+    .unwrap();
+    match std::env::var("OPENPHOTO_FAMILY_RESTORE_STEP")
+        .unwrap()
+        .as_str()
+    {
+        "publish" => {
+            snapshot::restore(
+                &directory.join("new.sqlite"),
+                &settings,
+                &directory.join("winner.sqlite"),
+            )
+            .unwrap();
+            std::fs::File::create_new(directory.join("pending.sqlite-journal")).unwrap();
+        }
+        "switch" => {
+            switch(&settings, "two");
+            switch(&settings, "one");
+        }
+        _ => panic!("Unknown test step"),
+    }
+}
+
+#[test]
+fn restore_rechecks_workspace_and_destination_after_another_process_commits() {
+    let directory = std::env::temp_dir().join(format!(
+        "open-photo-family-race-{}",
+        crate::video_project::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let settings = Connection::open(directory.join("settings.sqlite")).unwrap();
+    seed_settings(&settings);
+    let run = |step: &str| {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "family_tree::tests::competing_restore_process"])
+            .env("OPENPHOTO_FAMILY_RESTORE_FIXTURE", &directory)
+            .env("OPENPHOTO_FAMILY_RESTORE_STEP", step)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    let old = directory.join("old.sqlite");
+    let new = directory.join("new.sqlite");
+    let mut db = Connection::open_in_memory().unwrap();
+    migrate(&mut db, &settings).unwrap();
+    let dataset = create_dataset(&mut db, &settings, "Before").unwrap();
+    snapshot::backup(&db, &settings, &old).unwrap();
+    let person = create_person(&mut db, &settings, &dataset, "Avery").unwrap();
+    snapshot::backup(&db, &settings, &new).unwrap();
+
+    let winner = directory.join("winner.sqlite");
+    let pending = directory.join("pending.sqlite");
+    let stale = snapshot::stage_restore(&old, &settings, &winner).unwrap();
+    let interrupted = snapshot::stage_restore(&old, &settings, &pending).unwrap();
+    run("publish");
+    let winner_bytes = std::fs::read(&winner).unwrap();
+    assert!(stale.publish().is_err());
+    assert_eq!(std::fs::read(&winner).unwrap(), winner_bytes);
+    assert!(interrupted.publish().is_err());
+    assert!(!pending.exists());
+    let journal = directory.join("pending.sqlite-journal");
+    assert!(journal.exists());
+    let restored =
+        Connection::open_with_flags(&winner, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let id: String = restored
+        .query_row(
+            "SELECT id FROM persons WHERE dataset_id=?1",
+            [&dataset],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(id, person);
+    drop(restored);
+
+    let other = directory.join("stale.sqlite");
+    let stale = snapshot::stage_restore(&old, &settings, &other).unwrap();
+    run("switch");
+    assert!(stale.publish().is_err());
+    assert!(!other.exists());
+    snapshot::restore(&old, &settings, &other).unwrap();
+    drop(settings);
+    for path in [
+        old,
+        new,
+        winner,
+        journal,
+        other,
+        directory.join("settings.sqlite"),
+    ] {
+        std::fs::remove_file(path).unwrap();
+    }
+    std::fs::remove_dir(directory).unwrap();
+}

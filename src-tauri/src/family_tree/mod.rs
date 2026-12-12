@@ -129,7 +129,15 @@ fn schema(db: &Connection) -> rusqlite::Result<Vec<SchemaEntry>> {
     let mut statement =
         db.prepare("SELECT type,name,tbl_name,sql FROM main.sqlite_schema ORDER BY type,name")?;
     let rows = statement.query_map([], |row| {
-        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        // SQLite preserves line endings from the build's schema.sql in the
+        // stored DDL. Compare the exact schema apart from CRLF vs LF.
+        let sql: Option<String> = row.get(3)?;
+        Ok((
+            row.get(0)?,
+            row.get(1)?,
+            row.get(2)?,
+            sql.map(|ddl| ddl.replace("\r\n", "\n")),
+        ))
     })?;
     rows.collect()
 }

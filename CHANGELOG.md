@@ -1,5 +1,6 @@
 ## Unreleased — test-gated Family Tree storage
 
+- Accept the same Family Tree schema across Windows and Unix line endings. Preserve SQLite recovery files and recheck the workspace and destination before publishing a snapshot.
 - Add native SQLite groundwork for workspace-owned datasets and people with independent identities, transactional migrations and a workspace publication check.
 - Refuse a pending genealogy write if a separate settings connection changed the workspace or still holds the SQLite writer slot. Require a current schema and foreign-key enforcement before creating records.
 - Add test-gated SQLite snapshots and restore into a new destination. Refuse unrecognized schemas, corrupt files, other workspaces, and existing destinations.
