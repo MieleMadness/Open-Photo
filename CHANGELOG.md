@@ -1,6 +1,7 @@
 ## Unreleased — Open File Location
 
 - Reveal a saved photo or video in Windows Explorer from the library grid or list. The action is available by right-click and keyboard.
+- Close the menu when focus leaves or the item disappears. Switching layouts during a settings save no longer leaves Open File Location disabled.
 
 ## Unreleased — Unicode matching and cancellable indexed search
 

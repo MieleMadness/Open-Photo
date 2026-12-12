@@ -4,7 +4,7 @@ See the [numbered roadmap](docs/ROADMAP_EXECUTION_CHECKLIST.md) for milestone pr
 
 ## Open File Location
 
-In the Windows library, right-click a photo or video in grid or list view and choose **Open File Location** to reveal its original in Explorer. With the item focused, press Shift+F10 or the Menu key to open the same action.
+In the Windows library, right-click a photo or video in grid or list view and choose **Open File Location** to reveal its original in Explorer. With the item focused, press Shift+F10 or the Menu key to open the same action. Press Escape to return focus to the item. Moving focus elsewhere or filtering the item out closes the menu.
 
 ## Indexed People and OCR search
 

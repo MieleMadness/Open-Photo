@@ -55,6 +55,10 @@ mod tests {
         let library = folder.join("library");
         std::fs::create_dir(&library).unwrap();
         let photo = library.join("family space, # 世界.jpg");
+        let nested = library.join("another folder");
+        std::fs::create_dir(&nested).unwrap();
+        let namesake = nested.join(photo.file_name().unwrap());
+        std::fs::write(&namesake, b"other fixture").unwrap();
         let outside = folder.join("outside.jpg");
         let unsupported = library.join("not-media.txt");
         for path in [&photo, &outside, &unsupported] {
@@ -101,7 +105,20 @@ mod tests {
             library.join("missing.jpg").to_str().unwrap()
         )
         .is_err());
+        assert_eq!(
+            resolve(&db, "family", root, namesake.to_str().unwrap()).unwrap(),
+            std::fs::canonicalize(&namesake).unwrap()
+        );
         assert_eq!(std::fs::read(&photo).unwrap(), b"disposable fixture");
+        // A missing original must never redirect to a file with the same name.
+        std::fs::rename(&nested, library.join("moved")).unwrap();
+        assert!(resolve(&db, "family", root, namesake.to_str().unwrap()).is_err());
+        assert_eq!(
+            resolve(&db, "family", root, photo.to_str().unwrap()).unwrap(),
+            std::fs::canonicalize(&photo).unwrap()
+        );
+        std::fs::rename(&library, folder.join("moved library")).unwrap();
+        assert!(resolve(&db, "family", root, photo.to_str().unwrap()).is_err());
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

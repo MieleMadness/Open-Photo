@@ -22,9 +22,12 @@ export function useFileRevealMenu(workspaceId:string,scope:string,enabled:boolea
     setTarget(null);
     if(restore&&active?.trigger.isConnected)active.trigger.focus({preventScroll:true});
   }
+  // Filtering or virtualization can remove the button without changing scope.
   useLayoutEffect(()=>{
-    if(!active)return;
-    if(!active.trigger.isConnected){setTarget(null);return;}
+    if(active&&!active.trigger.isConnected)setTarget(null);
+  });
+  useLayoutEffect(()=>{
+    if(!active?.trigger.isConnected)return;
     const element=panel.current;
     if(!element)return;
     const rect=element.getBoundingClientRect();
@@ -32,15 +35,17 @@ export function useFileRevealMenu(workspaceId:string,scope:string,enabled:boolea
     element.style.left=`${position.left}px`;
     element.style.top=`${position.top}px`;
     action.current?.focus({preventScroll:true});
-    const outside=(event:PointerEvent)=>{if(!element.contains(event.target as Node))setTarget(null);};
+    const outside=(event:Event)=>{if(!element.contains(event.target as Node))setTarget(null);};
     const close=()=>setTarget(null);
     document.addEventListener("pointerdown",outside,true);
+    document.addEventListener("focusin",outside,true);
     const onScroll=(event:Event)=>{if(!(event.target instanceof Node)||!element.contains(event.target))close();};
     window.addEventListener("scroll",onScroll,true);
     window.addEventListener("resize",close);
     window.addEventListener("blur",close);
     return()=>{
       document.removeEventListener("pointerdown",outside,true);
+      document.removeEventListener("focusin",outside,true);
       window.removeEventListener("scroll",onScroll,true);
       window.removeEventListener("resize",close);
       window.removeEventListener("blur",close);
