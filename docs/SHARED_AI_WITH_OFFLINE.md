@@ -1,4 +1,33 @@
-# Open Photo / Offline shared AI checkpoint — local 0.56.145
+# Open Photo and Offline shared AI
+
+## December 12, 2026 — Offline native photo consumer
+
+The owner authorized starting [milestone 11](https://github.com/MieleMadness/Open-Photo/issues/128) while [milestone 10](https://github.com/MieleMadness/Open-Photo/issues/127) stays blocked on an unsupported Windows machine. This work uses the CPU-only Gemma path. No hardware or release check was waived.
+
+| Verified input | Revision |
+| --- | --- |
+| Open Photo 0.56.166, local integration/milestone-9-p0 | `dbb63be4f624ac08b52d61d1e561b69558c6eb41` |
+| Offline 0.36.3 base, codex/offline-integration | `544d73d1138fbd03a3c4a21a9280bad26d8a3e6a` |
+| Offline adapter, local codex/milestone-11-native-0363 | `4f27aeb458c6dfb2ee9bb86cfce48bf5724bb4b5` |
+| Pinned private core 0.1.0 and native 0.1.1 | Open Photo `97670100cf46894288837c40f76fa18a031d7f8b` |
+
+The original 0.26 comparison below is historical. The active Offline checkout advanced during testing. The first isolated 0.36.2 consumer passed at `c6d27e9349b97516a907ca0abedc03fee33b6338`. The 0.36.3 rerun updated only the host version in the separate consumer lock. Offline 0.36.4 (`806da4953`) subsequently changed the Windows test host and version metadata without changing `src-tauri/src`. Reconcile the latest branch before integration. The existing checkout was left untouched.
+
+Offline's `scripts/prepare-native-ai.mjs` reads only the pinned Git objects from a local checkout or full mirror. The package trees match the current Open Photo sources. No source fork, absolute dependency path, model download or package publication is needed. A modified scratch copy was rejected. The consumer build also checks both Cargo manifests, both Rust libraries and the Gemma asset registry by SHA-256.
+
+The `offline-native-ai` consumer depends on Offline's opt-in native host interface. Offline owns the verified ZIP handle, session token, member name/index checks, JPEG/PNG admission, 4 MiB and 25 MP limits, cancellation and any future storage. The consumer applies orientation, checks the source throughout inference and admits one CPU session with one intra-op thread. The 512-component native results stay in memory with a separate space identifier. No desktop command, default backend, encryption, existing 768-value index, app lockfile or approval was changed.
+
+### Local verification
+
+Rust and Cargo 1.99.1 on Windows x64, cached dependencies, pinned bundle. Exact Rust 1.92 was not tested. Open Photo's `native_cpu_phase_profile` generated three synthetic RGB cases and queries with repeated encodes. Report `m11-open-photo-dbb63be4f.json` has SHA-256 `26c045cad24ef999158cb2cf62b975da0631c5e38f9ac45eaf27bc54e97f7fd8`. See `docs/NATIVE_PHOTO_ADAPTER.md` on the Offline branch for commands.
+
+- Offline decoded a red square, landscape gradient and checkerboard from a generated ZIP. All RGB hashes matched. The maximum absolute component delta for three images and three queries was 2.78e-17 against a 1e-5 limit.
+- The probe rejected a second session, canceled after vision inference, reused the session and suppressed a late query after source closure. The synthetic archive and model hashes were checked again. Peak working set for the 0.36.3 debug test process was 942,014,464 bytes. This is a single process observation, not an installed memory budget.
+- Both host revisions passed 81 native tests with two optional tests ignored. The 0.36.3 adapter passed four ordinary tests plus the separate inference test. Adapter Clippy with warnings denied, formatting and diff checks passed.
+
+Keep #128 in progress for the worker integration and resource review. The normal desktop build continues using its existing backends. Test encrypted persistence, isolation and rollback under #129 before any migration. No personal data, remote CI, packaging or release was involved.
+
+## Historical checkpoint — local 0.56.145
 
 ## Recommendation
 

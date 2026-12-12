@@ -2,15 +2,15 @@
 
 This is the forward execution order requested by the owner. The starting point is local 0.56.157 (`c22852f`); older roadmap entries remain historical evidence. Each number is a deliverable or acceptance batch, not a patch count or equal estimate of effort. A number is complete only when its documented scope is verified. New discoveries are recorded under the relevant number; changes to the sequence must be explicit.
 
-**9 of 20 complete. Item 10 needs access to unsupported Windows hardware.** Latest verified app checkpoint is **0.56.166**.
+**9 of 20 complete. Item 10 needs access to unsupported Windows hardware. Item 11 is active by owner request.** Latest verified app checkpoint is **0.56.166**.
 
 Use the [project execution pipeline](PROJECT_EXECUTION_PIPELINE.md) for the prioritized bug queue, dependencies, acceptance steps, and agent handoffs. This checklist tracks the numbered milestones. The GitHub Project [Open Photo Roadmap](https://github.com/users/MieleMadness/projects/2) is the authoritative development tracker, with [#158](https://github.com/MieleMadness/Open-Photo/issues/158) as its master index. Items 9–20 are issues #126–#137, and those issues hold the requirements and acceptance criteria. Keep the issue checklists, board status and this file in agreement at each checkpoint. SuperStack is retired, and references to it below are kept as historical recovery evidence.
 
 ## Progress at a glance
 
-| ✅ Verified | 🟡 Blocked | ⬜ Pending |
-| --- | --- | --- |
-| **1–9** · AI ownership, indexing, CPU policy, Gemma retrieval, People and OCR | **10** · Windows GPU and CPU fallback | **11–20** · Offline, cleanup, video, vault and Windows release acceptance |
+| ✅ Verified | 🟡 Blocked | In progress | ⬜ Pending |
+| --- | --- | --- | --- |
+| **1–9** · AI ownership, indexing, CPU policy, Gemma retrieval, People and OCR | **10** · Windows GPU and CPU fallback | **11** · Offline adapter | **12–20** · Migration, cleanup, video, vault and Windows release acceptance |
 
 ## Numbered checklist
 
@@ -24,7 +24,7 @@ Use the [project execution pipeline](PROJECT_EXECUTION_PIPELINE.md) for the prio
 8. **Complete — validate Gemma retrieval quality.** Compared both dimensions on 32 licensed photos and 16 frozen queries. Hit@1 was 16/16 and mean Recall@3 was 0.9063 for both. Two first results changed among relevant photos. [Comparison and storage tradeoff](GEMMA_RETRIEVAL_512_768.md)
 9. **Verified — People and OCR quality.** [Final review](PROJECT_EXECUTION_PIPELINE.md#milestone-9-final-review) completed December 12, 2026. Independent groups reached 83/83 distinct locations after explicit rescan with 29 reviewed links retained. A separate [paired group check](WINDOWS_PROVIDER_CHECKS.md#group-photos-across-providers) verified 126 labeled locations including the earlier 43-person photo. All 36 named faces found only by rescan survived a [routine refresh](WINDOWS_PROVIDER_CHECKS.md#refresh-after-a-rescan) in both directions. Sign recognition improved from 19/32 to 22/32 terms and dense controls stayed at 34/34. Two fresh signs yielded 8/8 labeled terms. See [recognition limits](AI_QUALITY_0_56_166.md), [group and latency evidence](AI_FACE_RESOLUTION_PROBE.md) and the [integrated test results](PROJECT_EXECUTION_PIPELINE.md#december-12-2026--milestone-9-local-verification). Installed acceptance remains in the release gates.
 10. **Blocked — validate Windows GPU behavior.** [Paired traces](WINDOWS_PROVIDER_CHECKS.md) verified DirectML compute for all four People/OCR models and explicit CPU behavior on one RTX 3060. Forced replacements preserved 11 portrait and 126 group assignments in both directions. Automatic retries initialization once on CPU after a cancellation check. A [missing-adapter run](WINDOWS_PROVIDER_CHECKS.md#unavailable-adapter-exercise) exercised real registration failures and all four CPU retries on the RTX machine. A private [offline kit](WINDOWS_PROVIDER_CHECKS.md#offline-windows-kit) is ready. Six [Gemma profiles](WINDOWS_PROVIDER_CHECKS.md#gemma-search) verified CPU-only execution in both modes. Verify fallback on a Windows machine without supported DirectML hardware.
-11. **Pending — adopt the shared native engine in Offline.** Use a pinned adapter and shared implementation while preserving each app's source/privacy boundaries; do not publish packages incidentally.
+11. **In progress — adopt the shared native engine in Offline.** [Pinned opt-in adapter](SHARED_AI_WITH_OFFLINE.md) passed the generated ZIP, RGB, image and query comparisons on Offline 0.36.3. Review worker integration and resource limits before default use. Item 10 remains open. No indexes migrated or packages published.
 12. **Pending — verify Offline migration and isolation.** Keep encrypted storage, old vector spaces, rollback and independent app acceptance intact.
 13. **Pending — complete safe-cleanup impact inventory.** Resolve remaining project/recovery ownership, aliases, work lifetimes and cross-process limitations; fail closed on incomplete evidence.
 14. **Pending — implement and verify recycle/restore, or explicitly defer it from V1.** Require native authorization receipts, durable recovery and exact-item no-overwrite restore before activation.

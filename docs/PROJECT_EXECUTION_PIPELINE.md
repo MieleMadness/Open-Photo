@@ -4,9 +4,9 @@ Review baseline `8227f7bd2a600dcb32870cd98c5c521afcdfecbc` on `feature/people-fa
 
 **Roadmap tracking.** The GitHub Project [Open Photo Roadmap](https://github.com/users/MieleMadness/projects/2) is the authoritative development tracker. Issue [#158](https://github.com/MieleMadness/Open-Photo/issues/158) is its master index. The board tracks status and priority in the numbered order. Individual GitHub issues hold requirements and acceptance criteria. Google Drive and the AI Brain hold durable project knowledge and business documentation. This document and the numbered checklist keep engineering evidence and checkpoint history. SuperStack is inaccessible and was retired on December 7, 2026. The SuperStack pipeline and card numbers below are kept as historical recovery evidence.
 
-| ✅ Verified | 🟡 Blocked | ⬜ Pending |
-| --- | --- | --- |
-| Roadmap 1–9 | Roadmap 10 · needs a Windows machine without supported DirectML hardware | Roadmap 11–20 · integration and release work |
+| ✅ Verified | 🟡 Blocked | In progress | ⬜ Pending |
+| --- | --- | --- | --- |
+| Roadmap 1–9 | Roadmap 10 · needs a Windows machine without supported DirectML hardware | Roadmap 11 · Offline native adapter | Roadmap 12–20 · migration, integration and release work |
 
 ## Review queue
 
@@ -166,6 +166,10 @@ Unsupported-device fallback belongs to item 10. No remote CI, packaging, install
 ## Milestone 10 Windows fallback verification
 
 December 12, 2026. [#127](https://github.com/MieleMadness/Open-Photo/issues/127) is blocked on access to an independently confirmed unsupported Windows device. The local RTX 3060 passed ordinary DirectML, explicit CPU and a [test-only unavailable adapter exercise](WINDOWS_PROVIDER_CHECKS.md#unavailable-adapter-exercise). DirectML rejected the missing adapter for all four models. Each started once on CPU and matched its explicit CPU kernel count. The owner has no second PC available. Keep the hardware check open and retain the [offline kit instructions](WINDOWS_PROVIDER_CHECKS.md#offline-windows-kit). Gemma stays on CPU. No remote CI, installer or release.
+
+## Milestone 11 started while milestone 10 waits for hardware
+
+December 12, 2026. By owner request, [#128](https://github.com/MieleMadness/Open-Photo/issues/128) is active while #127 stays open. The [Offline adapter evidence](SHARED_AI_WITH_OFFLINE.md) covers the exact local revisions, generated inputs, cancellation, private package preparation and remaining resource and integration work. The standard Offline app still uses its existing backends. Keep encrypted migration and rollback under #129.
 
 ## Checkpoint procedure
 
