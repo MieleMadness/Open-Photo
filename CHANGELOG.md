@@ -1,3 +1,7 @@
+## Unreleased — Windows AI startup
+
+- Retry a People or OCR model once on CPU if Automatic mode fails to initialize it. Cancelling the job stops the retry.
+
 ## Unreleased — preserve People names across AI devices
 
 - Keep reviewed names during reindexing when CPU and Automatic return slightly different numbers for the same face. Existing assignments and original photos stay unchanged.

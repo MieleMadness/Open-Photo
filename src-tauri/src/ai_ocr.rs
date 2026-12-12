@@ -111,22 +111,26 @@ fn sessions_checked(
 
     check(WorkCheckpoint::Detector)?;
     let detector_path = crate::ai_models::installed_model_path("ocr")?;
-    let detector_builder = Session::builder(&environment).map_err(|e| e.to_string())?;
-    let mut detector_builder = crate::ai_runtime::configure_session(detector_builder, device)?;
-    let detector = detector_builder
-        .commit_from_file(detector_path)
-        .map_err(|e| format!("Cannot load PP-OCR detector: {e}"))?;
+    let detector = crate::ai_runtime::load_session(
+        &environment,
+        device,
+        &detector_path,
+        "PP-OCR detector",
+        || check(WorkCheckpoint::Detector),
+    )?;
     if detector.inputs().len() != 1 || detector.outputs().len() != 1 {
         return Err("Supported OCR detector must expose one input and one output".into());
     }
 
     check(WorkCheckpoint::Secondary)?;
     let recognizer_path = crate::ai_models::installed_model_path("ocr_recognizer")?;
-    let recognizer_builder = Session::builder(&environment).map_err(|e| e.to_string())?;
-    let mut recognizer_builder = crate::ai_runtime::configure_session(recognizer_builder, device)?;
-    let recognizer = recognizer_builder
-        .commit_from_file(recognizer_path)
-        .map_err(|e| format!("Cannot load PP-OCR recognizer: {e}"))?;
+    let recognizer = crate::ai_runtime::load_session(
+        &environment,
+        device,
+        &recognizer_path,
+        "PP-OCR recognizer",
+        || check(WorkCheckpoint::Secondary),
+    )?;
     if recognizer.inputs().len() != 1 || recognizer.outputs().len() != 1 {
         return Err("Supported OCR recognizer must expose one input and one output".into());
     }

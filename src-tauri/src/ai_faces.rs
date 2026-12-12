@@ -221,11 +221,13 @@ fn face_sessions_checked(
 
     check(WorkCheckpoint::Detector)?;
     let detector_path = crate::ai_models::installed_model_path("faces")?;
-    let detector_builder = Session::builder(&environment).map_err(|e| e.to_string())?;
-    let mut detector_builder = crate::ai_runtime::configure_session(detector_builder, device)?;
-    let detector = detector_builder
-        .commit_from_file(detector_path)
-        .map_err(|e| format!("Cannot load YuNet face detector: {e}"))?;
+    let detector = crate::ai_runtime::load_session(
+        &environment,
+        device,
+        &detector_path,
+        "YuNet face detector",
+        || check(WorkCheckpoint::Detector),
+    )?;
 
     if detector.inputs().len() != 1 || detector.outputs().len() != 12 {
         return Err("Supported YuNet detector must expose one input and 12 output heads".into());
@@ -246,11 +248,13 @@ fn face_sessions_checked(
 
     check(WorkCheckpoint::Secondary)?;
     let embedder_path = crate::ai_models::installed_model_path("face_embedder")?;
-    let embedder_builder = Session::builder(&environment).map_err(|e| e.to_string())?;
-    let mut embedder_builder = crate::ai_runtime::configure_session(embedder_builder, device)?;
-    let embedder = embedder_builder
-        .commit_from_file(embedder_path)
-        .map_err(|e| format!("Cannot load SFace embedder: {e}"))?;
+    let embedder = crate::ai_runtime::load_session(
+        &environment,
+        device,
+        &embedder_path,
+        "SFace embedder",
+        || check(WorkCheckpoint::Secondary),
+    )?;
     if embedder.inputs().len() != 1 || embedder.outputs().len() != 1 {
         return Err("Supported SFace embedder must expose one input and one output".into());
     }

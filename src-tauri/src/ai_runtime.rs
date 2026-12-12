@@ -1,7 +1,7 @@
 //! Local AI execution-provider policy.
 //! Automatic mode prefers Windows DirectML and always permits CPU fallback.
 use ort::ep::{DirectML, ExecutionProvider};
-use ort::session::builder::SessionBuilder;
+use ort::session::{builder::SessionBuilder, Session};
 use serde::Serialize;
 use std::sync::OnceLock;
 
@@ -84,12 +84,46 @@ pub(crate) fn configure_session(
         .with_parallel_execution(false)
         .map_err(|e| e.to_string())?;
     match device {
-        "cpu" => Ok(builder),
+        "cpu" => builder
+            .with_no_environment_execution_providers()
+            .map_err(|e| e.to_string()),
         "auto" => builder
-            .with_execution_providers([DirectML::default().build().fail_silently()])
+            .with_execution_providers([DirectML::default().build().error_on_failure()])
             .map_err(|e| format!("Unable to configure DirectML execution provider: {e}")),
         _ => unreachable!(),
     }
+}
+
+// Registration can succeed even if building the graph fails. Drop the failed
+// builder before starting one clean CPU session. Never replay inference.
+pub(crate) fn with_cpu_fallback<T>(
+    device: Option<&str>,
+    before_retry: impl FnOnce() -> Result<(), String>,
+    mut load: impl FnMut(&str) -> Result<T, String>,
+) -> Result<T, String> {
+    let mode = normalized_device(device)?;
+    match load(mode) {
+        Err(first) if mode == "auto" => {
+            before_retry()?;
+            load("cpu").map_err(|second| format!("{first}. CPU retry failed: {second}"))
+        }
+        result => result,
+    }
+}
+
+pub(crate) fn load_session(
+    environment: &ort::environment::Environment,
+    device: Option<&str>,
+    path: &std::path::Path,
+    label: &str,
+    before_retry: impl FnOnce() -> Result<(), String>,
+) -> Result<Session, String> {
+    with_cpu_fallback(device, before_retry, |mode| {
+        let builder = Session::builder(environment).map_err(|e| e.to_string())?;
+        configure_session(builder, Some(mode))?
+            .commit_from_file(path)
+            .map_err(|e| format!("Cannot load {label}: {e}"))
+    })
 }
 
 pub(crate) fn directml_available() -> bool {
@@ -109,7 +143,84 @@ pub fn ai_runtime_status() -> AiRuntimeStatus {
 
 #[cfg(test)]
 mod tests {
-    use super::normalized_device;
+    use super::{normalized_device, with_cpu_fallback};
+
+    #[test]
+    fn automatic_retries_session_initialization_once_on_cpu() {
+        let mut attempts = Vec::new();
+        let mut checked = false;
+        let result = with_cpu_fallback(
+            None,
+            || {
+                checked = true;
+                Ok(())
+            },
+            |mode| {
+                attempts.push(mode.to_owned());
+                if mode == "auto" {
+                    Err("graph initialization failed".into())
+                } else {
+                    Ok(42)
+                }
+            },
+        );
+        assert_eq!(result, Ok(42));
+        assert!(checked);
+        assert_eq!(attempts, ["auto", "cpu"]);
+    }
+
+    #[test]
+    fn cancelled_session_load_never_retries() {
+        let result = with_cpu_fallback::<()>(
+            Some("auto"),
+            || Err("cancelled".into()),
+            |mode| {
+                assert_eq!(mode, "auto");
+                Err("registration failed".into())
+            },
+        );
+        assert_eq!(result.unwrap_err(), "cancelled");
+    }
+
+    #[test]
+    fn cpu_and_successful_automatic_sessions_never_retry() {
+        let result = with_cpu_fallback(
+            Some("auto"),
+            || panic!("retry"),
+            |mode| {
+                assert_eq!(mode, "auto");
+                Ok(17)
+            },
+        );
+        assert_eq!(result, Ok(17));
+        let error = with_cpu_fallback::<()>(
+            Some("cpu"),
+            || panic!("retry"),
+            |mode| {
+                assert_eq!(mode, "cpu");
+                Err("bad model".into())
+            },
+        );
+        assert_eq!(error.unwrap_err(), "bad model");
+        assert!(with_cpu_fallback::<()>(Some("cuda"), || panic!(), |_| panic!()).is_err());
+    }
+
+    #[test]
+    fn failed_retry_reports_both_session_errors() {
+        let mut attempts = 0;
+        let error = with_cpu_fallback::<()>(
+            Some("auto"),
+            || Ok(()),
+            |mode| {
+                attempts += 1;
+                Err(format!("{mode} load error"))
+            },
+        )
+        .unwrap_err();
+        assert_eq!(attempts, 2);
+        assert!(error.contains("auto load error") && error.contains("cpu load error"));
+    }
+
     #[test]
     fn configured_cpu_builder_uses_the_retained_runtime() {
         let environment = super::environment().unwrap();

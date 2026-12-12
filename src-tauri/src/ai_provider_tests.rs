@@ -8,13 +8,22 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 fn profiled_session(dir: &Path, device: &str, model: &str) -> Session {
     let env = ai_runtime::environment().unwrap();
-    let builder = Session::builder(&env).unwrap();
-    ai_runtime::configure_session(builder, Some(device))
-        .unwrap()
-        .with_profiling(dir.join(format!("{model}-{device}")))
-        .unwrap()
-        .commit_from_file(ai_models::installed_model_path(model).unwrap())
-        .unwrap()
+    let path = ai_models::installed_model_path(model).unwrap();
+    ai_runtime::with_cpu_fallback(
+        Some(device),
+        || Ok(()),
+        |mode| {
+            let builder = Session::builder(&env).map_err(|e| e.to_string())?;
+            // Keep a failed attempt's profile separate from the successful retry.
+            let suffix = if mode == device { "" } else { "_cpu_retry" };
+            ai_runtime::configure_session(builder, Some(mode))?
+                .with_profiling(dir.join(format!("{model}-{device}{suffix}")))
+                .map_err(|e| e.to_string())?
+                .commit_from_file(&path)
+                .map_err(|e| e.to_string())
+        },
+    )
+    .unwrap()
 }
 
 fn kernel_counts(events: &[Value]) -> BTreeMap<String, usize> {

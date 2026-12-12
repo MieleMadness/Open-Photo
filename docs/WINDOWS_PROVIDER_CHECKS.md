@@ -25,6 +25,14 @@ The replacement transaction now retains the linked vector only for the same sour
 
 With the fix, 11/11 names remained attached in each direction. Minimum box IoU was 0.99999946, maximum landmark difference 0.0000611 pixels and maximum vector component difference 0.0001352. Both modes produced identical text in 26 ordered OCR regions. Independent CPU group checks still matched 83/83 locations after rescans and kept 29 reviewed links. Local tests passed with 938 native tests, 25 ignored, formatting and all-target Clippy. The opt-in paired probe and group checks ran separately.
 
+## Automatic startup retry
+
+The earlier registration policy allowed CPU execution if DirectML registration failed. A later failure while loading the model still ended the job. Automatic now checks for cancellation after either failure, then builds a fresh CPU session for just that model. CPU sessions exclude environment providers. A second failure reports both errors. Explicit CPU mode makes one attempt. Verification of model files and validation of input and output shapes stay outside the retry. No inference is repeated.
+
+The paired probe uses the same retry policy. A successful CPU retry adds `_cpu_retry` to the Automatic profile prefix so a partial profile from an earlier attempt cannot replace it. Check the provider counts for each model. A successful CPU retry by itself does not establish why initialization failed.
+
+The December 12 follow-up report `m10-session-retry-1212.json` reproduced the kernel counts above with no CPU retries on the RTX 3060. All 11 reviewed names survived both directions and the 26 OCR regions matched. The native suite passed 942 tests with 25 ignored. The opt-in paired test and People and OCR cancellation tests ran separately. Formatting and all-target Clippy passed. Unit tests simulated a failed Automatic load, cancellation, two failed attempts and explicit CPU mode. Unsupported hardware remains untested.
+
 ## Reproduce
 
 Use the verified model directory, the unchanged `ai-people-ocr-real-v4` fixture directory and an unused JSON output path outside it. The probe creates a fresh sibling directory ending in `.traces`. Keep all local reports and raw traces outside the repository. It uses in-memory databases and omits embeddings and text from the summary.
@@ -37,6 +45,6 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml --lib ai_quality_tests:
 node scripts/check-provider-traces.mjs $report directml
 ```
 
-The checker pins the fixture and model SHA-256 hashes, rehashes every trace, recounts kernels and checks the two modes for equivalent results and reviewed links. The final report is `m10-verified-1212.json`. The pre-fix reproduction is `m10-before-1212.json`. Neither raw report contains user-library inputs.
+The checker pins the manifest hash, full model and preprocessing keys, fixture IDs and per-photo baseline counts. It rehashes every trace, recounts kernels and checks equivalent results and reviewed links. It rejected altered copies with a renamed fixture, a missed portrait offset by a false positive, shifted OCR counts, a negative vector difference and a changed detector key. The original post-fix report is `m10-verified-1212.json`. The pre-fix reproduction is `m10-before-1212.json`. Neither raw report contains user-library inputs.
 
 Repeat on an independently confirmed unsupported Windows machine and use `fallback` in place of `directml`. Record that machine's adapter, driver, runtime, hardware support and any initialization errors. A CPU-only run on a supported machine cannot complete this gate. The RTX run correctly failed the fallback checker. Remote CI, installed Windows acceptance and packaging remain open.
