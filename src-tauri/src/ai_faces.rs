@@ -763,10 +763,10 @@ pub(crate) fn compare_providers(
                 .collect();
             serde_json::json!({"indexed":indexed, "rescanMicros":micros, "boxes":boxes})
         });
-        (index_micros, records, details)
+        (index_micros, records, details, indexed)
     };
-    let (cpu_micros, a, cpu_details) = run(cpu);
-    let (auto_micros, b, auto_details) = run(auto);
+    let (cpu_micros, a, cpu_details, cpu_indexed) = run(cpu);
+    let (auto_micros, b, auto_details, auto_indexed) = run(auto);
     // Reindex into an isolated database with the same embedder and a changed
     // detector key. Normal preference changes alone skip current photos.
     let groups = publication_tests::reindexed_groups(
@@ -838,6 +838,10 @@ pub(crate) fn compare_providers(
     }
     serde_json::json!({"cpuMicros":cpu_micros,"autoMicros":auto_micros,
         "cpuRescan":cpu_details,"autoRescan":auto_details,
+        "cpuToAutoRefresh":rescan.then(|| publication_tests::refreshed_boxes(
+            Path::new(root),Path::new(path),&a,&b[..auto_indexed])),
+        "autoToCpuRefresh":rescan.then(|| publication_tests::refreshed_boxes(
+            Path::new(root),Path::new(path),&b,&a[..cpu_indexed])),
         "cpuCount":a.len(),"autoCount":b.len(),"matched":pairs, "cancelChecked":check_cancel})
 }
 
@@ -987,6 +991,7 @@ struct FacePublication<'a> {
     version: &'a str,
 }
 struct PreparedFacePublication<'db> {
+    existing_faces: usize,
     transaction: rusqlite::Transaction<'db>,
 }
 impl PreparedFacePublication<'_> {
@@ -1031,33 +1036,37 @@ impl FacePublication<'_> {
         }
         if self.faces.is_empty() {
             crate::source_version::verify(self.root, self.path, self.version)?;
-            return Ok(Some(PreparedFacePublication { transaction: tx }));
+            return Ok(Some(PreparedFacePublication {
+                transaction: tx,
+                existing_faces: existing.len(),
+            }));
         }
         if existing.len() + self.faces.len() > MAX_DETECTIONS {
             return Err("Too many faces in one photo".into());
         }
-        self.insert_in(tx, existing.len(), HashMap::new()).map(Some)
+        self.insert_in(tx, existing.len(), identity::Refresh::default())
+            .map(Some)
     }
 
     fn stage_in<'db>(
         &self,
         transaction: Transaction<'db>,
     ) -> Result<PreparedFacePublication<'db>, String> {
-        let linked = self.linked_vectors(&transaction)?;
+        let plan = self.refresh_plan(&transaction)?;
         transaction
             .execute(
                 "DELETE FROM face_embeddings WHERE root=?1 AND path=?2",
                 params![self.root, self.path],
             )
             .map_err(|e| e.to_string())?;
-        self.insert_in(transaction, 0, linked)
+        self.insert_in(transaction, 0, plan)
     }
 
     fn insert_in<'db>(
         &self,
         transaction: Transaction<'db>,
         offset: usize,
-        mut linked: HashMap<usize, Vec<u8>>,
+        plan: identity::Refresh,
     ) -> Result<PreparedFacePublication<'db>, String> {
         let Self {
             root,
@@ -1068,7 +1077,12 @@ impl FacePublication<'_> {
             faces,
             version,
         } = *self;
-        for (face_index, face) in faces.iter().enumerate() {
+        let identity::Refresh {
+            mut linked,
+            retained,
+        } = plan;
+        let existing_faces = offset + retained.len();
+        for (face_index, face) in faces.iter().chain(&retained).enumerate() {
             transaction
                 .execute(
                     "INSERT INTO face_embeddings(
@@ -1111,12 +1125,15 @@ impl FacePublication<'_> {
                 modified,
                 detector_key,
                 embedder_key,
-                (offset + faces.len()) as i64
+                (existing_faces + faces.len()) as i64
             ],
         )
         .map_err(|e| e.to_string())?;
         crate::source_version::publish(&transaction, root, path, version)?;
-        Ok(PreparedFacePublication { transaction })
+        Ok(PreparedFacePublication {
+            transaction,
+            existing_faces,
+        })
     }
 }
 #[cfg(test)]
@@ -1267,13 +1284,19 @@ fn index_batch_blocking(
                 };
                 match staged.and_then(|pending| {
                     pending
-                        .map(|prepared| publication.commit(|| prepared.commit()))
+                        .map(|prepared| {
+                            publication.commit(|| {
+                                let count = prepared.existing_faces;
+                                prepared.commit()?;
+                                Ok(count)
+                            })
+                        })
                         .transpose()
                 }) {
-                    Ok(Some(())) => {
+                    Ok(Some(existing_faces)) => {
                         result.indexed_images += 1;
                         result.faces += faces.len();
-                        result.existing_faces += existing.as_ref().map_or(0, Vec::len);
+                        result.existing_faces += existing_faces;
                     }
                     Ok(None) => result.skipped_images += 1,
                     Err(error) => {

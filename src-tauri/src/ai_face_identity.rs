@@ -13,19 +13,46 @@ const VECTOR_EPSILON: f32 = 0.0002;
 const MAX_DISTANCE_SQUARED: f64 = 2.0e-6;
 
 struct Prior {
-    bounds: [f32; 4],
-    landmarks: Vec<f32>,
+    detection: FaceDetection,
     vector: Vec<u8>,
 }
 
+#[derive(Default)]
+pub(super) struct Refresh {
+    pub(super) linked: HashMap<usize, Vec<u8>>,
+    pub(super) retained: Vec<FaceRecord>,
+}
+
+fn bounds(d: &FaceDetection) -> [f32; 4] {
+    [d.x, d.y, d.width, d.height]
+}
+
 impl Prior {
+    // A named location found by an explicit rescan can be absent from the
+    // ordinary detector output. Keep its original evidence, never transfer
+    // its name to another box. Unnamed suggestions expire on replacement.
+    fn valid_record(&self, embedding: &[f32]) -> bool {
+        let d = &self.detection;
+        let norm = embedding.iter().map(|x| x * x).sum::<f32>();
+        d.x >= 0.
+            && d.y >= 0.
+            && d.width > 0.
+            && d.height > 0.
+            && (d.x + d.width).is_finite()
+            && (d.y + d.height).is_finite()
+            && (FACE_SCORE_THRESHOLD..=1.).contains(&d.score)
+            && d.landmarks.iter().all(|v| v.is_finite())
+            && (norm - 1.).abs() < 0.001
+    }
+
     fn same_embedding(&self, next: &FaceRecord) -> Result<bool, String> {
         if next.embedding.len() != 128 {
             return Ok(false);
         }
         let face = &next.detection;
-        let exact_box = self.bounds == [face.x, face.y, face.width, face.height];
+        let exact_box = bounds(&self.detection) == bounds(face);
         let close_landmarks = self
+            .detection
             .landmarks
             .iter()
             .zip(face.landmarks)
@@ -48,11 +75,10 @@ impl Prior {
     }
 
     fn same_location(&self, face: &FaceDetection) -> bool {
-        let bounds = [face.x, face.y, face.width, face.height];
-        self.bounds
+        bounds(&self.detection)
             .iter()
-            .zip(bounds)
-            .chain(self.landmarks.iter().zip(face.landmarks))
+            .zip(bounds(face))
+            .chain(self.detection.landmarks.iter().zip(face.landmarks))
             .all(|(a, b)| (a - b).abs() <= POSITION_EPSILON)
     }
 }
@@ -60,22 +86,19 @@ impl Prior {
 impl FacePublication<'_> {
     // Called inside the publication transaction before replacing any rows.
     // An explicit append keeps all existing rows untouched and skips this.
-    pub(super) fn linked_vectors(
-        &self,
-        db: &Connection,
-    ) -> Result<HashMap<usize, Vec<u8>>, String> {
-        let mut linked = HashMap::new();
-        if self.faces.is_empty()
-            || !crate::source_version::matches(db, self.root, self.path, self.version)?
-        {
-            return Ok(linked);
+    pub(super) fn refresh_plan(&self, db: &Connection) -> Result<Refresh, String> {
+        let mut plan = Refresh::default();
+        if !crate::source_version::matches(db, self.root, self.path, self.version)? {
+            return Ok(plan);
         }
         let mut statement = db
             .prepare(
-                "SELECT x,y,width,height,landmarks,vector FROM face_embeddings
-             WHERE root=?1 AND path=?2 AND modified_unix=?3 AND embedder_key=?4
+                "SELECT e.x,e.y,e.width,e.height,e.landmarks,e.vector,e.score,e.face_index,s.faces
+             FROM face_embeddings e JOIN face_index_state s
+             USING(root,path,modified_unix,detector_key,embedder_key)
+             WHERE e.root=?1 AND e.path=?2 AND e.modified_unix=?3 AND e.embedder_key=?4
                AND dimensions=128 AND length(vector)=512 AND length(landmarks)=40
-             LIMIT ?5",
+             ORDER BY e.face_index LIMIT ?5",
             )
             .map_err(|e| e.to_string())?;
         let mut rows = statement
@@ -88,22 +111,30 @@ impl FacePublication<'_> {
             ])
             .map_err(|e| e.to_string())?;
         let mut prior = Vec::new();
+        let mut count = 0;
         while let Some(row) = rows.next().map_err(|e| e.to_string())? {
             let coordinate = |i: usize| row.get::<_, f32>(i).map_err(|e| e.to_string());
             let landmarks: Vec<u8> = row.get(4).map_err(|e| e.to_string())?;
+            if row.get::<_, i64>(7).map_err(|e| e.to_string())? != prior.len() as i64 {
+                return Ok(plan);
+            }
+            count = row.get::<_, i64>(8).map_err(|e| e.to_string())?;
             prior.push(Prior {
-                bounds: [
-                    coordinate(0)?,
-                    coordinate(1)?,
-                    coordinate(2)?,
-                    coordinate(3)?,
-                ],
-                landmarks: decode_f32(&landmarks)?,
+                detection: FaceDetection {
+                    x: coordinate(0)?,
+                    y: coordinate(1)?,
+                    width: coordinate(2)?,
+                    height: coordinate(3)?,
+                    score: coordinate(6)?,
+                    landmarks: decode_f32(&landmarks)?
+                        .try_into()
+                        .map_err(|_| "Invalid saved landmarks")?,
+                },
                 vector: row.get(5).map_err(|e| e.to_string())?,
             });
         }
-        if prior.len() > MAX_DETECTIONS {
-            return Ok(linked);
+        if prior.len() > MAX_DETECTIONS || count != prior.len() as i64 {
+            return Ok(plan);
         }
         for (index, next) in self.faces.iter().enumerate() {
             // Require a unique match in both directions, independent of face order.
@@ -129,9 +160,48 @@ impl FacePublication<'_> {
             if person_for_face(db, &face_key(self.embedder_key, &old.vector))?.is_some()
                 && person_for_face(db, &face_key(self.embedder_key, &bytes))?.is_none()
             {
-                linked.insert(index, old.vector.clone());
+                plan.linked.insert(index, old.vector.clone());
             }
         }
-        Ok(linked)
+        for (index, old) in prior.iter().enumerate() {
+            if self.faces.len() + plan.retained.len() >= MAX_DETECTIONS {
+                break;
+            }
+            if self
+                .faces
+                .iter()
+                .any(|next| iou(&old.detection, &next.detection) > 0.)
+                || prior.iter().enumerate().any(|(i, other)| {
+                    i != index
+                        && (old.vector == other.vector
+                            || iou(&old.detection, &other.detection) >= NMS_THRESHOLD)
+                })
+                || !person_for_face(db, &face_key(self.embedder_key, &old.vector))?
+                    .is_some_and(|(_, name)| !name.trim().is_empty())
+            {
+                continue;
+            }
+            let embedding = decode_f32(&old.vector)?;
+            if !old.valid_record(&embedding)
+                || self.faces.iter().any(|next| {
+                    // A near-identical vector at a different position is ambiguous.
+                    next.embedding.len() == embedding.len()
+                        && next
+                            .embedding
+                            .iter()
+                            .zip(&embedding)
+                            .map(|(a, b)| f64::from(a - b).powi(2))
+                            .sum::<f64>()
+                            <= MAX_DISTANCE_SQUARED
+                })
+            {
+                continue;
+            }
+            plan.retained.push(FaceRecord {
+                detection: old.detection.clone(),
+                embedding,
+            });
+        }
+        Ok(plan)
     }
 }

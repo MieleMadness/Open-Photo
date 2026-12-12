@@ -101,10 +101,35 @@ pub(super) fn reindexed_groups(
             .iter()
             .map(|group| group.members.len())
             .sum::<usize>(),
-        next.len()
+        original.len().max(next.len())
     );
     tx.commit().map_err(|e| e.to_string())?;
     Ok(groups)
+}
+
+// Replace the complete, named set with the other mode's ordinary scan.
+// Return saved geometry in original name order so the checker can verify
+// identity against the independent labels even if score order changed.
+pub(super) fn refreshed_boxes(
+    root: &Path,
+    path: &Path,
+    original: &[FaceRecord],
+    baseline: &[FaceRecord],
+) -> Vec<[f32; 4]> {
+    let groups = reindexed_groups(root, path, "paired-sface", original, baseline).unwrap();
+    assert_eq!(groups.len(), original.len());
+    (0..original.len())
+        .map(|i| {
+            let name = format!("reviewed-{i}");
+            let group = groups
+                .iter()
+                .find(|g| g.id == name && g.name == name)
+                .unwrap_or_else(|| panic!("Lost {name} on refresh of {path:?}"));
+            assert_eq!(group.members.len(), 1);
+            let f = &group.members[0].face;
+            [f.x, f.y, f.width, f.height]
+        })
+        .collect()
 }
 
 pub(super) fn probe_group_append(
@@ -203,6 +228,111 @@ fn face(index: usize) -> FaceRecord {
     }
 }
 #[test]
+fn refresh_keeps_named_rescan_locations_on_unchanged_photo() {
+    for partial in [false, true] {
+        let mut f = Fixture::new();
+        let mut base = Vec::new();
+        if partial {
+            let mut other = face(1);
+            other.detection.x = 100.;
+            base.push(other);
+        }
+        let publication = FacePublication {
+            root: &f.root,
+            path: &f.path,
+            version: &f.version,
+            modified: 20,
+            detector_key: "initial",
+            embedder_key: "old",
+            faces: &base,
+        };
+        publication.stage(&mut f.db).unwrap().commit().unwrap();
+        let before = saved_detections(&f.db, &f.root, &f.path, base.len()).unwrap();
+        let added = [face(0)];
+        FacePublication {
+            faces: &added,
+            ..publication
+        }
+        .stage_rescan(&mut f.db, &before)
+        .unwrap()
+        .unwrap()
+        .commit()
+        .unwrap();
+        let refresh = FacePublication {
+            detector_key: "updated",
+            ..publication
+        };
+        let snapshot = embedding_snapshot(&f.db);
+        drop(refresh.stage(&mut f.db).unwrap());
+        assert_eq!(snapshot, embedding_snapshot(&f.db));
+        let prepared = refresh.stage(&mut f.db).unwrap();
+        assert_eq!(prepared.existing_faces, 1);
+        prepared.commit().unwrap();
+        let count =
+            current_face_count(&f.db, &f.root, &f.path, 20, "updated", "old", &f.version).unwrap();
+        assert_eq!(count, Some(base.len() + 1));
+        let saved = saved_detections(&f.db, &f.root, &f.path, base.len() + 1).unwrap();
+        assert!(saved.starts_with(&before));
+        assert!(saved[base.len()] == added[0].detection);
+        let vector: Vec<u8> =
+            f.db.query_row(
+                "SELECT vector FROM face_embeddings WHERE face_index=?1",
+                [base.len()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(face_key("old", &vector), f.reviewed_key);
+    }
+}
+
+#[test]
+fn refresh_excludes_unnamed_stale_ambiguous_or_invalid_locations() {
+    let f = Fixture::new();
+    let kept = |faces: &[FaceRecord], version: &str, model: &str| {
+        FacePublication {
+            root: &f.root,
+            path: &f.path,
+            modified: 10,
+            detector_key: "next",
+            embedder_key: model,
+            faces,
+            version,
+        }
+        .refresh_plan(&f.db)
+        .unwrap()
+        .retained
+        .len()
+    };
+    let missing = || kept(&[], &f.old_version, "old");
+    assert_eq!(missing(), 1);
+    assert_eq!(kept(&[], &f.version, "old"), 0);
+    assert_eq!(kept(&[], &f.old_version, "new"), 0);
+    let mut moved = face(0);
+    moved.detection.x = 100.;
+    assert_eq!(kept(std::slice::from_ref(&moved), &f.old_version, "old"), 0);
+    moved.embedding[1] = 0.0001;
+    assert_eq!(kept(&[moved], &f.old_version, "old"), 0);
+    assert_eq!(kept(&[face(1)], &f.old_version, "old"), 0);
+    let full: Vec<_> = (0..MAX_DETECTIONS).map(|_| face(42)).collect();
+    assert_eq!(kept(&full, &f.old_version, "old"), 0);
+    for sql in [
+        "UPDATE people SET name=' '",
+        "UPDATE face_index_state SET faces=2",
+        "UPDATE face_embeddings SET face_index=5",
+        "UPDATE face_embeddings SET width=-1",
+        "UPDATE face_embeddings SET score=2",
+        "UPDATE face_embeddings SET landmarks=zeroblob(10)",
+        "UPDATE face_embeddings SET detector_key='different'",
+    ] {
+        f.db.execute_batch("SAVEPOINT invalid").unwrap();
+        f.db.execute(sql, []).unwrap();
+        assert_eq!(missing(), 0, "{sql}");
+        f.db.execute_batch("ROLLBACK TO invalid; RELEASE invalid")
+            .unwrap();
+    }
+}
+
+#[test]
 fn reindex_keeps_reviewed_name_across_numerical_drift() {
     let fixture = Fixture::new();
     let mut new = face(0);
@@ -296,8 +426,9 @@ fn reindex_rejects_ambiguous_or_changed_evidence() {
             faces,
             version,
         }
-        .linked_vectors(db)
+        .refresh_plan(db)
         .unwrap()
+        .linked
     };
     let mut candidate = face(0);
     candidate.embedding[1] = 0.00001;

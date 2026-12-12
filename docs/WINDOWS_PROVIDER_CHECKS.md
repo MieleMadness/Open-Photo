@@ -61,7 +61,7 @@ Use `fallback` only on independently confirmed unsupported hardware. The argumen
 
 ## Group photos across providers
 
-December 12, 2026. On the RTX 3060 the paired probe indexed each group and performed the explicit rescan in each mode. It compared the combined detections by location and forced the replacement of those complete result sets in disposable databases with synthetic names, in both directions. This exercises replacement of the same locations. A preference change alone skips current photos. This test does not cover faces absent from the incoming set or restore previously lost names.
+December 12, 2026. On the RTX 3060 the paired probe indexed each group and performed the explicit rescan in each mode. It compared the combined detections by location and forced the replacement of those complete result sets in disposable databases with synthetic names, in both directions. This exercises replacement of the same locations. A preference change alone skips current photos. The [follow-up](#refresh-after-a-rescan) covers faces absent from the incoming set.
 
 | Labeled group | Indexed in each mode | After rescan | Names retained each way |
 | --- | ---: | ---: | ---: |
@@ -107,3 +107,16 @@ node scripts/check-gemma-providers.mjs $newTraceDirectory
 ```
 
 The checker rehashed all six traces and recounted the events. It rejected a changed trace and a copy with a DirectML event even after updating that copy's digest. Gemma stays on CPU. These results do not establish fallback behavior for People or OCR on unsupported hardware.
+
+## Refresh after a rescan
+
+December 12, 2026. A regression test appended a named face to an unchanged photo, then forced a detector refresh with an empty result. The saved count fell from one to zero. Replacement now keeps an eligible missing record with its original box, landmarks and vector. The same transaction checks the source version, records the combined count and commits the new index. A canceled write leaves the prior rows intact.
+
+The photo, timestamp and embedding model must still match. The saved index must be consistent and the record must have a nonempty person name, valid geometry, score and normalized vector. An overlapping incoming box or a nearly identical incoming vector prevents this carryover. The 100-face limit still applies. This policy applies to named records regardless of which scan found them. Unnamed suggestions can expire. It cannot reconstruct records already removed.
+
+The paired group probe now also replaces each complete named set with only the other mode's ordinary index output in a fresh database. Run the group commands above with fresh reports. The checker requires saved boxes in original name order for both directions. Use the earlier checker at local `b366ff6aa` for the older reports without these fields.
+
+- CPU to Automatic and Automatic to CPU each preserved 126 of 126 names at their labeled centers. The ordinary scans found 90 faces. Saved records accounted for the 35 additional panorama faces and one additional face in the 1996 photo.
+- All nine group controls and 12 mixed controls stayed empty. The 11 portrait names and 26 ordered OCR regions matched. All four Automatic model profiles contained DirectML compute on the RTX 3060. Unsupported-device verification remains open.
+- Eight changed reports failed as expected for dropped, swapped, duplicated or missing refresh evidence in either direction. The new reports are `m9-m10-groups-refresh-1212.json`, `m9-m10-additional-refresh-1212.json` and `m9-m10-mixed-refresh-1212.json`.
+- The native suite passed 945 tests with 26 ignored. The three paired probes ran separately. Rust formatting and all-target Clippy with warnings denied passed.

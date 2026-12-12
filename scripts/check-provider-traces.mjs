@@ -68,6 +68,10 @@ function checkGroup(id, result) {
     const baseline = new Map([["class-1978", 0], ["ascan-1996", 42]]);
     assert.equal(indexed, baseline.get(id) ?? points.length, id);
     assert.ok(Number.isSafeInteger(rescanMicros) && rescanMicros > 0, id);
+    return labeledCenters(boxes);
+  };
+  const labeledCenters = boxes => {
+    assert.ok(Array.isArray(boxes), id + " missing boxes");
     assert.equal(boxes.length, points.length, id);
     const order = boxes.map(box => {
       assert.ok(box.length === 4 && box.every(Number.isFinite), id);
@@ -81,6 +85,9 @@ function checkGroup(id, result) {
   };
   const cpu = locate(result.cpuRescan);
   const auto = locate(result.autoRescan);
+  // Refresh boxes are in the order of the original synthetic names.
+  assert.deepEqual(labeledCenters(result.cpuToAutoRefresh), cpu, id + " CPU to Auto refresh");
+  assert.deepEqual(labeledCenters(result.autoToCpuRefresh), auto, id + " Auto to CPU refresh");
   for (const field of ["cpuIndex", "autoIndex"]) {
     const indices = result.matched.map(pair => pair[field]);
     assert.ok(indices.every(i => Number.isSafeInteger(i) && i >= 0 && i < points.length), id);

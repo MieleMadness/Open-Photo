@@ -8,6 +8,7 @@
 
 ## Unreleased — preserve People names across AI devices
 
+- Keep named faces found by a rescan when a later detector refresh misses their locations on an unchanged photo. Conflicting detections and changes to the face embedding model prevent reuse.
 - Preserve reviewed names on unchanged group photos when a few components of an otherwise matching face vector differ between CPU and Automatic. Reject broad drift across the vector.
 - Keep reviewed names during reindexing when CPU and Automatic return slightly different numbers for the same face. Existing assignments and original photos stay unchanged.
 

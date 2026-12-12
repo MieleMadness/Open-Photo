@@ -145,6 +145,8 @@ The Windows branch `integration/milestone-9-p0` passed 934 native tests with 24 
 
 [Provider verification](WINDOWS_PROVIDER_CHECKS.md) reproduced a reviewed-name regression when reindexing unchanged sources across CPU and Automatic. The fix preserved all 11 reviewed names in both directions and passed the independent group check. The session loader now retries a failed Automatic initialization once on CPU after checking for cancellation. The paired RTX run reproduced the earlier kernel counts and passed the stricter per-photo comparison. The [paired group follow-up](WINDOWS_PROVIDER_CHECKS.md#group-photos-across-providers) preserved all 126 seeded assignments in both directions. The Windows verification script records adapter and driver information alongside the mixed-corpus traces. Keep #126 in review and #127 gated pending review and unsupported-device evidence.
 
+The [routine refresh test](WINDOWS_PROVIDER_CHECKS.md#refresh-after-a-rescan) reproduced a lost name on an unchanged photo. After the fix, replacing complete reviewed sets with ordinary detector output kept 126 of 126 names at the labeled positions in each direction. The detector still finds 90 locations before the explicit rescans. The other 36 come from saved reviewed records.
+
 ## Checkpoint procedure
 
 1. Read the workspace preferences, [repository instructions](../AGENTS.md), and the numbered item before editing. Record the worktree, branch, baseline SHA, relevant files, and dependencies. Use a focused local branch or continue the owning branch. Reconcile competing work from separate worktrees before modifying shared files.
