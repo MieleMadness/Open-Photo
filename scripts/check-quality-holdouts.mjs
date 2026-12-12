@@ -1,11 +1,12 @@
 // Check the December 12 CPU holdouts. Fixtures and raw reports stay outside Git.
 import assert from "node:assert/strict";
+import {checkOcrObservation} from "./check-ocr-observation.mjs";
 import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {join} from "node:path";
 
-const [root] = process.argv.slice(2);
-assert.ok(root, "Usage: node scripts/check-quality-holdouts.mjs <audit-output>");
+const [root, reports = root] = process.argv.slice(2);
+assert.ok(root, "Usage: node scripts/check-quality-holdouts.mjs <audit-output> [report-directory]");
 const groups = "aecf770c42412d96946427dee902b9e5c494c0d38400f0f4a095bf972ee8d571";
 const parks = "0311d7a27f52a12030a11543c3eb0ce0a17b81a0910a93351f5f98f110807e43";
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -21,7 +22,7 @@ function fixtures(directory, expectedHash) {
 }
 
 function report(name, expectedHash, labels, kind) {
-  const data = JSON.parse(readFileSync(join(root, name), "utf8"));
+  const data = JSON.parse(readFileSync(join(reports, name), "utf8"));
   assert.equal(data.fixtureSha256, expectedHash, name);
   assert.equal(kind === "face" ? data.provider : data.ocrProvider, "cpu", name);
   const observations = (kind === "face" ? data.result : data.ocr).observations;
@@ -68,7 +69,6 @@ report("m9-parkfaces1212.json", parks, parkLabels, "face").forEach(checkFaces);
 for (const [row, label] of report("m9-parksigns1212.json", parks, parkLabels, "ocr")) {
   assert.deepEqual(row.expected, label.expected, row.id);
   assert.deepEqual(row.missing, [], row.id);
-  const words = row.recognized.join(" ").toUpperCase().split(/\s+/);
-  for (const term of label.expected) assert.ok(words.includes(term), `${row.id}: missing ${term}`);
+  checkOcrObservation(row);
   console.log(`${row.id}: ${label.expected.length} labeled terms matched`);
 }

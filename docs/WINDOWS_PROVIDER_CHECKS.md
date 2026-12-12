@@ -1,6 +1,6 @@
 # Windows AI provider checks
 
-December 12, 2026 · [Issue #127](https://github.com/MieleMadness/Open-Photo/issues/127) · Local evidence while [#126](https://github.com/MieleMadness/Open-Photo/issues/126) is in review.
+December 12, 2026 · [Issue #127](https://github.com/MieleMadness/Open-Photo/issues/127) · [#126](https://github.com/MieleMadness/Open-Photo/issues/126) is complete. Item 10 is ready for unsupported-device verification.
 
 ## What ran
 

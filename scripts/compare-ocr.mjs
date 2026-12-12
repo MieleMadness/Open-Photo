@@ -1,16 +1,17 @@
 // Compare CPU reports from ocr_recognition_quality_probe against the same frozen labels.
 import assert from "node:assert/strict";
+import {checkOcrObservation} from "./check-ocr-observation.mjs";
 import {readFileSync} from "node:fs";
 
 function readReport(path) {
   const report = JSON.parse(readFileSync(path, "utf8"));
   assert.equal(report.ocrProvider, "cpu");
   assert.match(report.fixtureSha256, /^[a-f0-9]{64}$/);
+  assert.ok(report.ocr.observations.length > 0, "No OCR observations");
   const rows = new Map();
   for (const row of report.ocr.observations) {
     assert.ok(row.id && !rows.has(row.id), "Missing or duplicate fixture ID");
-    assert.ok(Array.isArray(row.expected) && Array.isArray(row.missing) && Array.isArray(row.recognized));
-    assert.ok(row.missing.every(term => row.expected.includes(term)));
+    checkOcrObservation(row);
     rows.set(row.id, row);
   }
   assert.ok(rows.size, "Empty OCR report");

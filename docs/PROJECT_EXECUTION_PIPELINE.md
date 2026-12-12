@@ -4,16 +4,16 @@ Review baseline `8227f7bd2a600dcb32870cd98c5c521afcdfecbc` on `feature/people-fa
 
 **Roadmap tracking.** The GitHub Project [Open Photo Roadmap](https://github.com/users/MieleMadness/projects/2) is the authoritative development tracker. Issue [#158](https://github.com/MieleMadness/Open-Photo/issues/158) is its master index. The board tracks status and priority in the numbered order. Individual GitHub issues hold requirements and acceptance criteria. Google Drive and the AI Brain hold durable project knowledge and business documentation. This document and the numbered checklist keep engineering evidence and checkpoint history. SuperStack is inaccessible and was retired on December 7, 2026. The SuperStack pipeline and card numbers below are kept as historical recovery evidence.
 
-| ✅ Verified | 🟡 Active | ⬜ Pending |
+| ✅ Verified | 🟡 Ready | ⬜ Pending |
 | --- | --- | --- |
-| Roadmap 1–8 | Roadmap 9 · local checks passed, in review | Roadmap 10–20 · Windows GPU, integration and release work |
+| Roadmap 1–9 | Roadmap 10 · Windows GPU and CPU fallback | Roadmap 11–20 · integration and release work |
 
 ## Review queue
 
 | ID | Priority | State | Work |
 | --- | --- | --- | --- |
-| [OP-01](#op-01--people-status-counts-an-old-source) | P2 | Implemented locally | Bind People status totals to the current source version. |
-| [OP-02](#op-02--ai-failure-list-includes-an-old-source) | P2 | Implemented locally | Apply the same source-version rule to AI failure rows and their total. |
+| [OP-01](#op-01--people-status-counts-an-old-source) | P2 | Verified locally | Bind People status totals to the current source version. |
+| [OP-02](#op-02--ai-failure-list-includes-an-old-source) | P2 | Verified locally | Apply the same source-version rule to AI failure rows and their total. |
 | [OP-03](#op-03--indexed-text-matching-normalizes-differently) | P2 | Verified in the December 5 combined checkpoint | Native People and OCR use the frontend normalization contract. |
 | [OP-04](#op-04--distant-face-recovery-and-reviewed-links) | Item 9 | Weak-box recovery, empty-result retries and [append-only group rescans](AI_FACE_RESOLUTION_PROBE.md#december-11-2026--append-missing-faces-to-an-indexed-group) implemented locally | Independent groups passed. Verify installed interaction near V1. |
 | [OP-05](#op-05--measure-repeated-search-scope-work) | Improvement | Profiled and optimized on the local search branch | Cancellation, normalization reuse, and prepared insert verified on a 10,000-row synthetic index. |
@@ -143,9 +143,25 @@ The Windows branch `integration/milestone-9-p0` passed 934 native tests with 24 
 
 ### December 12, 2026 — Windows provider evidence during milestone 9 review
 
-[Provider verification](WINDOWS_PROVIDER_CHECKS.md) reproduced a reviewed-name regression when reindexing unchanged sources across CPU and Automatic. The fix preserved all 11 reviewed names in both directions and passed the independent group check. The session loader now retries a failed Automatic initialization once on CPU after checking for cancellation. The paired RTX run reproduced the earlier kernel counts and passed the stricter per-photo comparison. The [paired group follow-up](WINDOWS_PROVIDER_CHECKS.md#group-photos-across-providers) preserved all 126 seeded assignments in both directions. The Windows verification script records adapter and driver information alongside the mixed-corpus traces. Keep #126 in review and #127 gated pending review and unsupported-device evidence.
+[Provider verification](WINDOWS_PROVIDER_CHECKS.md) reproduced a reviewed-name regression when reindexing unchanged sources across CPU and Automatic. The fix preserved all 11 reviewed names in both directions and passed the independent group check. The session loader now retries a failed Automatic initialization once on CPU after checking for cancellation. The paired RTX run reproduced the earlier kernel counts and passed the stricter per-photo comparison. The [paired group follow-up](WINDOWS_PROVIDER_CHECKS.md#group-photos-across-providers) preserved all 126 seeded assignments in both directions. The Windows verification script records adapter and driver information alongside the mixed-corpus traces. The final review below resolved the dependency on #126.
 
 The [routine refresh test](WINDOWS_PROVIDER_CHECKS.md#refresh-after-a-rescan) reproduced a lost name on an unchanged photo. After the fix, replacing complete reviewed sets with ordinary detector output kept 126 of 126 names at the labeled positions in each direction. The detector still finds 90 locations before the explicit rescans. The other 36 come from saved reviewed records.
+
+## Milestone 9 final review
+
+December 12, 2026. The owner approved closing [#126](https://github.com/MieleMadness/Open-Photo/issues/126) after verification. GitHub confirmed **Done** and [#127](https://github.com/MieleMadness/Open-Photo/issues/127) **Ready**. The app commit `ffb59e4b1d1c797d350183002fceae6d2132cf50` on `integration/milestone-9-p0` contains both integration parents. The final follow-up changes only offline scoring and documentation.
+
+| Acceptance check | Result |
+| --- | --- |
+| Reporting, Unicode and scope | 14 focused tests passed with six threads, including the two cache tests below. Separate 10,000-row scope profile with three exclusions measured medians of 14.85 ms for preparation and 0.91 ms for cancellation at poll 100. Both bundled cancellation checks passed. |
+| People | Fresh CPU runs matched 48 of 83 locations before rescan and 83 after. No extra boxes, 29 reviewed links retained and two negative controls empty. Index and rescan times in seconds were 1.35 and 1.34 (2000), 2.41 and 1.39 (1998), 0.73 and 2.47 (1978). See the overlapping 126-location retention check above. |
+| OCR | Photographed signs improved from 19/32 to 22/32. Dense text remained 34/34. Older samples stayed at 25/26 and 11/13. All six negative controls remained empty. Two additional park signs matched 8/8 with one stray M. Distant lettering and fused words remain [known limitations](AI_QUALITY_0_56_166.md#december-12-2026--independent-sign-checks). |
+| Preview cache | Both the preserved-timestamp identity test and the parallel writer isolation test passed with disposable cache directories. |
+| Integration | 945 native tests passed with 26 ignored. Six quality probes, two cancellation checks and one scope profile ran separately. Formatting and warnings-denied all-target Clippy passed. All 850 frontend tests across 90 files passed. TypeScript and Vite passed with the existing large-chunk warning. |
+
+The six fresh reports are under `audit-output/m9-review-ffb59e4b1`. Use the [holdout instructions](AI_FACE_RESOLUTION_PROBE.md#december-12-2026--independent-windows-cpu-verification) with the report folder as the optional second argument to `node scripts/check-quality-holdouts.mjs`. Run `node scripts/compare-ocr.mjs <baseline> <candidate>` for each of independent, controls and v4 using the corresponding December 11 baseline and fresh JSON. All three lists of observations matched the December 12 word-gap results exactly. Native runs checked source hashes before and after. Both scripts now verify the word score against region text. Run `node --test scripts/check-ocr-observation.test.mjs` for the scoring checks.
+
+Unsupported-device fallback belongs to item 10. No remote CI, packaging, installed testing or release was performed. Those gates remain in force.
 
 ## Checkpoint procedure
 
