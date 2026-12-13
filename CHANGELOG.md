@@ -1,5 +1,9 @@
 ## Unreleased — Content editing
 
+- Avoid a second full-file hash when the Windows editor holds the same verified video open read-only. Other cases retain full verification and exports still recheck their sources.
+- Share poster requests between the timeline and media bin, list saved projects once on direct open and keep AI progress updates from re-rendering an unchanged editor. New timeline samples wait for playback to stop.
+- Let video decoding take precedence over active background indexing on Windows by temporarily lowering the indexing thread's scheduling priority. Explicit searches keep their usual priority.
+
 - Stop hidden library thumbnails and hover videos competing with playback. Keep cached previews and visible filmstrip requests available. Let the viewer, source editor and continuous preview request a short pause before the next background AI item when the browser reports repeated frame drops.
 - Reuse owned RGB photo data during AI preparation and compare rotated, mirrored and transparent images against the Offline archive worker.
 

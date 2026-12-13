@@ -157,3 +157,10 @@ it("keeps proposal rendering gated and preserves unsupported records on load fai
   vi.mocked(invoke).mockImplementation(async(command,args)=>{if(command==="workspace_transition_capabilities")return {rendering:false,reason:"Crossfade playback is unavailable in this build."};if(command==="edit_workspace_video_transitions")return {...proposalState(loaded),record:{schema_version:99}};return fallback(command,args);});
   editor(loaded);await screen.findByText(/Unsupported or inconsistent transition draft/);expect(screen.queryByRole("button",{name:"Preview crossfades"})).toBeNull();expect(vi.mocked(invoke).mock.calls.filter(([command,args])=>command==="edit_workspace_video_transitions"&&(args as {action:{type:string}}).action.type!=="load")).toHaveLength(0);
 });
+
+it("requests the saved project list once when opening a source directly",async()=>{
+  render(<StrictMode><VideoSequences roots={["/library"]} workspaceId="workspace" initial={value()}/></StrictMode>);
+  await screen.findByDisplayValue("My edit");
+  await act(async()=>{});
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==="workspace_video_projects")).toHaveLength(1);
+});

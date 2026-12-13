@@ -264,6 +264,13 @@ pub(crate) fn validate_edits_output(e: &Edits, o: &Output) -> Result<(), String>
 }
 pub fn fingerprint(path: &Path, cancel: impl Fn() -> bool) -> Result<(u64, String), String> {
     let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+    fingerprint_file(&mut file, path, cancel)
+}
+fn fingerprint_file(
+    file: &mut fs::File,
+    path: &Path,
+    cancel: impl Fn() -> bool,
+) -> Result<(u64, String), String> {
     let before = file.metadata().map_err(|e| e.to_string())?;
     let mut digest = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
@@ -300,9 +307,67 @@ pub fn source(root: &str, p: &Project, cancel: impl Fn() -> bool) -> Result<Path
     }
     Ok(file)
 }
+/// Request-scoped proof for opening one video. Never stored in the project or
+/// reused by export. The digest is computed through the handle kept open here.
+pub(crate) struct OpeningVideo {
+    #[cfg(windows)]
+    held: fs::File,
+    #[cfg(windows)]
+    digest: (u64, String),
+}
+impl OpeningVideo {
+    #[cfg(windows)]
+    pub(crate) fn matches(&self, path: &Path, bytes: u64, sha256: &str) -> bool {
+        if self.digest.0 != bytes || self.digest.1 != sha256 {
+            return false;
+        }
+        let Ok(current) = fs::File::open(path) else {
+            return false;
+        };
+        crate::recycle_source::same_open_file(&self.held, &current)
+    }
+    #[cfg(not(windows))]
+    pub(crate) fn matches(&self, _: &Path, _: u64, _: &str) -> bool {
+        false
+    }
+}
+
 pub(crate) fn new_project(root: &str, file: &Path, info: VideoInfo) -> Result<Project, String> {
     let file = fs::canonicalize(file).map_err(|e| e.to_string())?;
-    let (bytes, sha256) = fingerprint(&file, || false)?;
+    let digest = fingerprint(&file, || false)?;
+    build_project(root, file, info, digest)
+}
+
+pub(crate) fn project_for_open(
+    root: &str,
+    file: &Path,
+    info: VideoInfo,
+) -> Result<(Project, Option<OpeningVideo>), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        let path = fs::canonicalize(file).map_err(|e| e.to_string())?;
+        // Exclude writes and replacement only until this command resolves its
+        // source. A sharing conflict falls back to the usual two verifications.
+        if let Ok(mut held) = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&path)
+        {
+            let digest = fingerprint_file(&mut held, &path, || false)?;
+            let project = build_project(root, path, info, digest.clone())?;
+            return Ok((project, Some(OpeningVideo { held, digest })));
+        }
+    }
+    new_project(root, file, info).map(|p| (p, None))
+}
+fn build_project(
+    root: &str,
+    file: PathBuf,
+    info: VideoInfo,
+    (bytes, sha256): (u64, String),
+) -> Result<Project, String> {
     let root = root_path(root)?;
     let relative = file
         .strip_prefix(root)

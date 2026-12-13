@@ -28,8 +28,8 @@ export function VideoSequences({roots,workspaceId,initial,onBack}:{roots:string[
 function SequenceWorkspace({roots,workspaceId,initial,onBack}:{roots:string[];workspaceId:string;initial?:LoadedSequence;onBack?:()=>void}){
   const root=roots[0]||"";
   const host=useRef<HTMLElement>(null),previewStage=useRef<HTMLElement>(null),stopPreview=useRef<(()=>void)|null>(null);
-  const {prioritizePlayback,monitorPlayback}=usePlaybackPriority();
-  const [projectVideo,bindProjectVideo]=useVideoElement();
+  const {prioritizePlayback,monitorPlayback}=usePlaybackPriority(true);
+  const [projectVideo,bindProjectVideo]=useVideoElement(true);
   const [previewState,setPreviewState]=useState(emptyProjectPreview),[playhead,setPlayhead]=useState(0),[playbackError,setPlaybackError]=useState("");
   const proposalFlush=useRef<(()=>Promise<void>)|null>(null);
   const [proposalBusy,setProposalBusy]=useState(false),[proposalPresent,setProposalPresent]=useState(!!initial?.transition_proposal);
@@ -47,7 +47,24 @@ function SequenceWorkspace({roots,workspaceId,initial,onBack}:{roots:string[];wo
   useEffect(()=>setPlaybackError(""),[previewState.source]);
   useEffect(()=>{if(previewState.busy){previewStage.current?.scrollIntoView?.({block:"start"});previewStage.current?.focus({preventScroll:true});}},[previewState.busy]);
   const clip=project?.clips.find(c=>c.id===selectedClip)||project?.clips[0];
-  useEffect(()=>{const token=++generation.current;void workspaceProjects(workspaceId).then(rows=>{if(token===generation.current){setRecent(rows.projects);if(rows.warnings.length)setError(rows.warnings.join("\n"));}}).catch(e=>{if(token===generation.current)setError(String(e));});return()=>{generation.current++;owner.current?.release();};},[workspaceId]);
+  useEffect(()=>{
+    generation.current++;
+    return ()=>{generation.current++;owner.current?.release();};
+  },[workspaceId]);
+  // Adopting an initial project used to list and migrate saved projects twice.
+  useEffect(()=>{
+    if(initial&&!loaded)return;
+    let active=true;
+    queueMicrotask(()=>{
+      if(!active)return;
+      void workspaceProjects(workspaceId).then(rows=>{
+        if(!active)return;
+        setRecent(rows.projects);
+        if(rows.warnings.length)setError(rows.warnings.join("\n"));
+      }).catch(e=>{if(active)setError(String(e));});
+    });
+    return ()=>{active=false;};
+  },[workspaceId,initial,loaded]);
   useEffect(()=>session?.subscribe(()=>refresh(n=>n+1)),[session]);
   useEffect(()=>{if(initial){const token=generation.current;adopt(initial,()=>token===generation.current);}},[initial,workspaceId]);
   async function run(task:(current:()=>boolean)=>Promise<void>,flush=true){
@@ -58,7 +75,6 @@ function SequenceWorkspace({roots,workspaceId,initial,onBack}:{roots:string[];wo
     if(!current())return;owner.current?.release();const next=new SequenceSession(root,value,workspaceId);owner.current=next;setSession(next);setLoaded(value);setProposalPresent(!!value.transition_proposal);setPrevious(null);setPreviousId("");setPlayhead(0);
     const nextClip=value.project.clips.find(c=>c.id===selectedClip)||value.project.clips[0];
     setSelected(nextClip?.asset_id||value.project.assets[0].id);setSelectedClip(nextClip?.id||"");
-    void workspaceProjects(workspaceId).then(rows=>{if(current()){setRecent(rows.projects);if(rows.warnings.length)setError(rows.warnings.join("\n"));}}).catch(e=>{if(current())setError(String(e));});
   }
   async function chooseMedia(current:()=>boolean){const files=await open({multiple:true,defaultPath:root,filters:mediaFilters});return current()?(Array.isArray(files)?files:typeof files==="string"?[files]:[]):[];}
   function seekProject(seconds:number){setPlayhead(seconds);if(projectVideo.current){const duration=projectVideo.current.duration;const target=Math.min(seconds,Number.isFinite(duration)?duration:seconds);if(projectVideo.current.currentTime!==target)projectVideo.current.currentTime=target;}}

@@ -1,5 +1,11 @@
 # Open Photo numbered development checklist
 
+## December 13, 2026 · Editor startup during inference
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [Source verification and concurrent inference](SHARED_AI_WITH_OFFLINE.md) cover synthetic data. Desktop integration, representative archives and resource acceptance remain open.
+- [#147](https://github.com/MieleMadness/Open-Photo/issues/147) remains in progress. [Editor checks](PROJECT_EXECUTION_PIPELINE.md) cover direct open, posters and timeline work. Verify longer sessions, real camera recordings and playback on installed Windows.
+- #127 still needs unsupported Windows hardware. Release gates are unchanged.
+
 ## December 13, 2026 · Decoded images and video under load
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) in progress. [Verified three additional archive images](SHARED_AI_WITH_OFFLINE.md) and reduced 24 MP memory use. Keep desktop integration and installed resource checks open.

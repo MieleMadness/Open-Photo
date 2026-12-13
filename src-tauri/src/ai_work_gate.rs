@@ -175,8 +175,81 @@ pub(crate) async fn foreground(
 ) -> Option<(OwnedMutexGuard<()>, OwnedMutexGuard<()>)> {
     global().admitted(scope, cancelled).await
 }
-pub(crate) fn background(cancelled: impl Fn() -> bool) -> Option<OwnedMutexGuard<()>> {
-    global().background(cancelled)
+/// A blocking worker can already be processing a large photo when playback
+/// starts. Let the decoder preempt that CPU work between admission checks.
+#[must_use]
+pub(crate) struct BackgroundPermit {
+    #[cfg(windows)]
+    _priority: scheduling::BackgroundPriority,
+    _slot: OwnedMutexGuard<()>,
+}
+pub(crate) fn background(cancelled: impl Fn() -> bool) -> Option<BackgroundPermit> {
+    let slot = global().background(cancelled)?;
+    Some(BackgroundPermit {
+        #[cfg(windows)]
+        _priority: scheduling::BackgroundPriority::enter(),
+        _slot: slot,
+    })
+}
+
+#[cfg(windows)]
+mod scheduling {
+    use std::{marker::PhantomData, rc::Rc};
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, GetThreadPriority, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+        THREAD_PRIORITY_NORMAL,
+    };
+
+    // Worker threads can be reused. Never carry this guard across threads.
+    pub(super) struct BackgroundPriority {
+        changed: bool,
+        _same_thread: PhantomData<Rc<()>>,
+    }
+
+    fn priority() -> i32 {
+        // SAFETY: the pseudo-handle always refers to the calling thread.
+        unsafe { GetThreadPriority(GetCurrentThread()) }
+    }
+    fn set_priority(value: i32) -> bool {
+        // SAFETY: only this thread is changed, using a standard priority level.
+        unsafe { SetThreadPriority(GetCurrentThread(), value) != 0 }
+    }
+    impl BackgroundPriority {
+        pub(super) fn enter() -> Self {
+            // Respect non-default priorities and leave admission unaffected
+            // when Windows cannot report or adjust the scheduling level.
+            let changed =
+                priority() == THREAD_PRIORITY_NORMAL && set_priority(THREAD_PRIORITY_BELOW_NORMAL);
+            Self {
+                changed,
+                _same_thread: PhantomData,
+            }
+        }
+    }
+    impl Drop for BackgroundPriority {
+        fn drop(&mut self) {
+            if self.changed && priority() == THREAD_PRIORITY_BELOW_NORMAL {
+                set_priority(THREAD_PRIORITY_NORMAL);
+            }
+        }
+    }
+
+    #[test]
+    fn background_priority_is_thread_local_and_restores_after_nested_work() {
+        let before = priority();
+        std::thread::spawn(|| {
+            assert_eq!(priority(), THREAD_PRIORITY_NORMAL);
+            let outer = BackgroundPriority::enter();
+            assert_eq!(priority(), THREAD_PRIORITY_BELOW_NORMAL);
+            drop(BackgroundPriority::enter());
+            assert_eq!(priority(), THREAD_PRIORITY_BELOW_NORMAL);
+            drop(outer);
+            assert_eq!(priority(), THREAD_PRIORITY_NORMAL);
+        })
+        .join()
+        .unwrap();
+        assert_eq!(priority(), before);
+    }
 }
 /// Blocking-worker only. Declare before model owners; never call while holding
 /// an inference permit or database transaction. Drop models before this guard.

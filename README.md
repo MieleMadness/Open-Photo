@@ -1,5 +1,7 @@
 ## Editing photos and videos · local preview
 
+When you choose Edit on a video, the Windows editor can verify the source in a single read. During playback, cached filmstrip frames and media posters stay visible. Pause the video to let missing timeline frames fill in. Search remains available while the editor opens.
+
 When you open a video, Open Photo pauses queued library thumbnails and releases the hover preview. Filmstrip thumbnails still load. On players that report dropped frames, a burst can briefly delay the next background AI task. You can keep searching.
 
 Video opens on a rectangular playback surface with native controls. The viewer dims the library without blurring it while a video opens. During long AI tasks, the dashboard can reuse unchanged counts and still show when playback takes priority.

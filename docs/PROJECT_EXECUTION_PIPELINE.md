@@ -1,5 +1,33 @@
 # Open Photo project execution pipeline
 
+## December 13, 2026 · Direct video editing under load
+
+Opening a single video now requests saved projects once. The media bin and timeline share in-flight poster and frame requests for an exact root, path and identity. A 1.5 s playback priority window defers new editor image work. During playback one poster may load at a time, and new timeline samples wait until pause, end, error or detach. Cached results remain available. A running decode may finish. The shell keeps an unchanged editor mounted through index progress updates.
+
+Each cold editor trial used a new headless Edge process, a production frontend, a simulated desktop bridge and 50,000 generated library entries. A generated three-minute 3840 × 2160 H.264 video with AAC repeated a 12-second motion pattern at 30 fps. Timings run from Edit to the first frame callback's expected display time. Browser playback started muted at metadata readiness. Real FFmpeg processes used the project decoder settings and the generated source for requested posters and timeline frames. The bridge simulates project opening and reports. It excludes native verification time, which is [measured separately](SHARED_AI_WITH_OFFLINE.md). Both CPU inference tests ran in separate processes.
+
+An intermediate build limited simultaneous image requests to two but still extracted frames while playing. Both it and the previous build lost two frames across four starts each. The intermediate median was also slower, 449.5 ms versus 200.5 ms. That led to deferring timeline extraction through playback.
+
+With both native workers and concurrent full video verification, the previous frontend (4fbeac649) started two project list calls, two posters and up to eight timeline frame extractions. The updated editor made one list call and one poster request, and started no timeline extraction until paused. Peak simultaneous FFmpeg jobs during playback fell from four to one. All measured pauses resumed extraction.
+
+In the first comparison, two previous starts took 535 and 401 ms with two drops in 325 frames. The updated starts took 517 and 328 ms with no drops in 329 frames. The updated 70-second sample lost one of 2,097 frames near 12.055 s. Packet inspection showed a timestamp discontinuity near that join, so a follow-up used a continuous 84-second 4K encode with 2,520 frames.
+
+On the continuous source with normal priority indexing, the two previous starts took 822 and 905 ms with no drops in 303 frames. The updated starts took 447 and 700 ms with one drop in 320 frames. The 70-second run lost two of 2,087 frames near 24.87 s, well after the single poster. The join cannot explain all losses. These are small samples on one PC.
+
+### Continuous 4K with background indexing below normal
+
+The same continuous clip and test order ran again with the updated native worker. Both frontends experienced the same background scheduling change. The Windows priority test checked nesting and restoration.
+
+| Frontend and sample | Edit to first frame | Drops / total | Post-start stalls |
+| --- | ---: | ---: | ---: |
+| Previous, cached library tile | 407 ms | 0 / 168 | 0 |
+| Updated, cached library tile | 472 ms | 0 / 161 | 0 |
+| Updated, uncached tile | 353 ms | 0 / 162 | 0 |
+| Previous, uncached tile | 539 ms | 1 / 161 | 0 |
+| Updated, 70 seconds | 287 ms | 0 / 2,099 | 0 |
+
+The three updated samples reported zero drops in 2,422 frames. Timeline sampling resumed after each pause. The short cached case was slower. The two short starts averaged 473 ms before and 412.5 ms after. These observations include fresh browser processes and a warm OS cache. They do not establish universal zero-drop playback or isolate the scheduling change from normal run-to-run variation. Keep installed testing on long camera videos open.
+
 ## December 13, 2026 · High-motion 4K and a busy library
 
 Playback holds new grid requests while the viewer covers the library. In-flight jobs may finish and visible filmstrip requests can promote a shared job. Hover videos release their decoders on dismissal. On existing time updates, the viewer, editor and continuous preview sample dropped-frame counters at most twice per second. Two new drops in one sampling interval can defer the next background AI unit by 1.5 seconds, at most once every five seconds for this signal. Foreground search and running inference remain eligible.

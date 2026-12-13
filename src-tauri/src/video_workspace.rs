@@ -132,16 +132,25 @@ pub(crate) fn source(
     bindings: &Bindings,
     asset: &crate::sequence_media::Asset,
 ) -> Result<(PathBuf, PathBuf), String> {
+    source_for_open(roots, bindings, asset, None)
+}
+fn source_for_open(
+    roots: &[String],
+    bindings: &Bindings,
+    asset: &crate::sequence_media::Asset,
+    opening: Option<&video_project::OpeningVideo>,
+) -> Result<(PathBuf, PathBuf), String> {
     let root = registered_root(
         roots,
         bindings
             .get(&asset.id)
             .ok_or("Relink this project's original video")?,
     )?;
-    let file = crate::sequence_media::source(
+    let file = crate::sequence_media::source_with_open_video(
         root.to_str().ok_or("Unsupported folder path")?,
         asset,
         || false,
+        opening,
     )?;
     Ok((root, file))
 }
@@ -167,12 +176,19 @@ fn standalone_audio_source(
     Ok((root, path))
 }
 fn loaded(roots: &[String], record: Record) -> Loaded {
+    loaded_with_video(roots, record, None)
+}
+fn loaded_with_video(
+    roots: &[String],
+    record: Record,
+    opening: Option<&video_project::OpeningVideo>,
+) -> Loaded {
     let sources = record
         .project
         .assets
         .iter()
         .map(
-            |asset| match source(roots, &record.project, &record.bindings, asset) {
+            |asset| match source_for_open(roots, &record.bindings, asset, opening) {
                 Ok((root, path)) => Source {
                     asset_id: asset.id.clone(),
                     root: Some(root.to_string_lossy().into_owned()),
@@ -287,9 +303,9 @@ fn open_source(
     workspace: &str,
     roots: &[String],
     path: &str,
-) -> Result<Record, String> {
+) -> Result<(Record, Option<video_project::OpeningVideo>), String> {
     let mut fresh = new_record();
-    add_files(engine, roots, &mut fresh, &[path.into()])?;
+    let opening = add_media(engine, roots, &mut fresh, &[path.into()], true)?;
     let asset = &fresh.project.assets[0];
     let mut q=db.prepare("SELECT id FROM workspace_video_projects WHERE workspace=?1 ORDER BY updated DESC,rowid DESC").map_err(|e|e.to_string())?;
     let rows = q
@@ -318,10 +334,10 @@ fn open_source(
                 Some(existing.revision),
             )?;
         }
-        return Ok(existing);
+        return Ok((existing, opening));
     }
     fresh.revision = store(db, workspace, &fresh.project, &fresh.bindings, None)?;
-    Ok(fresh)
+    Ok((fresh, opening))
 }
 fn add_audio_files(
     engine: &Path,
@@ -378,6 +394,16 @@ fn add_files(
     record: &mut Record,
     paths: &[String],
 ) -> Result<(), String> {
+    add_media(engine, roots, record, paths, false).map(|_| ())
+}
+fn add_media(
+    engine: &Path,
+    roots: &[String],
+    record: &mut Record,
+    paths: &[String],
+    pin_video: bool,
+) -> Result<Option<video_project::OpeningVideo>, String> {
+    let mut opening = None;
     if paths.is_empty() || paths.len() > 50 {
         return Err("Choose 1–50 media files".into());
     }
@@ -393,13 +419,15 @@ fn add_files(
                 file.to_str().ok_or("Unsupported media path")?,
             )?;
             let info = video_probe::probe(engine, &file, || false)?;
-            video_project::new_project(
-                root.to_str().ok_or("Unsupported folder path")?,
-                &file,
-                info,
-            )?
-            .asset
-            .into()
+            let library = root.to_str().ok_or("Unsupported folder path")?;
+            let draft = if pin_video && paths.len() == 1 {
+                let (draft, guard) = video_project::project_for_open(library, &file, info)?;
+                opening = guard;
+                draft
+            } else {
+                video_project::new_project(library, &file, info)?
+            };
+            draft.asset.into()
         };
         if project
             .assets
@@ -436,7 +464,7 @@ fn add_files(
     video_sequence::validate(&project)?;
     record.project = project;
     record.bindings = bindings;
-    Ok(())
+    Ok(opening)
 }
 /// Copies legacy drafts once, in one transaction, preserving the legacy documents and revisions.
 fn migrate_legacy(
@@ -595,10 +623,15 @@ pub async fn edit_workspace_video_project(
         let roots = user_data::workspace_roots_from(&settings, &workspace_id)?;
         let db = database()?;
         transitions::check_namespace(&db)?;
+        let mut opening = None;
+        let _priority =
+            matches!(&action, Action::OpenSource { .. }).then(crate::ai_work_gate::media_priority);
         let record = match action {
             Action::OpenSource { path } => {
                 migrate_legacy(&db, &workspace_id, &roots)?;
-                open_source(&db, &engine, &workspace_id, &roots, &path)?
+                let (record, guard) = open_source(&db, &engine, &workspace_id, &roots, &path)?;
+                opening = guard;
+                record
             }
             Action::Create { paths } => {
                 let mut record = new_record();
@@ -766,7 +799,7 @@ pub async fn edit_workspace_video_project(
             }
         };
         let has_proposal = transitions::has_saved_proposal(&db, &workspace_id, &record.project.id)?;
-        let mut result = loaded(&roots, record);
+        let mut result = loaded_with_video(&roots, record, opening.as_ref());
         result.transition_proposal = has_proposal;
         Ok(result)
     })
@@ -948,6 +981,35 @@ fn recover(
 mod tests {
     use super::*;
     include!("phase_j_workspace_admission_tests.rs");
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires a generated video in an isolated temporary folder"]
+    fn opening_video_profile() {
+        let root = PathBuf::from(std::env::var_os("OPENPHOTO_TEST_VIDEO_DIR").unwrap());
+        let path = root.join("motion.mp4");
+        let roots = vec![root.to_string_lossy().into_owned()];
+        let engine = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/video-engine");
+        let db = db();
+        for reuse in [false, true, true, false] {
+            let start = std::time::Instant::now();
+            let (record, pin) =
+                open_source(&db, &engine, "fixture", &roots, path.to_str().unwrap()).unwrap();
+            let verified = start.elapsed();
+            let asset = &record.project.assets[0];
+            assert!(pin
+                .as_ref()
+                .unwrap()
+                .matches(&path, asset.bytes, &asset.sha256));
+            let pin = if reuse { pin } else { None };
+            let result = loaded_with_video(&roots, record, pin.as_ref());
+            assert_eq!(result.sources[0].status, "ready");
+            println!(
+                "reuse={reuse} first={verified:?} total={:?}",
+                start.elapsed()
+            );
+        }
+    }
     #[test]
     fn still_projects_roundtrip_duration_relink_history_and_failed_batches_without_changing_sources(
     ) {
@@ -1368,15 +1430,27 @@ mod tests {
         }
         assert!(bind_import(&[], &imported).is_empty());
 
-        let mut one = open_source(&db, &engine, "workspace", &roots, &paths[0]).unwrap();
+        let (mut one, guard) = open_source(&db, &engine, "workspace", &roots, &paths[0]).unwrap();
+        let pin = guard.as_ref().expect("local video should be pinned");
+        let asset = &one.project.assets[0];
+        assert!(pin.matches(Path::new(&paths[0]), asset.bytes, &asset.sha256));
+        assert!(!pin.matches(Path::new(&paths[1]), asset.bytes, &asset.sha256));
+        assert!(!pin.matches(Path::new(&paths[0]), asset.bytes, "wrong hash"));
+        assert!(fs::OpenOptions::new().write(true).open(&paths[0]).is_err());
+        drop(guard);
+        let writer = fs::OpenOptions::new().write(true).open(&paths[0]).unwrap();
+        let (shared, guard) = open_source(&db, &engine, "workspace", &roots, &paths[0]).unwrap();
+        assert!(guard.is_none());
+        drop(writer);
+        assert!(loaded(&roots, shared).sources[0].path.is_some());
         one.project.clips[0].edits.gain_percent = 75;
         store(&db, "workspace", &one.project, &one.bindings, Some(1)).unwrap();
-        let resumed = open_source(&db, &engine, "workspace", &roots, &paths[0]).unwrap();
+        let (resumed, _) = open_source(&db, &engine, "workspace", &roots, &paths[0]).unwrap();
         assert_eq!(resumed.project.id, one.project.id);
         assert_eq!(resumed.project.clips[0].edits.gain_percent, 75);
         let moved = second.join("moved short.mp4");
         fs::copy(&paths[0], &moved).unwrap();
-        let relinked =
+        let (relinked, _) =
             open_source(&db, &engine, "workspace", &roots, moved.to_str().unwrap()).unwrap();
         assert_eq!(relinked.project.id, one.project.id);
         assert_eq!(relinked.revision, 3);

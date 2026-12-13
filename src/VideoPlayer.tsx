@@ -12,7 +12,7 @@ type Status={state:"queued"|"running"|"complete"|"failed";result:Assets|null;err
 
 export type VideoSelection={start:VideoTime;end:VideoTime;disabled?:boolean;onChange:(start:VideoTime,end:VideoTime)=>void};
 export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,compact=false,editorMode=false,viewerMode=false,sourceInfo,cachedPoster,startAt=0}:{root:string;path:string;onOpenExternal:()=>void;selection?:VideoSelection;autoLoad?:boolean;compact?:boolean;editorMode?:boolean;viewerMode?:boolean;sourceInfo?:VideoInfo;cachedPoster?:string;startAt?:number}) {
-  const [video,bindVideo]=useVideoElement();
+  const [video,bindVideo]=useVideoElement(editorMode);
   const current=useRef(startAt);
   const restore=useRef(startAt);
   const rangePlaying=useRef(false);
@@ -41,7 +41,7 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
   const placeholder=poster||(!frameReady&&mode==="original"&&!startAt?cachedPoster:undefined);
   const [notice,setNotice]=useState("");
   const fallbackAttempted=useRef(false);
-  const {prioritizePlayback,monitorPlayback}=usePlaybackPriority();
+  const {prioritizePlayback,monitorPlayback}=usePlaybackPriority(editorMode);
   useEffect(()=>{
     setPoster("");
     // The player can show its own first frame. Avoid another probe and

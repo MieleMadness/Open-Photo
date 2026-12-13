@@ -1,4 +1,5 @@
 import {invoke} from "@tauri-apps/api/core";
+import {deferEditorImages,watchEditorPlayback} from "./editorImageQueue";
 import {readSetting,saveSetting} from "./userData";
 import {useCallback,useEffect,useRef} from "react";
 
@@ -36,8 +37,14 @@ export function useReleasingVideoRef(syncVolume=false){
   return [video,bindVideo] as const;
 }
 
-export function useVideoElement(){
-  const [video,bindVideo]=useReleasingVideoRef(true);
+export function useVideoElement(editor=false){
+  const [video,bind]=useReleasingVideoRef(true);
+  const detach=useRef<(()=>void)|undefined>(undefined);
+  const bindVideo=useCallback((element:HTMLVideoElement|null)=>{
+    detach.current?.();
+    bind(element);
+    detach.current=editor&&element?watchEditorPlayback(element):undefined;
+  },[bind,editor]);
   useEffect(()=>{
     const syncVolume=(event:Event)=>{
       const next=(event as CustomEvent<number>).detail;
@@ -52,7 +59,7 @@ export function useVideoElement(){
 }
 
 /** Coalesce play, seek and buffering bursts without waiting for scheduling IPC. */
-export function usePlaybackPriority(){
+export function usePlaybackPriority(editor=false){
   const nextPriority=useRef(0);
   const sample=useRef<{video:HTMLVideoElement;source:string;at:number;drops:number}|null>(null);
   const nextRecovery=useRef(0);
@@ -61,8 +68,9 @@ export function usePlaybackPriority(){
     const now=performance.now();
     if(now<nextPriority.current)return;
     nextPriority.current=now+500;
+    if(editor)deferEditorImages();
     void invoke("video_playback_priority").catch(()=>{});
-  },[]);
+  },[editor]);
 
   // Sample only on existing timeupdate events. A burst can buy the decoder
   // 1.5 s between AI items, with room for indexing even during a long movie.
