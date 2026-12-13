@@ -1,0 +1,43 @@
+import {cleanup,fireEvent,render,screen} from "@testing-library/react";
+import {afterEach,expect,it,vi} from "vitest";
+import {Rating,TagEntry} from "./MetadataControls";
+import {ClipEdits} from "./ClipEdits";
+import {defaultEdits,cropForAspect} from "./videoProject";
+import {editorDraftState} from "./editorDrafts";
+afterEach(cleanup);
+it("deduplicates pending tags, supports removal and respects composition",()=>{
+  const update=vi.fn(),apply=vi.fn();
+  render(<TagEntry value=" City, Beach, City" update={update} apply={apply} busy={false}/>);
+  fireEvent.click(screen.getByRole("button",{name:"Remove pending tag City"}));
+  expect(update).toHaveBeenCalledWith("Beach");
+  fireEvent.keyDown(screen.getByRole("textbox"),{key:"Enter",isComposing:true});
+  expect(apply).not.toHaveBeenCalled();
+  fireEvent.keyDown(screen.getByRole("textbox"),{key:"Enter"});
+  expect(apply).toHaveBeenCalledOnce();
+});
+it("uses focused numeric shortcuts without toggling the same rating off",()=>{
+  const rate=vi.fn();
+  render(<Rating value={3} rate={rate}/>);
+  const star=screen.getByRole("button",{name:"Rate 3 stars"});
+  for(const key of ["3","4","0"])fireEvent.keyDown(star,{key});
+  expect(rate.mock.calls).toEqual([[4],[0]]);
+});
+it("accounts for the post-crop clip rotation and commits slider drags on release",()=>{
+  const edits=defaultEdits(),info={width:1920,height:1080};
+  const commit=vi.fn();
+  render(<ClipEdits edits={edits} info={info} onChange={change=>{change(edits);commit();return "";}}/>);
+  fireEvent.click(screen.getByLabelText("Rotate clip left"));
+  expect(edits.quarter_turns).toBe(3);
+  fireEvent.click(screen.getByText("Portrait crop"));
+  expect(edits.crop).toEqual(defaultEdits().crop);
+  expect(cropForAspect(info,9/16,2).width).toBe(3164);
+  commit.mockClear();
+  const slider=screen.getByLabelText("Video brightness slider");
+  fireEvent.change(slider,{target:{value:"6"}});
+  fireEvent.change(slider,{target:{value:"20"}});
+  expect(editorDraftState().pending).toBe(true);
+  expect(commit).not.toHaveBeenCalled();
+  fireEvent.pointerUp(slider);
+  expect(commit).toHaveBeenCalledOnce();
+  expect(edits.brightness).toBe(20);
+});

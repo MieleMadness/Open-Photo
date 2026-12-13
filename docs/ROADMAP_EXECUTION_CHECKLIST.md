@@ -1,5 +1,11 @@
 # Open Photo numbered development checklist
 
+## December 13, 2026 · 9 of 20 complete
+
+- [10 · Windows fallback](https://github.com/MieleMadness/Open-Photo/issues/127) still awaits a Windows PC without the required adapter support.
+- [11 · Shared native engine](https://github.com/MieleMadness/Open-Photo/issues/128) now has an [opt-in worker and resource sample](SHARED_AI_WITH_OFFLINE.md). Product integration and representative resource limits remain open. Existing indexes stay unchanged.
+- [Editor workflow review](https://github.com/MieleMadness/Open-Photo/issues/147) has a local [photo, video and metadata checkpoint](PROJECT_EXECUTION_PIPELINE.md). Broader journey review, installed verification and release gates stay open.
+
 This is the forward execution order requested by the owner. The starting point is local 0.56.157 (`c22852f`); older roadmap entries remain historical evidence. Each number is a deliverable or acceptance batch, not a patch count or equal estimate of effort. A number is complete only when its documented scope is verified. New discoveries are recorded under the relevant number; changes to the sequence must be explicit.
 
 **9 of 20 complete. Item 10 needs access to unsupported Windows hardware. Item 11 is active by owner request.** Latest verified app checkpoint is **0.56.166**.

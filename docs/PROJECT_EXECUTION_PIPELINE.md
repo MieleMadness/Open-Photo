@@ -1,5 +1,11 @@
 # Open Photo project execution pipeline
 
+## December 13, 2026 · Local editor review
+
+[Editor UX #147](https://github.com/MieleMadness/Open-Photo/issues/147) is in progress on `codex/content-editing-1213`. It depends on the local draft protections in `integration/milestone-9-p0` at `119474f49`. No global navigation change. The original workflow placed photo adjustments below the preview, grouped titles under canvas settings and applied crop presets before accounting for clip orientation. The updated controls keep the image visible at desktop sizes, separate timed text from output settings and match the native filter order.
+
+130 tests passed across 12 relevant suites. The production frontend build passed with a 717 kB main chunk warning. Review lazy loading and measure startup before V1. Headless Edge with synthetic data and mocked desktop commands exercised 1220 × 780, 800 × 580 and 620 × 780 photo layouts, drag undo, fullscreen, invalid resize, discard protection, a 1260 × 820 video inspector and caption entry. This verifies interface behavior only. Check actual saves, rendered output, Live Photos, large-source responsiveness, keyboard access and DPI scaling in installed acceptance. Keep broader workflow review open. No release, remote run or version increment.
+
 Review baseline `8227f7bd2a600dcb32870cd98c5c521afcdfecbc` on `feature/people-face-confirmation-probe`, app version 0.56.166, December 1, 2026. The [numbered roadmap](ROADMAP_EXECUTION_CHECKLIST.md) owns milestone order and completion. This pipeline records findings, dependencies, and handoff instructions.
 
 **Roadmap tracking.** The GitHub Project [Open Photo Roadmap](https://github.com/users/MieleMadness/projects/2) is the authoritative development tracker. Issue [#158](https://github.com/MieleMadness/Open-Photo/issues/158) is its master index. The board tracks status and priority in the numbered order. Individual GitHub issues hold requirements and acceptance criteria. Google Drive and the AI Brain hold durable project knowledge and business documentation. This document and the numbered checklist keep engineering evidence and checkpoint history. SuperStack is inaccessible and was retired on December 7, 2026. The SuperStack pipeline and card numbers below are kept as historical recovery evidence.

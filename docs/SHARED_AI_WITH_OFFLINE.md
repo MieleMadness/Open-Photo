@@ -1,5 +1,11 @@
 # Open Photo and Offline shared AI
 
+## December 13, 2026 · Background worker
+
+Offline `70479b305cdad17135c58c2b54240aef1b900115` on `codex/milestone-11-native-0363` adds an opt-in background worker around the pinned adapter. One running request and one queue slot bound an individual worker. The caller can drop tickets or the worker to cancel at checkpoints. A closed source invalidates buffered results and releases the idle session. The ordinary desktop backend and encrypted indexes are unchanged.
+
+Five adapter tests passed with two optional probes excluded. The separate worker test compared a generated red square and matching query to the existing Open Photo CPU reference within 1e-5 per component. A repeat run finished in 30.19 seconds and reached a sampled peak working set of 736,874,496 bytes for the debug test process. Formatting and warnings-denied Clippy passed. This single-machine test does not establish the installed budget. Verify desktop workspace ownership, repeated switching, representative resource limits and rollback before activation.
+
 ## December 12, 2026 — Offline native photo consumer
 
 The owner authorized starting [milestone 11](https://github.com/MieleMadness/Open-Photo/issues/128) while [milestone 10](https://github.com/MieleMadness/Open-Photo/issues/127) stays blocked on an unsupported Windows machine. This work uses the CPU-only Gemma path. No hardware or release check was waived.

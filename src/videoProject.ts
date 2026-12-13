@@ -25,7 +25,9 @@ export function defaultOutput(info:Geometry):VideoProject["output"]{
   const portrait=(info.height>info.width)!==(Math.abs(Math.round((info.rotation_degrees||0)/90))%2===1);
   return {width:portrait?1080:1920,height:portrait?1920:1080,fit:"fit"};
 }
-export function cropForAspect(info:Geometry,aspect:number):Crop{
+export function cropForAspect(info:Geometry,aspect:number,quarterTurns=0):Crop{
+  // Native filters crop the oriented source before applying user rotation.
+  if(quarterTurns%2)aspect=1/aspect;
   const [a,b]=(info.sample_aspect_ratio||"1:1").split(":").map(Number);
   const sar=Number.isFinite(a/b)&&a/b>0?a/b:1;
   let sourceAspect=info.width*sar/info.height;

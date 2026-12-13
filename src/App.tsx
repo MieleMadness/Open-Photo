@@ -1,3 +1,5 @@
+import {TagEntry,Rating,uniqueTags} from "./MetadataControls";
+import {PhotoEditor} from "./PhotoEditor";
 import {readStructuredSetting,type Collection,type SmartRule} from "./settingsRepository";
 import {mapCaptureYears} from "./mapDiscovery";
 import {virtualRows} from "./virtualRows";
@@ -81,13 +83,6 @@ const isDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in wind
 const TILE_CAPTION_HEIGHT=58,TILE_ROW_GAP=18;
 const EDITABLE_IMAGE_EXTENSIONS = new Set(["jpg","jpeg","png","webp","tif","tiff","bmp","avif"]);
 
-function parseEditResizeDimension(value:string):number|undefined|null {
-  const trimmed=value.trim();
-  if(!trimmed)return undefined;
-  if(!/^\d+$/.test(trimmed))return null;
-  const parsed=Number(trimmed);
-  return Number.isSafeInteger(parsed)&&parsed>=1&&parsed<=20_000?parsed:null;
-}
 
 function photoDate(photo:Photo):Date {
   if(photo.capture_local){
@@ -256,51 +251,12 @@ export default function App() {
   const [videoStartAt,setVideoStartAt]=useState(0);
   useEffect(()=>{const time=selected?discovery.match(selected)?.reasons.find(reason=>reason.kind==="video_semantic")?.timestamp_seconds:undefined;setVideoStartAt(time||0);setLivePlaying(time!==undefined&&!!selected&&liveVideoByImage.has(selected.path));},[selected?.path]);
   useEffect(()=>{if(!selected){setFullScreenPreview(false);}},[selected?.path]);
-  const [editRotation,setEditRotation]=useState<0|90|180|270>(0);
-  const [editFlipH,setEditFlipH]=useState(false);
-  const [editFlipV,setEditFlipV]=useState(false);
-  const [editBrightness,setEditBrightness]=useState(0);
-  const [editContrast,setEditContrast]=useState(0);
-  const [editCropLeft,setEditCropLeft]=useState(0);
-  const [editCropTop,setEditCropTop]=useState(0);
-  const [editCropRight,setEditCropRight]=useState(0);
-  const [editCropBottom,setEditCropBottom]=useState(0);
-  const [editResizeWidth,setEditResizeWidth]=useState("");
-  const [editResizeHeight,setEditResizeHeight]=useState("");
-  const [editGrayscale,setEditGrayscale]=useState(false);
-  const [editHue,setEditHue]=useState(0);
-  const [editBlur,setEditBlur]=useState(0);
-  const [editSharpen,setEditSharpen]=useState(0);
-  const [editSharpenThreshold,setEditSharpenThreshold]=useState(0);
-  const [editJpegQuality,setEditJpegQuality]=useState(92);
-  const [editPreserveModifiedTime,setEditPreserveModifiedTime]=useState(true);
-  const [editShowOriginal,setEditShowOriginal]=useState(false);
-  const [editPreviewSrc,setEditPreviewSrc]=useState("");
-  const [editOutputDimensions,setEditOutputDimensions]=useState<{width:number;height:number}|null>(null);
-  const [editSourceDimensions,setEditSourceDimensions]=useState<{width:number;height:number}|null>(null);
-  const [editPreviewBusy,setEditPreviewBusy]=useState(false);
-  const [editPreviewError,setEditPreviewError]=useState("");
-  const [editExportBusy,setEditExportBusy]=useState(false);
-  const [editExportMessage,setEditExportMessage]=useState("");
-  useEffect(()=>{setEditRotation(0);setEditFlipH(false);setEditFlipV(false);setEditBrightness(0);setEditContrast(0);setEditCropLeft(0);setEditCropTop(0);setEditCropRight(0);setEditCropBottom(0);setEditResizeWidth("");setEditResizeHeight("");setEditGrayscale(false);setEditHue(0);setEditBlur(0);setEditSharpen(0);setEditSharpenThreshold(0);setEditJpegQuality(92);setEditPreserveModifiedTime(true);setEditShowOriginal(false);setEditPreviewSrc("");setEditOutputDimensions(null);setEditSourceDimensions(null);setEditPreviewError("");setEditExportMessage("")},[selected?.path]);
-  useEffect(()=>{
-    if(!selected||!isDesktop||!EDITABLE_IMAGE_EXTENSIONS.has(selected.extension.toLowerCase())){setEditPreviewSrc("");setEditOutputDimensions(null);setEditSourceDimensions(null);setEditPreviewBusy(false);return;}
-    let active=true;
-    const timer=window.setTimeout(()=>{
-      setEditPreviewBusy(true);setEditPreviewError("");
-      const width=parseEditResizeDimension(editResizeWidth);
-      const height=parseEditResizeDimension(editResizeHeight);
-      if(width===null||height===null){
-        setEditPreviewError("Resize width and height must be whole numbers from 1 to 20,000 pixels.");
-        setEditPreviewSrc("");setEditOutputDimensions(null);setEditPreviewBusy(false);return;
-      }
-      void invoke<{data_uri:string;width:number;height:number;source_width:number;source_height:number}>("preview_edited_photo",{root:selected.libraryRoot||root,path:selected.path,maxEdge:1400,options:{rotation:editRotation,flipHorizontal:editFlipH,flipVertical:editFlipV,brightness:editBrightness,contrast:editContrast,cropLeft:editCropLeft,cropTop:editCropTop,cropRight:editCropRight,cropBottom:editCropBottom,resizeWidth:width,resizeHeight:height,grayscale:editGrayscale,hueRotate:editHue,blurSigma:editBlur/10,sharpenSigma:editSharpen/10,sharpenThreshold:editSharpenThreshold}})
-        .then(preview=>{if(active){setEditPreviewSrc(preview.data_uri);setEditOutputDimensions({width:preview.width,height:preview.height});setEditSourceDimensions({width:preview.source_width,height:preview.source_height})}})
-        .catch(e=>{if(active){setEditPreviewError(String(e));setEditPreviewSrc("");setEditOutputDimensions(null);setEditSourceDimensions(null)}})
-        .finally(()=>{if(active)setEditPreviewBusy(false)});
-    },220);
-    return()=>{active=false;window.clearTimeout(timer)};
-  },[selected?.path,selected?.libraryRoot,selected?.extension,root,editRotation,editFlipH,editFlipV,editBrightness,editContrast,editCropLeft,editCropTop,editCropRight,editCropBottom,editResizeWidth,editResizeHeight,editGrayscale,editHue,editBlur,editSharpen,editSharpenThreshold]);
+  const photoGuard=useRef<null|(()=>boolean)>(null);
+  const browsePhoto=(photo:Photo|null)=>{
+    if(photoGuard.current&&!photoGuard.current())return;
+    if(!photo)setFullScreenPreview(false);
+    setSelected(photo);
+  };
   useEffect(()=>{
     saveSetting("openphoto.accent",accent);
     document.documentElement.dataset.accent=accent;
@@ -315,48 +271,6 @@ export default function App() {
     return () => media.removeEventListener("change", update);
   }, [theme]);
 
-  const applyCropPreset=(ratio?:number)=>{
-    if(!editSourceDimensions){
-      setEditPreviewError("Source dimensions are still loading. Try the crop preset again in a moment.");
-      return;
-    }
-    if(!ratio){
-      setEditCropLeft(0);setEditCropTop(0);setEditCropRight(0);setEditCropBottom(0);
-      return;
-    }
-    const rotated=editRotation===90||editRotation===270;
-    const width=rotated?editSourceDimensions.height:editSourceDimensions.width;
-    const height=rotated?editSourceDimensions.width:editSourceDimensions.height;
-    const currentRatio=width/height;
-    if(currentRatio>ratio){
-      const desiredWidth=height*ratio;
-      const edge=Math.max(0,Math.min(45,((width-desiredWidth)/(2*width))*100));
-      setEditCropLeft(edge);setEditCropRight(edge);setEditCropTop(0);setEditCropBottom(0);
-    }else{
-      const desiredHeight=width/ratio;
-      const edge=Math.max(0,Math.min(45,((height-desiredHeight)/(2*height))*100));
-      setEditCropTop(edge);setEditCropBottom(edge);setEditCropLeft(0);setEditCropRight(0);
-    }
-  };
-
-  const exportEditedPhoto=async()=>{
-    if(!selected)return;
-    const resizeWidth=parseEditResizeDimension(editResizeWidth);
-    const resizeHeight=parseEditResizeDimension(editResizeHeight);
-    if(resizeWidth===null||resizeHeight===null){
-      setEditExportMessage("Resize width and height must be whole numbers from 1 to 20,000 pixels.");
-      return;
-    }
-    const stem=selected.name.replace(/\.[^.]+$/,"");
-    const destination=await save({defaultPath:`${stem}-edited.jpg`,filters:[{name:"Edited photo",extensions:["jpg","jpeg","png","webp","bmp","tif","tiff"]}]});
-    if(typeof destination!=="string")return;
-    setEditExportBusy(true);setEditExportMessage("");
-    try{
-      const result=await invoke<{path:string;width:number;height:number;bytes:number;preserved_modified_time:boolean}>("export_edited_copy",{root:selected.libraryRoot||root,path:selected.path,destination,options:{rotation:editRotation,flipHorizontal:editFlipH,flipVertical:editFlipV,brightness:editBrightness,contrast:editContrast,cropLeft:editCropLeft,cropTop:editCropTop,cropRight:editCropRight,cropBottom:editCropBottom,resizeWidth,resizeHeight,grayscale:editGrayscale,hueRotate:editHue,blurSigma:editBlur/10,sharpenSigma:editSharpen/10,sharpenThreshold:editSharpenThreshold,jpegQuality:editJpegQuality,preserveModifiedTime:editPreserveModifiedTime}});
-      setEditExportMessage(`Saved new edited copy: ${result.width}×${result.height} · ${Math.round(result.bytes/1024)} KB${result.preserved_modified_time?" · source date preserved":""} · ${result.path}`);
-    }catch(e){setEditExportMessage(String(e))}
-    finally{setEditExportBusy(false)}
-  };
   const exportWorkspace=()=>{
     const workspace=workspaces.find(w=>w.id===activeWorkspace);
     if(!workspace)return;
@@ -653,12 +567,12 @@ export default function App() {
     if(!selected)return;
     const handle=(event:KeyboardEvent)=>{
       if(event.defaultPrevented)return;
-      if(event.key==="Escape"){setFullScreenPreview(false);setSelected(null);return;}
+      if(event.key==="Escape"){browsePhoto(null);return;}
       if(event.key!=="ArrowLeft"&&event.key!=="ArrowRight")return;
       if((event.target as HTMLElement)?.closest("input,select,textarea,.video-player,.video-workspace"))return;
       const index=visible.findIndex(photo=>photo.path===selected.path);
       const next=index+(event.key==="ArrowRight"?1:-1);
-      if(next>=0&&next<visible.length){event.preventDefault();setSelected(visible[next]);}
+      if(next>=0&&next<visible.length){event.preventDefault();browsePhoto(visible[next]);}
     };
     window.addEventListener("keydown",handle);
     return ()=>window.removeEventListener("keydown",handle);
@@ -666,7 +580,7 @@ export default function App() {
   const toggleSelection = (path: string) => setSelection(old => old.includes(path) ? old.filter(p => p !== path) : [...old, path]);
   const applyTags = async () => {
     if (tagWriting.current || !root || !selection.length || !tagText.trim()) return;
-    const tags = [...new Set(tagText.split(",").map(x=>x.trim()).filter(Boolean))];
+    const tags = uniqueTags(tagText);
     if (!tags.length) return;
     if (!window.confirm(`Add ${tags.join(", ")} to ${selection.length} selected items? Open-Photo creates new sidecars and saves proposed merges for review without replacing existing sidecars. Foreign/unknown XMP files will be skipped, and originals are never modified.`)) return;
     tagWriting.current=true;setApplying(true); setTagMessage("");
@@ -745,7 +659,7 @@ export default function App() {
 <form className="search-box library-search" role="search" aria-label="Workspace media search" onSubmit={event=>{event.preventDefault();discovery.submit();}}><Search size={17}/><input aria-label="Search library" placeholder="Names, tags, people or content…" maxLength={500} value={query} onChange={e=>updateSearch(e.target.value)} disabled={!result}/>{query&&<button className="icon-button" type="button" aria-label="Clear search" title="Clear search" onClick={()=>updateSearch("")}><X size={16}/></button>}<button className="secondary-button" disabled={!result||!query.trim()||!!discovery.parsed.error} type="submit">Search</button></form>
               <button className="secondary-button" disabled={!roots.length||busy} onClick={()=>void syncFolders(roots)}>{busy?"Syncing…":"Sync"}</button>
             </div>
-            {result && selection.length>0 && <div className="selection-toolbar"><span>{selection.length} selected · {formatBytes(selectedBytes)}</span><button className="secondary-button" disabled={editorBusy} onClick={()=>void openSequenceEditor()}>Create video from selection…</button><LibraryCleanupReview workspaceId={activeWorkspace} scope={JSON.stringify([libraryTaskScope,cleanupSelection,selection.length])} snapshot={result} disabled={busy||applying||editorBusy} selection={cleanupSelection} selectionCount={selection.length}/><button className="secondary-button" onClick={()=>setSelection([])}>Clear selection</button><input aria-label="New XMP tags (comma separated)" placeholder="Tags separated by commas" value={tagText} onChange={e=>updateTagText(e.target.value)}/>{tagText.length>0&&<button type="button" className="secondary-button" title="Tag input is kept for reuse. Clear it before checking cleanup." onClick={()=>updateTagText("")}>Clear tag input</button>}<button className="primary-button" disabled={!selection.length || !tagText.trim() || applying} onClick={applyTags}>{applying?"Writing…":"Add / merge XMP tags"}</button></div>}
+            {result && selection.length>0 && <div className="selection-toolbar"><span>{selection.length} selected · {formatBytes(selectedBytes)}</span><button className="secondary-button" disabled={editorBusy} onClick={()=>void openSequenceEditor()}>Create video from selection…</button><LibraryCleanupReview workspaceId={activeWorkspace} scope={JSON.stringify([libraryTaskScope,cleanupSelection,selection.length])} snapshot={result} disabled={busy||applying||editorBusy} selection={cleanupSelection} selectionCount={selection.length}/><button className="secondary-button" onClick={()=>setSelection([])}>Clear selection</button><TagEntry value={tagText} update={updateTagText} apply={applyTags} busy={applying}/></div>}
             {result && livePhotoPairs>0 && <p className="results-note">{livePhotoPairs} iPhone Live Photo pair{livePhotoPairs===1?"":"s"} found · {livePhotoPairing.metadataPairs} matched by Apple asset ID · {livePhotoPairing.fallbackPairs} matched by filename fallback. Original image and video files remain separate.</p>}
             {tagMessage&&<div><p role="status" className="results-note">{tagMessage}</p><button className="secondary-button" onClick={()=>setView("tags")}>Review saved XMP changes</button></div>}
             {error && <ErrorNotice title="The library could not finish this action" error={error}/>}
@@ -786,7 +700,21 @@ export default function App() {
       else if(form==="collection")setCollections(old=>[...old,{id:crypto.randomUUID(),workspaceId:activeWorkspace,name:values.name,paths:[...selection]}]);
       else {const minRating=Number(values.rating),minMB=Number(values.size);if(!Number.isInteger(minRating)||minRating<0||minRating>5||!Number.isFinite(minMB)||minMB<0)throw Error("Choose a rating from 0 to 5 and a file size of zero or greater.");setSmartRules(old=>[...old,{id:crypto.randomUUID(),workspaceId:activeWorkspace,name:values.name,type:values.type as "all"|"photo"|"video",minRating,minMB}]);}
     }}/>}
-    {selected && <Modal label="File details" onClose={()=>{setSelected(null);setFullScreenPreview(false);}} className={fullScreenPreview?"details details-fullscreen":"details"}>{editorError&&<ErrorNotice title="The editor could not open" error={editorError}/>}<MediaDetailsHeader filmstripVisible={fullScreenPreview?showViewerFilmstrip:undefined} onToggleFilmstrip={()=>setShowViewerFilmstrip(value=>!value)} video={["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension.toLowerCase())} editing={editorBusy} fullscreen={fullScreenPreview} canPrevious={visible.findIndex(p=>p.path===selected.path)>0} canNext={visible.findIndex(p=>p.path===selected.path)>=0&&visible.findIndex(p=>p.path===selected.path)<visible.length-1} onEdit={()=>void openSelectedVideoEditor()} onFullscreen={()=>setFullScreenPreview(value=>!value)} onPrevious={()=>{const index=visible.findIndex(p=>p.path===selected.path);if(index>0)setSelected(visible[index-1]);}} onNext={()=>{const index=visible.findIndex(p=>p.path===selected.path);if(index>=0&&index<visible.length-1)setSelected(visible[index+1]);}} onClose={()=>setSelected(null)}/>{discovery.active&&discovery.match(selected)&&<div className="search-match-details"><strong>Why this matched</strong><ul>{discovery.match(selected)!.reasons.map(reason=><li key={reason.kind}>{reason.label}{reason.timestamp_seconds!==undefined&&<button className="secondary-button" onClick={()=>{setVideoStartAt(reason.timestamp_seconds!);if(liveVideoByImage.has(selected.path))setLivePlaying(true);}}>Play near {Math.floor(reason.timestamp_seconds/60)}:{String(Math.floor(reason.timestamp_seconds%60)).padStart(2,"0")}</button>}</li>)}</ul></div>}<div className="file-summary"><strong>{selected.name}</strong><span>{selected.extension.toUpperCase()} · {formatBytes(selected.bytes)}</span><span>{photoDate(selected).toLocaleString()} · {photoDateSource(selected)}</span></div><div className={`detail-preview edit-preview-shell${["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension)||livePlaying?" detail-preview-video":""}`}>{["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode root={selected.libraryRoot||root} path={selected.path} onOpenExternal={()=>void invoke("open_video",{root:selected.libraryRoot||root,path:selected.path}).catch(e=>setError(String(e)))}/>:livePlaying&&liveVideoByImage.has(selected.path)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode root={selected.libraryRoot||root} path={liveVideoByImage.get(selected.path)!.path} onOpenExternal={()=>void invoke("open_video",{root:selected.libraryRoot||root,path:liveVideoByImage.get(selected.path)!.path}).catch(e=>setError(String(e)))}/>:<ImageViewport identity={selected.path}>{editShowOriginal?<PhotoThumb root={selected.libraryRoot||root} photo={selected} maxEdge={1600}/>:editPreviewSrc?<img className="photo-image edit-preview-image" src={editPreviewSrc} alt={`Edited preview of ${selected.name}`}/>:<PhotoThumb root={selected.libraryRoot||root} photo={selected} maxEdge={1600}/>}</ImageViewport>}{editPreviewBusy&&!editShowOriginal&&<span className="edit-preview-status">Updating preview…</span>}{liveVideoByImage.has(selected.path)&&<button className="secondary-button live-image-play" onClick={()=>setLivePlaying(value=>!value)}><Play size={16}/>{livePlaying?"Show still image":"Play Live image"}</button>}{!["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension)&&!livePlaying&&<button className="edit-compare-button" onClick={()=>setEditShowOriginal(value=>!value)}>{editShowOriginal?"Show edits":"Show original"}</button>}</div>{["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension)&&<button className="primary-button" onClick={()=>invoke("open_video",{root:selected.libraryRoot||root,path:selected.path}).catch(e=>setError(String(e)))}>Open in Windows player</button>}{EDITABLE_IMAGE_EXTENSIONS.has(selected.extension.toLowerCase())&&<div className="settings-card edit-card"><div><h2>Edit & Export</h2><p>Preview adjustments live, then save a new copy. The original file is never overwritten.</p><div className="selection-toolbar"><button className="secondary-button" onClick={()=>setEditRotation(value=>(value===270?0:(value+90) as 0|90|180|270))}>Rotate 90° · {editRotation}°</button><button className="secondary-button" aria-pressed={editFlipH} onClick={()=>setEditFlipH(value=>!value)}>Flip horizontal</button><button className="secondary-button" aria-pressed={editFlipV} onClick={()=>setEditFlipV(value=>!value)}>Flip vertical</button><button className="secondary-button" onClick={()=>{setEditRotation(0);setEditFlipH(false);setEditFlipV(false);setEditBrightness(0);setEditContrast(0);setEditCropLeft(0);setEditCropTop(0);setEditCropRight(0);setEditCropBottom(0);setEditResizeWidth("");setEditResizeHeight("");setEditGrayscale(false);setEditHue(0);setEditBlur(0);setEditSharpen(0);setEditSharpenThreshold(0);setEditJpegQuality(92);setEditPreserveModifiedTime(true);setEditShowOriginal(false)}}>Reset edits</button></div><div className="edit-crop-presets"><strong>Crop preset</strong><div className="selection-toolbar"><button className="secondary-button" onClick={()=>applyCropPreset()}>Original / Free</button><button className="secondary-button" onClick={()=>applyCropPreset(1)}>1:1</button><button className="secondary-button" onClick={()=>applyCropPreset(4/3)}>4:3</button><button className="secondary-button" onClick={()=>applyCropPreset(16/9)}>16:9</button></div></div><div className="edit-controls-grid"><label>Brightness <strong>{editBrightness}</strong><input type="range" min="-100" max="100" value={editBrightness} onChange={e=>setEditBrightness(Number(e.target.value))}/></label><label>Contrast <strong>{editContrast}</strong><input type="range" min="-100" max="100" value={editContrast} onChange={e=>setEditContrast(Number(e.target.value))}/></label><label>Hue <strong>{editHue}°</strong><input type="range" min="-180" max="180" value={editHue} onChange={e=>setEditHue(Number(e.target.value))}/></label><label>Blur <strong>{(editBlur/10).toFixed(1)}</strong><input type="range" min="0" max="100" value={editBlur} onChange={e=>setEditBlur(Number(e.target.value))}/></label><label>Sharpen <strong>{(editSharpen/10).toFixed(1)}</strong><input type="range" min="0" max="100" value={editSharpen} onChange={e=>setEditSharpen(Number(e.target.value))}/></label><label>Sharpen threshold <strong>{editSharpenThreshold}</strong><input type="range" min="0" max="100" value={editSharpenThreshold} onChange={e=>setEditSharpenThreshold(Number(e.target.value))}/></label><label>Grayscale <strong>{editGrayscale?"On":"Off"}</strong><input type="checkbox" checked={editGrayscale} onChange={e=>setEditGrayscale(e.target.checked)}/></label><label>Crop left <strong>{editCropLeft}%</strong><input type="range" min="0" max="45" step="0.1" value={editCropLeft} onChange={e=>setEditCropLeft(Number(e.target.value))}/></label><label>Crop right <strong>{editCropRight}%</strong><input type="range" min="0" max="45" step="0.1" value={editCropRight} onChange={e=>setEditCropRight(Number(e.target.value))}/></label><label>Crop top <strong>{editCropTop}%</strong><input type="range" min="0" max="45" step="0.1" value={editCropTop} onChange={e=>setEditCropTop(Number(e.target.value))}/></label><label>Crop bottom <strong>{editCropBottom}%</strong><input type="range" min="0" max="45" step="0.1" value={editCropBottom} onChange={e=>setEditCropBottom(Number(e.target.value))}/></label></div><div className="edit-resize-row"><label>Resize width (px)<input type="number" min="1" max="20000" placeholder="Keep original" value={editResizeWidth} onChange={e=>setEditResizeWidth(e.target.value)}/></label><label>Resize height (px)<input type="number" min="1" max="20000" placeholder="Auto / original" value={editResizeHeight} onChange={e=>setEditResizeHeight(e.target.value)}/></label></div><label className="edit-quality-control">JPEG export quality <strong>{editJpegQuality}</strong><input type="range" min="40" max="100" value={editJpegQuality} onChange={e=>setEditJpegQuality(Number(e.target.value))}/></label><label className="edit-toggle-control"><input type="checkbox" checked={editPreserveModifiedTime} onChange={e=>setEditPreserveModifiedTime(e.target.checked)}/><span><strong>Preserve source modified date</strong><small>Keeps the source file date on the new edited copy. Turn this off to use the export time instead.</small></span></label>{editOutputDimensions&&<div className="edit-output-size"><strong>Output size</strong><span>{editOutputDimensions.width.toLocaleString()} × {editOutputDimensions.height.toLocaleString()} px · {((editOutputDimensions.width*editOutputDimensions.height)/1_000_000).toFixed(1)} MP</span></div>}<small>Resize values must be whole numbers from 1–20,000. Enter only width or height to preserve aspect ratio. JPEG quality applies only when the exported filename ends in .jpg or .jpeg. Edited output is limited to 100 megapixels.</small>{editPreviewError&&<p className="error" role="alert">{editPreviewError}</p>}{editExportMessage&&<p className="results-note" role="status">{editExportMessage}</p>}</div><button className="primary-button" disabled={editExportBusy||!!editPreviewError} onClick={()=>void exportEditedPhoto()}>{editExportBusy?"Exporting…":"Save edited copy"}</button></div>}{aiOptIn&&<div className="rating-control"><strong>Local AI</strong>
+    {selected && <Modal label="File details" onClose={()=>{browsePhoto(null);}} className={fullScreenPreview?"details details-fullscreen":"details"}>{editorError&&<ErrorNotice title="The editor could not open" error={editorError}/>}<MediaDetailsHeader filmstripVisible={fullScreenPreview?showViewerFilmstrip:undefined} onToggleFilmstrip={()=>setShowViewerFilmstrip(value=>!value)} video={["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension.toLowerCase())} editing={editorBusy} fullscreen={fullScreenPreview} canPrevious={visible.findIndex(p=>p.path===selected.path)>0} canNext={visible.findIndex(p=>p.path===selected.path)>=0&&visible.findIndex(p=>p.path===selected.path)<visible.length-1} onEdit={()=>void openSelectedVideoEditor()} onFullscreen={()=>setFullScreenPreview(value=>!value)} onPrevious={()=>{const index=visible.findIndex(p=>p.path===selected.path);if(index>0)browsePhoto(visible[index-1]);}} onNext={()=>{const index=visible.findIndex(p=>p.path===selected.path);if(index>=0&&index<visible.length-1)browsePhoto(visible[index+1]);}} onClose={()=>browsePhoto(null)}/>{discovery.active&&discovery.match(selected)&&<div className="search-match-details"><strong>Why this matched</strong><ul>{discovery.match(selected)!.reasons.map(reason=><li key={reason.kind}>{reason.label}{reason.timestamp_seconds!==undefined&&<button className="secondary-button" onClick={()=>{setVideoStartAt(reason.timestamp_seconds!);if(liveVideoByImage.has(selected.path))setLivePlaying(true);}}>Play near {Math.floor(reason.timestamp_seconds/60)}:{String(Math.floor(reason.timestamp_seconds%60)).padStart(2,"0")}</button>}</li>)}</ul></div>}<div className="file-summary"><strong>{selected.name}</strong><span>{selected.extension.toUpperCase()} · {formatBytes(selected.bytes)}</span><span>{photoDate(selected).toLocaleString()} · {photoDateSource(selected)}</span></div>
+      {isDesktop&&EDITABLE_IMAGE_EXTENSIONS.has(selectedExtension)?
+        <PhotoEditor key={JSON.stringify([activeWorkspace,selected.libraryRoot||root,selected.path,selected.source_version,selected.modified_unix])}
+          root={selected.libraryRoot||root} path={selected.path} name={selected.name} guard={photoGuard}
+          motion={livePlaying&&liveVideoByImage.has(selected.path)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode root={selected.libraryRoot||root} path={liveVideoByImage.get(selected.path)!.path} onOpenExternal={()=>void invoke("open_video",{root:selected.libraryRoot||root,path:liveVideoByImage.get(selected.path)!.path}).catch(e=>setError(String(e)))}/>:null}
+          liveButton={liveVideoByImage.has(selected.path)&&<button className="secondary-button live-image-play" onClick={()=>setLivePlaying(value=>!value)}><Play size={16}/>{livePlaying?"Show still image":"Play Live image"}</button>}>
+          <PhotoThumb root={selected.libraryRoot||root} photo={selected} maxEdge={1600}/>
+        </PhotoEditor>:
+        <div className={`detail-preview edit-preview-shell${["mov","mp4","m4v","avi","mkv","webm"].includes(selectedExtension)||livePlaying?" detail-preview-video":""}`}>
+          {["mov","mp4","m4v","avi","mkv","webm"].includes(selectedExtension)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode root={selected.libraryRoot||root} path={selected.path} onOpenExternal={()=>void invoke("open_video",{root:selected.libraryRoot||root,path:selected.path}).catch(e=>setError(String(e)))}/>:
+            livePlaying&&liveVideoByImage.has(selected.path)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode root={selected.libraryRoot||root} path={liveVideoByImage.get(selected.path)!.path} onOpenExternal={()=>void invoke("open_video",{root:selected.libraryRoot||root,path:liveVideoByImage.get(selected.path)!.path}).catch(e=>setError(String(e)))}/>:
+            <ImageViewport identity={selected.path}><PhotoThumb root={selected.libraryRoot||root} photo={selected} maxEdge={1600}/></ImageViewport>}
+          {liveVideoByImage.has(selected.path)&&<button className="secondary-button live-image-play" onClick={()=>setLivePlaying(value=>!value)}><Play size={16}/>{livePlaying?"Show still image":"Play Live image"}</button>}
+        </div>}
+      {["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension)&&<button className="primary-button" onClick={()=>invoke("open_video",{root:selected.libraryRoot||root,path:selected.path}).catch(e=>setError(String(e)))}>Open in Windows player</button>}{aiOptIn&&<div className="rating-control"><strong>Local AI</strong>
       <PhotoAiActions
         key={JSON.stringify([libraryTaskScope, selected.libraryRoot || root, selected.path, selected.source_version, semanticReady, aiIndex.report?.folders.filter(folder => folder.excluded).map(folder => folder.path)])}
         root={selected.libraryRoot || root}
@@ -798,7 +726,7 @@ export default function App() {
           if (candidate) setSelected(candidate);
         }}
       />
-      {faceRescan}</div>}<div className="rating-control" aria-label="Photo rating"><strong>Rating</strong> {[1,2,3,4,5].map(star=><button key={star} className="secondary-button" aria-label={`Rate ${star} stars`} aria-pressed={photoRatings[selected.path]===star} onClick={()=>ratePhoto(selected.path,star)}>{(photoRatings[selected.path]||0)>=star?"★":"☆"}</button>)}<button className="secondary-button" onClick={()=>ratePhoto(selected.path,0)}>Clear rating</button></div><dl><dt>Name</dt><dd>{selected.name}</dd><dt>Location</dt><dd className="break-anywhere">{selected.path}</dd><dt>File size</dt><dd>{formatBytes(selected.bytes)}</dd><dt>File format</dt><dd>{selected.extension.toUpperCase()}</dd><dt>Date used</dt><dd>{photoDate(selected).toLocaleString()}</dd><dt>Date source</dt><dd>{photoDateSource(selected)}</dd>{selected.capture_local&&<><dt>Embedded capture</dt><dd>{new Date(selected.capture_local).toLocaleString()}</dd></>}<dt>File modified</dt><dd>{selected.modified_unix ? new Date(selected.modified_unix*1000).toLocaleString() : "Unknown"}</dd></dl><FileLocation root={selected.libraryRoot||root} path={selected.path} extension={selected.extension} modified={selected.modified_unix} desktop={isDesktop}/>{fullScreenPreview&&showViewerFilmstrip&&<LibraryFilmstrip items={visible} current={selected.path} onSelect={setSelected} thumbnail={photo=><PhotoThumb root={photo.libraryRoot||root} photo={photo} maxEdge={160}/>}/>}<div className="details-foot"><ShieldCheck size={16}/> File opened read-only</div></Modal>}
+      {faceRescan}</div>}<Rating value={photoRatings[selected.path]||0} rate={value=>ratePhoto(selected.path,value)}/><dl><dt>Name</dt><dd>{selected.name}</dd><dt>Location</dt><dd className="break-anywhere">{selected.path}</dd><dt>File size</dt><dd>{formatBytes(selected.bytes)}</dd><dt>File format</dt><dd>{selected.extension.toUpperCase()}</dd><dt>Date used</dt><dd>{photoDate(selected).toLocaleString()}</dd><dt>Date source</dt><dd>{photoDateSource(selected)}</dd>{selected.capture_local&&<><dt>Embedded capture</dt><dd>{new Date(selected.capture_local).toLocaleString()}</dd></>}<dt>File modified</dt><dd>{selected.modified_unix ? new Date(selected.modified_unix*1000).toLocaleString() : "Unknown"}</dd></dl><FileLocation root={selected.libraryRoot||root} path={selected.path} extension={selected.extension} modified={selected.modified_unix} desktop={isDesktop}/>{fullScreenPreview&&showViewerFilmstrip&&<LibraryFilmstrip items={visible} current={selected.path} onSelect={photo=>{if(photo.path!==selected.path)browsePhoto(photo);}} thumbnail={photo=><PhotoThumb root={photo.libraryRoot||root} photo={photo} maxEdge={160}/>}/>}<div className="details-foot"><ShieldCheck size={16}/> File opened read-only</div></Modal>}
   </div></div></NoticeTarget.Provider></NoticeHostSetter.Provider>;
 }
 

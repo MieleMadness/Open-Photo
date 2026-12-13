@@ -1,3 +1,11 @@
+## Editing photos and videos · local preview
+
+Open a supported photo to adjust light and color, crop, rotate or change export size. Click a changed value to reset that control. Use Ctrl+Z and Ctrl+Y inside the photo editor to undo and redo. Show original compares the preview. Save edited copy writes a new file. Unsaved adjustments last only for the current photo.
+
+In Edits, select a clip for rotation, sound and crop tools. Use Titles to insert timed text or a bottom caption. Enter applies the text and Esc cancels typing. Preview project edits renders these changes. Captions use the existing title overlays and are burned into the rendered video.
+
+Focus a rating star and press 1–5 to rate or 0 to clear. For selected library items, type comma-separated tags. Remove unwanted tags from the preview and press Enter in the tag field to review the XMP action.
+
 ## Development roadmap
 
 See the [numbered roadmap](docs/ROADMAP_EXECUTION_CHECKLIST.md) for milestone progress and the [project execution pipeline](docs/PROJECT_EXECUTION_PIPELINE.md) for the bug queue, dependencies, acceptance criteria, and agent handoffs.

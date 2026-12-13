@@ -1,3 +1,9 @@
+## Unreleased — Content editing
+
+- Place photo tools alongside the preview with undo, redo, per-setting reset, original comparison and an unsaved edit warning. Serialize preview work and wait for valid settings before saving a copy.
+- Correct video crop presets after quarter turns. Add drag controls alongside precise brightness, contrast and volume inputs, quick rotation, and a Titles tab for timed text and bottom captions.
+- Preview and remove pending XMP tags and support keyboard ratings. Original files and existing write confirmations stay protected.
+
 ## Unreleased — AI diagnostics
 
 - Show which AI tools use the selected processor setting. Search stays on CPU. Automatic mode tries DirectML for People and text recognition when available.
