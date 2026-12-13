@@ -1,5 +1,7 @@
 ## Editing photos and videos · local preview
 
+Long videos can use a smaller, lower-bitrate compatibility preview to fit the local cache. Export quality stays the same. During photo or video preview generation and export, background indexing finishes its current item and waits before starting more work. It resumes automatically.
+
 Brightness, contrast and hue can show an approximate quick preview while dragging. Release the slider to refine it. Save waits for the full native preview. Video project playback streams the original directly. Use Compatibility view for media the player cannot decode.
 
 Open a supported photo to adjust light and color, crop, rotate or change export size. Click a changed value to reset that control. Use Ctrl+Z and Ctrl+Y inside the photo editor to undo and redo. Show original compares the preview. Save edited copy writes a new file. Unsaved adjustments last only for the current photo.

@@ -1,5 +1,9 @@
 ## Unreleased — Content editing
 
+- Fit long compatibility previews to the cache budget. Avoid seeking to the current frame on startup and skip redundant playback updates in the viewer and editor.
+- Reuse library dates, paths and selection totals. Skip empty search ranking and defer tag and memory summaries until needed.
+- Give previews and exports priority over new background AI work, reduce idle polling and count index status across folders in one pass.
+
 - Show temporary color feedback during photo adjustments and combine drag events into one native render on release. Process 8-bit RGB and RGBA tone changes in place and resize large previews in bounded rows.
 - Skip hidden filmstrips in the video editor and viewer. Reuse project metadata and let original playback start while inspection runs.
 

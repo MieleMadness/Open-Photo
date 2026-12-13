@@ -1,5 +1,20 @@
 # Open Photo project execution pipeline
 
+## December 13, 2026 · One-hour 4K video with background AI
+
+The native test generated_hour_uhd_playback takes OPENPHOTO_GENERATED_HOUR pointing to a synthetic 3840 × 2160, 24 fps H.264 MP4 with AAC. Run it explicitly with --ignored --nocapture. For this trial the bundled encoder repeated a four-second test pattern 900 times with two-second keyframes and added an hour of 48 kHz audio. The 925,264,259-byte input retained its SHA-256. The six original thumbnails took 1.46 s. A separate full compatibility conversion took 399.25 s and produced 768 × 432 video, 262,360,152 bytes, 86,400 frames and 3,600 s of audio. The original and copy decoded at 0, 1,800 and 3,599 s. The adaptive rate leaves space for audio and container overhead. The existing 512 MiB limit, two-hour ceiling and validation still apply. High-complexity scenes can miss the target.
+
+The separate concurrency trial opened the original through a loopback byte-range server in headless Edge. The development frontend used a simulated desktop bridge, generated thumbnails and 50,000 synthetic entries. A real CPU worker in another process repeatedly processed the same generated 24 MP archive image and queries. Both browser runs finished during that worker test. The editor run included a keyboard brightness change. Each row covers three five-second samples starting at 0, 1,800 and 3,594 seconds.
+
+| Surface | Select all | Jump to last | Dropped frames by sample | Waiting events during playback |
+| --- | --- | --- | --- | --- |
+| Viewer | 233 ms | 56 ms | 5, 0, 0 | 0 |
+| Editor | 242 ms | 49 ms | 2, 0, 0 | 0 |
+
+Each run mounted 40 initial tiles and 16 at the end. Seek events after the start completed within 10–14 ms. Times include test automation overhead for selection and navigation. Frame counts come from the browser playback quality API. Retain startup drops for follow-up. These short samples do not establish sustained installed playback, high-bitrate camera performance or native thumbnail throughput.
+
+Focused verification included 76 native checks, separate hour and 50,000-item probes, warnings-denied Clippy, 141 frontend tests across 11 suites and a follow-up 21-test player suite including startup seek coverage. The production frontend build passed with the existing chunk size warning. Keep installed acceptance, representative workloads and exact-head CI open.
+
 ## December 13, 2026 · Large media editor verification
 
 [Editor UX #147](https://github.com/MieleMadness/Open-Photo/issues/147) depends on local `b13fe0d33`. Measurements use generated files on one Windows PC and unoptimized native debug tests. These observations are neither release timings nor a playback frame rate.

@@ -480,6 +480,7 @@ pub async fn preview_edited_photo(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
+        let _media = crate::ai_work_gate::media_priority();
         if latest.load(Ordering::SeqCst) != generation {
             return Err("Preview superseded".into());
         }
@@ -505,6 +506,7 @@ pub async fn export_edited_copy(
         .map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
+        let _media = crate::ai_work_gate::media_priority();
         export_edited_copy_blocking(root, path, destination, options)
     })
     .await

@@ -27,7 +27,7 @@ export function useUnifiedSearch({photos,root,workspace,query,tags,ratings,aiEna
   },[query,context,photos,desktop,workspace,aiEnabled,indexing,refresh,parsed,submitted,device,livePairs,root]);
   const current=completed?.context===context&&completed.photos===photos?completed:null;
   const displayQuery=query.trim()?current?.query||"":"",displayParsed=useMemo(()=>parseSearch(displayQuery),[displayQuery]);
-  const results=useMemo(()=>rankSearch(photos||[],root,displayParsed,tags,ratings,current?.evidence||[]),[photos,root,displayParsed,tags,ratings,current]);
+  const results=useMemo(()=>displayQuery?rankSearch(photos||[],root,displayParsed,tags,ratings,current?.evidence||[]):[],[photos,root,displayQuery,displayParsed,tags,ratings,current]);
   const byId=useMemo(()=>new Map(results.map(result=>[result.media_id,result])),[results]);
   const busy=!!query.trim()&&!parsed.error&&!!photos&&(pending||!current||current.query!==query||current.refresh!==refresh||current.indexing!==indexing);
   return {parsed,results,active:!!query.trim(),busy,warnings:current?.warnings||[],match:(photo:SearchMedia)=>byId.get(mediaIdentity(photo.libraryRoot||root,photo.path)),submit:()=>setSubmitted(previous=>({query,context,nonce:(previous?.nonce||0)+1}))};

@@ -1,5 +1,11 @@
 # Open Photo numbered development checklist
 
+## December 13, 2026 · Long media and concurrent work
+
+- #128 remains in progress. [Worker verification](SHARED_AI_WITH_OFFLINE.md) covers interactive queue priority and repeated 24 MP CPU comparisons during 4K playback. Desktop integration and installed memory and latency acceptance remain open.
+- #147 remains in progress. [Local editor measurements](PROJECT_EXECUTION_PIPELINE.md) cover one full synthetic hour converted, short playback samples and selection across 50,000 items. Recheck cold startup drops, sustained camera footage and native thumbnails in installed Windows acceptance.
+- #127 still needs unsupported hardware. Milestones 1–9 remain complete. No release gates changed.
+
 ## December 13, 2026 · Performance follow-up
 
 Nine of twenty core items are complete. [Milestone 11](https://github.com/MieleMadness/Open-Photo/issues/128) has [24 MP parity and workspace switching measurements](SHARED_AI_WITH_OFFLINE.md). The desktop workload review is still open. [Editor UX](https://github.com/MieleMadness/Open-Photo/issues/147) has [large photo and video checks](PROJECT_EXECUTION_PIPELINE.md). The unsupported Windows hardware test, installed testing, CI and release approval remain separate.

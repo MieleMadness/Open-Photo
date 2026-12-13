@@ -15,6 +15,22 @@ struct Gate {
     mutex: Arc<Mutex<()>>,
     retained: Arc<Mutex<()>>,
     waiting: AtomicUsize,
+    media: AtomicUsize,
+}
+/// A media operation never waits for the AI mutex. Background work checks
+/// this signal between items. Explicit foreground searches remain eligible.
+#[must_use]
+pub(crate) struct MediaPriority(Arc<Gate>);
+impl Drop for MediaPriority {
+    fn drop(&mut self) {
+        self.0.media.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+pub(crate) fn media_priority() -> MediaPriority {
+    global().prioritize_media()
+}
+pub(crate) fn media_active() -> bool {
+    global().media.load(Ordering::SeqCst) != 0
 }
 struct Waiting(Arc<Gate>);
 impl Drop for Waiting {
@@ -46,6 +62,13 @@ async fn lock_cancelled(
     }
 }
 impl Gate {
+    fn prioritize_media(self: &Arc<Self>) -> MediaPriority {
+        self.media.fetch_add(1, Ordering::SeqCst);
+        MediaPriority(self.clone())
+    }
+    fn can_start_background(&self) -> bool {
+        self.waiting.load(Ordering::SeqCst) == 0 && self.media.load(Ordering::SeqCst) == 0
+    }
     /// Acquire before inference admission, and retain until every owned model drops.
     /// Foreground work never waits on this slot: one retained group may coexist
     /// with the single foreground group protected by `mutex`.
@@ -108,13 +131,13 @@ impl Gate {
             if cancelled() {
                 return None;
             }
-            if self.waiting.load(Ordering::SeqCst) == 0 {
+            if self.can_start_background() {
                 if let Ok(permit) = self.mutex.clone().try_lock_owned() {
                     if cancelled() {
                         return None;
                     }
                     // A search may have registered between the first check and acquisition.
-                    if self.waiting.load(Ordering::SeqCst) == 0 {
+                    if self.can_start_background() {
                         return Some(permit);
                     }
                 }

@@ -811,3 +811,41 @@ fn scoped_search_registers_global_priority_before_waiting_for_its_window() {
         drop(window);
     });
 }
+
+#[test]
+fn nested_media_work_defers_new_background_units_without_blocking_search() {
+    let gate = Arc::new(Gate::default());
+    let active = gate.background(|| false).unwrap();
+    let photo = gate.prioritize_media();
+    let video = gate.prioritize_media();
+    drop(active);
+    let search = runtime().block_on(gate.foreground(|| false)).unwrap();
+    drop(search);
+    let polls = AtomicUsize::new(0);
+    assert!(gate
+        .background(|| polls.fetch_add(1, Ordering::SeqCst) > 1)
+        .is_none());
+    drop(photo);
+    polls.store(0, Ordering::SeqCst);
+    assert!(gate
+        .batch_unit(|| polls.fetch_add(1, Ordering::SeqCst) > 1)
+        .is_none());
+    drop(video);
+    assert!(gate.background(|| false).is_some());
+}
+
+#[test]
+fn media_starting_during_background_admission_wins_the_recheck() {
+    let gate = Arc::new(Gate::default());
+    let polls = AtomicUsize::new(0);
+    let media = std::cell::OnceCell::new();
+    let permit = gate.background(|| {
+        let poll = polls.fetch_add(1, Ordering::SeqCst);
+        if poll == 1 {
+            media.get_or_init(|| gate.prioritize_media());
+        }
+        poll >= 2
+    });
+    assert!(permit.is_none());
+    assert!(gate.mutex.try_lock().is_ok());
+}

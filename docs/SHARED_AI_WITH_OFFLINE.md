@@ -1,5 +1,11 @@
 # Open Photo and Offline shared AI
 
+## December 13, 2026 · Editing during CPU indexing
+
+Open Photo prioritizes photo previews and copies, video preview work and export across overlapping jobs. A running AI unit finishes normally. Background and batch units check for media activity again when acquiring inference capacity. Direct search keeps its existing admission path. The dashboard explains this pause. Index reports group saved items by root in one pass, retaining separate totals for overlapping roots. The counts-only debug probe measured 149 ms for 50,000 entries across 100 roots, excluding database reads.
+
+Offline `781c42811f3baec63c9846908afd4e35d8df8198` gives queries and explicitly requested photos priority over one queued speculative photo. The displaced ticket reports deferral and its owner can resubmit. A running photo can still delay a query. Three warm photo/query pairs completed in 16.32, 17.29 and 15.57 s in the [concurrent playback trial](PROJECT_EXECUTION_PIPELINE.md). Maximum vector component difference stayed at 2.78e-17 against 1e-5. The worker's observed peak working set at the end of browser testing was 1,064,935,424 bytes. Both processes ran on one Windows PC. The repeated generated image and simulated desktop bridge leave representative workloads, desktop ownership and installed resource budgets open for #128.
+
 ## December 13, 2026 · Large photo and archive switching
 
 Offline `f9564606da692b5101eefe05ed37dfcf125590aa` can change the registered source on the same worker thread. It drops pending work, invalidates old tickets and retires the previous graphs before starting inference for the new archive. Dropping a queued ticket also makes room for the next request. The desktop caller still owns registration and closure.

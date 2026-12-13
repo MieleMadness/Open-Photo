@@ -38,3 +38,22 @@ it("does not classify passive report polling as a mutation",async()=>{
   const before=projectSaveState().version;await act(async()=>{await result.current.refresh();});
   expect(projectSaveState().version).toBe(before);expect(projectSaveState().pending).toBe(false);
 });
+it("fetches once on configuration, backs off when idle and resumes active polling",async()=>{
+ vi.useFakeTimers();
+ try{
+  let reads=0;
+  vi.mocked(invoke).mockImplementation(async cmd=>cmd==="ai_index_report"?{...report,running:++reads>=3}:undefined);
+  const hook=renderHook(()=>useAiIndex(initial));
+  await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
+  expect(reads).toBe(1);
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1500);});
+  expect(reads).toBe(2);
+  await act(async()=>{await vi.advanceTimersByTimeAsync(7999);});
+  expect(reads).toBe(2);
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1501);});
+  expect(reads).toBe(4);
+  hook.unmount();
+  await vi.advanceTimersByTimeAsync(8000);
+  expect(reads).toBe(4);
+ }finally{vi.useRealTimers();}
+});

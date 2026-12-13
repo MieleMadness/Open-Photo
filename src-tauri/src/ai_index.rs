@@ -551,6 +551,7 @@ pub struct Failure {
 }
 #[derive(Serialize)]
 pub struct Report {
+    media_active: bool,
     counts: Counts,
     folders: Vec<Folder>,
     failures: Vec<Failure>,
@@ -591,56 +592,138 @@ fn states(db: &Connection, workspace: &str) -> Result<States, String> {
     }
     Ok(states)
 }
-fn counts(states: &States, files: &[Media], excluded: &[String]) -> Counts {
-    let mut result = Counts::default();
-    let mut seen = HashSet::new();
-    for (root, path, modified, bytes, version) in files {
-        if !seen.insert(normalized(path)) {
-            continue;
-        }
-        if !allowed(path, excluded) {
-            result.excluded += 1;
-            continue;
-        }
-        if !supported(path) {
-            result.unsupported += 1;
-            continue;
-        }
-        let (done, failed) = states
-            .get(&(
-                root.clone(),
-                path.clone(),
-                *modified,
-                *bytes,
-                version.clone(),
-            ))
-            .copied()
-            .unwrap_or_default();
-        if failed {
-            result.failed += 1;
-        } else if done
-            == if crate::video_semantic::is_video(path) {
-                1
-            } else {
-                3
+// Classify each source once. Nested roots may refer to the same file. Keep
+// first-match semantics globally and independently for each folder.
+fn report_counts<'a>(
+    states: &States,
+    files: &'a [Media],
+    excluded: &[String],
+) -> (Counts, HashMap<&'a str, Counts>) {
+    let mut total = Counts::default();
+    let mut folders = HashMap::<&str, Counts>::new();
+    let mut first = HashMap::<String, &str>::with_capacity(files.len());
+    let mut overlaps = HashSet::new();
+    let excluded: Vec<_> = excluded.iter().map(|p| normalized(p)).collect();
+    for file in files {
+        let root = file.0.as_str();
+        let path = normalized(&file.1);
+        let hidden = excluded.iter().any(|parent| {
+            path == *parent
+                || path
+                    .strip_prefix(parent)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        });
+        let count_total = match first.entry(path) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(root);
+                true
             }
-        {
-            result.indexed += 1;
-        } else {
-            result.pending += 1;
-        }
-        if done > 0
-            && done
-                < if crate::video_semantic::is_video(path) {
-                    1
-                } else {
-                    3
+            std::collections::hash_map::Entry::Occupied(entry) => {
+                if *entry.get() == root || !overlaps.insert((root, entry.key().clone())) {
+                    continue;
                 }
-        {
-            result.partial += 1;
+                false
+            }
+        };
+        let supported = supported(&file.1);
+        let required = if crate::video_semantic::is_video(&file.1) {
+            1
+        } else {
+            3
+        };
+        let (done, failed) = states.get(file).copied().unwrap_or_default();
+        let record = |counts: &mut Counts| {
+            if hidden {
+                counts.excluded += 1;
+                return;
+            }
+            if !supported {
+                counts.unsupported += 1;
+                return;
+            }
+            if failed {
+                counts.failed += 1;
+            } else if done == required {
+                counts.indexed += 1;
+            } else {
+                counts.pending += 1;
+            }
+            if done > 0 && done < required {
+                counts.partial += 1;
+            }
+        };
+        record(folders.entry(root).or_default());
+        if count_total {
+            record(&mut total);
         }
     }
-    result
+    (total, folders)
+}
+
+#[cfg(test)]
+fn counts(states: &States, files: &[Media], excluded: &[String]) -> Counts {
+    report_counts(states, files, excluded).0
+}
+
+#[test]
+fn report_groups_overlapping_roots_and_versions_without_double_counting() {
+    let media = |root: &str, path: &str| (root.to_owned(), path.to_owned(), 1, 2, "v1".to_owned());
+    let first = media("C:/", "C:/Albums/One.jpg");
+    let nested = media("C:/Albums", "C:/Albums/ONE.JPG");
+    let files = vec![
+        first.clone(),
+        nested.clone(),
+        nested.clone(),
+        first.clone(),
+        media("C:/Albums", "C:/Albums/Two.jpg"),
+        media("C:/Albums", "C:/Albums/Trip.mp4"),
+    ];
+    let states = HashMap::from([
+        (first, (3, false)),
+        (nested, (1, true)),
+        (files[5].clone(), (1, false)),
+    ]);
+    let (all, folders) = report_counts(&states, &files, &["c:/albums/two.jpg".into()]);
+    assert_eq!(
+        (all.indexed, all.excluded, all.partial, all.failed),
+        (2, 1, 0, 0)
+    );
+    let child = &folders["C:/Albums"];
+    assert_eq!(
+        (child.indexed, child.partial, child.failed, child.excluded),
+        (1, 1, 1, 1)
+    );
+    assert_eq!(folders["C:/"].indexed, 1);
+}
+
+#[test]
+#[ignore = "generated large-library report workload"]
+fn report_fifty_thousand_sources() {
+    let files: Vec<Media> = (0..50000)
+        .map(|i| {
+            let root = format!("C:/Album-{}", i % 100);
+            let path = format!("{root}/photo-{i}.jpg");
+            (root, path, 1, 1000, "v1".into())
+        })
+        .collect();
+    let states = files
+        .iter()
+        .take(25000)
+        .map(|item| (item.clone(), (3, false)))
+        .collect();
+    let now = std::time::Instant::now();
+    let (all, folders) = report_counts(&states, &files, &[]);
+    assert_eq!(
+        (all.indexed, all.pending, folders.len()),
+        (25000, 25000, 100)
+    );
+    assert!(folders
+        .values()
+        .all(|folder| folder.indexed == 250 && folder.pending == 250));
+    println!(
+        "50,000 saved items, 100 roots, counts only {:?}",
+        now.elapsed()
+    );
 }
 #[tauri::command]
 pub async fn ai_index_report(
@@ -660,13 +743,14 @@ pub async fn ai_index_report(
     let files=match cached {Some(files)=>files,None=>{let files=Arc::new(media(&workspace_id)?);let mut c=copy.0.lock().map_err(|e|e.to_string())?;if c.generation==generation{c.snapshot=Some((workspace_id.clone(),files.clone()));}files}};
     let excluded=exclusions(&workspace_id)?;let database=db()?;let states=states(&database,&workspace_id)?;let mut folders=vec![];
     let roots=crate::user_data::workspace_roots(&workspace_id)?;
-    for root in &roots {let root_files=files.iter().filter(|(r,_,_,_,_)|r==root).cloned().collect::<Vec<_>>();let note=database.query_row("SELECT error FROM jobs WHERE workspace=?1 AND root=?2 AND status='blocked' LIMIT 1",params![workspace_id,root],|r|r.get::<_,String>(0)).optional().map_err(|e|e.to_string())?;folders.push(Folder{note,excluded:!allowed(root,&excluded),inherited:!allowed(root,&excluded)&&!excluded.iter().any(|folder|normalized(folder)==normalized(root)),counts:counts(&states,&root_files,&excluded),path:root.clone()});}
+    let (counts, mut per_root)=report_counts(&states,&files,&excluded);
+    for root in &roots {let note=database.query_row("SELECT error FROM jobs WHERE workspace=?1 AND root=?2 AND status='blocked' LIMIT 1",params![workspace_id,root],|r|r.get::<_,String>(0)).optional().map_err(|e|e.to_string())?;folders.push(Folder{note,excluded:!allowed(root,&excluded),inherited:!allowed(root,&excluded)&&!excluded.iter().any(|folder|normalized(folder)==normalized(root)),counts:per_root.remove(root.as_str()).unwrap_or_default(),path:root.clone()});}
     crate::search_providers::attach_current(&database,&crate::index::database_path()?)?;
     crate::search_providers::prepare_scope(&database,&excluded)?;
     let (failures, failure_total) = failure_page(&database, &workspace_id, &roots, &query, offset)?;
     let control=copy.0.lock().map_err(|e|e.to_string())?;if control.generation!=generation{return Err("Index state changed; refresh status".into());}
     let current=control.config.as_ref().is_some_and(|c|c.workspace==workspace_id);
-    Ok(Report{counts:counts(&states,&files,&excluded),folders,failures,failure_total,running:current&&control.running,error:if current{control.error.clone()}else{None},revision:control.revision,generation})
+    Ok(Report{counts,media_active:crate::ai_work_gate::media_active(),folders,failures,failure_total,running:current&&control.running,error:if current{control.error.clone()}else{None},revision:control.revision,generation})
  }).await.map_err(|e|e.to_string())?
 }
 

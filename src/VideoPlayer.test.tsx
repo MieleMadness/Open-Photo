@@ -221,3 +221,14 @@ it("streams an original while inspection is pending and blocks HDR conversion af
   await act(async()=>finish({...info,hdr:true}));
   expect((screen.getByRole("button",{name:"Compatibility view"}) as HTMLButtonElement).disabled).toBe(true);
 });
+it("avoids a redundant seek at startup and restores a requested offset",async()=>{
+  const {rerender}=render(<VideoPlayer autoLoad viewerMode root="library" path="big.mp4" onOpenExternal={()=>{}}/>);
+  const video=await screen.findByLabelText("Selected video") as HTMLVideoElement;
+  Object.defineProperty(video,"duration",{value:3600});
+  const seek=vi.spyOn(video,"currentTime","set");
+  fireEvent.loadedMetadata(video);
+  expect(seek).not.toHaveBeenCalled();
+  rerender(<VideoPlayer autoLoad viewerMode root="library" path="big.mp4" startAt={1800} onOpenExternal={()=>{}}/>);
+  fireEvent.loadedMetadata(video);
+  expect(seek).toHaveBeenCalledWith(1800);
+});
