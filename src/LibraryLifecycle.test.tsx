@@ -72,7 +72,12 @@ it("loads video motion only after hovering a Library video tile",async()=>{
   });
   const {container}=render(<App/>);await screen.findByText("alpha-0.mp4");
   expect(vi.mocked(invoke).mock.calls.some(([command])=>command==="video_source")).toBe(false);
-  fireEvent.pointerEnter(container.querySelector(".library-hover-preview")!);
+  const hover=container.querySelector(".library-hover-preview")!;
+  fireEvent.pointerEnter(hover);
+  fireEvent.pointerDown(hover);
+  expect(vi.mocked(invoke).mock.calls.some(([command])=>command==="video_source")).toBe(false);
+  fireEvent.pointerLeave(hover);
+  fireEvent.pointerEnter(hover);
   expect(await screen.findByLabelText("Preview alpha-0.mp4")).toBeTruthy();
   expect(invoke).toHaveBeenCalledWith("video_source",{root:A,path:`${A}\\photo-0.mp4`});
 });
@@ -133,7 +138,11 @@ it("uses the Library search for tags and favorites, shows match reasons and keep
     if(command==="read_managed_tags")return [{path:`${A}\\photo-1.jpg`,tags:["food/burger"]}];return fallback(command,args);
   });
   render(<App/>);await screen.findByText("alpha-0.jpg");fireEvent.change(screen.getByLabelText("Sort media"),{target:{value:"largest"}});const search=screen.getByRole("textbox",{name:"Search library"});fireEvent.change(search,{target:{value:"burger"}});
-  await waitFor(()=>expect(screen.queryByText("alpha-0.jpg")).toBeNull());expect(screen.queryByText("alpha-0.jpg")).toBeNull();expect(screen.getByText("alpha-1.jpg")).toBeTruthy();expect((screen.getByLabelText("Sort media") as HTMLSelectElement).value).toBe("relevance");
+  const matching=screen.getByRole("button",{name:"Select matching"}) as HTMLButtonElement;
+  expect(screen.getByText("alpha-0.jpg")).toBeTruthy();
+  expect(matching.disabled).toBe(true);
+  await waitFor(()=>expect(screen.queryByText("alpha-0.jpg")).toBeNull());
+  expect(matching.disabled).toBe(false);expect(screen.getByText("alpha-1.jpg")).toBeTruthy();expect((screen.getByLabelText("Sort media") as HTMLSelectElement).value).toBe("relevance");
   fireEvent.change(search,{target:{value:"is:favorite"}});await waitFor(()=>expect(screen.getByText("5 stars",{exact:false})).toBeTruthy());expect(screen.queryByText("alpha-0.jpg")).toBeNull();
   fireEvent.change(search,{target:{value:"rating:6"}});expect(screen.getByText(/Use type:photo/)).toBeTruthy();expect(vi.mocked(invoke).mock.calls.some(([command])=>command==="search_workspace_evidence")).toBe(false);
   expect(screen.queryByLabelText("Semantic photo search")).toBeNull();expect(screen.queryByLabelText("OCR photo search")).toBeNull();

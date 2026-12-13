@@ -5,13 +5,13 @@ import {convertFileSrc,invoke} from "@tauri-apps/api/core";
 import {ErrorNotice} from "./Ui";
 import {VideoDetails,type VideoInfo} from "./VideoDetails";
 import {clockTime,markSeconds,markTime,type VideoTime} from "./videoTime";
-import {applySavedVideoVolume,saveVideoVolume,useVideoElement} from "./mediaPlayback";
+import {applySavedVideoVolume,saveVideoVolume,usePlaybackPriority,useVideoElement} from "./mediaPlayback";
 
 type Assets={source:string;proxy:boolean;info:VideoInfo;filmstrip:{seconds:number;image:string}[];warnings:string[]};
 type Status={state:"queued"|"running"|"complete"|"failed";result:Assets|null;error:string|null};
 
 export type VideoSelection={start:VideoTime;end:VideoTime;disabled?:boolean;onChange:(start:VideoTime,end:VideoTime)=>void};
-export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,compact=false,editorMode=false,viewerMode=false,sourceInfo,startAt=0}:{root:string;path:string;onOpenExternal:()=>void;selection?:VideoSelection;autoLoad?:boolean;compact?:boolean;editorMode?:boolean;viewerMode?:boolean;sourceInfo?:VideoInfo;startAt?:number}) {
+export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,compact=false,editorMode=false,viewerMode=false,sourceInfo,cachedPoster,startAt=0}:{root:string;path:string;onOpenExternal:()=>void;selection?:VideoSelection;autoLoad?:boolean;compact?:boolean;editorMode?:boolean;viewerMode?:boolean;sourceInfo?:VideoInfo;cachedPoster?:string;startAt?:number}) {
   const [video,bindVideo]=useVideoElement();
   const current=useRef(startAt);
   const restore=useRef(startAt);
@@ -26,7 +26,7 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
   const [inspected,setInfo]=useState<VideoInfo|null>(null);
   const hasSourceInfo=!!sourceInfo;
   const info=sourceInfo??inspected;
-  const [busy,setBusy]=useState(false);
+  const [busy,setBusy]=useState(autoLoad);
   const [error,setError]=useState("");
   const [playing,setPlaying]=useState(false);
   const [position,setPosition]=useState(0);
@@ -37,15 +37,24 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
   const outMark=selection?.end||null;
   const [rangeError,setRangeError]=useState("");
   const [poster,setPoster]=useState("");
+  const [frameReady,setFrameReady]=useState(false);
+  const placeholder=poster||(!frameReady&&mode==="original"&&!startAt?cachedPoster:undefined);
   const [notice,setNotice]=useState("");
   const fallbackAttempted=useRef(false);
+  const prioritizePlayback=usePlaybackPriority();
   useEffect(()=>{
-    let active=true;setPoster("");
+    setPoster("");
+    // The player can show its own first frame. Avoid another probe and
+    // a separate FFmpeg decode on an immediately opened video.
+    if(autoLoad&&(viewerMode||editorMode))return;
+    let active=true;
     void invoke<string>("video_poster",{root,path,maxEdge:640,forPlayer:true}).then(value=>{if(active&&typeof value==="string")setPoster(value);}).catch(()=>{});
     return()=>{active=false};
-  },[root,path]);
+  },[root,path,autoLoad,viewerMode,editorMode]);
   useEffect(()=>{
     if(!requested)return;
+    setFrameReady(false);
+    prioritizePlayback();
     if((viewerMode||editorMode)&&mode==="original"){
       // Neither surface displays the source filmstrip. Authorize playback independently
       // of metadata so a slow or unavailable probe cannot block the original video.
@@ -55,11 +64,15 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
       restore.current=current.current;
       rangePlaying.current=false;
       setSrc("");setAssets(null);setPlaying(false);setBusy(true);setError("");setInfo(null);
-      void invoke<string>("video_source",{root,path}).then(source=>{
-        if(active){setSrc(convertFileSrc(source));setBusy(false);}
-      }).catch(cause=>{if(active){setError(String(cause));setBusy(false);}});
-      if(!hasSourceInfo)void invoke<VideoInfo>("inspect_video",{root,path})
-        .then(metadata=>{if(active)setInfo(metadata);}).catch(()=>{ /* Native proxy generation revalidates HDR. */ });
+      // Skip an abandoned mount before it queues filesystem checks or a probe.
+      queueMicrotask(()=>{
+        if(!active)return;
+        void invoke<string>("video_source",{root,path}).then(source=>{
+          if(active){setSrc(convertFileSrc(source));setBusy(false);}
+        }).catch(cause=>{if(active){setError(String(cause));setBusy(false);}});
+        if(!hasSourceInfo)void invoke<VideoInfo>("inspect_video",{root,path})
+          .then(metadata=>{if(active)setInfo(metadata);}).catch(()=>{ /* Native proxy generation revalidates HDR. */ });
+      });
       return cancel;
     }
     let active=true;let id="";let timer:ReturnType<typeof setTimeout>|undefined;
@@ -91,7 +104,7 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
       }catch(cause){if(active){setError(String(cause));setBusy(false);cancel();}}
     })();
     return cancel;
-  },[root,path,requested,mode,revision,viewerMode,editorMode,hasSourceInfo]);
+  },[root,path,requested,mode,revision,viewerMode,editorMode,hasSourceInfo,prioritizePlayback]);
   function seek(seconds:number){
     rangePlaying.current=false;
     const value=Math.max(0,Math.min(duration||info?.duration_seconds||0,seconds));
@@ -135,9 +148,9 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
     else if(event.key==="End"){event.preventDefault();seek(duration);}
   }
   return <section className="video-player" aria-label="Video playback" tabIndex={0} onKeyDown={keyboard}>
-    {!src&&poster&&<button className="video-poster" disabled={busy} aria-label={requested?"Retry video preview":"Play selected video"} onClick={()=>requested?setRevision(v=>v+1):setRequested(true)}><img src={poster} alt="Selected video preview"/></button>}
+    {!src&&placeholder&&<button className="video-poster" disabled={busy} aria-label={requested?"Retry video preview":"Play selected video"} onClick={()=>requested?setRevision(v=>v+1):setRequested(true)}><img src={placeholder} alt="Selected video preview"/></button>}
     {!requested&&<button className="secondary-button" onClick={()=>setRequested(true)}>Play Live Photo / video</button>}
-    {src&&<><video ref={bindVideo} src={src} poster={poster||assets?.filmstrip[0]?.image} autoPlay={playIntent} controls playsInline preload="metadata" aria-label="Selected video"
+    {src&&<><video ref={bindVideo} src={src} poster={placeholder||assets?.filmstrip[0]?.image} autoPlay={playIntent} controls playsInline preload="metadata" aria-label="Selected video"
       onLoadedMetadata={()=>{const element=video.current;if(!element)return;applySavedVideoVolume(element);if(Number.isFinite(element.duration))setDuration(element.duration);
         // Assigning even zero initiates a seek and can flush frames on initial load.
         const target=Math.min(restore.current,element.duration||0);
@@ -145,9 +158,10 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
         setPosition(element.currentTime);current.current=element.currentTime;
       }}
       onDurationChange={()=>{if(video.current&&Number.isFinite(video.current.duration))setDuration(video.current.duration);}}
-      onLoadedData={event=>{if(event.currentTarget.videoWidth===0&&event.currentTarget.videoHeight===0)playbackFailure(4,"The file loaded without a decodable video track");}}
+      onLoadedData={event=>{if(cachedPoster)setFrameReady(true);if(event.currentTarget.videoWidth===0&&event.currentTarget.videoHeight===0)playbackFailure(4,"The file loaded without a decodable video track");}}
       onTimeUpdate={()=>{if(video.current){current.current=video.current.currentTime;if(rangePlaying.current&&current.current>=(outMark?markSeconds(outMark):duration)){video.current.pause();video.current.currentTime=outMark?markSeconds(outMark):duration;current.current=video.current.currentTime;rangePlaying.current=false;}if(!viewerMode&&!editorMode)setPosition(current.current);}}}
-      onPlay={()=>{setPlaying(true);setPlayIntent(true);}} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)} onVolumeChange={event=>saveVideoVolume(event.currentTarget.volume)}
+      onSeeking={prioritizePlayback} onWaiting={prioritizePlayback}
+      onPlay={()=>{prioritizePlayback();setPlaying(true);setPlayIntent(true);}} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)} onVolumeChange={event=>saveVideoVolume(event.currentTarget.volume)}
       onError={event=>playbackFailure(event.currentTarget.error?.code||0,event.currentTarget.error?.message||"")}/>
       {!editorMode&&!viewerMode&&<><div className="video-transport">
         <button className="secondary-button" onClick={toggle}>{playing?"Pause":"Play"}</button>
@@ -164,8 +178,9 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
         <span>Trim: {clockTime(markSeconds(selection.start))} → {clockTime(markSeconds(selection.end))}</span>
         <button className="secondary-button" disabled={selection.disabled} onClick={()=>{rangePlaying.current=false;selection.onChange(markTime(0,info?.time_base||null),markTime(info?.duration_seconds||duration,info?.time_base||null));setRangeError("");}}>Reset trim</button>
       </div></SourceTools>}
-      {!compact&&!editorMode&&!viewerMode&&!viewerMode&&<small>Focus the player: Space to play/pause, arrows to seek 5 seconds, Shift+arrows for 10 seconds, comma/period for approximate frame stepping.</small>}
+      {!compact&&!editorMode&&!viewerMode&&<small>Focus the player: Space to play/pause, arrows to seek 5 seconds, Shift+arrows for 10 seconds, comma/period for approximate frame stepping.</small>}
     </>}
+    {requested&&!busy&&!error&&!src&&!placeholder&&(viewerMode||editorMode)&&<button className="secondary-button" onClick={()=>setRevision(v=>v+1)}>Retry video preview</button>}
     {rangeError&&<p role="alert">{rangeError}</p>}
     {!editorMode&&!viewerMode&&<SourceTools compact={compact} label="Source details & playback options">
     {!!assets?.filmstrip.length&&<div className="video-filmstrip" aria-label="Video filmstrip">{assets.filmstrip.map(frame=><button key={frame.seconds} aria-label={`Seek to ${clockTime(frame.seconds)}`} onClick={()=>seek(frame.seconds)}><img src={frame.image} alt=""/><span>{clockTime(frame.seconds)}</span></button>)}</div>}

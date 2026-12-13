@@ -106,6 +106,13 @@ it("previews a joined sequence on one stage and connects playback to the project
   const fallback=vi.mocked(invoke).getMockImplementation()!,loaded=value();loaded.project.clips.push({...structuredClone(loaded.project.clips[0]),id:"second"});
   vi.mocked(invoke).mockImplementation(async(command,args)=>command==="start_workspace_video_preview"?"joined-preview":command==="video_preview_status"?{state:"complete",result:{source:"joined.mp4",warnings:[]}}:fallback(command,args));
   const ui=editor(loaded);await screen.findByDisplayValue("My edit");fireEvent.click(screen.getByText("Preview project edits"));const video=await screen.findByLabelText("Edited project preview") as HTMLVideoElement;
+  const priority=()=>vi.mocked(invoke).mock.calls.filter(([name])=>name==="video_playback_priority").length;
+  const before=priority();
+  fireEvent.loadStart(video);
+  expect(priority()).toBe(before+1);
+  const seek=vi.spyOn(video,"currentTime","set");
+  fireEvent.loadedMetadata(video);
+  expect(seek).not.toHaveBeenCalled();
   expect(ui.container.querySelectorAll("video")).toHaveLength(1);fireEvent.change(screen.getByLabelText("Project playhead"),{target:{value:"0.5"}});expect(video.currentTime).toBe(0.5);
   video.currentTime=0.75;fireEvent.timeUpdate(video);expect((screen.getByLabelText("Project playhead") as HTMLInputElement).value).toBe("0.75");
   fireEvent.click(screen.getByText("Show original source"));expect(screen.queryByLabelText("Edited project preview")).toBeNull();await waitFor(()=>expect(video.getAttribute("src")).toBeNull());expect(invoke).toHaveBeenCalledWith("cancel_video_preview",{id:"joined-preview"});

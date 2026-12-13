@@ -2,6 +2,7 @@ import {invoke} from "@tauri-apps/api/core";
 import {ThumbnailCache} from "./thumbnailCache";
 
 export type PreviewRequest={root:string;path:string;maxEdge:number;sourceVersion?:string|null;bytes:number;modified:number;kind:"image"|"video"|"heic"};
+function previewKey(request:PreviewRequest){return JSON.stringify([request.root,request.path,request.sourceVersion??null,request.bytes,request.modified,request.maxEdge,request.kind]);}
 type Job={key:string;request:PreviewRequest;controller:AbortController;listeners:Set<(value?:string)=>void>;started:boolean};
 type Load=(request:PreviewRequest,signal:AbortSignal)=>Promise<string>;
 /** One owner for deduplication, concurrency, cancellation and content-versioned caches. */
@@ -12,8 +13,12 @@ export class PreviewService {
   private running=0;
   private heicRunning=0;
   constructor(private load:Load=loadPreview){}
+  /** Read an already verified thumbnail without starting work or changing eviction order. */
+  peek(request:PreviewRequest){
+    return request.sourceVersion?this.cache.peek(previewKey(request)):undefined;
+  }
   subscribe(request:PreviewRequest,notify:(value?:string)=>void){
-    const key=JSON.stringify([request.root,request.path,request.sourceVersion??null,request.bytes,request.modified,request.maxEdge,request.kind]);
+    const key=previewKey(request);
     const cached=request.sourceVersion?this.cache.get(key):undefined;
     if(cached){notify(cached);return()=>{};}
     let job=this.jobs.get(key);

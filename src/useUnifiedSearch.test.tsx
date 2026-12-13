@@ -50,3 +50,13 @@ it("does not enumerate a library for a blank search during index refresh",()=>{
  expect(result.current.results).toEqual([]);
  expect(reads).toBe(0);
 });
+it("keeps the library visible until results arrive and clears stale matches on reset",async()=>{
+ const {result,rerender}=renderHook(props=>useUnifiedSearch(props),{initialProps:initial});
+ expect(result.current.busy).toBe(true);
+ expect(result.current.showingMatches).toBe(false);
+ await waitFor(()=>expect(result.current.showingMatches).toBe(true));
+ rerender({...initial,query:""});
+ rerender({...initial,query:"lunch"});
+ expect(result.current.showingMatches).toBe(false);
+ expect(result.current.busy).toBe(true);
+});

@@ -1,5 +1,11 @@
 # Open Photo numbered development checklist
 
+## December 13, 2026 · Playback startup under heavier CPU load
+
+- #128 remains in progress. [Search handoff and priority tests](SHARED_AI_WITH_OFFLINE.md) cover a 24 MP image and early query in each of two independent worker processes. Desktop adoption and installed resource budgets remain open.
+- #147 remains in progress. [Startup trials](PROJECT_EXECUTION_PIPELINE.md) cover the viewer and editor with 50,000 entries. Check cold starts, frame drops and prolonged playback on real camera material during installed acceptance.
+- #127 remains blocked on unsupported hardware. No change to milestones 1–9 or release gates.
+
 ## December 13, 2026 · Long media and concurrent work
 
 - #128 remains in progress. [Worker verification](SHARED_AI_WITH_OFFLINE.md) covers interactive queue priority and repeated 24 MP CPU comparisons during 4K playback. Desktop integration and installed memory and latency acceptance remain open.

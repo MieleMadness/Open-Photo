@@ -20,3 +20,14 @@ it("bounds all previews to three active jobs and HEIC to one, retaining canceled
   active[0].finish("old");await tick();expect(notify).not.toHaveBeenCalled();expect(active).toHaveLength(4);
   for(const job of active)job.finish("preview");await tick();for(const job of active)job.finish("preview");await tick();
 });
+it("only reuses an exact versioned poster and never schedules work for a peek",async()=>{
+ const load=vi.fn(async()=>"still"),service=new PreviewService(load);
+ const source={...request,kind:"video" as const};
+ expect(service.peek(source)).toBeUndefined();
+ service.subscribe(source,vi.fn());await tick();
+ expect(service.peek(source)).toBe("still");
+ for(const change of [{sourceVersion:"new"},{sourceVersion:null},{root:"other"},{maxEdge:32},{bytes:10},{modified:5}]){
+   expect(service.peek({...source,...change})).toBeUndefined();
+ }
+ expect(load).toHaveBeenCalledOnce();
+});

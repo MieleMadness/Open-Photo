@@ -1,5 +1,7 @@
 ## Editing photos and videos · local preview
 
+Opening, resuming or seeking through video briefly gives playback priority over new AI indexing work. Hovering over a library video starts motion after a short pause. When available, the viewer reuses the matching library thumbnail while the first frame loads. Search keeps the last view visible while it updates. Select matching becomes available when results are ready.
+
 Long videos can use a smaller, lower-bitrate compatibility preview to fit the local cache. Export quality stays the same. During photo or video preview generation and export, background indexing finishes its current item and waits before starting more work. It resumes automatically.
 
 Brightness, contrast and hue can show an approximate quick preview while dragging. Release the slider to refine it. Save waits for the full native preview. Video project playback streams the original directly. Use Compatibility view for media the player cannot decode.

@@ -13,9 +13,14 @@ export function LibraryThumbnail({root,photo,maxEdge,hoverVideoPath}:{root:strin
   },[root,photo.path,photo.extension,photo.source_version,photo.bytes,photo.modified_unix,maxEdge]);
   useEffect(()=>{
     let active=true;setHoverSrc("");
-    if(hovering&&hoverVideoPath&&root&&"__TAURI_INTERNALS__" in window)void invoke<string>("video_source",{root,path:hoverVideoPath}).then(path=>{if(active)setHoverSrc(convertFileSrc(path));}).catch(()=>{});
-    return()=>{active=false};
+    if(!hovering||!hoverVideoPath||!root||!("__TAURI_INTERNALS__" in window))return;
+    // Skip brief pointer crossings and clicks that open the full player.
+    const timer=setTimeout(()=>{
+      void invoke<string>("video_source",{root,path:hoverVideoPath})
+        .then(path=>{if(active)setHoverSrc(convertFileSrc(path));}).catch(()=>{});
+    },180);
+    return()=>{active=false;clearTimeout(timer);};
   },[hovering,hoverVideoPath,root,photo.source_version]);
   const still=src?<img className="photo-image" src={src} alt={photo.name} loading="lazy"/>:<div className="photo-fallback"><Images size={28}/><small>{failed?"Preview unavailable":"Loading preview…"}</small></div>;
-  return hoverVideoPath?<span className="library-hover-preview" onPointerEnter={()=>setHovering(true)} onPointerLeave={()=>setHovering(false)}>{still}{hovering&&hoverSrc&&<video className="library-hover-video" src={hoverSrc} muted loop autoPlay playsInline preload="metadata" aria-label={"Preview "+photo.name}/>}</span>:still;
+  return hoverVideoPath?<span className="library-hover-preview" onPointerEnter={event=>{if(event.pointerType!=="touch")setHovering(true);}} onPointerDown={()=>setHovering(false)} onPointerCancel={()=>setHovering(false)} onPointerLeave={()=>setHovering(false)}>{still}{hovering&&hoverSrc&&<video className="library-hover-video" src={hoverSrc} muted loop autoPlay playsInline preload="metadata" aria-label={"Preview "+photo.name}/>}</span>:still;
 }

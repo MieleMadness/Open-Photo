@@ -1,5 +1,15 @@
 # Open Photo and Offline shared AI
 
+## December 13, 2026 · Search latency while editing
+
+Offline `1cf3ad0c46dc690cb207100ad1bd71eda1caecb7` checks for one pending same-owner query between decoding a speculative image and starting model inference. The worker keeps its single CPU session and one waiting slot. Source changes, cancellation and ticket replacement are checked independently. After serving a query it can resume with the same decoded image. A later query can still wait for running inference.
+
+Two independent debug processes stressed this machine concurrently with six generated 4K starts in headless Edge. Each processed the same 24 MP gradient and three warm query pairs. In the baseline the last operation was the query and the pairs completed in 22.12–24.54 s. The first updated trial returned queries in 1.48–1.64 s from pair submission, with both results available in 21.17–22.74 s. Maximum component difference stayed at 2.78e-17. Each process reported an observed peak working set around 1.06 GB at browser completion. The two-process load is a test configuration. There is no change to the per-process model limit or the installed Offline backend.
+
+Open Photo delays new background units for 1.5 s on opening, playing, buffering or seeking. Bursts are coalesced at the UI and the deadline expires without any release message. Search remains eligible and active inference can finish. The browser trial uses a mock desktop bridge. Native tests separately verify deadline renewal, overlap with exports, search admission and expiry. Desktop integration, installed budgets and representative media remain open.
+
+A repeat with the final frontend returned the six queries in 1.68–2.03 s, with both results in 22.15–24.40 s. Both workers also passed source switching and vector checks. These are observations on one computer, with variable contention.
+
 ## December 13, 2026 · Editing during CPU indexing
 
 Open Photo prioritizes photo previews and copies, video preview work and export across overlapping jobs. A running AI unit finishes normally. Background and batch units check for media activity again when acquiring inference capacity. Direct search keeps its existing admission path. The dashboard explains this pause. Index reports group saved items by root in one pass, retaining separate totals for overlapping roots. The counts-only debug probe measured 149 ms for 50,000 entries across 100 roots, excluding database reads.

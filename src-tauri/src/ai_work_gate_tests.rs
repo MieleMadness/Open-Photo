@@ -849,3 +849,22 @@ fn media_starting_during_background_admission_wins_the_recheck() {
     assert!(permit.is_none());
     assert!(gate.mutex.try_lock().is_ok());
 }
+
+#[test]
+fn playback_grace_expires_and_overlaps_renders_without_blocking_search() {
+    let gate = Arc::new(Gate::default());
+    let start = std::time::Instant::now();
+    gate.prioritize_playback(start);
+    assert!(!gate.can_start_background());
+    let search = runtime().block_on(gate.foreground(|| false)).unwrap();
+    drop(search);
+    let seek = start + Duration::from_millis(500);
+    gate.prioritize_playback(seek);
+    gate.prioritize_playback(start);
+    assert!(gate.media_active_at(start + PLAYBACK_GRACE));
+    assert!(!gate.media_active_at(seek + PLAYBACK_GRACE));
+    let render = gate.prioritize_media();
+    assert!(gate.media_active_at(seek + PLAYBACK_GRACE));
+    drop(render);
+    assert!(!gate.media_active_at(seek + PLAYBACK_GRACE));
+}

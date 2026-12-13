@@ -1,3 +1,4 @@
+import {invoke} from "@tauri-apps/api/core";
 import {readSetting,saveSetting} from "./userData";
 import {useCallback,useEffect,useRef} from "react";
 
@@ -43,4 +44,15 @@ export function useVideoElement(){
     return ()=>window.removeEventListener(volumeEvent,syncVolume);
   },[]);
   return [video,bindVideo] as const;
+}
+
+/** Coalesce play, seek and buffering bursts without waiting for scheduling IPC. */
+export function usePlaybackPriority(){
+  const nextPriority=useRef(0);
+  return useCallback(()=>{
+    const now=performance.now();
+    if(now<nextPriority.current)return;
+    nextPriority.current=now+500;
+    void invoke("video_playback_priority").catch(()=>{});
+  },[]);
 }

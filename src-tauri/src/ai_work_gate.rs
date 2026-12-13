@@ -4,10 +4,11 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         Arc, OnceLock,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
+const PLAYBACK_GRACE: Duration = Duration::from_millis(1500);
 const POLL: Duration = Duration::from_millis(25);
 
 #[derive(Default)]
@@ -16,6 +17,7 @@ struct Gate {
     retained: Arc<Mutex<()>>,
     waiting: AtomicUsize,
     media: AtomicUsize,
+    playback_until: std::sync::Mutex<Option<Instant>>,
 }
 /// A media operation never waits for the AI mutex. Background work checks
 /// this signal between items. Explicit foreground searches remain eligible.
@@ -30,7 +32,14 @@ pub(crate) fn media_priority() -> MediaPriority {
     global().prioritize_media()
 }
 pub(crate) fn media_active() -> bool {
-    global().media.load(Ordering::SeqCst) != 0
+    global().media_active_at(Instant::now())
+}
+
+/// A short, self-expiring head start for the decoder. A closed window or
+/// abandoned seek must never strand background indexing behind an open lease.
+#[tauri::command]
+pub fn video_playback_priority() {
+    global().prioritize_playback(Instant::now());
 }
 struct Waiting(Arc<Gate>);
 impl Drop for Waiting {
@@ -66,8 +75,21 @@ impl Gate {
         self.media.fetch_add(1, Ordering::SeqCst);
         MediaPriority(self.clone())
     }
+    fn prioritize_playback(&self, now: Instant) {
+        if let Ok(mut until) = self.playback_until.lock() {
+            let next = now + PLAYBACK_GRACE;
+            *until = Some(until.map_or(next, |current| current.max(next)));
+        }
+    }
+    fn media_active_at(&self, now: Instant) -> bool {
+        self.media.load(Ordering::SeqCst) != 0
+            || self
+                .playback_until
+                .lock()
+                .is_ok_and(|until| until.is_some_and(|deadline| now < deadline))
+    }
     fn can_start_background(&self) -> bool {
-        self.waiting.load(Ordering::SeqCst) == 0 && self.media.load(Ordering::SeqCst) == 0
+        self.waiting.load(Ordering::SeqCst) == 0 && !self.media_active_at(Instant::now())
     }
     /// Acquire before inference admission, and retain until every owned model drops.
     /// Foreground work never waits on this slot: one retained group may coexist

@@ -1,3 +1,4 @@
+import {StrictMode} from "react";
 import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {invoke} from "@tauri-apps/api/core";
@@ -206,6 +207,7 @@ it("uses the project's existing source metadata and avoids hidden thumbnails on 
   const commands=vi.mocked(invoke).mock.calls.map(([name])=>name);
   expect(commands).toContain("video_source");
   expect(commands).not.toContain("inspect_video");
+  expect(commands).not.toContain("video_poster");
   expect(commands).not.toContain("start_video_preview");
   fireEvent.click(screen.getByRole("button",{name:"Compatibility view"}));
   await waitFor(()=>expect(invoke).toHaveBeenCalledWith("start_video_preview",{root:"library",path:"big.mp4",proxy:true,filmstrip:false}));
@@ -231,4 +233,45 @@ it("avoids a redundant seek at startup and restores a requested offset",async()=
   rerender(<VideoPlayer autoLoad viewerMode root="library" path="big.mp4" startAt={1800} onOpenExternal={()=>{}}/>);
   fireEvent.loadedMetadata(video);
   expect(seek).toHaveBeenCalledWith(1800);
+});
+it("gives startup and seek bursts priority without polling during playback",async()=>{
+  let now=100;
+  vi.spyOn(performance,"now").mockImplementation(()=>now);
+  render(<VideoPlayer autoLoad viewerMode root="library" path="big.mp4" onOpenExternal={()=>{}}/>);
+  const video=await screen.findByLabelText("Selected video");
+  const calls=()=>vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==="video_playback_priority").length;
+  expect(vi.mocked(invoke).mock.calls.some(([cmd])=>cmd==="video_poster")).toBe(false);
+  expect(calls()).toBe(1);
+  fireEvent.play(video);fireEvent.waiting(video);fireEvent.seeking(video);
+  expect(calls()).toBe(1);
+  now+=2000;fireEvent.timeUpdate(video);
+  expect(calls()).toBe(1);
+  fireEvent.seeking(video);fireEvent.waiting(video);
+  expect(calls()).toBe(2);
+  now+=2000;fireEvent.play(video);
+  expect(calls()).toBe(3);
+});
+it("reuses a library poster only until the original frame is ready",async()=>{
+ render(<IPhoneMotion autoLoad viewerMode cachedPoster="data:image/png;base64,cached" root="library" path="video.mp4" onOpenExternal={()=>{}}/>);
+ const video=await screen.findByLabelText("Selected video") as HTMLVideoElement;
+ expect(video.poster).toBe("data:image/png;base64,cached");
+ Object.defineProperty(video,"videoWidth",{value:3840});
+ fireEvent.loadedData(video);
+ expect(video.hasAttribute("poster")).toBe(false);
+});
+it("allows a cancelled viewer load to restart without a separate poster",async()=>{
+ let loads=0;
+ vi.mocked(invoke).mockImplementation(async cmd=>cmd==="video_source"?(++loads===1?new Promise(()=>{}):"retry.mp4"):undefined);
+ render(<IPhoneMotion autoLoad viewerMode root="library" path="video.mp4" onOpenExternal={()=>{}}/>);
+ await waitFor(()=>expect(loads).toBe(1));
+ fireEvent.click(screen.getByText("Cancel"));
+ fireEvent.click(screen.getByText("Retry video preview"));
+ expect((await screen.findByLabelText("Selected video") as HTMLVideoElement).src).toBe("asset:retry.mp4");
+});
+it("skips duplicate original inspection when StrictMode reattaches the player",async()=>{
+ render(<StrictMode><IPhoneMotion autoLoad viewerMode root="library" path="large.mp4" onOpenExternal={()=>{}}/></StrictMode>);
+ await screen.findByLabelText("Selected video");
+ for(const name of ["video_source","inspect_video"]){
+   expect(vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd===name)).toHaveLength(1);
+ }
 });

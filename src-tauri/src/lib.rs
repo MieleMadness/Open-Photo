@@ -1452,6 +1452,7 @@ pub fn run() {
             preview_image,
             read_iphone_media,
             media_stream::video_source,
+            ai_work_gate::video_playback_priority,
             video_poster::video_poster,
             video_poster::video_timeline_frame,
             video_probe::inspect_video,

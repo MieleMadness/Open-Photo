@@ -1,5 +1,8 @@
 ## Unreleased — Content editing
 
+- Give video startup, seeking and buffering priority over new background tasks. Check the media path off the window thread. Reuse verified library posters and skip decoding video for brief pointer crossings.
+- Keep the grid visible during search and prevent bulk selection while results are pending or the query is invalid.
+
 - Fit long compatibility previews to the cache budget. Avoid seeking to the current frame on startup and skip redundant playback updates in the viewer and editor.
 - Reuse library dates, paths and selection totals. Skip empty search ranking and defer tag and memory summaries until needed.
 - Give previews and exports priority over new background AI work, reduce idle polling and count index status across folders in one pass.

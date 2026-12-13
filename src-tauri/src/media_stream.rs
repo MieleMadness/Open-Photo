@@ -2,8 +2,15 @@
 use tauri::Manager;
 
 #[tauri::command]
-pub fn video_source(app: tauri::AppHandle, root: String, path: String) -> Result<String, String> {
-    let path = validated_video(&root, &path)?;
+pub async fn video_source(
+    app: tauri::AppHandle,
+    root: String,
+    path: String,
+) -> Result<String, String> {
+    // Filesystem checks may block on a large or remote collection.
+    let path = tauri::async_runtime::spawn_blocking(move || validated_video(&root, &path))
+        .await
+        .map_err(|error| error.to_string())??;
     app.asset_protocol_scope()
         .allow_file(&path)
         .map_err(|e| e.to_string())?;

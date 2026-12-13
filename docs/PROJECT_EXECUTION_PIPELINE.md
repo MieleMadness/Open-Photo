@@ -1,5 +1,21 @@
 # Open Photo project execution pipeline
 
+## December 13, 2026 · First frame under two CPU workloads
+
+The viewer and editor open the original without requesting an additional player poster. The viewer can show a matching versioned thumbnail until the original frame loads. A 180 ms pointer dwell filters incidental hover decodes. Source validation runs off the window thread. Original and continuous project playback request a short [AI scheduling pause](SHARED_AI_WITH_OFFLINE.md) on startup, seeking and buffering. Search keeps the previous view visible during a pending request and disables Select matching until results are ready.
+
+Each trial used one new headless Edge process, the development frontend with a simulated desktop bridge, 50,000 generated entries, and the original 4K hour served through loopback byte ranges. Two isolated native workers processed 24 MP photo and query pairs. For each of six page loads, alternate selecting the video and opening Edit. Request play after metadata and sample five seconds. First frame measures the click on the tile or Edit to expected display time reported by requestVideoFrameCallback. The initial viewer start includes cold browser costs. Each editor start follows a viewer selection.
+
+| Trial | Viewer first frames (ms) | Editor first frames (ms) | Median (ms) | Dropped / total frames |
+| --- | --- | --- | --- | --- |
+| Baseline at abe73e92e | 739, 360, 409 | 430, 390, 351 | 399.5 | 8 / 720 |
+| Initial changes | 857, 292, 256 | 321, 252, 290 | 291 | 8 / 721 |
+| Final local trial | 885, 285, 275 | 341, 290, 278 | 287.5 | 9 / 723 |
+
+No waiting events were observed after play started. The final first viewer start was slower and dropped eight frames. The first editor start dropped one. All four later samples dropped zero. Two additional starts with versioned entries confirmed reuse of the viewer thumbnail and recorded no drops. Keep cold starts open. These short observations do not isolate native scheduling, guarantee a cold-start improvement or cover installed high-bitrate playback.
+
+Local verification passed 60 focused native checks, five Offline tests, warnings-denied Clippy in each repository, and overlapping frontend runs of 118, 99 and 25 tests. The final production frontend build passed with a chunk size warning. Existing draft CI, installed verification and release approval remain separate.
+
 ## December 13, 2026 · One-hour 4K video with background AI
 
 The native test generated_hour_uhd_playback takes OPENPHOTO_GENERATED_HOUR pointing to a synthetic 3840 × 2160, 24 fps H.264 MP4 with AAC. Run it explicitly with --ignored --nocapture. For this trial the bundled encoder repeated a four-second test pattern 900 times with two-second keyframes and added an hour of 48 kHz audio. The 925,264,259-byte input retained its SHA-256. The six original thumbnails took 1.46 s. A separate full compatibility conversion took 399.25 s and produced 768 × 432 video, 262,360,152 bytes, 86,400 frames and 3,600 s of audio. The original and copy decoded at 0, 1,800 and 3,599 s. The adaptive rate leaves space for audio and container overhead. The existing 512 MiB limit, two-hour ceiling and validation still apply. High-complexity scenes can miss the target.
