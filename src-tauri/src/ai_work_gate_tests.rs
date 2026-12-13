@@ -868,3 +868,24 @@ fn playback_grace_expires_and_overlaps_renders_without_blocking_search() {
     drop(render);
     assert!(!gate.media_active_at(seek + PLAYBACK_GRACE));
 }
+
+#[test]
+fn in_flight_checkpoint_honors_playback_but_yields_to_cancellation_and_search() {
+    let gate = Gate::default();
+    gate.playback_checkpoint(|| panic!("idle checkpoint polled cancellation"));
+    gate.prioritize_playback(Instant::now());
+    let calls = AtomicUsize::new(0);
+    gate.playback_checkpoint(|| {
+        // A newer signal can be received without waiting for this check.
+        gate.prioritize_playback(Instant::now());
+        calls.fetch_add(1, Ordering::SeqCst) == 1
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    gate.waiting.store(1, Ordering::SeqCst);
+    gate.playback_checkpoint(|| panic!("held inference ahead of a search"));
+    gate.waiting.store(0, Ordering::SeqCst);
+    let until = Instant::now() + Duration::from_millis(15);
+    *gate.playback_until.lock().unwrap() = Some(until);
+    gate.playback_checkpoint(|| false);
+    assert!(Instant::now() >= until);
+}

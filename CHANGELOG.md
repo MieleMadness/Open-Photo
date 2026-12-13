@@ -1,5 +1,9 @@
 ## Unreleased — Content editing
 
+- Keep missing posters queued while 4K footage plays. Resume after pausing or leaving the player. Give the active edit priority over rendering the recent-project menu.
+- Give the player a brief recovery window after a dropped 4K frame. Let background photo and video analysis yield at model checkpoints while preserving cancellation and explicit searches.
+- Speed up full-file verification of large originals and cached previews with Windows SHA-256. Keep the portable implementation for small files, other platforms and unavailable providers.
+
 - Reuse verified library posters when opening the same video in the editor. Keep queued library work on hold across Edit and avoid a second poster decode in the player, bin and timeline.
 - On Windows, verify disk-cached video images with one full read when the source can be held read-only. Retain the full recheck when a writer or uncertain file identity prevents that optimization.
 - Skip passive AI progress reports while the video editor is open and retrieve current totals on return. Explicit refreshes and AI indexing remain active.

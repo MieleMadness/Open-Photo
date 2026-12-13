@@ -1,5 +1,11 @@
 # Open Photo numbered development checklist
 
+## December 13, 2026 · Archive switches and playback priority
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. The opt-in Offline worker passed the original 300-second [source switch test](SHARED_AI_WITH_OFFLINE.md) after retaining one verified model. Desktop ownership, representative archives and installed resource acceptance remain open.
+- [#147](https://github.com/MieleMadness/Open-Photo/issues/147) remains in progress. The [editor measurements](PROJECT_EXECUTION_PIPELINE.md) separate native verification from first display. Keep installed long recording, seek, hardware decoder and sustained AI tests open.
+- #127 is still blocked on the unsupported-device check. No index migration, publication or release approval.
+
 ## December 13, 2026 · Cached playback and long clips
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) in progress. [Background indexing and reports](SHARED_AI_WITH_OFFLINE.md) have separate lifecycles. Desktop worker integration, representative archives and installed resource limits remain open.

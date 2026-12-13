@@ -58,6 +58,10 @@ impl GenerationFence {
             Ok(())
         }
     }
+    pub(crate) fn inference_checkpoint(&self) -> Result<(), String> {
+        crate::ai_work_gate::playback_checkpoint(|| self.cancelled());
+        self.check()
+    }
     /// Only the final commit belongs here, never inference or source hashing.
     /// Contention abandons this prepared publication instead of waiting after verification.
     pub(crate) fn commit<T>(

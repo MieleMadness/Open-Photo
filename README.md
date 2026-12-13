@@ -1,5 +1,7 @@
 ## Editing photos and videos · local preview
 
+During 4K playback, the editor keeps cached thumbnails visible and waits until you pause to generate new ones. Background photo and video indexing can yield between AI processing steps during startup, seeks and playback recovery. Windows uses streaming SHA-256 to verify the full source before reusing edits.
+
 Opening a library video in the editor reuses its thumbnail when the verified file and content match. The preview can appear while playback loads. Background AI keeps working while you edit, and progress totals refresh when you return to the library.
 
 When you choose Edit on a video, the Windows editor can verify the source in a single read. During playback, cached filmstrip frames and media posters stay visible. Pause the video to let missing timeline frames fill in. Search remains available while the editor opens.

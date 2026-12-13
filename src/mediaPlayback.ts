@@ -1,5 +1,5 @@
 import {invoke} from "@tauri-apps/api/core";
-import {deferEditorImages,watchEditorPlayback} from "./editorImageQueue";
+import {deferEditorImages,isLargeVideo,watchEditorPlayback} from "./editorImageQueue";
 import {readSetting,saveSetting} from "./userData";
 import {useCallback,useEffect,useRef} from "react";
 
@@ -72,7 +72,7 @@ export function usePlaybackPriority(editor=false){
     void invoke("video_playback_priority").catch(()=>{});
   },[editor]);
 
-  // Sample only on existing timeupdate events. A burst can buy the decoder
+  // Sample only on existing timeupdate events. Recovery buys the decoder
   // 1.5 s between AI items, with room for indexing even during a long movie.
   const monitorPlayback=useCallback((video:HTMLVideoElement)=>{
     if(document.hidden||video.paused||video.seeking||video.ended||!video.getVideoPlaybackQuality){
@@ -85,7 +85,10 @@ export function usePlaybackPriority(editor=false){
     const source=video.currentSrc;
     sample.current={video,source,at:now,drops};
     if(!last||last.video!==video||last.source!==source||now-last.at>2000)return;
-    if(drops-last.drops>=2&&now>=nextRecovery.current){
+    // A single late UHD frame can precede a burst. Keep the same five-second
+    // cooldown so a long edit never continuously holds off background work.
+    const threshold=isLargeVideo(video)?1:2;
+    if(drops-last.drops>=threshold&&now>=nextRecovery.current){
       nextRecovery.current=now+5000;
       prioritizePlayback();
     }

@@ -21,7 +21,7 @@ beforeEach(()=>{vi.spyOn(HTMLMediaElement.prototype,"pause").mockImplementation(
 afterEach(async()=>{cleanup();await act(async()=>{});vi.restoreAllMocks();vi.resetAllMocks()});
 it("uses only native controls for viewer playback without starting a filmstrip job",async()=>{
  render(<IPhoneMotion autoLoad viewerMode root="library" path="one.mp4" onOpenExternal={()=>{}}/>);
- const video=await screen.findByLabelText("Selected video") as HTMLVideoElement;expect(video.controls).toBe(true);
+ const video=await screen.findByLabelText("Selected video") as HTMLVideoElement;expect(video.controls).toBe(true);expect(video.preload).toBe("metadata");
  expect(screen.queryByLabelText("Seek video")).toBeNull();expect(screen.queryByLabelText("Video filmstrip")).toBeNull();expect(screen.queryByRole("button",{name:"Play"})).toBeNull();
  expect(vi.mocked(invoke).mock.calls.some(([command])=>command==="start_video_preview")).toBe(false);
 });
@@ -302,4 +302,22 @@ it("responds to dropped frame bursts without starving indexing or counting seeks
   Object.defineProperty(video,"paused",{value:true});
   tick(5000,5);tick(600,12);
   expect(calls()).toBe(4);
+});
+
+it("keeps metadata preload and responds to one UHD drop with a bounded recovery",async()=>{
+  let now=100,drops=0;
+  vi.spyOn(performance,"now").mockImplementation(()=>now);
+  render(<VideoPlayer autoLoad editorMode root="library" path="portrait.mp4" onOpenExternal={()=>{}}/>);
+  const video=await screen.findByLabelText("Selected video") as HTMLVideoElement;
+  expect(video.preload).toBe("metadata");
+  Object.defineProperties(video,{paused:{value:false,configurable:true},videoWidth:{value:2160},videoHeight:{value:3840},
+    getVideoPlaybackQuality:{value:()=>({droppedVideoFrames:drops})}});
+  const calls=()=>vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==="video_playback_priority").length;
+  const tick=()=>{now+=550;fireEvent.timeUpdate(video);};
+  tick();drops++;tick();
+  expect(calls()).toBe(2);
+  for(let i=0;i<8;i++){drops++;tick();}
+  expect(calls()).toBe(2);
+  drops++;tick();drops++;tick();
+  expect(calls()).toBe(3);
 });

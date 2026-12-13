@@ -41,6 +41,12 @@ pub(crate) fn media_active() -> bool {
 pub fn video_playback_priority() {
     global().prioritize_playback(Instant::now());
 }
+/// Only at background inference boundaries, never inside a transaction.
+/// A foreground search must not wait for the decoder's grace period.
+pub(crate) fn playback_checkpoint(cancelled: impl Fn() -> bool) {
+    global().playback_checkpoint(cancelled);
+}
+
 struct Waiting(Arc<Gate>);
 impl Drop for Waiting {
     fn drop(&mut self) {
@@ -87,6 +93,19 @@ impl Gate {
                 .playback_until
                 .lock()
                 .is_ok_and(|until| until.is_some_and(|deadline| now < deadline))
+    }
+    fn playback_checkpoint(&self, cancelled: impl Fn() -> bool) {
+        // Snapshot the deadline. Repeated seeks cannot extend this wait, and
+        // the deadline mutex is always released before checking cancellation.
+        let Some(until) = self.playback_until.lock().ok().and_then(|guard| *guard) else {
+            return;
+        };
+        while let Some(remaining) = until.checked_duration_since(Instant::now()) {
+            if self.waiting.load(Ordering::SeqCst) != 0 || cancelled() {
+                break;
+            }
+            std::thread::sleep(POLL.min(remaining));
+        }
     }
     fn can_start_background(&self) -> bool {
         self.waiting.load(Ordering::SeqCst) == 0 && !self.media_active_at(Instant::now())

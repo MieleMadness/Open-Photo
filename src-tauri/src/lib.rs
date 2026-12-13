@@ -18,6 +18,7 @@ mod cache_disk;
 #[cfg(test)]
 mod crossfade_visual_compositor;
 mod sequence_frame_seek;
+mod source_hash;
 mod source_version;
 mod vault;
 mod waveform_cache;

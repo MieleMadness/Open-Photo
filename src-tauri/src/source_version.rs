@@ -1,6 +1,5 @@
 //! Shared identity for saved media, queued work and AI publication.
 use rusqlite::{params, Connection, OptionalExtension};
-use sha2::{Digest, Sha256};
 use std::{fs::File, io::Read, path::Path, time::UNIX_EPOCH};
 
 /// Stream content with bounded scratch memory; timestamps alone are not identity.
@@ -41,7 +40,7 @@ pub(crate) fn read_file_limited_cancellable(
     let time = modified
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?;
-    let mut hash = Sha256::new();
+    let mut hash = crate::source_hash::SourceHash::new(before.len());
     let mut buffer = vec![0_u8; 128 * 1024];
     let mut bytes = 0_u64;
     loop {
@@ -59,7 +58,7 @@ pub(crate) fn read_file_limited_cancellable(
         if bytes > before.len() || bytes > limit {
             return Err("Source grew while reading; Sync the library and retry".into());
         }
-        hash.update(&buffer[..count]);
+        hash.update(&buffer[..count])?;
     }
     let after = file.metadata().map_err(|e| e.to_string())?;
     let current = path.metadata().map_err(|e| e.to_string())?;
@@ -73,11 +72,11 @@ pub(crate) fn read_file_limited_cancellable(
         return Err("Source changed while reading; Sync the library and retry".into());
     }
     Ok(format!(
-        "source-v1:{}:{}:{}:{:x}",
+        "source-v1:{}:{}:{}:{}",
         bytes,
         time.as_secs(),
         time.subsec_nanos(),
-        hash.finalize()
+        hash.finish()?
     ))
 }
 

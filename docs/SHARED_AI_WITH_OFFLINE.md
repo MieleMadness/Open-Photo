@@ -1,5 +1,13 @@
 # Open Photo and Offline shared AI
 
+## December 13, 2026 · Worker lifetime and editor recovery
+
+Offline `443709d13a40746775c171fbe73be84f3611148f` atomically swaps the registered owner and clears the waiting request. The worker keeps one verified model for its registry and bundle. Old tickets, members and active work remain subject to cancellation. Decoded content stays local to a request. Closed sources release the idle session. The first repeat of large_worker_switches passed in 139.79 s with the existing 300 s deadline. The query after returning to the first source took 1.06 s. A second run overlapped the 4K playback test. The three warm pairs took 18.41–22.70 s and the return query took 1.01 s. The stale member produced the same error as a direct read against the new source. The switch test and the idle revocation test passed together in 160.01 s.
+
+Open Photo now checks the playback deadline during background semantic model loading and between inference stages for both photos and videos. A worker snapshots the current deadline, sleeps in slices of at most 25 ms and stops waiting when cancelled or when a foreground search is queued. A graph call already underway can still finish. Direct searches and database commits do not enter this wait.
+
+For a standalone test process only, OPENPHOTO_TEST_PLAYBACK_STDIN enables one-byte playback events on standard input in the ignored concurrent_large_source_parity test. Send byte 1 for each video_playback_priority invocation from the generated clip harness. Each accepted signal is logged. Keep the test isolated from other tests that read stdin. The shipping command and the test use the same gate. See [playback evidence](PROJECT_EXECUTION_PIPELINE.md).
+
 ## December 13, 2026 · Editing while indexing
 
 The video editor has no index dashboard. While the editor is open and no separate media detail is selected, useAiIndex stops its passive reporting timer. Configuration, direct requests, explicit refreshes, retries and background AI keep their existing lifetimes. Leaving the editor requests a current full report for that workspace before resuming normal polling. The fake-timer test covers three minutes of editing, an explicit refresh, return to the library and the next scheduled poll. Opening or closing the editor does not itself issue a pause or reconfigure command.

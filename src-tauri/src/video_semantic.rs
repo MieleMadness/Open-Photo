@@ -179,7 +179,9 @@ impl IndexWorker {
     ) -> Result<Self, String> {
         fence.check()?;
         video_engine::tool(&engine, "ffmpeg")?;
-        let session = ai_inference::semantic_image_session_checked(Some(device), || fence.check())?;
+        let session = ai_inference::semantic_image_session_checked(Some(device), || {
+            fence.inference_checkpoint()
+        })?;
         fence.check()?;
         Ok(Self {
             db: ai_embeddings::database()?,
@@ -295,7 +297,7 @@ impl IndexWorker {
         } else {
             let result =
                 ai_inference::run_semantic_dynamic_checked(&mut self.session, image, |_| {
-                    fence.check()
+                    fence.inference_checkpoint()
                 })?;
             Some(
                 result

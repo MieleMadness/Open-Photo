@@ -272,9 +272,27 @@ fn concurrent_large_source_parity() {
     assert_eq!(report["kind"], "generated-gradient-6000x4000-cpu-v1");
     assert_eq!(report["syntheticOnly"], true);
     assert_eq!(report["key"], key());
+    // Optional bridge for an isolated test process. Forward only playback
+    // priority events from the generated video harness, never paths or media.
+    if std::env::var_os("OPENPHOTO_TEST_PLAYBACK_STDIN").is_some() {
+        std::thread::spawn(|| {
+            use std::io::Read;
+            let mut byte = [0];
+            while std::io::stdin().read_exact(&mut byte).is_ok() {
+                if byte == [1] {
+                    crate::ai_work_gate::video_playback_priority();
+                    println!("playback priority received");
+                }
+            }
+        });
+    }
+    let checkpoint = |_| {
+        crate::ai_work_gate::playback_checkpoint(|| false);
+        Ok(())
+    };
     let _resident = crate::ai_work_gate::retained(|| false).unwrap();
     let startup = crate::ai_work_gate::background(|| false).unwrap();
-    let mut session = GemmaSession::load_with_threads(&root, Some("cpu"), true, 1).unwrap();
+    let mut session = GemmaSession::new_checked(&root, Some("cpu"), checkpoint).unwrap();
     drop(startup);
     for pass in 1..=5 {
         let started = Instant::now();
@@ -287,7 +305,9 @@ fn concurrent_large_source_parity() {
                 format!("{:x}", Sha256::digest(rgb.as_raw())),
                 report["rgbSha256"]
             );
-            session.image(image::DynamicImage::ImageRgb8(rgb)).unwrap()
+            session
+                .image_checked(image::DynamicImage::ImageRgb8(rgb), checkpoint)
+                .unwrap()
         };
         let query = {
             let _permit = crate::ai_work_gate::background(|| false).unwrap();

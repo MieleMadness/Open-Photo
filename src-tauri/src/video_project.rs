@@ -2,7 +2,6 @@
 use crate::video_probe::{self, VideoInfo};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{Read, Write},
@@ -272,7 +271,7 @@ fn fingerprint_file(
     cancel: impl Fn() -> bool,
 ) -> Result<(u64, String), String> {
     let before = file.metadata().map_err(|e| e.to_string())?;
-    let mut digest = Sha256::new();
+    let mut digest = crate::source_hash::SourceHash::new(before.len());
     let mut buffer = [0u8; 64 * 1024];
     loop {
         if cancel() {
@@ -282,13 +281,13 @@ fn fingerprint_file(
         if n == 0 {
             break;
         }
-        digest.update(&buffer[..n]);
+        digest.update(&buffer[..n])?;
     }
     let after = fs::metadata(path).map_err(|e| e.to_string())?;
     if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
         return Err("Source changed while being verified".into());
     }
-    Ok((before.len(), format!("{:x}", digest.finalize())))
+    Ok((before.len(), digest.finish()?))
 }
 fn root_path(root: &str) -> Result<PathBuf, String> {
     fs::canonicalize(root).map_err(|_| "Library folder unavailable".into())
