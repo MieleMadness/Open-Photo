@@ -260,3 +260,56 @@ fn large_source_reference() {
     file.sync_all().unwrap();
     println!("24 MP image {elapsed} ms, memory {}", memory());
 }
+
+/// Same generated pixels and text as the isolated Offline ZIP probe. Retain
+/// one vision session and release admission between units as the indexer does.
+#[test]
+#[ignore = "explicit mixed playback load with a verified local model and saved synthetic reference"]
+fn concurrent_large_source_parity() {
+    let root = PathBuf::from(std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").unwrap());
+    let reference = fs::read(std::env::var_os("OPENPHOTO_LARGE_REPORT").unwrap()).unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&reference).unwrap();
+    assert_eq!(report["kind"], "generated-gradient-6000x4000-cpu-v1");
+    assert_eq!(report["syntheticOnly"], true);
+    assert_eq!(report["key"], key());
+    let _resident = crate::ai_work_gate::retained(|| false).unwrap();
+    let startup = crate::ai_work_gate::background(|| false).unwrap();
+    let mut session = GemmaSession::load_with_threads(&root, Some("cpu"), true, 1).unwrap();
+    drop(startup);
+    for pass in 1..=5 {
+        let started = Instant::now();
+        let image = {
+            let _permit = crate::ai_work_gate::background(|| false).unwrap();
+            let rgb = image::RgbImage::from_fn(6000, 4000, |x, y| {
+                image::Rgb([(x * 255 / 5999) as u8, (y * 255 / 3999) as u8, 64])
+            });
+            assert_eq!(
+                format!("{:x}", Sha256::digest(rgb.as_raw())),
+                report["rgbSha256"]
+            );
+            session.image(image::DynamicImage::ImageRgb8(rgb)).unwrap()
+        };
+        let query = {
+            let _permit = crate::ai_work_gate::background(|| false).unwrap();
+            session.query("a colorful gradient landscape").unwrap()
+        };
+        let mut delta = 0.0_f64;
+        for (label, result) in [("image", image), ("query", query)] {
+            let expected = report[label].as_array().unwrap();
+            assert_eq!(expected.len(), 512);
+            assert_eq!(result.len(), expected.len());
+            for (actual, reference) in result.iter().zip(expected) {
+                let difference = (f64::from(*actual) - reference.as_f64().unwrap()).abs();
+                assert!(difference <= 1e-5);
+                delta = delta.max(difference);
+            }
+        }
+        println!(
+            "pair {pass} {:?} delta {delta} memory {}",
+            started.elapsed(),
+            memory()
+        );
+    }
+    drop(session);
+    verify_bundle(&root).unwrap();
+}

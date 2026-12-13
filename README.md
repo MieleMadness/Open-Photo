@@ -1,5 +1,7 @@
 ## Editing photos and videos · local preview
 
+Video opens on a rectangular playback surface with native controls. The viewer dims the library without blurring it while a video opens. During long AI tasks, the dashboard can reuse unchanged counts and still show when playback takes priority.
+
 Opening, resuming or seeking through video briefly gives playback priority over new AI indexing work. Hovering over a library video starts motion after a short pause. When available, the viewer reuses the matching library thumbnail while the first frame loads. Search keeps the last view visible while it updates. Select matching becomes available when results are ready.
 
 Long videos can use a smaller, lower-bitrate compatibility preview to fit the local cache. Export quality stays the same. During photo or video preview generation and export, background indexing finishes its current item and waits before starting more work. It resumes automatically.

@@ -1,5 +1,29 @@
 # Open Photo project execution pipeline
 
+## December 13, 2026 · Fresh-process 4K playback during two AI workloads
+
+Each start used a separate headless Edge process on one Windows PC. Frontend builds used a simulated desktop bridge, 50,000 generated entries and the same hour of generated 3840 × 2160 H.264 at 24 fps with AAC. Loopback byte ranges streamed the original. The synthetic frame pattern repeats every four seconds. Both native CPU tests ran separately throughout the matched browser comparison. See [worker measurements](SHARED_AI_WITH_OFFLINE.md). Desktop integration, long camera recordings and installed acceptance remain open.
+
+### Matched production frontend comparison
+
+Run the old and new production bundles in alternating order, using the same library and clip. Measure time from clicking the tile to the first requestVideoFrameCallback expected display time. For the editor, click Edit after selecting the tile and start timing from Edit. Start muted playback at metadata readiness, read getVideoPlaybackQuality after five seconds and count waiting events after play starts. Cold refers to a fresh browser process. No OS disk cache was flushed. The cached case uses a versioned library thumbnail. Native controls stayed enabled.
+
+| Trial | Previous 35184b00e | Updated | Previous dropped / total | Updated dropped / total |
+| --- | ---: | ---: | ---: | ---: |
+| Viewer, previous first | 857 ms | 654 ms | 5 / 113 | 0 / 117 |
+| Viewer with thumbnail, updated first | 512 ms | 567 ms | 4 / 115 | 0 / 115 |
+| Viewer, updated first | 846 ms | 742 ms | 7 / 111 | 0 / 118 |
+| Editor after selection, previous first | 312 ms | 235 ms | 2 / 120 | 0 / 120 |
+
+Viewer median went from 846 ms to 654 ms across three starts per build. The cached case was 55 ms slower. The previous build dropped 18 of 459 frames, the update zero of 470. No post-start waiting events occurred. The sample is small and timings vary.
+
+### Additional checks
+
+- A separate production run with both native engines recorded 0 drops in 1,301 frames across five fresh processes. The longest sample was 35 seconds and accounted for 837 frames.
+- Seven development frontend starts under two separate Offline CPU processes recorded 0 drops in 815 frames. Do not pool these timings with production results.
+- Waiting for a decoded frame and synthetic video warm-up both left startup drops. A focused style experiment pointed to rounded video clipping. Keep moving surfaces rectangular, dim the library without backdrop blur and skip the viewer entrance animation for video. Photo motion and poster styling stay unchanged.
+- Local checks passed 139 frontend and 51 native tests, warnings-denied Clippy and the production frontend build with a chunk size warning. Model comparisons ran explicitly outside the normal test selection. Check for regressions after changing video clipping, overlay effects or playback controls.
+
 ## December 13, 2026 · First frame under two CPU workloads
 
 The viewer and editor open the original without requesting an additional player poster. The viewer can show a matching versioned thumbnail until the original frame loads. A 180 ms pointer dwell filters incidental hover decodes. Source validation runs off the window thread. Original and continuous project playback request a short [AI scheduling pause](SHARED_AI_WITH_OFFLINE.md) on startup, seeking and buffering. Search keeps the previous view visible during a pending request and disables Select matching until results are ready.

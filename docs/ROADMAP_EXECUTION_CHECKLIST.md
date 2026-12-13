@@ -1,5 +1,11 @@
 # Open Photo numbered development checklist
 
+## December 13, 2026 · Cold-start follow-up
+
+- #128 remains in progress. Open Photo and Offline passed [concurrent 24 MP CPU comparisons](SHARED_AI_WITH_OFFLINE.md). Keep desktop worker ownership, varied real archives and installed resource acceptance open.
+- #147 remains in progress. The [fresh-process playback trials](PROJECT_EXECUTION_PIPELINE.md) cover the viewer, editor and cached thumbnails. Verify longer sessions and high-motion camera originals on installed Windows.
+- #127 remains blocked on unsupported hardware. Release gates are unchanged.
+
 ## December 13, 2026 · Playback startup under heavier CPU load
 
 - #128 remains in progress. [Search handoff and priority tests](SHARED_AI_WITH_OFFLINE.md) cover a 24 MP image and early query in each of two independent worker processes. Desktop adoption and installed resource budgets remain open.

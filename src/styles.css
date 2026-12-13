@@ -1150,8 +1150,7 @@ dd {
   display: block;
   width: 100%;
   max-height: 420px;
-  background: #111;
-  border-radius: 8px
+  background: #111
 }
 .video-transport,.video-markers {
   display: flex;
@@ -1264,6 +1263,15 @@ dd {
 .video-edit-preview small {
   display: block;
   color: var(--muted)
+}
+/* Keep the library dimmed without filtering it behind the opening video. */
+.modal-backdrop:has(.detail-preview-video) {
+  backdrop-filter: none;
+  background: rgba(13,8,18,.64);
+  animation: none
+}
+.modal-backdrop:has(.detail-preview-video) .details {
+  animation: none
 }
 .detail-preview.detail-preview-video,.details-fullscreen .detail-preview.detail-preview-video {
   height: auto;
@@ -1471,7 +1479,12 @@ small {
   outline: 2px solid var(--primary);
   outline-offset: 3px
 }
-.video-player video,.video-poster,.video-edit-preview video {
+/* Keep the moving surface rectangular. Clipping it to rounded corners
+   adds compositor work during the first frames of UHD playback. */
+.video-player video,.video-edit-preview video {
+  border-radius: 0
+}
+.video-poster {
   border-radius: var(--radius-md)
 }
 .video-filmstrip button:hover {

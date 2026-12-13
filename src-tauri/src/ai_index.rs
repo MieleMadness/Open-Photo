@@ -725,13 +725,75 @@ fn report_fifty_thousand_sources() {
         now.elapsed()
     );
 }
+// A long encode can span several polls. Compare the live worker state before
+// enumerating saved media, aggregating rows or touching either database.
+#[derive(serde::Deserialize)]
+pub struct KnownReport {
+    generation: u64,
+    revision: u64,
+}
+
+impl KnownReport {
+    fn current(&self, control: &Control, workspace: &str) -> bool {
+        control.running
+            && control.generation == self.generation
+            && control.revision == self.revision
+            && control
+                .config
+                .as_ref()
+                .is_some_and(|c| c.enabled && c.workspace == workspace)
+    }
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum ReportUpdate {
+    Full(Box<Report>),
+    Unchanged { unchanged: bool, media_active: bool },
+}
+
+#[test]
+fn only_the_same_active_worker_can_skip_a_full_report() {
+    let mut c = Control {
+        config: Some(Config {
+            workspace: "one".into(),
+            enabled: true,
+            device: "cpu".into(),
+            engine: None,
+        }),
+        running: true,
+        generation: 2,
+        revision: 5,
+        ..Default::default()
+    };
+    let known = KnownReport {
+        generation: 2,
+        revision: 5,
+    };
+    assert!(known.current(&c, "one"));
+    assert!(!known.current(&c, "two"));
+    c.generation += 1;
+    assert!(!known.current(&c, "one"));
+    c.generation -= 1;
+    c.revision += 1;
+    assert!(!known.current(&c, "one"));
+    c.revision -= 1;
+    c.running = false;
+    assert!(!known.current(&c, "one"));
+    c.running = true;
+    c.config.as_mut().unwrap().enabled = false;
+    assert!(!known.current(&c, "one"));
+}
+
 #[tauri::command]
 pub async fn ai_index_report(
     state: tauri::State<'_, AiIndexState>,
     workspace_id: String,
     failure_query: Option<String>,
     failure_offset: Option<usize>,
-) -> Result<Report, String> {
+    known: Option<KnownReport>,
+) -> Result<ReportUpdate, String> {
+    let passive = failure_query.is_none() && failure_offset.is_none();
     let query = failure_query.unwrap_or_default();
     if query.chars().count() > 500 {
         return Err("Keep failure searches within 500 characters".into());
@@ -739,7 +801,13 @@ pub async fn ai_index_report(
     let offset = failure_offset.unwrap_or(0).min(1_000_000);
     let copy = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move||{
-    let (cached,generation)={let c=copy.0.lock().map_err(|e|e.to_string())?;(c.snapshot.as_ref().filter(|(w,_)|w==&workspace_id).map(|(_,f)|f.clone()),c.generation)};
+    let (cached,generation,revision)={
+        let c=copy.0.lock().map_err(|e|e.to_string())?;
+        if passive && known.is_some_and(|last|last.current(&c, &workspace_id)) {
+            return Ok(ReportUpdate::Unchanged{unchanged:true,media_active:crate::ai_work_gate::media_active()});
+        }
+        (c.snapshot.as_ref().filter(|(w,_)|w==&workspace_id).map(|(_,f)|f.clone()),c.generation,c.revision)
+    };
     let files=match cached {Some(files)=>files,None=>{let files=Arc::new(media(&workspace_id)?);let mut c=copy.0.lock().map_err(|e|e.to_string())?;if c.generation==generation{c.snapshot=Some((workspace_id.clone(),files.clone()));}files}};
     let excluded=exclusions(&workspace_id)?;let database=db()?;let states=states(&database,&workspace_id)?;let mut folders=vec![];
     let roots=crate::user_data::workspace_roots(&workspace_id)?;
@@ -750,7 +818,9 @@ pub async fn ai_index_report(
     let (failures, failure_total) = failure_page(&database, &workspace_id, &roots, &query, offset)?;
     let control=copy.0.lock().map_err(|e|e.to_string())?;if control.generation!=generation{return Err("Index state changed; refresh status".into());}
     let current=control.config.as_ref().is_some_and(|c|c.workspace==workspace_id);
-    Ok(Report{counts,media_active:crate::ai_work_gate::media_active(),folders,failures,failure_total,running:current&&control.running,error:if current{control.error.clone()}else{None},revision:control.revision,generation})
+    // Never stamp a snapshot with a revision published after its read began.
+    // A racing completion must force the next poll to fetch fresh counts.
+    Ok(ReportUpdate::Full(Box::new(Report{counts,media_active:crate::ai_work_gate::media_active(),folders,failures,failure_total,running:current&&control.running,error:if current{control.error.clone()}else{None},revision,generation})))
  }).await.map_err(|e|e.to_string())?
 }
 

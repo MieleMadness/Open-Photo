@@ -580,7 +580,7 @@
   min-height:120px;
   width:100%;
   max-height:none;
-  border-radius:var(--radius-sm);
+  border-radius:0;
   object-fit:contain;
   background:#000
 }
@@ -601,7 +601,7 @@
   min-height:120px;
   object-fit:contain;
   background:#000;
-  border-radius:var(--radius-sm)
+  border-radius:0
 }
 
 .editor-stage-content .video-transport {

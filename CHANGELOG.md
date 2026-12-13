@@ -1,5 +1,9 @@
 ## Unreleased — Content editing
 
+- Reduce dropped frames at video startup by removing rounded clipping on the moving image and skipping backdrop blur and entrance motion in the video viewer.
+- Avoid rescanning unchanged AI queue counts on each active poll. Keep manual refreshes and failure searches current.
+- Add an opt-in Open Photo CPU comparison against the same synthetic 24 MP input used by the Offline worker.
+
 - Give video startup, seeking and buffering priority over new background tasks. Check the media path off the window thread. Reuse verified library posters and skip decoding video for brief pointer crossings.
 - Keep the grid visible during search and prevent bulk selection while results are pending or the query is invalid.
 

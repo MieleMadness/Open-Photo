@@ -1,5 +1,15 @@
 # Open Photo and Offline shared AI
 
+## December 13, 2026 · Cold playback during concurrent CPU inference
+
+The opt-in Open Photo test ai_gemma::profile_tests::concurrent_large_source_parity uses OPENPHOTO_GEMMA_BUNDLE and an existing synthetic OPENPHOTO_LARGE_REPORT from large_source_reference. It checks the model key, generated RGB hash and both 512-component vectors against the reference for five passes. A single vision session retains the residency permit and releases inference admission between units. The test has no write path to the model or reference. Offline `1cf3ad0c46dc690cb207100ad1bd71eda1caecb7` ran tests::large_worker_switches against the same reference in a separate process.
+
+In the first production frontend trial both engines were running when playback tests began and ended. Open Photo completed five 24 MP pairs in 19.24–26.58 s each. Its process peak working set reached 1,135,910,912 bytes. Offline returned three early queries in 1.36–2.27 s from pair submission. Both tests passed with maximum absolute difference 2.78e-17 against 1e-5. The opt-in test repeats one gradient. Treat these as debug workload observations. Desktop integration and representative archive budgets remain open.
+
+The index dashboard sends the last full generation and revision on active polls. For the same enabled workspace and unchanged running worker, the native command returns the media priority flag without opening the databases or enumerating media. The next active poll at or after 12 seconds requests a full report even without progress. Worker completion, generation changes, new revisions, manual refresh and failure pages require full reads. Reports retain the revision from before the read so updates racing the database scan trigger another refresh.
+
+See [editor measurements](PROJECT_EXECUTION_PIPELINE.md). The playback harness models progress over a simulated desktop bridge. The native workload ran independently, so the browser timings cannot measure the savings from the report change.
+
 ## December 13, 2026 · Search latency while editing
 
 Offline `1cf3ad0c46dc690cb207100ad1bd71eda1caecb7` checks for one pending same-owner query between decoding a speculative image and starting model inference. The worker keeps its single CPU session and one waiting slot. Source changes, cancellation and ticket replacement are checked independently. After serving a query it can resume with the same decoded image. A later query can still wait for running inference.
