@@ -1,5 +1,15 @@
 # Open Photo and Offline shared AI
 
+## December 13, 2026 · Decoded image parity and 24 MP memory
+
+Open Photo now consumes an owned RGB8 image during Gemma preparation. An already RGB 6000 × 4000 frame avoids a 72,000,000-byte copy. Other formats still convert to RGB. In the two-process [4K trial](PROJECT_EXECUTION_PIPELINE.md), the recorded Open Photo peak working set fell from 1,136,324,608 to 1,064,099,840 bytes. This is one paired observation with debug binaries, not a memory ceiling. Both processes stayed active through the browser samples. Both passed five-pair Open Photo and archive switching Offline checks against the same large reference with a maximum component error of 2.78e-17. Offline's three warm early queries completed in 1.33–1.55 seconds in the updated run.
+
+To compare new encoded fixtures, set OPENPHOTO_GEMMA_BUNDLE to the verified CPU bundle. Set OP_VARIETY_DIR to a nonexistent child of an existing scratch directory outside the bundle. Run
+
+    cargo test --locked --manifest-path src-tauri/Cargo.toml --lib varied_archive_reference -- --ignored --nocapture --test-threads=1
+
+Keep OP_VARIETY_DIR, point OFFLINE_TEST_GEMMA at the same bundle and run Offline's ignored varied_archive_worker_parity from its native AI crate. Offline `ff6c4aa3d227e11847f5896cb216f781fc7fdd7a` built a temporary ZIP from the same bytes, checked registered archive access, compared dimensions and RGB hashes and ran its worker. A rotated 4032 × 3024 JPEG, mirrored 4097 × 513 JPEG and transparent 1537 × 2049 PNG matched exactly after decoding. All 3,072 components across three images and three text queries were within 1.39e-17 of the reference, below 1e-5. The fixtures cover CPU consistency. Desktop worker integration, representative archive loads and installed budgets remain open.
+
 ## December 13, 2026 · Cold playback during concurrent CPU inference
 
 The opt-in Open Photo test ai_gemma::profile_tests::concurrent_large_source_parity uses OPENPHOTO_GEMMA_BUNDLE and an existing synthetic OPENPHOTO_LARGE_REPORT from large_source_reference. It checks the model key, generated RGB hash and both 512-component vectors against the reference for five passes. A single vision session retains the residency permit and releases inference admission between units. The test has no write path to the model or reference. Offline `1cf3ad0c46dc690cb207100ad1bd71eda1caecb7` ran tests::large_worker_switches against the same reference in a separate process.

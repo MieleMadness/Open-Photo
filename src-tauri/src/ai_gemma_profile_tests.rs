@@ -313,3 +313,91 @@ fn concurrent_large_source_parity() {
     drop(session);
     verify_bundle(&root).unwrap();
 }
+
+// Generate the encoded files once. Offline reads these exact bytes through its
+// ZIP host so differences in encoder versions cannot mask a decoder regression.
+#[test]
+#[ignore = "writes a new synthetic comparison directory and needs the verified CPU bundle"]
+fn varied_archive_reference() {
+    let bundle = PathBuf::from(std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").unwrap());
+    let out = PathBuf::from(std::env::var_os("OP_VARIETY_DIR").unwrap());
+    assert!(!out
+        .parent()
+        .unwrap()
+        .canonicalize()
+        .unwrap()
+        .starts_with(bundle.canonicalize().unwrap()));
+    fs::create_dir(&out).unwrap();
+    let mut session = GemmaSession::load_with_threads(&bundle, Some("cpu"), true, 1).unwrap();
+    let mut cases = Vec::new();
+    for (name, w, h, orientation, query) in [
+        ("portrait.jpg", 4032, 3024, 6u8, "vertical colored stripes"),
+        ("wide.jpg", 4097, 513, 2, "wide mirrored landscape"),
+        ("alpha.png", 1537, 2049, 1, "transparent blue tiles"),
+    ] {
+        let path = out.join(name);
+        let mut bytes = Vec::new();
+        if name.ends_with(".jpg") {
+            let image = image::RgbImage::from_fn(w, h, |x, y| {
+                image::Rgb([
+                    (x * 255 / (w - 1)) as u8,
+                    (y * 255 / (h - 1)) as u8,
+                    if (x / 113 + y / 173) % 2 == 0 {
+                        35
+                    } else {
+                        205
+                    },
+                ])
+            });
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 90)
+                .encode_image(&image)
+                .unwrap();
+            // EXIF APP1 segment with a single little-endian orientation tag.
+            let mut exif=*b"\xff\xe1\x00\x22Exif\x00\x00II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00";
+            exif[28] = orientation;
+            bytes.splice(2..2, exif);
+        } else {
+            let rgba = image::RgbaImage::from_fn(w, h, |x, y| {
+                image::Rgba([
+                    (x / 11) as u8,
+                    (y / 13) as u8,
+                    216,
+                    [0, 64, 180, 255][((x / 99 + y / 57) % 4) as usize],
+                ])
+            });
+            rgba.write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        }
+        assert!(bytes.len() <= 4 * 1024 * 1024);
+        fs::File::create_new(&path)
+            .unwrap()
+            .write_all(&bytes)
+            .unwrap();
+        let image = crate::image_decode::decode(&path).unwrap();
+        let (width, height) = (image.width(), image.height());
+        assert_eq!(
+            (width, height),
+            if orientation == 6 { (h, w) } else { (w, h) }
+        );
+        let rgb_hash = format!("{:x}", Sha256::digest(image.to_rgb8().as_raw()));
+        let vector = session.image(image).unwrap();
+        let text = session.query(query).unwrap();
+        for v in [&vector, &text] {
+            assert_eq!(v.len(), 512);
+            assert!(v.iter().all(|n| n.is_finite()));
+        }
+        cases.push(serde_json::json!({"name":name,"width":width,"height":height,"sha256":format!("{:x}",Sha256::digest(&bytes)),
+            "rgbSha256":rgb_hash,"text":query,"image":vector,"query":text}));
+        println!("{name} {width}x{height} {} bytes", bytes.len());
+    }
+    drop(session);
+    verify_bundle(&bundle).unwrap();
+    let data = serde_json::json!({"kind":"oriented-archive-v1","syntheticOnly":true,"key":key(),"cases":cases});
+    fs::File::create_new(out.join("reference.json"))
+        .unwrap()
+        .write_all(&serde_json::to_vec(&data).unwrap())
+        .unwrap();
+}

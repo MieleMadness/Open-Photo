@@ -41,7 +41,7 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
   const placeholder=poster||(!frameReady&&mode==="original"&&!startAt?cachedPoster:undefined);
   const [notice,setNotice]=useState("");
   const fallbackAttempted=useRef(false);
-  const prioritizePlayback=usePlaybackPriority();
+  const {prioritizePlayback,monitorPlayback}=usePlaybackPriority();
   useEffect(()=>{
     setPoster("");
     // The player can show its own first frame. Avoid another probe and
@@ -159,7 +159,7 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
       }}
       onDurationChange={()=>{if(video.current&&Number.isFinite(video.current.duration))setDuration(video.current.duration);}}
       onLoadedData={event=>{if(cachedPoster)setFrameReady(true);if(event.currentTarget.videoWidth===0&&event.currentTarget.videoHeight===0)playbackFailure(4,"The file loaded without a decodable video track");}}
-      onTimeUpdate={()=>{if(video.current){current.current=video.current.currentTime;if(rangePlaying.current&&current.current>=(outMark?markSeconds(outMark):duration)){video.current.pause();video.current.currentTime=outMark?markSeconds(outMark):duration;current.current=video.current.currentTime;rangePlaying.current=false;}if(!viewerMode&&!editorMode)setPosition(current.current);}}}
+      onTimeUpdate={event=>{monitorPlayback(event.currentTarget);if(video.current){current.current=video.current.currentTime;if(rangePlaying.current&&current.current>=(outMark?markSeconds(outMark):duration)){video.current.pause();video.current.currentTime=outMark?markSeconds(outMark):duration;current.current=video.current.currentTime;rangePlaying.current=false;}if(!viewerMode&&!editorMode)setPosition(current.current);}}}
       onSeeking={prioritizePlayback} onWaiting={prioritizePlayback}
       onPlay={()=>{prioritizePlayback();setPlaying(true);setPlayIntent(true);}} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)} onVolumeChange={event=>saveVideoVolume(event.currentTarget.volume)}
       onError={event=>playbackFailure(event.currentTarget.error?.code||0,event.currentTarget.error?.message||"")}/>

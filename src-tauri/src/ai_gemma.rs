@@ -119,7 +119,8 @@ impl GemmaSession {
         mut check: impl FnMut(Checkpoint) -> Result<(), String>,
     ) -> Result<Vec<f32>, String> {
         check(Checkpoint::PrepareImage)?;
-        let rgb = image.to_rgb8();
+        // Consume an owned RGB buffer instead of copying a full camera frame.
+        let rgb = image.into_rgb8();
         self.inner
             .image_rgb_checked(rgb.width(), rgb.height(), rgb.as_raw(), check)
     }

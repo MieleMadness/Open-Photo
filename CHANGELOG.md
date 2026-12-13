@@ -1,5 +1,8 @@
 ## Unreleased — Content editing
 
+- Stop hidden library thumbnails and hover videos competing with playback. Keep cached previews and visible filmstrip requests available. Let the viewer, source editor and continuous preview request a short pause before the next background AI item when the browser reports repeated frame drops.
+- Reuse owned RGB photo data during AI preparation and compare rotated, mirrored and transparent images against the Offline archive worker.
+
 - Reduce dropped frames at video startup by removing rounded clipping on the moving image and skipping backdrop blur and entrance motion in the video viewer.
 - Avoid rescanning unchanged AI queue counts on each active poll. Keep manual refreshes and failure searches current.
 - Add an opt-in Open Photo CPU comparison against the same synthetic 24 MP input used by the Offline worker.

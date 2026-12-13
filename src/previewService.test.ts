@@ -31,3 +31,23 @@ it("only reuses an exact versioned poster and never schedules work for a peek",a
  }
  expect(load).toHaveBeenCalledOnce();
 });
+
+it("holds grid work behind video while a viewer can promote a shared request",async()=>{
+  const load=vi.fn(async(r:PreviewRequest)=>r.path),service=new PreviewService(load);
+  const release=service.holdGrid(),second=service.holdGrid();
+  const grid=vi.fn(),viewer=vi.fn();
+  service.subscribe(request,grid,"grid");
+  service.subscribe({...request,path:"next.jpg"},vi.fn(),"grid");
+  const cancel=service.subscribe({...request,path:"offscreen.heic",kind:"heic"},vi.fn(),"grid");
+  cancel();
+  expect(load).not.toHaveBeenCalled();
+  service.subscribe(request,viewer);
+  await tick();
+  expect(grid).toHaveBeenCalledWith(request.path);
+  expect(viewer).toHaveBeenCalledWith(request.path);
+  release();release();
+  expect(load).toHaveBeenCalledOnce();
+  second();
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(load.mock.calls[1][0].path).toBe("next.jpg");
+});

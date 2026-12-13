@@ -1,5 +1,22 @@
 # Open Photo project execution pipeline
 
+## December 13, 2026 · High-motion 4K and a busy library
+
+Playback holds new grid requests while the viewer covers the library. In-flight jobs may finish and visible filmstrip requests can promote a shared job. Hover videos release their decoders on dismissal. On existing time updates, the viewer, editor and continuous preview sample dropped-frame counters at most twice per second. Two new drops in one sampling interval can defer the next background AI unit by 1.5 seconds, at most once every five seconds for this signal. Foreground search and running inference remain eligible.
+
+On one PC, each trial started a fresh headless Edge process with a production frontend, simulated desktop calls and 50,000 generated entries. It streamed generated 3840 × 2160 H.264 at 30 fps plus AAC by byte range. A 12-second moving pattern repeats for three minutes. Both [native CPU workloads](SHARED_AI_WITH_OFFLINE.md) ran in separate processes. The bridge simulated AI reports and could not control those processes. No disk cache was flushed. Time starts at the tile or Edit click and ends at the first frame callback's expected display time.
+
+| Trial | Previous 990baf39b | Updated | Previous drops / frames | Updated drops / frames |
+| --- | ---: | ---: | ---: | ---: |
+| Cached viewer, 70 seconds | 499 ms | 495 ms | 0 / 2,094 | 0 / 2,094 |
+| Viewer, four seconds | 733 ms | 574 ms | 0 / 111 | 0 / 114 |
+| Cached viewer, four seconds | 572 ms | 558 ms | 0 / 113 | 4 / 117 |
+| Edit, four seconds | 201 ms | 629 ms | 0 / 122 | 0 / 112 |
+
+No post-start stalls were observed. The cached viewer lost frames in two bursts. Editor startup was slower in this sample. A separate exploratory baseline with just one active worker also lost frames. Repeat with installed playback and realistic camera footage before drawing conclusions about startup or zero-drop playback.
+
+A second comparison alternated builds and delayed grid responses by 260 ms while both AI tests ran. Two cached and two uncached starts per build produced viewer medians of 535.5 and 521.5 ms respectively. Previous first frames were 495, 563, 560 and 511 ms. Updated results were 501, 548, 508 and 535 ms. No drops or stalls across 887 frames. Grid requests after source authorization fell from 34 per trial to zero in every updated run. All four resumed after the viewer closed. The small timing difference is inconclusive.
+
 ## December 13, 2026 · Fresh-process 4K playback during two AI workloads
 
 Each start used a separate headless Edge process on one Windows PC. Frontend builds used a simulated desktop bridge, 50,000 generated entries and the same hour of generated 3840 × 2160 H.264 at 24 fps with AAC. Loopback byte ranges streamed the original. The synthetic frame pattern repeats every four seconds. Both native CPU tests ran separately throughout the matched browser comparison. See [worker measurements](SHARED_AI_WITH_OFFLINE.md). Desktop integration, long camera recordings and installed acceptance remain open.

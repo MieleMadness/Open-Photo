@@ -27,12 +27,17 @@ export function releaseVideo(element:HTMLVideoElement|null){
 }
 
 /** React can detach and reattach the same ref in StrictMode. Release only after ownership changes. */
-export function useVideoElement(){
+export function useReleasingVideoRef(syncVolume=false){
   const video=useRef<HTMLVideoElement>(null);
   const bindVideo=useCallback((element:HTMLVideoElement|null)=>{
-    const previous=video.current;video.current=element;if(element)applySavedVideoVolume(element);
+    const previous=video.current;video.current=element;if(element&&syncVolume)applySavedVideoVolume(element);
     if(previous&&previous!==element)queueMicrotask(()=>{if(video.current!==previous)releaseVideo(previous);});
-  },[]);
+  },[syncVolume]);
+  return [video,bindVideo] as const;
+}
+
+export function useVideoElement(){
+  const [video,bindVideo]=useReleasingVideoRef(true);
   useEffect(()=>{
     const syncVolume=(event:Event)=>{
       const next=(event as CustomEvent<number>).detail;
@@ -49,10 +54,33 @@ export function useVideoElement(){
 /** Coalesce play, seek and buffering bursts without waiting for scheduling IPC. */
 export function usePlaybackPriority(){
   const nextPriority=useRef(0);
-  return useCallback(()=>{
+  const sample=useRef<{video:HTMLVideoElement;source:string;at:number;drops:number}|null>(null);
+  const nextRecovery=useRef(0);
+  const prioritizePlayback=useCallback(()=>{
+    sample.current=null;
     const now=performance.now();
     if(now<nextPriority.current)return;
     nextPriority.current=now+500;
     void invoke("video_playback_priority").catch(()=>{});
   },[]);
+
+  // Sample only on existing timeupdate events. A burst can buy the decoder
+  // 1.5 s between AI items, with room for indexing even during a long movie.
+  const monitorPlayback=useCallback((video:HTMLVideoElement)=>{
+    if(document.hidden||video.paused||video.seeking||video.ended||!video.getVideoPlaybackQuality){
+      sample.current=null;
+      return;
+    }
+    const now=performance.now(),last=sample.current;
+    if(last&&now-last.at<500)return;
+    const drops=video.getVideoPlaybackQuality().droppedVideoFrames;
+    const source=video.currentSrc;
+    sample.current={video,source,at:now,drops};
+    if(!last||last.video!==video||last.source!==source||now-last.at>2000)return;
+    if(drops-last.drops>=2&&now>=nextRecovery.current){
+      nextRecovery.current=now+5000;
+      prioritizePlayback();
+    }
+  },[prioritizePlayback]);
+  return {prioritizePlayback,monitorPlayback};
 }

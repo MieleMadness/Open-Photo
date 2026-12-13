@@ -1,5 +1,11 @@
 # Open Photo numbered development checklist
 
+## December 13, 2026 · Decoded images and video under load
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) in progress. [Verified three additional archive images](SHARED_AI_WITH_OFFLINE.md) and reduced 24 MP memory use. Keep desktop integration and installed resource checks open.
+- [#147](https://github.com/MieleMadness/Open-Photo/issues/147) in progress. [Checked cold starts and background thumbnail scheduling](PROJECT_EXECUTION_PIPELINE.md). Repeat with real long recordings and the installed bridge. Intermittent drops remain.
+- #127 still needs unsupported Windows hardware. All release gates remain in force.
+
 ## December 13, 2026 · Cold-start follow-up
 
 - #128 remains in progress. Open Photo and Offline passed [concurrent 24 MP CPU comparisons](SHARED_AI_WITH_OFFLINE.md). Keep desktop worker ownership, varied real archives and installed resource acceptance open.

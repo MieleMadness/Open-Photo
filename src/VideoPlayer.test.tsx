@@ -275,3 +275,31 @@ it("skips duplicate original inspection when StrictMode reattaches the player",a
    expect(vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd===name)).toHaveLength(1);
  }
 });
+
+it("responds to dropped frame bursts without starving indexing or counting seeks",async()=>{
+  let now=100,drops=0;
+  vi.spyOn(performance,"now").mockImplementation(()=>now);
+  render(<VideoPlayer autoLoad editorMode root="library" path="long.mp4" onOpenExternal={()=>{}}/>);
+  const video=await screen.findByLabelText("Selected video") as HTMLVideoElement;
+  const quality=vi.fn(()=>({droppedVideoFrames:drops}));
+  Object.defineProperties(video,{paused:{value:false,configurable:true},getVideoPlaybackQuality:{value:quality}});
+  const calls=()=>vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==="video_playback_priority").length;
+  const tick=(ms:number,lost:number)=>{now+=ms;drops=lost;fireEvent.timeUpdate(video);};
+  tick(1000,0);tick(100,1);tick(400,1);
+  expect(quality).toHaveBeenCalledTimes(2);
+  expect(calls()).toBe(1);
+  tick(500,3);
+  expect(calls()).toBe(2);
+  tick(500,4);tick(600,12);
+  expect(calls()).toBe(2);
+  tick(4000,19); // a long interruption resets observation
+  expect(calls()).toBe(2);
+  tick(500,21);
+  expect(calls()).toBe(3);
+  now+=750;fireEvent.seeking(video);
+  tick(500,51);tick(500,0);
+  expect(calls()).toBe(4);
+  Object.defineProperty(video,"paused",{value:true});
+  tick(5000,5);tick(600,12);
+  expect(calls()).toBe(4);
+});
