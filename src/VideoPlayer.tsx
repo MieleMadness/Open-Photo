@@ -11,7 +11,7 @@ type Assets={source:string;proxy:boolean;info:VideoInfo;filmstrip:{seconds:numbe
 type Status={state:"queued"|"running"|"complete"|"failed";result:Assets|null;error:string|null};
 
 export type VideoSelection={start:VideoTime;end:VideoTime;disabled?:boolean;onChange:(start:VideoTime,end:VideoTime)=>void};
-export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,compact=false,editorMode=false,viewerMode=false,startAt=0}:{root:string;path:string;onOpenExternal:()=>void;selection?:VideoSelection;autoLoad?:boolean;compact?:boolean;editorMode?:boolean;viewerMode?:boolean;startAt?:number}) {
+export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,compact=false,editorMode=false,viewerMode=false,sourceInfo,startAt=0}:{root:string;path:string;onOpenExternal:()=>void;selection?:VideoSelection;autoLoad?:boolean;compact?:boolean;editorMode?:boolean;viewerMode?:boolean;sourceInfo?:VideoInfo;startAt?:number}) {
   const [video,bindVideo]=useVideoElement();
   const current=useRef(startAt);
   const restore=useRef(startAt);
@@ -23,7 +23,9 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
   const [revision,setRevision]=useState(0);
   const [src,setSrc]=useState("");
   const [assets,setAssets]=useState<Assets|null>(null);
-  const [info,setInfo]=useState<VideoInfo|null>(null);
+  const [inspected,setInfo]=useState<VideoInfo|null>(null);
+  const hasSourceInfo=!!sourceInfo;
+  const info=sourceInfo??inspected;
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [playing,setPlaying]=useState(false);
@@ -44,7 +46,22 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
   },[root,path]);
   useEffect(()=>{
     if(!requested)return;
-    if(viewerMode&&mode==="original"){let active=true;const cancel=()=>{active=false;};cancelJob.current=cancel;restore.current=current.current;rangePlaying.current=false;setSrc("");setAssets(null);setPlaying(false);setBusy(true);setError("");void Promise.all([invoke<string>("video_source",{root,path}),invoke<VideoInfo>("inspect_video",{root,path})]).then(([source,info])=>{if(active){setSrc(convertFileSrc(source));setInfo(info);setBusy(false);}}).catch(cause=>{if(active){setError(String(cause));setBusy(false);}});return cancel;}
+    if((viewerMode||editorMode)&&mode==="original"){
+      // Neither surface displays the source filmstrip. Authorize playback independently
+      // of metadata so a slow or unavailable probe cannot block the original video.
+      let active=true;
+      const cancel=()=>{active=false;};
+      cancelJob.current=cancel;
+      restore.current=current.current;
+      rangePlaying.current=false;
+      setSrc("");setAssets(null);setPlaying(false);setBusy(true);setError("");setInfo(null);
+      void invoke<string>("video_source",{root,path}).then(source=>{
+        if(active){setSrc(convertFileSrc(source));setBusy(false);}
+      }).catch(cause=>{if(active){setError(String(cause));setBusy(false);}});
+      if(!hasSourceInfo)void invoke<VideoInfo>("inspect_video",{root,path})
+        .then(metadata=>{if(active)setInfo(metadata);}).catch(()=>{ /* Native proxy generation revalidates HDR. */ });
+      return cancel;
+    }
     let active=true;let id="";let timer:ReturnType<typeof setTimeout>|undefined;
     const cancel=()=>{active=false;clearTimeout(timer);if(id)void invoke("cancel_video_preview",{id}).catch(()=>{});};
     cancelJob.current=cancel;
@@ -68,13 +85,13 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
           const source=await invoke<string>("video_source",{root,path});
           if(!active)return;setSrc(convertFileSrc(source));
         }
-        id=await invoke<string>("start_video_preview",{root,path,proxy:mode==="proxy"});
+        id=await invoke<string>("start_video_preview",{root,path,proxy:mode==="proxy",...((viewerMode||editorMode)?{filmstrip:false}:{})});
         if(!active){void invoke("cancel_video_preview",{id}).catch(()=>{});return;}
         await poll();
       }catch(cause){if(active){setError(String(cause));setBusy(false);cancel();}}
     })();
     return cancel;
-  },[root,path,requested,mode,revision,viewerMode]);
+  },[root,path,requested,mode,revision,viewerMode,editorMode,hasSourceInfo]);
   function seek(seconds:number){
     rangePlaying.current=false;
     const value=Math.max(0,Math.min(duration||info?.duration_seconds||0,seconds));
@@ -149,7 +166,7 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
     {!!assets?.filmstrip.length&&<div className="video-filmstrip" aria-label="Video filmstrip">{assets.filmstrip.map(frame=><button key={frame.seconds} aria-label={`Seek to ${clockTime(frame.seconds)}`} onClick={()=>seek(frame.seconds)}><img src={frame.image} alt=""/><span>{clockTime(frame.seconds)}</span></button>)}</div>}
     <VideoDetails root={root} path={path} onInfo={setInfo}/>
     </SourceTools>}
-    {busy&&<p role="status">{mode==="proxy"?"Creating compatible preview…":viewerMode?"Loading video…":"Creating filmstrip…"} <button className="secondary-button" onClick={()=>{cancelJob.current();setBusy(false);}}>Cancel</button></p>}
+    {busy&&<p role="status">{mode==="proxy"?"Creating compatible preview…":viewerMode||editorMode?"Loading video…":"Creating filmstrip…"} <button className="secondary-button" onClick={()=>{cancelJob.current();setBusy(false);}}>Cancel</button></p>}
     {error&&<ErrorNotice title="This video preview could not play" error={error}><button className="secondary-button" onClick={()=>setRevision(v=>v+1)}>Retry preview</button></ErrorNotice>}
     {notice&&busy&&<p role="status">{notice}</p>}
     {assets?.warnings.map(warning=><p key={warning}>{warning}</p>)}

@@ -1,5 +1,7 @@
 //! Phase 4 non-destructive photo edits.
 //! The source media is always read-only. Edits are written only to a new, explicitly chosen file.
+#[path = "edit_preview_resize.rs"]
+mod preview_resize;
 use base64::Engine;
 use image::{
     codecs::jpeg::JpegEncoder, imageops::FilterType, DynamicImage, GenericImageView, ImageFormat,
@@ -185,6 +187,56 @@ fn preview_resize_dimensions(width: u32, height: u32, max_edge: u32) -> (u32, u3
     }
 }
 
+// Brightness and contrast act independently on each 8-bit channel. Derive the
+// lookup table from the same image operations (including their alpha behavior)
+// so clipping, rounding and the export order stay identical to the original.
+fn adjust_tone(mut image: DynamicImage, brightness: i32, contrast: f32) -> DynamicImage {
+    let apply = |mut value: DynamicImage| {
+        if brightness != 0 {
+            value = value.brighten(brightness);
+        }
+        if contrast.abs() > f32::EPSILON {
+            value = value.adjust_contrast(contrast);
+        }
+        value
+    };
+    if brightness == 0 && contrast.abs() <= f32::EPSILON {
+        return image;
+    }
+    if !matches!(
+        image,
+        DynamicImage::ImageRgb8(_) | DynamicImage::ImageRgba8(_)
+    ) || u64::from(image.width()) * u64::from(image.height()) < 4096
+    {
+        return apply(image);
+    }
+    let ramp = image::RgbaImage::from_fn(256, 1, |v, _| image::Rgba([v as u8; 4]));
+    let mapped = apply(DynamicImage::ImageRgba8(ramp)).into_rgba8();
+    let mut color = [0u8; 256];
+    let mut alpha = [0u8; 256];
+    for (i, pixel) in mapped.pixels().enumerate() {
+        color[i] = pixel[0];
+        alpha[i] = pixel[3];
+    }
+    match &mut image {
+        DynamicImage::ImageRgb8(rgb) => {
+            for value in rgb.as_mut() {
+                *value = color[usize::from(*value)];
+            }
+        }
+        DynamicImage::ImageRgba8(rgba) => {
+            for pixel in rgba.pixels_mut() {
+                pixel[0] = color[usize::from(pixel[0])];
+                pixel[1] = color[usize::from(pixel[1])];
+                pixel[2] = color[usize::from(pixel[2])];
+                pixel[3] = alpha[usize::from(pixel[3])];
+            }
+        }
+        _ => unreachable!(),
+    }
+    image
+}
+
 fn apply_edits(mut image: DynamicImage, options: &EditOptions) -> Result<DynamicImage, String> {
     let rotation = validate_rotation(options.rotation)?;
     image = match rotation {
@@ -216,12 +268,7 @@ fn apply_edits(mut image: DynamicImage, options: &EditOptions) -> Result<Dynamic
     if !(-100.0..=100.0).contains(&options.contrast) || !options.contrast.is_finite() {
         return Err("Contrast must be between -100 and 100".into());
     }
-    if options.brightness != 0 {
-        image = image.brighten(options.brightness);
-    }
-    if options.contrast.abs() > f32::EPSILON {
-        image = image.adjust_contrast(options.contrast);
-    }
+    image = adjust_tone(image, options.brightness, options.contrast);
 
     if !(-180..=180).contains(&options.hue_rotate) {
         return Err("Hue rotation must be between -180 and 180 degrees".into());
@@ -320,7 +367,7 @@ fn preview_edited_photo_blocking(
     // Applying blur/sharpen after downsampling exaggerates their visible strength.
     let edited = apply_edits(image, &options)?;
     let (preview_width, preview_height) = preview_resize_dimensions(width, height, max_edge);
-    let preview = edited.resize_exact(preview_width, preview_height, FilterType::Lanczos3);
+    let preview = preview_resize::resize(edited, preview_width, preview_height);
     let mut buffer = Cursor::new(Vec::new());
     preview
         .write_to(&mut buffer, ImageFormat::Png)
@@ -701,5 +748,123 @@ mod tests {
         assert!(editable_source_extension("AVIF"));
         assert!(!editable_source_extension("gif"));
         assert!(!editable_source_extension("heic"));
+    }
+
+    #[test]
+    fn tone_matches_reference_for_every_byte_and_alpha() {
+        let rgba = image::RgbaImage::from_fn(256, 17, |x, y| {
+            image::Rgba([x as u8, (255 - x) as u8, (x + y) as u8, (x * 13) as u8])
+        });
+        let source = DynamicImage::ImageRgba8(rgba);
+        for image in [
+            source.clone(),
+            DynamicImage::ImageRgb8(source.to_rgb8()),
+            DynamicImage::ImageRgb16(source.to_rgb16()),
+        ] {
+            for (brightness, contrast) in [
+                (0, 0.),
+                (0, -100.),
+                (0, 100.),
+                (100, 0.),
+                (-100, 0.),
+                (-31, 22.5),
+                (87, -56.),
+            ] {
+                let mut expected = image.clone();
+                if brightness != 0 {
+                    expected = expected.brighten(brightness);
+                }
+                if contrast != 0. {
+                    expected = expected.adjust_contrast(contrast);
+                }
+                let actual = adjust_tone(image.clone(), brightness, contrast);
+                assert_eq!(actual.color(), expected.color());
+                assert_eq!(actual.as_bytes(), expected.as_bytes());
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "explicit generated 24 MP tone benchmark"]
+    fn large_photo_tone_profile() {
+        let input = DynamicImage::ImageRgb8(image::RgbImage::from_fn(6000, 4000, |x, y| {
+            image::Rgb([x as u8, y as u8, (x + y) as u8])
+        }));
+        let start = std::time::Instant::now();
+        let expected = input.brighten(17).adjust_contrast(24.);
+        let reference = start.elapsed();
+        let buffer = input.as_bytes().as_ptr();
+        let start = std::time::Instant::now();
+        let result = adjust_tone(input, 17, 24.);
+        let elapsed = start.elapsed();
+        assert_eq!(buffer, result.as_bytes().as_ptr());
+        assert!(result.as_bytes() == expected.as_bytes());
+        println!("24 MP RGB, identical pixels, reference {reference:?}, in-place {elapsed:?}");
+    }
+
+    #[test]
+    #[ignore = "explicit generated 24 MP file and full preview/export profile"]
+    fn large_photo_copy_roundtrip() {
+        use sha2::{Digest, Sha256};
+        let dir = std::env::temp_dir().join(format!(
+            "open-photo-edit-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let source = dir.join("gradient.png");
+        let destination = dir.join("edited.png");
+        let input = image::RgbImage::from_fn(6000, 4000, |x, y| {
+            image::Rgb([(x * 255 / 5999) as u8, (y * 255 / 3999) as u8, 64])
+        });
+        input.save(&source).unwrap();
+        drop(input);
+        let digest = || Sha256::digest(fs::read(&source).unwrap());
+        let before = digest();
+        let options: EditOptions = serde_json::from_value(serde_json::json!({
+            "rotation":0,"flipHorizontal":false,"flipVertical":false,"brightness":17,"contrast":24.0
+        }))
+        .unwrap();
+        let path = |p: &PathBuf| p.to_string_lossy().into_owned();
+        let start = std::time::Instant::now();
+        let preview =
+            preview_edited_photo_blocking(path(&dir), path(&source), options, 1400).unwrap();
+        println!("24 MP native preview {:?}", start.elapsed());
+        assert_eq!((preview.width, preview.height), (6000, 4000));
+        let png = base64::engine::general_purpose::STANDARD
+            .decode(
+                preview
+                    .data_uri
+                    .strip_prefix("data:image/png;base64,")
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            image::load_from_memory(&png).unwrap().dimensions(),
+            (1400, 933)
+        );
+        assert!(
+            export_edited_copy_blocking(path(&dir), path(&source), path(&source), options).is_err()
+        );
+        let export =
+            || export_edited_copy_blocking(path(&dir), path(&source), path(&destination), options);
+        let start = std::time::Instant::now();
+        let copy = export().unwrap();
+        println!("24 MP full PNG copy {:?}", start.elapsed());
+        assert!(copy.preserved_modified_time);
+        assert_eq!(image::image_dimensions(&destination).unwrap(), (6000, 4000));
+        assert!(export().is_err());
+        let exported = crate::image_decode::decode(&destination).unwrap();
+        let start = std::time::Instant::now();
+        let reference = exported.resize_exact(1400, 933, FilterType::Lanczos3);
+        println!("reference preview resize alone {:?}", start.elapsed());
+        assert!(reference.as_bytes() == image::load_from_memory(&png).unwrap().as_bytes());
+        assert_eq!(before, digest());
+        fs::remove_file(destination).unwrap();
+        fs::remove_file(source).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 }

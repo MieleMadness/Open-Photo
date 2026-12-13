@@ -1,5 +1,7 @@
 ## Editing photos and videos · local preview
 
+Brightness, contrast and hue can show an approximate quick preview while dragging. Release the slider to refine it. Save waits for the full native preview. Video project playback streams the original directly. Use Compatibility view for media the player cannot decode.
+
 Open a supported photo to adjust light and color, crop, rotate or change export size. Click a changed value to reset that control. Use Ctrl+Z and Ctrl+Y inside the photo editor to undo and redo. Show original compares the preview. Save edited copy writes a new file. Unsaved adjustments last only for the current photo.
 
 In Edits, select a clip for rotation, sound and crop tools. Use Titles to insert timed text or a bottom caption. Enter applies the text and Esc cancels typing. Preview project edits renders these changes. Captions use the existing title overlays and are burned into the rendered video.

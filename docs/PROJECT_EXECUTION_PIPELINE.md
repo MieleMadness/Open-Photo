@@ -1,5 +1,28 @@
 # Open Photo project execution pipeline
 
+## December 13, 2026 · Large media editor verification
+
+[Editor UX #147](https://github.com/MieleMadness/Open-Photo/issues/147) depends on local `b13fe0d33`. Measurements use generated files on one Windows PC and unoptimized native debug tests. These observations are neither release timings nor a playback frame rate.
+
+| Path | Observation |
+| --- | --- |
+| Brightness +17, contrast +24 on a 6000 × 4000 RGB frame | 6.26 s for the previous two operations and 0.25 s in place in the same run. Identical bytes. |
+| Full native preview of a generated 24 MP PNG, including decoding and PNG encoding | 19.96 s before the resize change, 2.44 s in the first updated run, 2.25 s on final verification. Timings vary with concurrent work. |
+| Full PNG export | 3.17 s on final verification. The saved 6000 × 4000 image retained its timestamp. Reusing either filename failed and the source hash stayed unchanged. |
+| Two-second 3840 × 2160 H.264 source at 24 fps | Source path validation took 7 ms. The separate six-frame filmstrip took 1.97 s. Project playback now skips that work. The compatibility proxy without a filmstrip took 0.69 s. |
+
+During pointer drags, brightness, contrast and hue can use an approximate display filter. The saved result always uses native processing. Other adjustments settle on release. Large 8-bit RGB and RGBA previews downsample with Lanczos3, using at most four workers and a float scanline per worker. The new path matched the 1400 × 933 reference from the exported photo byte for byte. Smaller images, other pixel formats and oversized edges keep the library resizer. A source over the 64 MiB cache limit can still need decoding on each settled render.
+
+The production UI build and 80 focused frontend tests passed. The 718 kB main bundle warning remains. Headless Edge with a simulated desktop bridge verified a held drag generated zero preview requests while held and one on release. Native checks covered 16 photo tests including two explicit performance probes, 15 decode and playback checks and the separate 4K probe. Verify long, high-bitrate sources, 16-bit photos, HDR behavior, sustained memory use, audio sync and installed latency before acceptance.
+
+Run the generated probes individually from the local Windows development environment with the pinned video tools available.
+
+```powershell
+cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib large_photo_tone_profile -- --ignored --test-threads=1 --nocapture
+cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib large_photo_copy_roundtrip -- --ignored --test-threads=1 --nocapture
+cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib editor_uhd_preview_without_hidden_frames -- --ignored --test-threads=1 --nocapture
+```
+
 ## December 13, 2026 · Local editor review
 
 [Editor UX #147](https://github.com/MieleMadness/Open-Photo/issues/147) is in progress on `codex/content-editing-1213`. It depends on the local draft protections in `integration/milestone-9-p0` at `119474f49`. No global navigation change. The original workflow placed photo adjustments below the preview, grouped titles under canvas settings and applied crop presets before accounting for clip orientation. The updated controls keep the image visible at desktop sizes, separate timed text from output settings and match the native filter order.

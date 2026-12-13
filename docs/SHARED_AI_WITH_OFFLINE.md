@@ -1,5 +1,28 @@
 # Open Photo and Offline shared AI
 
+## December 13, 2026 · Large photo and archive switching
+
+Offline `f9564606da692b5101eefe05ed37dfcf125590aa` can change the registered source on the same worker thread. It drops pending work, invalidates old tickets and retires the previous graphs before starting inference for the new archive. Dropping a queued ticket also makes room for the next request. The desktop caller still owns registration and closure.
+
+Open Photo generated a 6000 × 4000 RGB gradient. Offline generated the same image and read it from a verified synthetic PNG archive under its existing 4 MiB member and 25 MP decode limits. RGB hashes matched. Reference file SHA-256 was `d9b3c9ff77669b18491a78e22da7f98b247abe59cfbc0e1261509dbdb075d797`. Maximum absolute difference across the image and query vectors was 2.78e-17 against 1e-5. The worker switched A → B during loading, rejected both old tickets, then returned B → A while a second large photo was in flight. A separate small-image test checked idle release.
+
+| Debug process on this PC | Observation |
+| --- | --- |
+| Open Photo CPU image after model load | 14.39 s |
+| Open Photo peak working set | 878,190,592 bytes |
+| Offline switch, load and process large image | 30.44 s |
+| Offline switch back, load and query | 16.72 s |
+| Offline observed peak working set | 807,182,336 bytes |
+
+The time intervals include different work. These single runs establish a local reference. Keep [#128](https://github.com/MieleMadness/Open-Photo/issues/128) open for desktop ownership, installed memory and latency budgets and sustained mixed workloads. Keep existing encrypted indexes and the default backend unchanged.
+
+For reproduction, set `OPENPHOTO_LARGE_REPORT` to a new report path outside the model directory. Set `OPENPHOTO_GEMMA_BUNDLE` in Open Photo and `OFFLINE_TEST_GEMMA` in Offline to the verified local bundle. Run these commands in their respective worktrees.
+
+```powershell
+cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib ai_gemma::profile_tests::large_source_reference -- --ignored --exact --test-threads=1 --nocapture
+cargo test --offline --locked --manifest-path crates/offline-native-ai/Cargo.toml --lib tests::large_worker_switches -- --ignored --exact --test-threads=1 --nocapture
+```
+
 ## December 13, 2026 · Background worker
 
 Offline `70479b305cdad17135c58c2b54240aef1b900115` on `codex/milestone-11-native-0363` adds an opt-in background worker around the pinned adapter. One running request and one queue slot bound an individual worker. The caller can drop tickets or the worker to cancel at checkpoints. A closed source invalidates buffered results and releases the idle session. The ordinary desktop backend and encrypted indexes are unchanged.

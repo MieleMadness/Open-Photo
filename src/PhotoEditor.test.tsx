@@ -88,3 +88,35 @@ it("skips native renders when browsing quickly",async()=>{
   await advance();
   expect(invoke).not.toHaveBeenCalled();
 });
+
+it("keeps long drags off the native queue and replaces the temporary filter with the settled preview",async()=>{
+  mount();await advance();
+  const slider=brightness();
+  fireEvent.pointerDown(slider);
+  for(const value of [3,20,37]){
+    fireEvent.change(slider,{target:{value}});
+    await advance();
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(screen.getByRole("img").style.filter).toContain("url(");
+    expect(button("Save edited copy").disabled).toBe(true);
+  }
+  fireEvent.pointerUp(slider);
+  await advance();
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(invoke).toHaveBeenLastCalledWith("preview_edited_photo",expect.objectContaining({options:expect.objectContaining({brightness:37})}));
+  expect(screen.getByRole("img").style.filter).toBe("");
+  expect(button("Save edited copy").disabled).toBe(false);
+  fireEvent.click(button("Undo photo edit"));
+  expect(brightness().value).toBe("0");
+});
+it("settles on pointer cancellation and skips unchanged export-only options",async()=>{
+  mount();await advance();
+  fireEvent.pointerDown(brightness());
+  fireEvent.change(brightness(),{target:{value:21}});
+  fireEvent.pointerCancel(brightness());await advance();
+  expect(invoke).toHaveBeenCalledTimes(2);
+  fireEvent.click(button("Export"));
+  fireEvent.change(screen.getByRole("slider",{name:"JPEG quality"}),{target:{value:81}});
+  await advance();
+  expect(invoke).toHaveBeenCalledTimes(2);
+});

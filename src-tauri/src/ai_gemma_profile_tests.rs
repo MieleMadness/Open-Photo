@@ -223,3 +223,40 @@ fn gemma_provider_profiles() {
         .unwrap();
     file.sync_all().unwrap();
 }
+
+#[test]
+#[ignore = "generated 24 MP input, verified bundle and fresh reference file required"]
+fn large_source_reference() {
+    let root = PathBuf::from(std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").unwrap());
+    let output = PathBuf::from(std::env::var_os("OPENPHOTO_LARGE_REPORT").unwrap());
+    assert!(!output
+        .parent()
+        .unwrap()
+        .canonicalize()
+        .unwrap()
+        .starts_with(root.canonicalize().unwrap()));
+    let mut file = fs::File::create_new(output).unwrap();
+    let mut session = GemmaSession::load_with_threads(&root, Some("cpu"), true, 1).unwrap();
+    let rgb = image::RgbImage::from_fn(6000, 4000, |x, y| {
+        image::Rgb([(x * 255 / 5999) as u8, (y * 255 / 3999) as u8, 64])
+    });
+    let hash = format!("{:x}", Sha256::digest(rgb.as_raw()));
+    let start = Instant::now();
+    let vector = session.image(image::DynamicImage::ImageRgb8(rgb)).unwrap();
+    let elapsed = start.elapsed().as_millis();
+    let query = session.query("a colorful gradient landscape").unwrap();
+    for values in [&vector, &query] {
+        assert_eq!(values.len(), 512);
+        assert!(values.iter().all(|value| value.is_finite()));
+    }
+    drop(session);
+    verify_bundle(&root).unwrap();
+    let report = serde_json::json!({
+        "kind":"generated-gradient-6000x4000-cpu-v1","key":key(),"syntheticOnly":true,
+        "rgbSha256":hash,"image":vector,"query":query,"imageMs":elapsed,"memory":memory()
+    });
+    file.write_all(&serde_json::to_vec(&report).unwrap())
+        .unwrap();
+    file.sync_all().unwrap();
+    println!("24 MP image {elapsed} ms, memory {}", memory());
+}

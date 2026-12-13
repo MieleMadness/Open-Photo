@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useReducer,useRef,useState,type CSSProperties,type MutableRefObject,type ReactNode} from "react";
+import {useEffect,useId,useLayoutEffect,useReducer,useRef,useState,type CSSProperties,type MutableRefObject,type ReactNode} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {save} from "@tauri-apps/plugin-dialog";
 import {Columns2,FlipHorizontal2,FlipVertical2,Redo2,RotateCcw,RotateCw,Save,Undo2} from "lucide-react";
@@ -13,33 +13,61 @@ type Props = {
 };
 type RangeKey = {[K in keyof Settings]: Settings[K] extends number ? K : never}[keyof Settings];
 
+// Approximate the delta on the displayed pixels while a full-resolution render is
+// pending. Clipped channels cannot be recovered here. Never use this for export.
+function quickTone(previous:string, next:string) {
+  if(!previous||!next||previous===next)return;
+  const from=JSON.parse(previous),to=JSON.parse(next);
+  const scale=(contrast:number)=>((100+contrast)/100)**2;
+  const oldScale=scale(from.contrast);
+  if(oldScale<0.01)return;
+  const slope=scale(to.contrast)/oldScale;
+  const intercept=(1-slope)/2+(to.brightness-from.brightness)*scale(to.contrast)/255;
+  const hue=to.hueRotate-from.hueRotate;
+  if(!Number.isFinite(slope+intercept+hue)||(slope===1&&!intercept&&!hue))return;
+  return {slope,intercept,hue};
+}
+
+function ToneFilter({id,tone}:{id:string;tone:NonNullable<ReturnType<typeof quickTone>>}){
+  const {slope,intercept,hue}=tone;
+  return <svg width="0" height="0" style={{position:"absolute"}} aria-hidden="true">
+    <defs><filter id={id} colorInterpolationFilters="sRGB">
+      <feComponentTransfer>
+        <feFuncR type="linear" slope={slope} intercept={intercept}/>
+        <feFuncG type="linear" slope={slope} intercept={intercept}/>
+        <feFuncB type="linear" slope={slope} intercept={intercept}/>
+      </feComponentTransfer>
+      {hue!==0&&<feColorMatrix type="hueRotate" values={String(hue)}/>}
+    </filter></defs>
+  </svg>;
+}
+
 // A viewer can switch files before a large source finishes decoding. Serialize across mounts.
 let running=Promise.resolve();
 // Keep only the newest request behind a slow native render. Reuse the last image while it runs.
-function usePreview(root:string,path:string,options:ReturnType<typeof photoOptions>) {
+function usePreview(root:string,path:string,options:ReturnType<typeof photoOptions>,dragging:boolean) {
   const [retry,setRetry]=useState(0);
-  const [render,setRender]=useState<{image?:Preview; key?:string; error?:string}>({});
-  const delay=typeof options!=="string"&&JSON.stringify(options)===JSON.stringify(photoOptions(initial))?450:140;
+  const [render,setRender]=useState<{image?:Preview; imageKey?:string; key?:string; error?:string}>({});
   const key=typeof options==="string" ? "" : JSON.stringify({...options,jpegQuality:undefined,preserveModifiedTime:undefined});
   useEffect(()=>{
-    if(!key)return;
+    if(!key||dragging||key===render.key)return;
     let active=true;
     const timer=window.setTimeout(()=>{
       running=running.then(async()=>{
         if(!active)return;
         try {
           const image=await invoke<Preview>("preview_edited_photo",{root,path,maxEdge:1400,options:JSON.parse(key)});
-          if(active)setRender({image,key});
+          if(active)setRender({image,key,imageKey:key});
         } catch(error) {
           if(active)setRender(previous=>({...previous,key,error:String(error)}));
         }
       });
-    },delay);
+    },render.image?140:450);
     return ()=>{active=false;window.clearTimeout(timer);};
-  },[root,path,key,retry,delay]);
-  return {image:render.image, pending:!!key&&render.key!==key,
+  },[root,path,key,retry,dragging,render.key,render.image]);
+  return {image:render.image,tone:quickTone(render.imageKey||"",key), pending:!!key&&render.key!==key,
     error:typeof options==="string"?options:render.key===key?render.error:undefined,
-    again:()=>{setRender(old=>({image:old.image}));setRetry(value=>value+1);}};
+    again:()=>{setRender(old=>({image:old.image,imageKey:old.imageKey}));setRetry(value=>value+1);}};
 }
 
 export function PhotoEditor({root,path,name,children,motion,liveButton,guard}:Props) {
@@ -52,7 +80,11 @@ export function PhotoEditor({root,path,name,children,motion,liveButton,guard}:Pr
   const [failure,setFailure]=useState("");
   const [saved,setSaved]=useState("");
   const options=photoOptions(now);
-  const {image,pending,error,again}=usePreview(root,path,options);
+  const [dragging,setDragging]=useState(false);
+  const filterId=useId();
+  const {image,pending,error,again,tone}=usePreview(root,path,options,dragging);
+  const quick=pending&&!original&&!motion&&image&&tone;
+  function finishGesture(){gesture.current=undefined;setDragging(false);}
   const draft=useEditorDraft();
   const signature=JSON.stringify(now);
   const dirty=signature!==JSON.stringify(initial)&&signature!==saved;
@@ -80,8 +112,8 @@ export function PhotoEditor({root,path,name,children,motion,liveButton,guard}:Pr
       <input id={"photo-"+key} type="range" min={min} max={max} step={step} value={now[key]} aria-valuetext={display}
         style={{"--progress":((now[key]-min)/(max-min)*100)+"%"} as CSSProperties}
         onDoubleClick={()=>patch({[key]:initial[key]})}
-        onPointerDown={event=>{gesture.current=Symbol();event.currentTarget.setPointerCapture?.(event.pointerId);}}
-        onLostPointerCapture={()=>{gesture.current=undefined;}} onBlur={()=>{gesture.current=undefined;}}
+        onPointerDown={event=>{gesture.current=Symbol();setDragging(key!=="jpegQuality");event.currentTarget.setPointerCapture?.(event.pointerId);}}
+        onPointerUp={finishGesture} onPointerCancel={finishGesture} onLostPointerCapture={finishGesture} onBlur={finishGesture}
         onChange={event=>patch({[key]:event.target.valueAsNumber},gesture.current)}/>
     </div>;
   }
@@ -110,8 +142,9 @@ export function PhotoEditor({root,path,name,children,motion,liveButton,guard}:Pr
     }
   }}>
     <div className={"photo-stage edit-preview-shell"+(motion?" detail-preview-video":"")}>
+      {quick&&<ToneFilter id={filterId} tone={quick}/>}
       {motion||<ImageViewport identity={path}>{original||!image ? children :
-        <img className="photo-image" src={image.data_uri} alt={"Edited preview of "+name}/>}</ImageViewport>}
+        <img className="photo-image" src={image.data_uri} style={quick?{filter:"url(#"+filterId+")"}:undefined} alt={"Edited preview of "+name}/>}</ImageViewport>}
       <div className="photo-comparison">
         {!motion&&<button className="secondary-button" aria-pressed={original} disabled={!image}
           onClick={()=>setOriginal(!original)}><Columns2 size={16}/>{original?"Show edits":"Show original"}</button>}
@@ -126,7 +159,7 @@ export function PhotoEditor({root,path,name,children,motion,liveButton,guard}:Pr
         <button className="secondary-button" disabled={saving||signature===JSON.stringify(initial)} onClick={()=>patch(initial)}>Reset all</button>
       </div>
       <div className="photo-sections" role="group" aria-label="Editing tools">
-        {["Adjust","Crop","Export"].map(item=><button key={item} aria-pressed={item===panel} onClick={()=>setPanel(item)}>{item}</button>)}
+        {["Adjust","Crop","Export"].map(item=><button key={item} aria-pressed={item===panel} onClick={()=>{finishGesture();setPanel(item);}}>{item}</button>)}
       </div>
       <div className="photo-scroll" key={panel}>
         <fieldset disabled={saving||!!motion}>
@@ -177,7 +210,7 @@ export function PhotoEditor({root,path,name,children,motion,liveButton,guard}:Pr
       <div className="photo-save">
         {error||failure?<div className="field-error" role="alert">{error||failure}
           {error&&typeof options!=="string"&&<button className="secondary-button" onClick={again}>Retry preview</button>}</div>:
-          <small role="status">{message||(motion?"Show the still image to edit.":pending?"Updating preview…":
+          <small role="status">{message||(motion?"Show the still image to edit.":quick?"Quick preview · Refining after adjustment…":pending?dragging?"Release to update preview":"Updating preview…":
             image?image.width+" × "+image.height+" px · Original stays unchanged":"Loading preview…")}</small>}
         <button className="primary-button" disabled={saving||pending||!!error||!image||!!motion} onClick={()=>void exportCopy()}>
           <Save size={16}/>{saving?"Saving…":"Save edited copy"}

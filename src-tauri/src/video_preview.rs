@@ -198,6 +198,7 @@ pub(crate) fn build_assets(
     source: &Path,
     directory: &Path,
     proxy: bool,
+    filmstrip_requested: bool,
     cancel: impl Fn() -> bool,
 ) -> Result<PreviewAssets, String> {
     let before = signature(source)?;
@@ -248,7 +249,8 @@ pub(crate) fn build_assets(
     let playback = if proxy { &destination } else { source };
     let mut filmstrip = vec![];
     // Small, bounded JPEGs cross IPC; video bytes always use streaming.
-    for index in 0..6 {
+    let samples = if filmstrip_requested { 6 } else { 0 };
+    for index in 0..samples {
         if cancel() {
             return Err("Video preview cancelled".into());
         }
@@ -333,10 +335,11 @@ pub fn start_video_preview(
     root: String,
     path: String,
     proxy: bool,
+    filmstrip: Option<bool>,
 ) -> Result<String, String> {
     let _admission = jobs.render_work.begin()?;
     let source = crate::media_stream::validated_video(&root, &path)?;
-    start_job(app, jobs, source, proxy, None)
+    start_job(app, jobs, source, proxy, filmstrip.unwrap_or(true), None)
 }
 
 #[tauri::command]
@@ -353,6 +356,7 @@ pub fn start_video_project_preview(
         jobs,
         PathBuf::new(),
         true,
+        false,
         Some(ProjectPreview::Single(root, Box::new(project))),
     )
 }
@@ -369,6 +373,7 @@ pub(crate) fn start_transition_preview(
         jobs,
         PathBuf::new(),
         true,
+        false,
         Some(ProjectPreview::Transition(request)),
     )
 }
@@ -389,6 +394,7 @@ pub(crate) fn start_sequence_preview(
         jobs,
         PathBuf::new(),
         true,
+        false,
         Some(ProjectPreview::Sequence(Box::new(snapshot))),
     )
 }
@@ -397,6 +403,7 @@ fn start_job(
     jobs: tauri::State<'_, PreviewJobs>,
     source: PathBuf,
     proxy: bool,
+    filmstrip: bool,
     project: Option<ProjectPreview>,
 ) -> Result<String, String> {
     let work = jobs.render_work.begin()?;
@@ -470,7 +477,9 @@ fn start_job(
                             || cancelled(&job),
                         )?
                     }
-                    None => build_assets(&engine, &source, &directory, proxy, || cancelled(&job))?,
+                    None => build_assets(&engine, &source, &directory, proxy, filmstrip, || {
+                        cancelled(&job)
+                    })?,
                 };
                 if cancelled(&job) {
                     return Err("Video preview cancelled".into());

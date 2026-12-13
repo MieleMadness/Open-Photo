@@ -1,5 +1,9 @@
 # Open Photo numbered development checklist
 
+## December 13, 2026 · Performance follow-up
+
+Nine of twenty core items are complete. [Milestone 11](https://github.com/MieleMadness/Open-Photo/issues/128) has [24 MP parity and workspace switching measurements](SHARED_AI_WITH_OFFLINE.md). The desktop workload review is still open. [Editor UX](https://github.com/MieleMadness/Open-Photo/issues/147) has [large photo and video checks](PROJECT_EXECUTION_PIPELINE.md). The unsupported Windows hardware test, installed testing, CI and release approval remain separate.
+
 ## December 13, 2026 · 9 of 20 complete
 
 - [10 · Windows fallback](https://github.com/MieleMadness/Open-Photo/issues/127) still awaits a Windows PC without the required adapter support.

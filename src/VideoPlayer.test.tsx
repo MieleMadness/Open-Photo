@@ -4,7 +4,7 @@ import {invoke} from "@tauri-apps/api/core";
 import {IPhoneMotion} from "./IPhoneMedia";
 import {VideoPlayer} from "./VideoPlayer";
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn(),convertFileSrc:(path:string)=>`asset:${path}`}));
-const info={duration_seconds:20,codec:"h264",width:96,height:64,frame_rate:"30/1",time_base:"1/90000",rotation_degrees:0,hdr:false,color_transfer:null,audio:[],warnings:[]};
+const info={duration_seconds:20,codec:"h264",width:96,height:64,nominal_frame_rate:"30/1",sample_aspect_ratio:"1:1",frame_rate:"30/1",time_base:"1/90000",rotation_degrees:0,hdr:false,color_transfer:null,audio:[],warnings:[]};
 let sequence=0;
 beforeEach(()=>{vi.spyOn(HTMLMediaElement.prototype,"pause").mockImplementation(()=>{});vi.spyOn(HTMLMediaElement.prototype,"load").mockImplementation(()=>{});
   sequence=0;
@@ -198,4 +198,26 @@ it("steps source video by nominal frames without touching project trim marks",as
   fireEvent.keyDown(section,{key:","});
   expect(video.currentTime).toBeCloseTo(1);
   expect(onChange).not.toHaveBeenCalled();
+});
+
+it("uses the project's existing source metadata and avoids hidden thumbnails on the editor path",async()=>{
+  render(<VideoPlayer autoLoad editorMode sourceInfo={info} root="library" path="big.mp4" onOpenExternal={()=>{}}/>);
+  await screen.findByLabelText("Selected video");
+  const commands=vi.mocked(invoke).mock.calls.map(([name])=>name);
+  expect(commands).toContain("video_source");
+  expect(commands).not.toContain("inspect_video");
+  expect(commands).not.toContain("start_video_preview");
+  fireEvent.click(screen.getByRole("button",{name:"Compatibility view"}));
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith("start_video_preview",{root:"library",path:"big.mp4",proxy:true,filmstrip:false}));
+});
+it("streams an original while inspection is pending and blocks HDR conversion after inspection",async()=>{
+  let finish!:(value:unknown)=>void;
+  vi.mocked(invoke).mockImplementation(async command=>{
+    if(command==="inspect_video")return new Promise(resolve=>{finish=resolve;});
+    if(command==="video_source")return "original.mp4";
+  });
+  render(<VideoPlayer autoLoad viewerMode root="library" path="big.mp4" onOpenExternal={()=>{}}/>);
+  expect((await screen.findByLabelText("Selected video") as HTMLVideoElement).src).toBe("asset:original.mp4");
+  await act(async()=>finish({...info,hdr:true}));
+  expect((screen.getByRole("button",{name:"Compatibility view"}) as HTMLButtonElement).disabled).toBe(true);
 });
