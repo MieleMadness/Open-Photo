@@ -1,6 +1,18 @@
 //! Authorize individual validated videos for Tauri's range-aware asset protocol.
 use tauri::Manager;
 
+/// Pin a validated original only for the duration of one verification.
+/// A writer or incompatible filesystem leaves the caller on its full recheck path.
+#[cfg(windows)]
+pub(crate) fn pin_read_only(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(path)
+}
+
 #[tauri::command]
 pub async fn video_source(
     app: tauri::AppHandle,

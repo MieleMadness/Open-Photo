@@ -51,3 +51,29 @@ it("holds grid work behind video while a viewer can promote a shared request",as
   expect(load).toHaveBeenCalledTimes(2);
   expect(load.mock.calls[1][0].path).toBe("next.jpg");
 });
+
+it("shares only a matching content digest and binding with the editor, respecting eviction",async()=>{
+  const digest="a".repeat(64);
+  const service=new PreviewService(async()=>"verified");
+  const source={...request,kind:"video" as const,root:"C:\\Media",path:"C:\\Media\\one.mp4",sourceVersion:"source-v1:1:134:9:"+digest};
+  service.subscribe(source,vi.fn(),"grid");
+  await tick();
+  expect(service.peekVideoPoster("\\\\?\\C:\\Media","\\\\?\\C:\\Media\\one.mp4",digest)).toBe("verified");
+  expect(service.peekVideoPoster(source.root,source.path,"b".repeat(64))).toBeUndefined();
+  expect(service.peekVideoPoster("D:\\Media",source.path,digest)).toBeUndefined();
+  expect(service.peekVideoPoster(source.root,"C:\\Media\\two.mp4",digest)).toBeUndefined();
+  for(let i=0;i<81;i++)service.subscribe({...request,path:"image"+i},vi.fn());
+  await tick();
+  expect(service.peekVideoPoster(source.root,source.path,digest)).toBeUndefined();
+});
+it("declines unknown versions, inconsistent sizes and non-video entries",async()=>{
+  const digest="b".repeat(64);
+  const service=new PreviewService(async()=>"other");
+  const version="source-v1:1:134:9:"+digest;
+  service.subscribe({...request,sourceVersion:version},vi.fn());
+  for(const sourceVersion of ["unknown",null,"source-v1:2:134:9:"+digest]){
+    service.subscribe({...request,kind:"video",sourceVersion},vi.fn());
+  }
+  await tick();
+  expect(service.peekVideoPoster(request.root,request.path,digest)).toBeUndefined();
+});

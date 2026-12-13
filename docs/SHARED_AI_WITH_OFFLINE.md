@@ -1,5 +1,11 @@
 # Open Photo and Offline shared AI
 
+## December 13, 2026 · Editing while indexing
+
+The video editor has no index dashboard. While the editor is open and no separate media detail is selected, useAiIndex stops its passive reporting timer. Configuration, direct requests, explicit refreshes, retries and background AI keep their existing lifetimes. Leaving the editor requests a current full report for that workspace before resuming normal polling. The fake-timer test covers three minutes of editing, an explicit refresh, return to the library and the next scheduled poll. Opening or closing the editor does not itself issue a pause or reconfigure command.
+
+See the [4K comparison](PROJECT_EXECUTION_PIPELINE.md). The browser used a simulated desktop bridge. Real Open Photo and Offline CPU probes were scheduled sequentially to fit the available memory on a busy PC. This differs from the earlier simultaneous two-worker trials. The first two 24 MP Open Photo image/query pairs took 50.38 and 39.04 seconds. The third took 308.73 seconds. The fourth and fifth took 267.72 and 182.73 seconds respectively. All five comparisons stayed within 2.78e-17 of the CPU reference. Elapsed times include other system load. Follow up on worker progress under contention and verify installed playback and resource limits before signing off.
+
 ## December 13, 2026 · Opening a verified video during AI processing
 
 The native OpenSource action holds media priority while opening a project. This defers new background AI units without interrupting active inference or preventing explicit searches. On Windows the editor hashes through a read-only handle held until source resolution. It still checks the registered root, validated path, asset size, SHA-256 and the physical file identity through both live handles. If exclusive read sharing or identity comparison is unavailable, the normal second hash remains. There is no persisted verification cache or change to export checks.

@@ -4,10 +4,10 @@ import {flushSettings} from "./userData";
 import {trackProjectWork} from "./projectSession";
 export type IndexCounts={indexed:number;pending:number;failed:number;partial:number;unsupported:number;excluded:number};
 export type IndexReport={counts:IndexCounts;folders:{path:string;excluded:boolean;inherited:boolean;note?:string|null;counts:IndexCounts}[];failures:{root:string;path:string;service:string;error:string;attempted:number|null}[];failure_total:number;running:boolean;media_active?:boolean;error:string|null;revision:number;generation:number};
-export function useAiIndex({workspace,enabled,device,snapshot,desktop,onProgress}:{workspace:string;enabled:boolean;device:string;snapshot:unknown;desktop:boolean;onProgress:()=>void}){
+export function useAiIndex({workspace,enabled,device,snapshot,desktop,onProgress,deferReports=false}:{deferReports?:boolean;workspace:string;enabled:boolean;device:string;snapshot:unknown;desktop:boolean;onProgress:()=>void}){
  const [pollError,setPollError]=useState("");
  const [report,setReport]=useState<{workspace:string;value:IndexReport}|null>(null),[error,setError]=useState("");
- const workScope=useRef(0),pollDelay=useRef(1500);
+ const workScope=useRef(0),pollDelay=useRef(1500),deferredWorkspace=useRef("");
  const applied=useRef({workspace:"",generation:-1,revision:-1,running:false,checkedAt:0});
  const latest=useRef(workspace),progress=useRef(onProgress),version=useRef(-1);latest.current=workspace;progress.current=onProgress;
  const readReport=useCallback(async(passive:boolean)=>{
@@ -45,17 +45,23 @@ export function useAiIndex({workspace,enabled,device,snapshot,desktop,onProgress
  },[workspace,enabled,device,snapshot,desktop,refresh]);
  useEffect(()=>{
   if(!desktop||!workspace)return;
-  let active=true,timer:ReturnType<typeof setTimeout>;
-  const schedule=()=>{timer=setTimeout(()=>void poll(),pollDelay.current);};
-  const poll=async()=>{
-   try{await readReport(true);}catch(e){if(active)setPollError(String(e));}
+  // The editor does not display index totals. Leave the worker and explicit
+  // refreshes alone, then catch up once when the library becomes visible.
+  if(deferReports){deferredWorkspace.current=workspace;return;}
+  const resume=deferredWorkspace.current===workspace;
+  deferredWorkspace.current="";
+  let active=true,timer:ReturnType<typeof setTimeout>|undefined;
+  const schedule=()=>{timer=setTimeout(()=>void poll(true),pollDelay.current);};
+  const poll=async(passive:boolean)=>{
+   try{await readReport(passive);}catch(e){if(active)setPollError(String(e));}
    if(active)schedule();
   };
   // Configuration already fetches the first report. Keep a fallback if it fails.
   pollDelay.current=1500;
-  schedule();
+  if(resume)void poll(false);
+  else schedule();
   return()=>{active=false;clearTimeout(timer);};
- },[workspace,desktop,readReport]);
+ },[workspace,desktop,readReport,deferReports]);
  function exclude(folder:string,excluded:boolean){const scope=workScope.current;return trackProjectWork(async()=>{await invoke("ai_index_exclude",{workspaceId:workspace,folder,excluded});if(scope!==workScope.current)return;await refresh();if(scope===workScope.current)progress.current();});}
  function retry(path?:string){const scope=workScope.current;return trackProjectWork(async()=>{await invoke("retry_ai_index",{workspaceId:workspace,path:path||null});if(scope===workScope.current)await refresh();});}
  async function failures(query:string,offset:number){const value=await invoke<IndexReport>("ai_index_report",{workspaceId:workspace,failureQuery:query,failureOffset:offset});return {items:value.failures,total:value.failure_total};}

@@ -1,5 +1,9 @@
 ## Unreleased — Content editing
 
+- Reuse verified library posters when opening the same video in the editor. Keep queued library work on hold across Edit and avoid a second poster decode in the player, bin and timeline.
+- On Windows, verify disk-cached video images with one full read when the source can be held read-only. Retain the full recheck when a writer or uncertain file identity prevents that optimization.
+- Skip passive AI progress reports while the video editor is open and retrieve current totals on return. Explicit refreshes and AI indexing remain active.
+
 - Avoid a second full-file hash when the Windows editor holds the same verified video open read-only. Other cases retain full verification and exports still recheck their sources.
 - Share poster requests between the timeline and media bin, list saved projects once on direct open and keep AI progress updates from re-rendering an unchanged editor. New timeline samples wait for playback to stop.
 - Let video decoding take precedence over active background indexing on Windows by temporarily lowering the indexing thread's scheduling priority. Explicit searches keep their usual priority.

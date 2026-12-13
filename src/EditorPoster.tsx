@@ -2,9 +2,15 @@ import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {Film,Image as ImageIcon} from "lucide-react";
 
+import {libraryPreviews} from "./previewService";
 import {requestEditorImage} from "./editorImageQueue";
 
 const cache=new Map<string,string>();
+
+/** A placeholder only. Playback always obtains its own native source grant. */
+export function cachedEditorPoster(root:string,path:string,sha256:string){
+  return cache.get(JSON.stringify([root,path,sha256,false]))||libraryPreviews.peekVideoPoster(root,path,sha256);
+}
 
 /** Lazy, bounded posters never start a decoder for every item in the media bin at once. */
 export function EditorPoster({root,path,identity,filmstrip=false,photo=false,clipStart=0,clipEnd=0}:{root?:string;path?:string;identity:string;filmstrip?:boolean;photo?:boolean;clipStart?:number;clipEnd?:number}){
@@ -16,7 +22,7 @@ export function EditorPoster({root,path,identity,filmstrip=false,photo=false,cli
     const start=()=>{
       if(started)return;
       started=true;observer?.disconnect();
-      const cached=cache.get(key);
+      const cached=photo?cache.get(key):cachedEditorPoster(root,path,identity);
       if(cached){setSource(cached);return;}
       stop=requestEditorImage(key,false,async()=>{
         const image=await invoke<string>(photo?"preview_image":"video_poster",{root,path,maxEdge:320});

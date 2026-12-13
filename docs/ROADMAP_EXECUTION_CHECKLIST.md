@@ -1,5 +1,11 @@
 # Open Photo numbered development checklist
 
+## December 13, 2026 · Cached playback and long clips
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) in progress. [Background indexing and reports](SHARED_AI_WITH_OFFLINE.md) have separate lifecycles. Desktop worker integration, representative archives and installed resource limits remain open.
+- [#147](https://github.com/MieleMadness/Open-Photo/issues/147) in progress. [Cached video starts, continuous 4K and late seeks](PROJECT_EXECUTION_PIPELINE.md) use generated clips. Verify long camera originals on installed Windows.
+- #127 still needs unsupported hardware. Release gates are unchanged.
+
 ## December 13, 2026 · Editor startup during inference
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [Source verification and concurrent inference](SHARED_AI_WITH_OFFLINE.md) cover synthetic data. Desktop integration, representative archives and resource acceptance remain open.

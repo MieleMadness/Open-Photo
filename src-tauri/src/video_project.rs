@@ -345,16 +345,10 @@ pub(crate) fn project_for_open(
 ) -> Result<(Project, Option<OpeningVideo>), String> {
     #[cfg(windows)]
     {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
         let path = fs::canonicalize(file).map_err(|e| e.to_string())?;
         // Exclude writes and replacement only until this command resolves its
         // source. A sharing conflict falls back to the usual two verifications.
-        if let Ok(mut held) = fs::OpenOptions::new()
-            .read(true)
-            .share_mode(FILE_SHARE_READ)
-            .open(&path)
-        {
+        if let Ok(mut held) = crate::media_stream::pin_read_only(&path) {
             let digest = fingerprint_file(&mut held, &path, || false)?;
             let project = build_project(root, path, info, digest.clone())?;
             return Ok((project, Some(OpeningVideo { held, digest })));

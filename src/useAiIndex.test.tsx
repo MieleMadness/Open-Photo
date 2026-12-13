@@ -86,3 +86,33 @@ it("reuses counts during long encodes, updates playback status and bounds the re
   hook.unmount();
  }finally{vi.restoreAllMocks();vi.useRealTimers();}
 });
+
+it("skips hidden editor polls without pausing AI and catches up immediately on return",async()=>{
+  vi.useFakeTimers();
+  try{
+    let revision=1;
+    const progress=vi.fn();
+    vi.mocked(invoke).mockImplementation(async cmd=>cmd==="ai_index_report"?{...report,running:true,revision}:undefined);
+    const calls=(name:string)=>vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd===name);
+    const hook=renderHook((deferReports:boolean)=>useAiIndex({...initial,onProgress:progress,deferReports}),{initialProps:false});
+    await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
+    expect(calls("ai_index_report")).toHaveLength(1);
+    hook.rerender(true);
+    revision=2;
+    await act(async()=>{await vi.advanceTimersByTimeAsync(180000);});
+    expect(calls("ai_index_report")).toHaveLength(1);
+    await act(async()=>{await hook.result.current.refresh();});
+    expect(hook.result.current.report?.revision).toBe(2);
+    revision=3;
+    hook.rerender(false);
+    await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
+    expect(calls("ai_index_report")).toHaveLength(3);
+    expect(calls("ai_index_report")[2][1]).toEqual({workspaceId:"one"});
+    expect(hook.result.current.report?.revision).toBe(3);
+    await act(async()=>{await vi.advanceTimersByTimeAsync(1500);});
+    expect(calls("ai_index_report")).toHaveLength(4);
+    expect(calls("configure_ai_index")).toHaveLength(1);
+    expect(calls("pause_ai_index")).toHaveLength(1);
+    hook.unmount();
+  }finally{vi.useRealTimers();}
+});

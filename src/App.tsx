@@ -304,7 +304,7 @@ export default function App() {
     onNames:setPeopleNames,onNamed:(id,name)=>setPeopleGroups(previous=>previous.map(group=>group.id===id?{...group,name}:group)),onError:setPeopleMessage
   });
   const refreshPeople=peopleWork.refresh;
-  const aiIndex=useAiIndex({workspace:activeWorkspace,enabled:aiOptIn,device:aiDevice,snapshot:result,desktop:isDesktop,onProgress:()=>{setSearchRevision(value=>value+1);if(view==="people")void refreshPeople();}});
+  const aiIndex=useAiIndex({workspace:activeWorkspace,enabled:aiOptIn,device:aiDevice,snapshot:result,desktop:isDesktop,deferReports:view==="editor"&&!selected,onProgress:()=>{setSearchRevision(value=>value+1);if(view==="people")void refreshPeople();}});
   const indexPeopleWorkspace=()=>peopleWork.refreshAfter(()=>aiIndex.retry());
   useEffect(()=>{if(view==="people"&&aiOptIn&&roots.length)void refreshPeople()},[view,activeWorkspace,aiOptIn]);
   const syncFolders = async (paths: string[],restore=false) => {
@@ -632,9 +632,12 @@ export default function App() {
   }
   const selectedExtension = selected?.extension.toLowerCase() ?? "";
   const videoViewerOpen=!!selected&&(livePlaying||["mov","mp4","m4v","avi","mkv","webm"].includes(selectedExtension));
+  // Keep the same hold across the direct viewer-to-editor handoff, until the
+  // grid has unsubscribed. Otherwise up to three hidden jobs start on Edit.
+  const gridCovered=videoViewerOpen||view==="editor";
   useLayoutEffect(()=>{
-    if(videoViewerOpen)return libraryPreviews.holdGrid();
-  },[videoViewerOpen]);
+    if(gridCovered)return libraryPreviews.holdGrid();
+  },[gridCovered]);
   // AI progress reports update the shell. Keep the editor subtree stable
   // unless its workspace, project or registered folders actually changed.
   const videoEditor=useMemo(()=><VideoSequences roots={roots} workspaceId={activeWorkspace} initial={editorInitial} onBack={backToLibrary}/>,[roots,activeWorkspace,editorInitial,backToLibrary]);

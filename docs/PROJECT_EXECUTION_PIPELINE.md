@@ -1,5 +1,40 @@
 # Open Photo project execution pipeline
 
+## December 13, 2026 · Cached video starts and a late seek
+
+A validated library image can serve as the editor's temporary poster. An in-memory index links the verified source version and byte count to an exact folder, path and SHA-256 digest. Only Windows extended path prefixes are normalized. The existing thumbnail cache owns the image and controls eviction. No cached preview grants source access. The editor still resolves the project and separately authorizes playback. Grid requests stay deferred through the handoff from the viewer.
+
+For the ignored Windows cached_poster_profile test, point OPENPHOTO_TEST_VIDEO_DIR to a scratch folder containing a generated probe.mp4. The test makes a temporary copy and seeds a private preview cache. It then supplies an unavailable decoder directory, requiring each request to hit disk cache. A write-capable handle on the disposable copy forces the fallback without changing its contents. A 140,486,899-byte clip took 9.92 and 8.02 seconds with the full recheck versus 4.55 and 4.68 seconds with read-only handle reuse. All four returned identical posters. These are debug verification timings. The normal path still reads and hashes the source once, checks its signature and compares both live file handles. Unavailable identity or incompatible sharing retains the full digest recheck.
+
+### Fresh-process editor comparison
+
+A six-minute generated H.264/AAC clip contained 10,800 continuously encoded 3840 × 2160 frames at 30 fps. Each trial used a fresh headless Edge process on one busy Windows PC with a production frontend, 50,000 synthetic entries, a PNG poster from the clip and real FFmpeg extraction for requested editor images. The simulated desktop bridge supplied matching version and project data. Times from Edit to first expected display exclude native project verification. No system cache was flushed.
+
+| Trial | Previous 172abd9db | With poster reuse | Previous drops | With reuse |
+| --- | ---: | ---: | ---: | ---: |
+| Cached 1 | 740 ms | 581 ms | 4 / 142 | 0 / 133 |
+| Cached 2 | 608 ms | 408 ms | 2 / 130 | 0 / 136 |
+| Cached 3 | 417 ms | 719 ms | 2 / 137 | 0 / 127 |
+| Uncached | 257 ms | 658 ms | 0 / 140 | 0 / 127 |
+
+The three cached starts needed zero additional poster requests instead of one per start. Median first frame shifted from 608 to 581 ms. The uncached sample and the third cached comparison were slower. Small samples and changing machine load limit the timing comparison.
+
+Before deferring passive reports, the updated editor played for three minutes with six drops in 5,395 frames and no stalls. Seeking to 330 s took 199 ms to the next frame and playback resumed through 342 s. The seek itself triggered one waiting event. Timeline requests resumed on pause.
+
+### Follow-up with passive reports deferred
+
+On the next run with the same clip the browser issued no automatic AI reports between Edit and returning to the library. The library immediately requested a report on return and timeline extraction resumed on pause. The Open Photo CPU probe was active throughout both long runs. System load varied, and the [worker slowed considerably](SHARED_AI_WITH_OFFLINE.md).
+
+| Measurement | Before deferring reports | After |
+| --- | ---: | ---: |
+| First expected frame | 400 ms | 1,174 ms |
+| Three-minute playback, dropped / total | 6 / 5,395 | 8 / 5,366 |
+| Stalls during regular playback | 0 | 0 |
+| Seek to 5:30, first frame | 199 ms | 590 ms |
+| Dropped / total including 12 s after seek | 6 / 5,760 | 10 / 5,731 |
+
+Each deliberate seek had one waiting event, counted separately from playback stalls. The browser recorded 131 reports from app launch through the first run and three through the second run, all three before entering Edit. These measurements show fewer requests. The second trial was slower and dropped more frames. Repeat under controlled load and on installed Windows with long camera originals.
+
 ## December 13, 2026 · Direct video editing under load
 
 Opening a single video now requests saved projects once. The media bin and timeline share in-flight poster and frame requests for an exact root, path and identity. A 1.5 s playback priority window defers new editor image work. During playback one poster may load at a time, and new timeline samples wait until pause, end, error or detach. Cached results remain available. A running decode may finish. The shell keeps an unchanged editor mounted through index progress updates.
