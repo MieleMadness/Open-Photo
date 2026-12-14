@@ -1672,7 +1672,7 @@ impl IndexWorker {
         fence: &crate::ai_index::GenerationFence,
     ) -> Result<Self, String> {
         let (first, second, first_key, second_key) =
-            face_sessions_checked(Some(device), |_| fence.check())?;
+            face_sessions_checked(Some(device), |_| fence.inference_checkpoint())?;
         fence.check()?;
         Ok(Self {
             db: database()?,
@@ -1710,7 +1710,7 @@ impl IndexWorker {
         }
         let (processed, records) =
             process_image_checked(&mut self.first, &mut self.second, root, path, None, |_| {
-                fence.check()
+                fence.inference_checkpoint()
             })?;
         if fence.cancelled() {
             return Ok(false);

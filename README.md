@@ -1,5 +1,7 @@
 ## Editing photos and videos · local preview
 
+When you open, seek or resume a video, background face recognition, text recognition and video indexing can briefly yield to playback. On Windows the app also runs background video frame extraction at lower priority.
+
 For 4K playback, Open Photo briefly gives the decoder priority when less than one second of video is buffered at the current playback speed. Background indexing can continue between recovery requests.
 
 Opening a video from the library resumes the most recently updated single-source project for the same file contents in that workspace. The editor checks for older drafts on open and loads the project list when you open **Project**.

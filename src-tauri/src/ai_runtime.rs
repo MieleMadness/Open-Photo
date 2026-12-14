@@ -255,7 +255,7 @@ mod tests {
         let mut calls = 0;
         let result = super::collect_checked(
             [1, 2, 3],
-            |_| fence.check(),
+            |_| fence.inference_checkpoint(),
             |item| {
                 calls += 1;
                 invalidate();

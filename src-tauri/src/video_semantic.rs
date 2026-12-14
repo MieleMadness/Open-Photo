@@ -136,7 +136,7 @@ fn frame_once(
         .iter()
         .map(OsString::as_os_str)
         .collect::<Vec<&OsStr>>();
-    let bytes = video_engine::run_until(
+    let bytes = video_engine::run_index_frame(
         &video_engine::tool(engine, "ffmpeg")?,
         &refs,
         Duration::from_secs(30),
@@ -231,6 +231,7 @@ impl IndexWorker {
                 && p.version == version
         }) {
             let source = crate::media_stream::validated_video(root, path)?;
+            fence.inference_checkpoint()?;
             let info = video_probe::probe(&self.engine, &source, cancel)?;
             fence.check()?;
             if info.hdr {
@@ -263,6 +264,8 @@ impl IndexWorker {
         }
         let seconds = plan.positions[next];
         let source = crate::media_stream::validated_video(root, path)?;
+        // A seek may have arrived after admission or while probing this source.
+        fence.inference_checkpoint()?;
         let (image, seconds) = frame(
             &self.engine,
             &source,

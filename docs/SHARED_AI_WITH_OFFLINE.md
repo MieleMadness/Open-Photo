@@ -1,5 +1,15 @@
 # Open Photo and Offline shared AI
 
+## December 13, 2026 · Desktop image reuse and AI scheduling
+
+Offline local `144351444d24f1c9ae90bb228dd226d1808e8d74` keeps up to eight successful image vectors in the optional desktop worker. Each request still reads the selected entry through the verified handle and compares the digest of the compressed photo. Switching sources invalidates the in-memory cache. No pixels, queries, paths or persistent indexes are cached.
+
+Nine adapter tests, Clippy, the opt-in launcher build and the generated desktop dispatcher test passed. The isolated test ranked seven byte-identical 24 MP PNGs with one image inference in 39.41 s including startup, skipped a malformed entry and completed another search in 2.61 s. A second archive with three different images needed three additional image inferences. Repeating that search took 1.40 s and returning to the original source required fresh inference. Cancellation passed.
+
+During the 4K trial with both apps' CPU workers, the same generated dispatcher test finished in 113.18 s within the unchanged 300 s deadline. The first ranking and new query took 35.33 s and 2.41 s. The three distinct images took 50.29 s, then 1.40 s with a different query. The timing of these repeated images does not predict throughput on unique 24 MP collections.
+
+Open Photo's opt-in generated parity probe now checks playback priority for the query as well as the image. Set `OPENPHOTO_TEST_STAGE_TIMING=1` for model and inference timestamps in that test. The timed trials exercise Gemma on CPU. The face, OCR and video sampling paths have separate tests. Installed integration, broader archives, sustained resource limits, hardware fallback and release approval remain open.
+
 ## December 13, 2026 · Opt-in Offline desktop integration
 
 Offline ffa6806491694fa4b43d98c3ecbff7548b1f0a39 installs a provider only in its separate native desktop launcher. The Tauri command uses the same verified ZIP registry as the gallery. It selects up to eight JPEG or PNG entries and returns progress and ranked matches to Local AI search. Stop drops the active ticket. Switching source invalidates obsolete requests, and page reload clears the session. The dedicated worker requests below-normal Windows priority. The default build keeps existing search providers. The 512-component native vectors stay in memory and separate from saved text indexes.

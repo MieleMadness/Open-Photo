@@ -1,5 +1,26 @@
 # Open Photo project execution pipeline
 
+## December 13, 2026 · Background AI scheduling and 4K frame timing
+
+Background face and OCR workers now observe playback priority during model setup and item processing. Video indexing checks before probing and sampling. Only the Windows background FFmpeg sampler requests below-normal priority. Cancellation before spawn, timeouts and output limits remain in place. An active model call may finish before yielding. The change leaves preview, export and foreground search priorities alone.
+
+The focused native suite passed 120 tests with five ignored. After adding the Windows process priority test, the focused video rerun passed 20 with two ignored, including a child helper invoked explicitly by the parent test. Clippy passed with warnings denied.
+
+The production editor ran in headless Edge with a simulated desktop bridge, 50,000 generated library entries, a cached poster and a six-minute 3840 × 2160 H.264 source at 30 fps. Edge reported D3D11 hardware decoding. The bridge forwarded playback priority to the real Open Photo CPU test worker. Each job compared five generated 24 MP image and text pairs to the saved reference. Counts below exclude the seek to 5:30 and twelve seconds of resumed playback. These timings exclude native source validation.
+
+| Trial | First display | Continuous frames lost | Stalls | Seek |
+| --- | ---: | ---: | ---: | ---: |
+| CPU comparison with audio, 150 s | 271 ms | 6 / 4,499 | 0 | 33 ms |
+| Same video without audio, 150 s | 580 ms | 8 / 4,502 | 1 | 49 ms |
+| Timed CPU stages, 180 s | 636 ms | 6 / 5,401 | 0 | 68 ms |
+| Timed CPU stages and Offline desktop dispatcher, 180 s | 232 ms | 5 / 5,402 | 0 | 92 ms |
+
+In the combined trial the Offline dispatcher finished after 113.18 s and the Open Photo CPU worker after 129.48 s. Both started about four seconds before playback. The drops occurred at 46.63 s (one), 110.30 s (two) and 170.60 s (two), the last after both workers exited. Seeking triggered one expected wait. Playback then resumed without additional losses for twelve seconds. All five CPU pairs met the 1e-5 tolerance.
+
+With stage timing enabled, the first callback already showed four losses during model verification. Later losses occurred at 71.23 s and 134.53 s, both with readyState 4. The worker exited before the second of these. Dropping the audio track did not eliminate loss. Timing alone does not establish a cause. In eight separate short starts with CPU work, metadata preload had a median first display of 210.5 ms versus 242.5 ms for eager buffering. No stalls or losses across 1,119 frames. Keep metadata preload.
+
+Playback remains open. Compare the periodic losses with a matched idle run on the installed Windows player and capture decoder timing around initial display. Keep synthetic checks separate from installed acceptance.
+
 ## December 13, 2026 · Long playback under two AI workloads
 
 The player samples existing time updates at most twice per second during steady playback. For a visible, playing 4K source with less than a second of buffered video at the selected speed, request the existing 1.5-second playback priority window. Later buffered ranges beyond a gap do not count. Ignore the natural end of a clip and reset observations around seeking, pauses and source changes. The same five-second recovery limit covers both low buffers and dropped frames. A graph already running may complete before yielding.

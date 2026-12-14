@@ -1,5 +1,10 @@
 # Open Photo numbered development checklist
 
+## December 13, 2026 · Playback and repeat desktop searches
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) stays in progress. The optional Offline desktop worker now reuses up to eight [verified image embeddings](SHARED_AI_WITH_OFFLINE.md) in the active archive. Confirm sustained resource use and installed behavior.
+- [#147](https://github.com/MieleMadness/Open-Photo/issues/147) stays in progress. Background face, OCR and video indexing yield at additional checkpoints. [Generated playback trials](PROJECT_EXECUTION_PIPELINE.md) still record drops. Keep metadata preload. #127 still needs a separate hardware check.
+
 ## December 13, 2026 · Desktop photo search and 4K playback
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. Offline now has an [opt-in desktop launcher](SHARED_AI_WITH_OFFLINE.md) using the verified source registry. Test installed operation and resource use before considering a default change.

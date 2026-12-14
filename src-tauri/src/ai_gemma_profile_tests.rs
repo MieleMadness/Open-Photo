@@ -286,8 +286,13 @@ fn concurrent_large_source_parity() {
             }
         });
     }
-    let checkpoint = |_| {
+    let trace = std::env::var_os("OPENPHOTO_TEST_STAGE_TIMING").is_some();
+    let origin = Instant::now();
+    let checkpoint = |point| {
         crate::ai_work_gate::playback_checkpoint(|| false);
+        if trace && point != miele_photo_ai_native::Checkpoint::ArtifactRead {
+            println!("stage {point:?} {:?}", origin.elapsed());
+        }
         Ok(())
     };
     let _resident = crate::ai_work_gate::retained(|| false).unwrap();
@@ -311,7 +316,9 @@ fn concurrent_large_source_parity() {
         };
         let query = {
             let _permit = crate::ai_work_gate::background(|| false).unwrap();
-            session.query("a colorful gradient landscape").unwrap()
+            session
+                .query_checked("a colorful gradient landscape", checkpoint)
+                .unwrap()
         };
         let mut delta = 0.0_f64;
         for (label, result) in [("image", image), ("query", query)] {

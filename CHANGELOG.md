@@ -1,5 +1,7 @@
 ## Unreleased — Content editing
 
+- Give video playback priority between background face and text recognition steps, before probing videos and before sampling frames. Lower Windows process priority for background frame extraction only.
+
 - Give the 4K decoder a short head start when its current buffered range runs low. Account for playback speed, gaps between ranges and the natural end of a clip. Keep recovery requests at least five seconds apart.
 
 - Speed up direct video edits in workspaces with many saved drafts. Match candidates by source hash, verify the saved project and file size, and skip reading completed migrations.
