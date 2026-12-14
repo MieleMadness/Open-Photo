@@ -1,5 +1,10 @@
 # Open Photo numbered development checklist
 
+## December 13, 2026 · Project preview and desktop worker progress
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. The optional Offline worker advances through up to eight verified photos independently of UI polling. See [desktop integration](SHARED_AI_WITH_OFFLINE.md). Installed acceptance and sustained resource checks remain.
+- [#147](https://github.com/MieleMadness/Open-Photo/issues/147) remains in progress. Project preview ticks no longer rebuild timeline clips or the media bin. A [frame trace](PROJECT_EXECUTION_PIPELINE.md) identified an already decoded frame skipped at presentation. Keep recurring losses open. #127 still requires hardware verification.
+
 ## December 13, 2026 · Playback and repeat desktop searches
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) stays in progress. The optional Offline desktop worker now reuses up to eight [verified image embeddings](SHARED_AI_WITH_OFFLINE.md) in the active archive. Confirm sustained resource use and installed behavior.

@@ -1,3 +1,5 @@
+import {clockTime} from "./videoTime";
+import * as geometry from "./timelineGeometry";
 import {StrictMode} from "react";
 import {videoInfo} from "./sequenceMedia";
 import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
@@ -115,6 +117,15 @@ it("previews a joined sequence on one stage and connects playback to the project
   fireEvent.loadedMetadata(video);
   expect(seek).not.toHaveBeenCalled();
   expect(ui.container.querySelectorAll("video")).toHaveLength(1);fireEvent.change(screen.getByLabelText("Project playhead"),{target:{value:"0.5"}});expect(video.currentTime).toBe(0.5);
+  // Only playhead consumers should update. A tick used to rebuild the
+  // ruler, clip controls and every poster even for a large media bin.
+  const ticks=vi.spyOn(geometry,"timelineTicks");
+  for(const seconds of [0.1,0.2,0.4,0.6]){
+    video.currentTime=seconds;fireEvent.timeUpdate(video);
+    expect(screen.getByLabelText("Project playhead time").textContent).toBe(clockTime(seconds));
+  }
+  expect(ticks).not.toHaveBeenCalled();
+  ticks.mockRestore();
   video.currentTime=0.75;fireEvent.timeUpdate(video);expect((screen.getByLabelText("Project playhead") as HTMLInputElement).value).toBe("0.75");
   fireEvent.click(screen.getByText("Show original source"));expect(screen.queryByLabelText("Edited project preview")).toBeNull();await waitFor(()=>expect(video.getAttribute("src")).toBeNull());expect(invoke).toHaveBeenCalledWith("cancel_video_preview",{id:"joined-preview"});
 });

@@ -1,5 +1,13 @@
 # Open Photo and Offline shared AI
 
+## December 13, 2026 · Desktop worker progress
+
+Offline local `6fde32ecb8801e4781faf67c27f1039fdb75b7f8` runs a full desktop comparison on one worker ticket. It checks the active archive before processing and delivering results, and keeps skipped entries ordered. The interface polls for progress with a 200–800 ms delay and wakes on cancellation. Eleven native and 21 frontend tests passed, including a full batch without polling, skip ordering, failure, cancellation and the adaptive progress timer. Clippy, the optional launcher build and TypeScript passed. The generated CPU dispatcher test passed twice during concurrent Open Photo inference and 4K playback (153.84 s and 137.49 s, within the original 300 s deadline). It ranked seven byte-identical 24 MP PNGs with one inference and skipped the invalid entry. The repeat search with a different query took 1.00 s in both runs, compared with 2.41 s at the previous checkpoint. The three distinct smaller images took 70.01 s in the second trial and 0.80 s on repeat. These timings use a 200 ms test poll. The interface’s adaptive delay and installed performance require separate acceptance.
+
+During the 30-clip project trial, the dispatcher completed in 113.29 s. All five Open Photo image/query pairs stayed within 1e-5 of the reference. These were synthetic CPU tests through the native dispatcher and a simulated editor bridge.
+
+The standard launcher, host-selected archive limit, source verification and stored indexes are unchanged. Installed desktop acceptance, parity across more inputs, sustained resource use and Windows fallback remain open.
+
 ## December 13, 2026 · Desktop image reuse and AI scheduling
 
 Offline local `144351444d24f1c9ae90bb228dd226d1808e8d74` keeps up to eight successful image vectors in the optional desktop worker. Each request still reads the selected entry through the verified handle and compares the digest of the compressed photo. Switching sources invalidates the in-memory cache. No pixels, queries, paths or persistent indexes are cached.

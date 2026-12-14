@@ -1,5 +1,26 @@
 # Open Photo project execution pipeline
 
+## December 13, 2026 · Recurring frame loss and project preview updates
+
+The project playhead now updates the time display, position markers, navigation and time-sensitive editing controls without rerendering the workspace, media bin and clip rows. Timeline construction reuses the cut durations and asset lookup tables. A regression test advances the playhead through multiple positions, checks the displayed time and verifies the ruler layout is not recomputed. The 97 focused tests, TypeScript check and production build passed. Vite warned about the size of the main JavaScript bundle.
+
+Tests used the production frontend in headless Edge with D3D11 decoding, a simulated desktop bridge, 50,000 simulated library entries and a generated six-minute H.264/AAC source at 3840 × 2160 and 30 fps. The desktop preview response points to that generated video. The joined project contains 30 consecutive 12-second clips. It exercises the project interface without measuring native preview generation. The CPU tests use real models and generated photos. Only Open Photo receives priority signals from the bridge. Jobs can finish before playback ends.
+
+| Playback | First display | Frames lost | Stalls | Seek to 5:30 |
+| --- | ---: | ---: | ---: | ---: |
+| Source, idle, 180 s | 192 ms | 3 / 5,400 | 0 | 30 ms |
+| Source, two workers, media tracing, 180 s | 156 ms | 1 / 5,402 | 0 | 34 ms |
+| Source, two workers, no media tracing, 300 s | 219 ms | 7 / 8,993 | 0 | 75 ms |
+| Updated 30-clip preview, two workers, 180 s | 277 ms | 4 / 5,397 | 0 | 72 ms |
+
+On the joined run, the playhead trailed video by 158–228 ms across six samples. There were no main-thread long tasks during playback. Losses appeared near 68, 102 and 163 seconds. The final one occurred after both workers exited, with 23 seconds buffered. Seeking resumed at 330.033 s and the next twelve seconds added no losses.
+
+Source comparisons preceded the project-only change. The five-minute and joined trials sampled existing time updates after first display. Frame counts exclude the seek and twelve-second resume check. Different workloads and tracing overhead prevent treating these as a controlled before-and-after speedup.
+
+In the idle run the counter rose at 91.3 and 154.9 seconds with more than 22 seconds buffered. In the five-minute run three single losses were observed at 138.69, 202.49 and 265.43 seconds with more than 23 seconds buffered. The first four losses occurred separately during startup and around 38 seconds. The isolated media trace shows the 167.866667 s frame finishing decode about 250 ms before the loss marker. The compositor selected 167.833333 s then 167.900000 s about 33 ms apart. This example shows a presentation skip after successful decode. It does not establish why the browser made that choice or explain every loss.
+
+Keep frame loss open. The next comparison should measure the installed Windows player on the same display and monitor its presentation times. Avoid changing speed, removing audio, lowering source quality or pausing AI to hide losses.
+
 ## December 13, 2026 · Background AI scheduling and 4K frame timing
 
 Background face and OCR workers now observe playback priority during model setup and item processing. Video indexing checks before probing and sampling. Only the Windows background FFmpeg sampler requests below-normal priority. Cancellation before spawn, timeouts and output limits remain in place. An active model call may finish before yielding. The change leaves preview, export and foreground search priorities alone.
