@@ -1,5 +1,9 @@
 # Open Photo numbered development checklist
 
+## December 14, 2026 · Uncached searches
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [Four archive passes](SHARED_AI_WITH_OFFLINE.md) verified 20 fresh image calculations and model release on closure. Measure optimized builds and installed resource use. #129 remains blocked.
+
 ## December 14, 2026 · Sustained searches
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [129 searches and normal idle release](SHARED_AI_WITH_OFFLINE.md) passed on the synthetic archive. Verify sustained uncached inference and installed resource limits. #129 remains blocked.

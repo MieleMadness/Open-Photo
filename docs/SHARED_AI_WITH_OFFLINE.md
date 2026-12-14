@@ -1,5 +1,13 @@
 # Open Photo and Offline shared AI
 
+## December 14, 2026 · Uncached archive changes
+
+Offline `c83f0b5f3d766b2b94c32801b8463591663b0ca1` ran `uncached_archive_switches` with Open Photo’s generated full batch. The two ZIPs used identical paths and indices with different JPEGs and a shared PNG. A → B → A → B took 103.73, 107.24, 84.29 and 81.75 seconds per five-photo search. The working set after each pass ranged from 972.9 to 974.1 MB.
+
+The Windows debug test passed in 378.96 s. All 20 fresh image vectors and four query vectors matched the Open Photo CPU reference within 5.56e-17 against 1e-5. The worker loaded the model once and rejected the previous ticket after each switch. Peak working set reached 1,126,309,888 bytes. Closing both archives released the model in 385 ms and reduced working set to 47,734,784 bytes. The closed source rejected further queries.
+
+Eleven ordinary adapter tests, formatting and warnings-denied Clippy passed. This run covers two synthetic ZIPs and eight unique photos. Five-photo searches still took over a minute. Optimized build performance, representative archives and installed budgets remain open.
+
 ## December 14, 2026 · Sustained searches and normal idle release
 
 Offline `ff3d392f8d287a3ebdbc708a8d750cbde97fceaa` used the generated batch from Open Photo `4b551d937650d8be74212759ff34dfb4ee789bd5`. To reproduce, use the full batch setup below and run `sustained_archive_search` instead of `full_batch_archive_parity`.
