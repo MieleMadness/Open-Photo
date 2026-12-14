@@ -1,5 +1,13 @@
 # Open Photo and Offline shared AI
 
+## December 14, 2026 · Sustained searches and normal idle release
+
+Offline `ff3d392f8d287a3ebdbc708a8d750cbde97fceaa` used the generated batch from Open Photo `4b551d937650d8be74212759ff34dfb4ee789bd5`. To reproduce, use the full batch setup below and run `sustained_archive_search` instead of `full_batch_archive_parity`.
+
+The opt-in Windows CPU worker passed 129 searches on eight distinct synthetic ZIP photos with one model load and eight image encodes. Each query and all eight returned vectors matched the Open Photo reference within 1e-5. The first search took 150.78 s in a debug build. Medians for four groups of 32 repeat searches ranged from 814 to 873 ms. Private bytes remained at 806,117,376 at all four checkpoints. The process working set fell from 973,266,944 to 47,542,272 bytes after 300.28 s idle with the archive still connected. The complete run took 575.25 s.
+
+The shorter batch test also passed in a separate process during the idle period. All 11 ordinary adapter tests, formatting and warnings-denied Clippy passed. The repeated searches used the same eight images. Sustained uncached inference, representative archive budgets and installed acceptance remain open.
+
 ## December 14, 2026 · Full desktop batch comparison
 
 Set `OPENPHOTO_GEMMA_BUNDLE` to the verified CPU model directory. Set `OP_VARIETY_DIR` to a nonexistent child of an existing scratch directory outside the model. Run the following from Open Photo in the native development shell.

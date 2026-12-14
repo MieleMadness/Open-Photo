@@ -1,5 +1,9 @@
 # Open Photo numbered development checklist
 
+## December 14, 2026 · Sustained searches
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [129 searches and normal idle release](SHARED_AI_WITH_OFFLINE.md) passed on the synthetic archive. Verify sustained uncached inference and installed resource limits. #129 remains blocked.
+
 ## December 14, 2026 · Full photo comparison
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. The [eight-photo ZIP test](SHARED_AI_WITH_OFFLINE.md) verified decoded pixels, CPU vectors, cache reuse and memory after accelerated idle release. Confirm sustained use, representative workloads and installed behavior. #127 still needs unsupported hardware and #129 remains blocked.
