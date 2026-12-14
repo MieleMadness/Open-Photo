@@ -373,3 +373,33 @@ it("gives UHD playback a bounded head start before buffer exhaustion at the sele
   for(let i=0;i<4;i++)tick();
   expect(calls()).toBe(2);
 });
+
+it.each(["continuous","seek","rate","low buffer"])("bounds predictive UHD priority during %s playback",async mode=>{
+  let now=100,drops=0,rate=1,ready=4;
+  vi.spyOn(performance,"now").mockImplementation(()=>now);
+  render(<VideoPlayer autoLoad editorMode root="library" path="long.mp4" onOpenExternal={()=>{}}/>);
+  const video=await screen.findByLabelText("Selected video") as HTMLVideoElement;
+  Object.defineProperties(video,{
+    paused:{value:false},videoWidth:{value:3840},videoHeight:{value:2160},
+    readyState:{get:()=>ready},playbackRate:{get:()=>rate},
+    getVideoPlaybackQuality:{value:()=>({droppedVideoFrames:drops})},
+  });
+  const calls=()=>vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==="video_playback_priority").length;
+  const tick=()=>{now+=500;fireEvent.timeUpdate(video);};
+  tick();
+  for(let i=1;i<=130;i++){
+    if([2,66,130].includes(i))drops++;
+    tick();
+  }
+  if(mode==="seek")fireEvent.seeking(video);
+  if(mode==="rate")rate=2;
+  if(mode==="low buffer")ready=3;
+  const before=calls();
+  for(let i=0;i<61;i++)tick();
+  expect(calls()).toBe(before);
+  tick();
+  expect(calls()).toBe(before+(mode==="continuous"?1:0));
+  const after=calls();
+  for(let i=0;i<70;i++)tick();
+  expect(calls()).toBe(after);
+});

@@ -1,5 +1,7 @@
 ## Unreleased — Content editing
 
+- Use recent 4K playback timing to request one early recovery window when losses recur at regular intervals. Reset the estimate after seeks, playback-rate changes and interruptions. The editor keeps its existing frame rate and audio timing.
+
 - Keep project preview time updates local to the controls that use them. Reuse clip durations and source lookups when drawing the timeline.
 
 - Give video playback priority between background face and text recognition steps, before probing videos and before sampling frames. Lower Windows process priority for background frame extraction only.

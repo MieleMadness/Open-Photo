@@ -1,5 +1,13 @@
 # Open Photo and Offline shared AI
 
+## December 14, 2026 · Desktop session lifetime
+
+Offline local `aa8da84c2af41d769aa8787683bd4bb334bb60f8` now releases the model session and archive-bound image vectors after five minutes without work. The timer starts when processing finishes. The worker blocks without periodic checks while unloaded. Source revocation still wins over any queued request. A subsequent valid search reloads the verified model automatically. The first search after a long pause can take longer.
+
+Eleven focused native tests, Clippy and the optional launcher build passed. The separate accelerated CPU test released its one-session lease after 2.17 s with a two-second idle limit. With the archive still open, the next request reloaded the model, repeated image inference and matched both reference vectors within 1e-5. This does not measure OS memory reclamation. The separate generated desktop dispatcher test finished in 131.26 s under the existing 300 s limit alongside Open Photo CPU work and Windows 4K playback. Seven identical 24 MP PNGs ranked in 43.15 s, with an unreadable eighth entry skipped. Changing the query took 1.20 s. Three different smaller images took 55.71 s and 1.00 s on repeat. Returning to the initial source required new image inference. Cancellation and archive isolation passed.
+
+The ordinary launcher, host-owned archive admission and model pin are unchanged. Installed checks, sustained resource limits, broader parity and fallback remain open.
+
 ## December 13, 2026 · Desktop worker progress
 
 Offline local `6fde32ecb8801e4781faf67c27f1039fdb75b7f8` runs a full desktop comparison on one worker ticket. It checks the active archive before processing and delivering results, and keeps skipped entries ordered. The interface polls for progress with a 200–800 ms delay and wakes on cancellation. Eleven native and 21 frontend tests passed, including a full batch without polling, skip ordering, failure, cancellation and the adaptive progress timer. Clippy, the optional launcher build and TypeScript passed. The generated CPU dispatcher test passed twice during concurrent Open Photo inference and 4K playback (153.84 s and 137.49 s, within the original 300 s deadline). It ranked seven byte-identical 24 MP PNGs with one inference and skipped the invalid entry. The repeat search with a different query took 1.00 s in both runs, compared with 2.41 s at the previous checkpoint. The three distinct smaller images took 70.01 s in the second trial and 0.80 s on repeat. These timings use a 200 ms test poll. The interface’s adaptive delay and installed performance require separate acceptance.

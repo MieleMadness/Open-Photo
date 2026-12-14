@@ -1,7 +1,8 @@
+import {PlaybackCadence} from "./playbackCadence";
 import {invoke} from "@tauri-apps/api/core";
 import {deferEditorImages,isLargeVideo,watchEditorPlayback} from "./editorImageQueue";
 import {readSetting,saveSetting} from "./userData";
-import {useCallback,useEffect,useRef} from "react";
+import {useCallback,useEffect,useRef,useState} from "react";
 
 const volumeKey="openphoto.videoVolume";
 const volumeEvent="openphoto-video-volume";
@@ -78,11 +79,11 @@ function needsBufferTime(video:HTMLVideoElement){
 
 /** Coalesce play, seek and buffering bursts without waiting for scheduling IPC. */
 export function usePlaybackPriority(editor=false){
+  const [cadence]=useState(()=>new PlaybackCadence());
   const nextPriority=useRef(0);
-  const sample=useRef<{video:HTMLVideoElement;source:string;at:number;drops:number}|null>(null);
+  const sample=useRef<{video:HTMLVideoElement;source:string;at:number;drops:number;rate:number}|null>(null);
   const nextRecovery=useRef(0);
-  const prioritizePlayback=useCallback(()=>{
-    sample.current=null;
+  const sendPriority=useCallback(()=>{
     const now=performance.now();
     if(now<nextPriority.current)return;
     nextPriority.current=now+500;
@@ -90,28 +91,41 @@ export function usePlaybackPriority(editor=false){
     void invoke("video_playback_priority").catch(()=>{});
   },[editor]);
 
+  const prioritizePlayback=useCallback(()=>{
+    sample.current=null;
+    cadence.reset();
+    sendPriority();
+  },[cadence,sendPriority]);
+
   // Sample only on existing timeupdate events. Recovery buys the decoder
   // 1.5 s between AI items, with room for indexing even during a long movie.
   const monitorPlayback=useCallback((video:HTMLVideoElement)=>{
     if(document.hidden||video.paused||video.seeking||video.ended){
       sample.current=null;
+      cadence.reset();
       return;
     }
     const now=performance.now(),last=sample.current;
     if(last&&now-last.at<500)return;
     const drops=video.getVideoPlaybackQuality?.().droppedVideoFrames??0;
-    const source=video.currentSrc;
-    sample.current={video,source,at:now,drops};
-    if(!last||last.video!==video||last.source!==source||now-last.at>2000)return;
+    const source=video.currentSrc,rate=video.playbackRate;
+    sample.current={video,source,at:now,drops,rate};
+    if(!last||last.video!==video||last.source!==source||last.rate!==rate||now-last.at>2000||drops<last.drops){
+      cadence.reset();
+      return;
+    }
     // A single late UHD frame can precede a burst. Keep the same five-second
     // cooldown so a long edit never continuously holds off background work.
+    const large=isLargeVideo(video),lost=drops-last.drops;
+    const low=large&&needsBufferTime(video);
+    const stable=editor&&large&&!low&&video.readyState===4&&rate>0;
+    if(!stable)cadence.reset();
+    const anticipate=stable&&cadence.sample(now,lost);
     if(now<nextRecovery.current)return;
-    const large=isLargeVideo(video);
-    const lost=drops-last.drops;
-    if(lost>=(large?1:2)||(large&&needsBufferTime(video))){
+    if(lost>=(large?1:2)||low||anticipate){
       nextRecovery.current=now+5000;
-      prioritizePlayback();
+      sendPriority();
     }
-  },[prioritizePlayback]);
+  },[cadence,editor,sendPriority]);
   return {prioritizePlayback,monitorPlayback};
 }

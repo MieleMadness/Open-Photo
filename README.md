@@ -1,5 +1,7 @@
 ## Editing photos and videos · local preview
 
+During steady 4K editing, Open Photo watches for repeated frame loss. When three loss bursts are evenly spaced, the editor can request a short break between AI tasks before the next expected interruption.
+
 In a project preview the playhead, time display and editing controls update without rebuilding the media bin and timeline clips on each playback tick.
 
 When you open, seek or resume a video, background face recognition, text recognition and video indexing can briefly yield to playback. On Windows the app also runs background video frame extraction at lower priority.

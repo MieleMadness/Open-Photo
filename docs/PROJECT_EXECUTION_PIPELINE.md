@@ -1,5 +1,23 @@
 # Open Photo project execution pipeline
 
+## December 14, 2026 · Native WebView2 timing
+
+The editor uses its existing time updates and the browser's cumulative frame-loss counter. During uninterrupted, visible 4K playback with readyState 4 and no low-buffer signal, three distinct loss bursts can predict one subsequent event. The last two intervals must each be 15–120 seconds and agree within 1.5 seconds. The first check within 1.25 seconds before the prediction may request the existing 1.5-second priority window. Its five-second cooldown is shared with reactive recovery. Expired predictions are discarded. No new timer, frame callback, playback-rate change or persistent history is involved. The scheduler can delay the next AI operation. It cannot interrupt a running graph or force WebView2 to display a frame.
+
+An isolated, automatically closing Wry 0.57.1 host used the app's local rendering libraries, the production editor and WebView2 159.0.4402.55. The test used a temporary profile, 50,000 simulated library items, a simulated desktop bridge, a loopback range server and a generated six-minute 3840 × 2160 H.264/AAC clip at 30 fps. Sound was muted. This exercises the Windows webview without the installed application or its native file protocol. The reported compositor interval was about 16.667 ms. The Windows refresh counter advanced only on queries in this environment, so its counts cannot verify physical display delivery. The table uses browser playback quality.
+
+| Windows trial | First display | Lost frames | Waiting events after play |
+| --- | ---: | ---: | ---: |
+| Prior editor, idle, 150 s | 349 ms | 6 / 4,494 | 0 |
+| Prior editor, per-frame observation, idle, 150 s | 259 ms | 8 / 4,504 | 0 |
+| Updated editor, CPU work, 270 s | 325 ms | 4 / 8,102 | 0 |
+
+Three losses in the first trial occurred by 0.18 s. The next three occurred at 15.59, 78.30 and 142.04 s with at least 15 s buffered. The callback trial had a 33.4 ms median expected display interval and 33.5 ms at the 99th percentile. It showed occasional much larger gaps. Callback gaps alone are not a frame-loss count. Production retains lightweight time updates.
+
+The mixed run forwarded priority events to Open Photo while the optional Offline worker ran separately for 131.26 s. The two Open Photo processes ran sequentially. All ten generated 24 MP image/query pairs met the 1e-5 tolerance. Browser losses were observed around 66.92, 168.37 and 231.85 s. The spacing did not qualify for an early request, so the lower loss rate cannot be attributed to this change. Replaying the three steady idle losses at sample intervals of 500, 550, 650 and 750 ms armed exactly one window covering the next predicted deadline. The scheduling rule still needs a live comparison with a repeating pattern.
+
+The initial 69 focused editor and playback tests passed. The cadence suite also passed with the additional Windows replay case. Tests cover one-shot scheduling, missed windows, uneven spacing, seek, readiness and speed changes. TypeScript and the production build passed. Vite still warns about the main JavaScript chunk size. Keep recurring loss and installed presentation acceptance open.
+
 ## December 13, 2026 · Recurring frame loss and project preview updates
 
 The project playhead now updates the time display, position markers, navigation and time-sensitive editing controls without rerendering the workspace, media bin and clip rows. Timeline construction reuses the cut durations and asset lookup tables. A regression test advances the playhead through multiple positions, checks the displayed time and verifies the ruler layout is not recomputed. The 97 focused tests, TypeScript check and production build passed. Vite warned about the size of the main JavaScript bundle.

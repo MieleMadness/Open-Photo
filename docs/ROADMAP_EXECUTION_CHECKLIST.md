@@ -1,5 +1,10 @@
 # Open Photo numbered development checklist
 
+## December 14, 2026 · Windows presentation timing and idle model release
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. The optional Offline worker can release and reload its model with the archive still connected. See [session lifetime](SHARED_AI_WITH_OFFLINE.md). Sustained resource measurements and installed behavior are outstanding.
+- [#147](https://github.com/MieleMadness/Open-Photo/issues/147) remains in progress. A [Windows WebView2 probe](PROJECT_EXECUTION_PIPELINE.md) reproduced recurring losses with CPU inference idle. The editor now anticipates a single recovery window when the measured intervals agree. Confirm effectiveness and physical presentation separately. #127 still needs the outstanding hardware configuration.
+
 ## December 13, 2026 · Project preview and desktop worker progress
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. The optional Offline worker advances through up to eight verified photos independently of UI polling. See [desktop integration](SHARED_AI_WITH_OFFLINE.md). Installed acceptance and sustained resource checks remain.
