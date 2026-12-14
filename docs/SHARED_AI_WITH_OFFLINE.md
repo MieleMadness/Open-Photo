@@ -1,5 +1,13 @@
 # Open Photo and Offline shared AI
 
+## December 13, 2026 · Editing with active CPU inference
+
+Open Photo retained the existing native model and admission policy. Offline remained at 443709d13a40746775c171fbe73be84f3611148f. The generated playback harness forwarded priority requests to the native CPU test. The initial two five-pair Open Photo runs matched all reference components within tolerance in 255.64 and 321.93 seconds. These timings include model load and final verification. The Offline archive-switch deadline is a separate test.
+
+The final comparison reversed the order of the short trials. A second Open Photo model process was still finishing its five-pair run during most short starts, so absolute timings differ between batches. The long run used one active Open Photo CPU process at a time. The first five-pair run finished in 263.85 s, including startup and final model verification. Its replacement received playback signals during the last part of the long trial. Background work continued throughout. These debug comparisons do not establish an installed indexing rate.
+
+See [the measured startup and playback results](PROJECT_EXECUTION_PIPELINE.md). The native test exercises checkpoint scheduling but does not replace installed-app acceptance or establish the final resource budget.
+
 ## December 13, 2026 · Worker lifetime and editor recovery
 
 Offline `443709d13a40746775c171fbe73be84f3611148f` atomically swaps the registered owner and clears the waiting request. The worker keeps one verified model for its registry and bundle. Old tickets, members and active work remain subject to cancellation. Decoded content stays local to a request. Closed sources release the idle session. The first repeat of large_worker_switches passed in 139.79 s with the existing 300 s deadline. The query after returning to the first source took 1.06 s. A second run overlapped the 4K playback test. The three warm pairs took 18.41–22.70 s and the return query took 1.01 s. The stale member produced the same error as a direct read against the new source. The switch test and the idle revocation test passed together in 160.01 s.

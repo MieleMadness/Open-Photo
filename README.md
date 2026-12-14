@@ -1,5 +1,7 @@
 ## Editing photos and videos · local preview
 
+When you edit a video directly from the library, open **Project** to load your saved projects. You can retry that list without leaving the current edit. Opening Edits without a project still shows the project chooser immediately.
+
 During 4K playback, the editor keeps cached thumbnails visible and waits until you pause to generate new ones. Background photo and video indexing can yield between AI processing steps during startup, seeks and playback recovery. Windows uses streaming SHA-256 to verify the full source before reusing edits.
 
 Opening a library video in the editor reuses its thumbnail when the verified file and content match. The preview can appear while playback loads. Background AI keeps working while you edit, and progress totals refresh when you return to the library.

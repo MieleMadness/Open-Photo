@@ -72,3 +72,13 @@ it("leaves timeline extraction queued during playback and resumes on pause or un
   await act(async()=>{});
   expect(frame).toHaveBeenCalledTimes(2);
 });
+
+it("does not persist or broadcast unchanged volume on startup or mute",()=>{
+  const write=vi.spyOn(Storage.prototype,"setItem");
+  const dispatch=vi.spyOn(window,"dispatchEvent");
+  saveVideoVolume(1);
+  expect(write).not.toHaveBeenCalled();
+  saveVideoVolume(.42);saveVideoVolume(.42);
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(dispatch.mock.calls.filter(([event])=>event.type==="openphoto-video-volume")).toHaveLength(1);
+});

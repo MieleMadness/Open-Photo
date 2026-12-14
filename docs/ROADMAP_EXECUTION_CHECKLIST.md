@@ -1,5 +1,10 @@
 # Open Photo numbered development checklist
 
+## December 13, 2026 · Opening from the viewer
+
+- [#147](https://github.com/MieleMadness/Open-Photo/issues/147) remains in progress. Direct opens now wait for the Project menu before listing or migrating saved edits. See [the comparison](PROJECT_EXECUTION_PIPELINE.md) for timing variability and remaining frame losses.
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. The [CPU playback trial](SHARED_AI_WITH_OFFLINE.md) exercised the Open Photo priority gate. The Offline desktop worker, representative archives and installed resource acceptance remain open. #127 stays blocked on hardware.
+
 ## December 13, 2026 · Archive switches and playback priority
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. The opt-in Offline worker passed the original 300-second [source switch test](SHARED_AI_WITH_OFFLINE.md) after retaining one verified model. Desktop ownership, representative archives and installed resource acceptance remain open.

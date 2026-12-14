@@ -28,6 +28,8 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
   const info=sourceInfo??inspected;
   const [busy,setBusy]=useState(autoLoad);
   const [error,setError]=useState("");
+  const nativeControls=editorMode||viewerMode;
+  const nativePlaying=useRef(false);
   const [playing,setPlaying]=useState(false);
   const [position,setPosition]=useState(0);
   const [duration,setDuration]=useState(0);
@@ -53,6 +55,7 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
   },[root,path,autoLoad,viewerMode,editorMode]);
   useEffect(()=>{
     if(!requested)return;
+    nativePlaying.current=false;
     setFrameReady(false);
     prioritizePlayback();
     if((viewerMode||editorMode)&&mode==="original"){
@@ -105,10 +108,16 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
     })();
     return cancel;
   },[root,path,requested,mode,revision,viewerMode,editorMode,hasSourceInfo,prioritizePlayback]);
+  // Native controls already maintain duration, position and playback state.
+  // Avoid React commits for those events as the first frames are decoded.
+  function playbackDuration(){
+    const value=video.current?.duration;
+    return value!==undefined&&Number.isFinite(value)?value:sourceDuration;
+  }
   function seek(seconds:number){
     rangePlaying.current=false;
-    const value=Math.max(0,Math.min(duration||info?.duration_seconds||0,seconds));
-    if(video.current){video.current.currentTime=value;current.current=value;setPosition(value);}
+    const value=Math.max(0,Math.min(playbackDuration(),seconds));
+    if(video.current){video.current.currentTime=value;current.current=value;if(!nativeControls)setPosition(value);}
   }
   useEffect(()=>{if(!Number.isFinite(startAt)||startAt<0)return;restore.current=startAt;current.current=startAt;if(video.current?.readyState&&video.current.readyState>=1)seek(startAt);},[startAt]);
   function stepFrame(direction:-1|1){
@@ -123,6 +132,7 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
   }
   function playbackFailure(code:number,detail=""){
     if(mode==="original"&&(code===3||code===4)&&!info?.hdr&&!fallbackAttempted.current){
+      if(nativeControls)setPlayIntent(nativePlaying.current);
       fallbackAttempted.current=true;setError("");setNotice("This video needs a compatible preview for playback here. Creating it now; the original stays unchanged.");setMode("proxy");return;
     }
     setError(`${mode==="proxy"?"The compatible preview could not play":"The original video could not play"} (media error ${code||"unknown"})${detail?`: ${detail}`:"."} ${info?.hdr?"HDR conversion is unavailable. ":""}Try the Windows player${mode==="original"&&!info?.hdr?" or Create compatible preview":""}.`);
@@ -145,23 +155,30 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
     else if(event.key==="ArrowLeft"||event.key==="ArrowRight"){event.preventDefault();seek(current.current+(event.key==="ArrowLeft"?-1:1)*(event.shiftKey?10:5));}
     else if((event.key===","||event.key===".")&&!viewerMode&&!editorMode){event.preventDefault();stepFrame(event.key===","?-1:1);}
     else if(event.key==="Home"){event.preventDefault();seek(0);}
-    else if(event.key==="End"){event.preventDefault();seek(duration);}
+    else if(event.key==="End"){event.preventDefault();seek(playbackDuration());}
   }
   return <section className="video-player" aria-label="Video playback" tabIndex={0} onKeyDown={keyboard}>
     {!src&&placeholder&&<button className="video-poster" disabled={busy} aria-label={requested?"Retry video preview":"Play selected video"} onClick={()=>requested?setRevision(v=>v+1):setRequested(true)}><img src={placeholder} alt="Selected video preview"/></button>}
     {!requested&&<button className="secondary-button" onClick={()=>setRequested(true)}>Play Live Photo / video</button>}
     {src&&<><video ref={bindVideo} src={src} poster={placeholder||assets?.filmstrip[0]?.image} autoPlay={playIntent} controls playsInline preload="metadata" aria-label="Selected video"
-      onLoadedMetadata={()=>{const element=video.current;if(!element)return;applySavedVideoVolume(element);if(Number.isFinite(element.duration))setDuration(element.duration);
+      onLoadedMetadata={()=>{const element=video.current;if(!element)return;applySavedVideoVolume(element);if(!nativeControls&&Number.isFinite(element.duration))setDuration(element.duration);
         // Assigning even zero initiates a seek and can flush frames on initial load.
         const target=Math.min(restore.current,element.duration||0);
         if(element.currentTime!==target)element.currentTime=target;
-        setPosition(element.currentTime);current.current=element.currentTime;
+        if(!nativeControls)setPosition(element.currentTime);
+        current.current=element.currentTime;
       }}
-      onDurationChange={()=>{if(video.current&&Number.isFinite(video.current.duration))setDuration(video.current.duration);}}
+      onDurationChange={()=>{if(!nativeControls&&video.current&&Number.isFinite(video.current.duration))setDuration(video.current.duration);}}
       onLoadedData={event=>{if(cachedPoster)setFrameReady(true);if(event.currentTarget.videoWidth===0&&event.currentTarget.videoHeight===0)playbackFailure(4,"The file loaded without a decodable video track");}}
       onTimeUpdate={event=>{monitorPlayback(event.currentTarget);if(video.current){current.current=video.current.currentTime;if(rangePlaying.current&&current.current>=(outMark?markSeconds(outMark):duration)){video.current.pause();video.current.currentTime=outMark?markSeconds(outMark):duration;current.current=video.current.currentTime;rangePlaying.current=false;}if(!viewerMode&&!editorMode)setPosition(current.current);}}}
       onSeeking={prioritizePlayback} onWaiting={prioritizePlayback}
-      onPlay={()=>{prioritizePlayback();setPlaying(true);setPlayIntent(true);}} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)} onVolumeChange={event=>saveVideoVolume(event.currentTarget.volume)}
+      onPlay={()=>{
+        prioritizePlayback();
+        if(nativeControls)nativePlaying.current=true;
+        else{setPlaying(true);setPlayIntent(true);}
+      }}
+      onPause={()=>{if(nativeControls)nativePlaying.current=false;else setPlaying(false);}}
+      onEnded={()=>{if(nativeControls)nativePlaying.current=false;else setPlaying(false);}} onVolumeChange={event=>saveVideoVolume(event.currentTarget.volume)}
       onError={event=>playbackFailure(event.currentTarget.error?.code||0,event.currentTarget.error?.message||"")}/>
       {!editorMode&&!viewerMode&&<><div className="video-transport">
         <button className="secondary-button" onClick={toggle}>{playing?"Pause":"Play"}</button>
@@ -191,8 +208,8 @@ export function VideoPlayer({root,path,onOpenExternal,selection,autoLoad=false,c
     {notice&&busy&&<p role="status">{notice}</p>}
     {assets?.warnings.map(warning=><p key={warning}>{warning}</p>)}
     {requested&&((editorMode||viewerMode)?<div className="editor-compatibility-actions">
-      <button className="secondary-button" disabled={busy||!!info?.hdr} onClick={()=>{setPlayIntent(playing);setMode("proxy");setRevision(v=>v+1);}}>{mode==="proxy"?"Rebuild compatible preview":"Compatibility view"}</button>
-      {mode==="proxy"&&<button className="secondary-button" onClick={()=>{setPlayIntent(playing);setMode("original");setRevision(v=>v+1);}}>Use original</button>}
+      <button className="secondary-button" disabled={busy||!!info?.hdr} onClick={()=>{setPlayIntent(nativePlaying.current);setMode("proxy");setRevision(v=>v+1);}}>{mode==="proxy"?"Rebuild compatible preview":"Compatibility view"}</button>
+      {mode==="proxy"&&<button className="secondary-button" onClick={()=>{setPlayIntent(nativePlaying.current);setMode("original");setRevision(v=>v+1);}}>Use original</button>}
     </div>:<SourceTools compact={compact} label="Playback options"><div className="video-transport">
       <button className="secondary-button" disabled={busy||!!info?.hdr} onClick={()=>{setPlayIntent(playing);setMode("proxy");setRevision(v=>v+1);}}>Create compatible preview</button>
       {mode==="proxy"&&<button className="secondary-button" onClick={()=>{setPlayIntent(playing);setMode("original");setRevision(v=>v+1);}}>Use original video</button>}

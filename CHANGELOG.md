@@ -1,5 +1,9 @@
 ## Unreleased — Content editing
 
+- Load saved projects when the Project menu opens during a direct edit. Keep lookup failures and migration warnings separate from save errors and let users retry the list.
+- Skip unchanged volume writes and redundant playback control updates during startup. Native controls use the current video duration for keyboard seeking.
+- Reuse unchanged library rows behind the viewer and skip scanning photos for map years when there are no GPS points.
+
 - Keep missing posters queued while 4K footage plays. Resume after pausing or leaving the player. Give the active edit priority over rendering the recent-project menu.
 - Give the player a brief recovery window after a dropped 4K frame. Let background photo and video analysis yield at model checkpoints while preserving cancellation and explicit searches.
 - Speed up full-file verification of large originals and cached previews with Windows SHA-256. Keep the portable implementation for small files, other platforms and unavailable providers.

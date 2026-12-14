@@ -51,21 +51,31 @@ function SequenceWorkspace({roots,workspaceId,initial,onBack}:{roots:string[];wo
     generation.current++;
     return ()=>{generation.current++;owner.current?.release();};
   },[workspaceId]);
-  // Adopting an initial project used to list and migrate saved projects twice.
+  // Listing projects also scans legacy saves. A direct edit only needs
+  // this work once the user asks for the Project menu.
+  const [menuRequested,setMenuRequested]=useState(false);
+  const [listState,setListState]=useState<"loading"|"ready"|"failed">("loading");
+  const [listNotice,setListNotice]=useState("");
+  const [listAttempt,retryList]=useState(0);
+  const listNeeded=loaded?menuRequested:!initial;
   useEffect(()=>{
-    if(initial&&!loaded)return;
+    if(!listNeeded)return;
     let active=true;
     queueMicrotask(()=>{
       if(!active)return;
       void workspaceProjects(workspaceId).then(rows=>{
         if(!active)return;
-        // The player and current edit take priority over the recent-project menu.
-        startTransition(()=>setRecent(rows.projects));
-        if(rows.warnings.length)setError(rows.warnings.join("\n"));
-      }).catch(e=>{if(active)setError(String(e));});
+        setRecent(rows.projects);
+        setListState("ready");
+        if(rows.warnings.length)setListNotice(rows.warnings.join("\n"));
+      }).catch(e=>{
+        if(!active)return;
+        setListState("failed");
+        setListNotice(String(e));
+      });
     });
     return ()=>{active=false;};
-  },[workspaceId,initial,loaded]);
+  },[workspaceId,loaded,listNeeded,listAttempt]);
   useEffect(()=>session?.subscribe(()=>refresh(n=>n+1)),[session]);
   useEffect(()=>{if(initial){const token=generation.current;adopt(initial,()=>token===generation.current);}},[initial,workspaceId]);
   async function run(task:(current:()=>boolean)=>Promise<void>,flush=true){
@@ -73,7 +83,10 @@ function SequenceWorkspace({roots,workspaceId,initial,onBack}:{roots:string[];wo
     try{await trackProjectWork(async()=>{if(flush){await owner.current?.flush();await proposalFlush.current?.();}if(current())await task(current);});}catch(e){if(current())setError(String(e));}finally{working.current=false;if(current())setBusy(false);}
   }
   function adopt(value:LoadedSequence,current:()=>boolean){
-    if(!current())return;owner.current?.release();const next=new SequenceSession(root,value,workspaceId);owner.current=next;setSession(next);setLoaded(value);setProposalPresent(!!value.transition_proposal);setPrevious(null);setPreviousId("");setPlayhead(0);
+    if(!current())return;owner.current?.release();const next=new SequenceSession(root,value,workspaceId);owner.current=next;setSession(next);setLoaded(value);
+    if(project?.id!==value.project.id)setMenuRequested(false);
+    setListState("loading");setListNotice("");setRecent([]);
+    setProposalPresent(!!value.transition_proposal);setPrevious(null);setPreviousId("");setPlayhead(0);
     const nextClip=value.project.clips.find(c=>c.id===selectedClip)||value.project.clips[0];
     setSelected(nextClip?.asset_id||value.project.assets[0].id);setSelectedClip(nextClip?.id||"");
   }
@@ -84,16 +97,21 @@ function SequenceWorkspace({roots,workspaceId,initial,onBack}:{roots:string[];wo
   const rootsKey=JSON.stringify(roots);
   useEffect(()=>{stopPreview.current?.();},[rootsKey]);
   const asset=project?.assets.find(a=>a.id===selected),source=loaded?.sources.find(s=>s.asset_id===selected);
+  const savedProjects=listNeeded&&(
+    listState==="loading"?<span role="status">Loading saved projects…</span>:
+    listState==="failed"?<button className="secondary-button" onClick={()=>{setListState("loading");setListNotice("");retryList(n=>n+1);}}>Retry saved projects</button>:
+    !!recent.length&&<label>Saved projects<select aria-label="Saved editing projects" disabled={busy||proposalBusy} value="" onChange={e=>{const id=e.target.value;if(id)void run(async current=>adopt(await workspaceProject(workspaceId,{type:"load",id}),current));}}><option value="">Choose a project…</option>{recent.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select></label>
+  );
   return <section ref={host} aria-label="Video editing project" className="sequence-workspace" data-ready={!!project} style={{"--editor-timeline-height":timelineHeight===undefined?undefined:`${timelineHeight}px`} as CSSProperties}>
     {project&&session&&loaded?<SequenceOutput key={`output:${project.id}`} session={session} loaded={loaded} disabled={busy||proposalBusy} proposalPresent={proposalPresent} host={host} previewState={previewState} onPreviewState={setPreviewState} stopRef={stopPreview} onInvalidDraft={input=>{setInspectorOpen(true);setInspectorTab(input.closest('[data-inspector-panel="titles"]')?"titles":input.closest('[data-inspector-panel="canvas"]')?"canvas":"clip");}}>{({settings,previewControls,exportControl,notices:outputNotices,feedback:outputFeedback,previewCrossfades,exportCrossfades,canPreviewCrossfades,canExportCrossfades})=><>
       <header className="editor-project-bar"><h1 className="visually-hidden">Video editor</h1>
         {onBack&&<button className="icon-button" onClick={onBack} aria-label="Back to Library" title="Back to Library"><ArrowLeft size={18}/></button>}
         <div className="editor-project-identity"><span className="eyebrow">CREATE & EDIT</span><label>Project name<input type="text" aria-label="Video project name" disabled={busy||proposalBusy||proposalView} maxLength={200} value={project.title} onChange={e=>{try{session.commit({...project,title:e.target.value});setError("");}catch(cause){setError(String(cause));}}}/></label>
         <p className="results-note" role="status">{session.status==="saved"?"All project changes saved locally.":session.status==="saving"?"Saving project changes…":"Project changes need attention."}</p></div>
-        <EditorProjectMenu key={project.id}>    <details className="project-file-actions" open={!project}><summary>{project?"Switch or create project":"Open a video project"}</summary><div className="video-transport">
+        <EditorProjectMenu key={project.id} onOpen={()=>setMenuRequested(true)}>    <details className="project-file-actions" open={!project}><summary>{project?"Switch or create project":"Open a video project"}</summary><div className="video-transport">
       <button className="primary-button" disabled={busy||!roots.length} onClick={()=>void run(async current=>{const paths=await chooseMedia(current);if(paths.length)adopt(await workspaceProject(workspaceId,{type:"create",paths}),current);})}>New video project…</button>
       <button className="secondary-button" disabled={busy||proposalBusy} onClick={()=>void run(async current=>{const path=await open({multiple:false,filters:[{name:"Open-Photo video project",extensions:["json"]}]});if(typeof path==="string"&&current()){adopt(await workspaceProject(workspaceId,{type:"import",path}),current);if(current())setMessage("Opened a new project copy. Existing drafts remain unchanged; this copy belongs to the current workspace.");}})}>Open project file…</button>
-      {!!recent.length&&<label>Saved projects<select aria-label="Saved editing projects" disabled={busy||proposalBusy} value="" onChange={e=>{const id=e.target.value;if(id)void run(async current=>adopt(await workspaceProject(workspaceId,{type:"load",id}),current));}}><option value="">Choose a project…</option>{recent.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select></label>}
+      {savedProjects}
     </div></details><div className="video-transport"><button className="secondary-button" disabled={busy||proposalBusy} onClick={()=>void run(async current=>{const destination=await save({defaultPath:exportFilename(project.title).replace(/\.edited\.mp4$/,".openphoto-sequence.json"),filters:[{name:"Video project",extensions:["json"]}]});if(destination&&current()){await invoke("write_video_sequence_copy",{project:owner.current!.history.present,destination});if(current())setMessage("Project copy saved. Source media are referenced and remain unchanged.");}})}>Save project copy…</button>
         </div>
 
@@ -111,6 +129,7 @@ function SequenceWorkspace({roots,workspaceId,initial,onBack}:{roots:string[];wo
       </header>
       <div className="editor-feedback">{outputFeedback}
     {busy&&<p className="results-note" role="status">Verifying media and saving the project…</p>}
+    {listNotice&&<ErrorNotice title={listState==="failed"?"Saved projects could not load":"Some saved projects need attention"} error={listNotice}/>}
     {(error||session?.error)&&<ErrorNotice title="The project needs attention" error={error||session?.error}>{session?.error&&<>
       <button className="secondary-button" disabled={busy||proposalBusy} onClick={()=>{setError("");session.retry();}}>Retry project save</button>
       <button className="secondary-button" disabled={busy||proposalBusy} onClick={()=>void run(async current=>{const destination=await save({defaultPath:"unsaved-video-sequence.json"});if(destination&&current()){await invoke("write_video_sequence_copy",{project:session.history.present,destination});if(current())setMessage("Unsaved project copy saved.");}},false)}>Save unsaved project copy…</button>
@@ -148,9 +167,10 @@ function SequenceWorkspace({roots,workspaceId,initial,onBack}:{roots:string[];wo
     </>}</SequenceOutput>:<div className="editor-empty"><span className="eyebrow">CREATE & EDIT</span><h1>Video editor</h1><p>Import videos and photos to arrange one continuous project.</p>{onBack&&<button className="secondary-button" onClick={onBack}>Back to Library</button>}    <details className="project-file-actions" open={!project}><summary>{project?"Switch or create project":"Open a video project"}</summary><div className="video-transport">
       <button className="primary-button" disabled={busy||!roots.length} onClick={()=>void run(async current=>{const paths=await chooseMedia(current);if(paths.length)adopt(await workspaceProject(workspaceId,{type:"create",paths}),current);})}>New video project…</button>
       <button className="secondary-button" disabled={busy||proposalBusy} onClick={()=>void run(async current=>{const path=await open({multiple:false,filters:[{name:"Open-Photo video project",extensions:["json"]}]});if(typeof path==="string"&&current()){adopt(await workspaceProject(workspaceId,{type:"import",path}),current);if(current())setMessage("Opened a new project copy. Existing drafts remain unchanged; this copy belongs to the current workspace.");}})}>Open project file…</button>
-      {!!recent.length&&<label>Saved projects<select aria-label="Saved editing projects" disabled={busy||proposalBusy} value="" onChange={e=>{const id=e.target.value;if(id)void run(async current=>adopt(await workspaceProject(workspaceId,{type:"load",id}),current));}}><option value="">Choose a project…</option>{recent.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select></label>}
+      {savedProjects}
     </div></details>
     {busy&&<p className="results-note" role="status">Verifying media and saving the project…</p>}
+    {listNotice&&<ErrorNotice title={listState==="failed"?"Saved projects could not load":"Some saved projects need attention"} error={listNotice}/>}
     {(error||session?.error)&&<ErrorNotice title="The project needs attention" error={error||session?.error}>{session?.error&&<>
       <button className="secondary-button" disabled={busy||proposalBusy} onClick={()=>{setError("");session.retry();}}>Retry project save</button>
       <button className="secondary-button" disabled={busy||proposalBusy} onClick={()=>void run(async current=>{const destination=await save({defaultPath:"unsaved-video-sequence.json"});if(destination&&current()){await invoke("write_video_sequence_copy",{project:session.history.present,destination});if(current())setMessage("Unsaved project copy saved.");}},false)}>Save unsaved project copy…</button>

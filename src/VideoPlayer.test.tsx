@@ -321,3 +321,31 @@ it("keeps metadata preload and responds to one UHD drop with a bounded recovery"
   drops++;tick();drops++;tick();
   expect(calls()).toBe(3);
 });
+
+it("uses the live media duration for keyboard seeks without updating native transport props on play",async()=>{
+  render(<VideoPlayer autoLoad editorMode root="library" path="movie.mp4" onOpenExternal={()=>{}}/>);
+  const video=await screen.findByLabelText("Selected video") as HTMLVideoElement;
+  Object.defineProperty(video,"duration",{value:3600,configurable:true});
+  fireEvent.loadedMetadata(video);
+  fireEvent.play(video);
+  expect(video.autoplay).toBe(false);
+  fireEvent.keyDown(video,{key:"End"});
+  expect(video.currentTime).toBe(3600);
+  Object.defineProperty(video,"duration",{value:7200});
+  fireEvent.durationChange(video);fireEvent.keyDown(video,{key:"End"});
+  expect(video.currentTime).toBe(7200);
+  fireEvent.keyDown(video,{key:"Home"});
+  expect(video.currentTime).toBe(0);
+});
+it.each([true,false])("preserves native playback intent when switching previews, playing=%s",async playing=>{
+  const fallback=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(cmd,args)=>cmd==="video_preview_status"?
+    {state:"complete",result:{source:"compat.mp4",proxy:true,info,filmstrip:[],warnings:[]}}:fallback(cmd,args));
+  render(<VideoPlayer autoLoad editorMode root="library" path="movie.mp4" onOpenExternal={()=>{}}/>);
+  const video=await screen.findByLabelText("Selected video");
+  fireEvent.play(video);
+  if(!playing)fireEvent.pause(video);
+  fireEvent.click(screen.getByRole("button",{name:"Compatibility view"}));
+  await waitFor(()=>expect((screen.getByLabelText("Selected video") as HTMLVideoElement).src).toBe("asset:compat.mp4"));
+  expect((screen.getByLabelText("Selected video") as HTMLVideoElement).autoplay).toBe(playing);
+});

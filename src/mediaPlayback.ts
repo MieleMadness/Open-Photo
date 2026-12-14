@@ -14,6 +14,9 @@ export function savedVideoVolume(){
 export function saveVideoVolume(value:number){
   if(!Number.isFinite(value))return;
   const next=Math.max(0,Math.min(1,value));
+  // Restoring a volume, synchronizing a second player and toggling mute
+  // also emit volumechange. Only an actual level change needs persistence.
+  if(next===savedVideoVolume())return;
   saveSetting(volumeKey,String(next));
   window.dispatchEvent(new CustomEvent<number>(volumeEvent,{detail:next}));
 }

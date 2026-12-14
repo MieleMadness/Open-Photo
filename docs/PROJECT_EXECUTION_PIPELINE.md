@@ -1,5 +1,19 @@
 # Open Photo project execution pipeline
 
+## December 13, 2026 · Direct edit startup under CPU load
+
+The player leaves transport state to native controls when no separate scrubber is displayed. Keyboard seeks read the current duration. Actual volume changes still synchronize across players. Opening a project skips the saved-project scan until the menu opens. An empty chooser still lists projects immediately. Library rows are memoized by the visible range, current data, selection and playback state. Empty map results require no photo scan.
+
+The comparison used production frontend builds in headless Edge, a simulated desktop bridge, real playback priority signals, a 50,000-item fixture, a six-minute generated 3840 × 2160 H.264 file at 30 fps and native 24 MP CPU inference. All starts used the same cached poster and verified source metadata in the fixture. The comparison baseline was Open Photo 07603be59.
+
+Before the library changes, a separate comparison showed how much timings can vary. Median first frame was 296.5 ms for the intermediate build and 257 ms previously. The intermediate build lost 3 of 5,398 frames over three minutes with no stalls and a 137 ms seek to 5:30. The losses occurred at 8.83, 71.90 and 135.27 seconds. No long browser tasks coincided with those three losses.
+
+Four cached starts per build, interleaved with the previous build first, measured 408, 767, 809 and 479 ms previously (median 623 ms) and 417, 558, 363 and 876 ms after the change (median 487.5 ms). The updated frontend dropped zero of 530 frames versus one of 526 before. Each old start queried saved projects and wrote settings on mute. Each updated start issued neither request, then listed saved projects on opening Project. The browser still reported an initial main-thread task of 85–136 ms on the updated build, compared with 92–133 ms before. These small samples include variable CPU load and exclude native project verification.
+
+The final three-minute run lost 5 of 5,391 frames without a playback stall. First display took 917 ms. The first loss was at 0.57 seconds, with two more by 22.20 seconds. The last two occurred at 90.17 and 153.13 seconds. The browser reported a 107 ms task at open and no long tasks at the later losses. A seek to 5:30 returned a frame in 104 ms with one expected wait. No more frames were lost during the next 12 seconds (5 of 5,757 total). Timeline jobs resumed on pause and index totals refreshed on exit. Investigate the intermittent first display delay and recurring losses with installed decoder diagnostics. The timing pattern alone does not identify their cause.
+
+Focused verification covered 30 player tests, seven media playback tests, 45 sequence editor tests and 50 library, search and map tests. TypeScript and the production build passed. The existing bundle-size warning remains. Installed camera footage, hardware decoding, native worker integration in Offline and sustained resource limits remain open.
+
 ## December 13, 2026 · Full verification and 4K playback
 
 On Windows, source versions and video project fingerprints now stream SHA-256 through the system provider for inputs of at least 256 KiB. If initialization is unavailable, use the same portable algorithm as before. An update or finish failure rejects the read. Tests compared the digest across the threshold and uneven chunks. The size limits, cancellation points, existing identity checks and full content reads remain in place.

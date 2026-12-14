@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useState} from "react";
+import {useCallback,useEffect,useMemo,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {flushSettings} from "./userData";
 import {mediaIdentity,parseSearch,rankSearch,projectLiveEvidence,type SearchEvidence,type SearchMedia} from "./unifiedSearch";
@@ -29,6 +29,7 @@ export function useUnifiedSearch({photos,root,workspace,query,tags,ratings,aiEna
   const displayQuery=query.trim()?current?.query||"":"",displayParsed=useMemo(()=>parseSearch(displayQuery),[displayQuery]);
   const results=useMemo(()=>displayQuery?rankSearch(photos||[],root,displayParsed,tags,ratings,current?.evidence||[]):[],[photos,root,displayQuery,displayParsed,tags,ratings,current]);
   const byId=useMemo(()=>new Map(results.map(result=>[result.media_id,result])),[results]);
+  const match=useCallback((photo:SearchMedia)=>byId.get(mediaIdentity(photo.libraryRoot||root,photo.path)),[byId,root]);
   const busy=!!query.trim()&&!parsed.error&&!!photos&&(pending||!current||current.query!==query||current.refresh!==refresh||current.indexing!==indexing);
-  return {parsed,results,active:!!query.trim(),showingMatches:!!displayQuery,busy,warnings:current?.warnings||[],match:(photo:SearchMedia)=>byId.get(mediaIdentity(photo.libraryRoot||root,photo.path)),submit:()=>setSubmitted(previous=>({query,context,nonce:(previous?.nonce||0)+1}))};
+  return {parsed,results,active:!!query.trim(),showingMatches:!!displayQuery,busy,warnings:current?.warnings||[],match,submit:()=>setSubmitted(previous=>({query,context,nonce:(previous?.nonce||0)+1}))};
 }

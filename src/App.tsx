@@ -383,7 +383,7 @@ export default function App() {
     if(remaining.length)void syncFolders(remaining,true);else setBusy(false);
   }
   useEffect(()=>{
-    if(view!=="map"||!result){setGeoPoints([]);return;}
+    if(view!=="map"||!result){setGeoPoints(current=>current.length?[]:current);return;}
     let active=true;
     setGeoBusy(true);
     void readMetadataBatches((result.photos).filter(photo=>["jpg","jpeg","tif","tiff","heic","heif","mov","mp4"].includes(photo.extension)),root,1000,
@@ -572,10 +572,8 @@ export default function App() {
   const rowHeight = Math.max(tileSize, (gridWidth - 48) / columns - gridGap) + TILE_CAPTION_HEIGHT + TILE_ROW_GAP;
   const rowCount = Math.ceil(visible.length / columns);
   const {start:windowStart,end:windowEnd}=virtualRows(rowCount,rowHeight,scrollTop,gridHeight,2,6);
-  const windowPhotos = visible.slice(windowStart * columns, windowEnd * columns);
   const listRowHeight = 64;
   const {start:listStart,end:listEnd}=virtualRows(visible.length,listRowHeight,scrollTop,gridHeight,3,8);
-  const listPhotos = visible.slice(listStart,listEnd);
   useEffect(()=>{
     if(!selected)return;
     const handle=(event:KeyboardEvent)=>{
@@ -590,7 +588,6 @@ export default function App() {
     window.addEventListener("keydown",handle);
     return ()=>window.removeEventListener("keydown",handle);
   },[selected,visible,selectedIndex]);
-  const toggleSelection = (path: string) => setSelection(old => old.includes(path) ? old.filter(p => p !== path) : [...old, path]);
   const applyTags = async () => {
     if (tagWriting.current || !root || !selection.length || !tagText.trim()) return;
     const tags = uniqueTags(tagText);
@@ -632,6 +629,19 @@ export default function App() {
   }
   const selectedExtension = selected?.extension.toLowerCase() ?? "";
   const videoViewerOpen=!!selected&&(livePlaying||["mov","mp4","m4v","avi","mkv","webm"].includes(selectedExtension));
+  // A viewer action (including opening Edit) should not rebuild unchanged
+  // thumbnail rows behind the dialog. A changed range or hover policy still does.
+  const {match,showingMatches}=discovery;
+  const libraryRows=useMemo(()=>{
+    if(view!=="library"||!result)return null;
+    const toggleSelection = (path: string) => setSelection(old => old.includes(path) ? old.filter(p => p !== path) : [...old, path]);
+    const windowPhotos = visible.slice(windowStart * columns, windowEnd * columns);
+    const listPhotos = visible.slice(listStart,listEnd);
+    return photoView === "grid" ? <div style={{height:rowCount*rowHeight,position:"relative"}}><div className="virtual-rows" style={{position:"absolute",top:windowStart*rowHeight,left:24,right:24,display:"grid",gridTemplateColumns:`repeat(${columns},minmax(0,1fr))`,gridAutoRows:rowHeight,gap:0}}>
+                {windowPhotos.map(p=><div className="tile-cell" key={p.path}><button className={selectedPathsSet.has(p.path) ? "photo-tile is-selected" : "photo-tile"} onClick={e=>e.ctrlKey||e.metaKey ? toggleSelection(p.path):setSelected(p)}><PhotoThumb grid root={p.libraryRoot||root} photo={p} maxEdge={Math.max(360,tileSize*2)} hoverDisabled={videoViewerOpen} hoverVideoPath={["mov","mp4","m4v","avi","mkv","webm"].includes(p.extension.toLowerCase())?p.path:liveVideoByImage.get(p.path)?.path}/><span className="tile-caption"><span className="tile-name" title={p.name}>{p.name}</span><span className="tile-meta" title={showingMatches?match(p)?.reasons.map(reason=>reason.label).join(" · "):undefined}>{["mov","mp4","m4v","avi","mkv","webm"].includes(p.extension.toLowerCase())?"Video":liveVideoByImage.has(p.path)?"Live image":"Image"}{photoRatings[p.path]?` · ${photoRatings[p.path]} stars`:""}</span></span></button><input type="checkbox" aria-label={`Select ${p.name}`} checked={selectedPathsSet.has(p.path)} onChange={()=>toggleSelection(p.path)}/></div>)}
+              </div></div> : <div className="virtual-list-spacer" style={{height:visible.length*listRowHeight,position:"relative"}}><div style={{position:"absolute",top:listStart*listRowHeight,left:0,right:0}}>{listPhotos.map(p=><div key={p.path} className="selectable-row"><input type="checkbox" aria-label={`Select ${p.name}`} checked={selectedPathsSet.has(p.path)} onChange={()=>toggleSelection(p.path)}/><button className="file-row" onClick={()=>setSelected(p)}><div className="file-avatar"><PhotoThumb grid root={p.libraryRoot||root} photo={p} maxEdge={96}/></div><div className="file-name"><strong>{p.name}</strong><small>{p.extension.toUpperCase()} · {formatBytes(p.bytes)}{` · ${["mov","mp4","m4v","avi","mkv","webm"].includes(p.extension.toLowerCase())?"Video":liveVideoByImage.has(p.path)?"Live image":"Image"}`}{showingMatches?` · ${match(p)?.reasons[0]?.label||"Matches filters"}`:""}</small></div><ChevronRight size={16}/></button></div>)}</div></div>;
+  },[view,result,visible,windowStart,windowEnd,listStart,listEnd,columns,rowHeight,rowCount,listRowHeight,
+     photoView,selectedPathsSet,root,tileSize,videoViewerOpen,liveVideoByImage,photoRatings,match,showingMatches]);
   // Keep the same hold across the direct viewer-to-editor handoff, until the
   // grid has unsubscribed. Otherwise up to three hidden jobs start on Edit.
   const gridCovered=videoViewerOpen||view==="editor";
@@ -693,9 +703,7 @@ export default function App() {
 
             {discovery.active&&<SearchStatus busy={discovery.busy} readingTags={tagIndexBusy} tagError={tagIndexError} error={discovery.parsed.error} warnings={discovery.warnings} count={visible.length}/>}
             {!busy && result && <><div className="library-grid-bar"><span>{visible.length.toLocaleString()} items{discovery.busy?" · Updating…":""}</span>              {photoView === "grid" && <div className="zoom-control"><ZoomOut size={17}/><input aria-label="Thumbnail size" type="range" min="110" max="300" step="10" value={tileSize} onChange={e=>setTileSize(Number(e.target.value))}/><ZoomIn size={17}/><span>{tileSize}px</span></div>}</div><div className={photoView === "grid" ? "photo-grid virtual-photo-grid" : "file-list"} onScroll={handleLibraryScroll} ref={setGridHost} style={photoView === "grid" ? { display:"block", padding:0, "--tile-caption-height":`${TILE_CAPTION_HEIGHT}px`, "--tile-gap-y":`${TILE_ROW_GAP}px` } as CSSProperties : undefined}>
-              {photoView === "grid" ? <div style={{height:rowCount*rowHeight,position:"relative"}}><div className="virtual-rows" style={{position:"absolute",top:windowStart*rowHeight,left:24,right:24,display:"grid",gridTemplateColumns:`repeat(${columns},minmax(0,1fr))`,gridAutoRows:rowHeight,gap:0}}>
-                {windowPhotos.map(p=><div className="tile-cell" key={p.path}><button className={selectedPathsSet.has(p.path) ? "photo-tile is-selected" : "photo-tile"} onClick={e=>e.ctrlKey||e.metaKey ? toggleSelection(p.path):setSelected(p)}><PhotoThumb grid root={p.libraryRoot||root} photo={p} maxEdge={Math.max(360,tileSize*2)} hoverDisabled={videoViewerOpen} hoverVideoPath={["mov","mp4","m4v","avi","mkv","webm"].includes(p.extension.toLowerCase())?p.path:liveVideoByImage.get(p.path)?.path}/><span className="tile-caption"><span className="tile-name" title={p.name}>{p.name}</span><span className="tile-meta" title={discovery.showingMatches?discovery.match(p)?.reasons.map(reason=>reason.label).join(" · "):undefined}>{["mov","mp4","m4v","avi","mkv","webm"].includes(p.extension.toLowerCase())?"Video":liveVideoByImage.has(p.path)?"Live image":"Image"}{photoRatings[p.path]?` · ${photoRatings[p.path]} stars`:""}</span></span></button><input type="checkbox" aria-label={`Select ${p.name}`} checked={selectedPathsSet.has(p.path)} onChange={()=>toggleSelection(p.path)}/></div>)}
-              </div></div> : <div className="virtual-list-spacer" style={{height:visible.length*listRowHeight,position:"relative"}}><div style={{position:"absolute",top:listStart*listRowHeight,left:0,right:0}}>{listPhotos.map(p=><div key={p.path} className="selectable-row"><input type="checkbox" aria-label={`Select ${p.name}`} checked={selectedPathsSet.has(p.path)} onChange={()=>toggleSelection(p.path)}/><button className="file-row" onClick={()=>setSelected(p)}><div className="file-avatar"><PhotoThumb grid root={p.libraryRoot||root} photo={p} maxEdge={96}/></div><div className="file-name"><strong>{p.name}</strong><small>{p.extension.toUpperCase()} · {formatBytes(p.bytes)}{` · ${["mov","mp4","m4v","avi","mkv","webm"].includes(p.extension.toLowerCase())?"Video":liveVideoByImage.has(p.path)?"Live image":"Image"}`}{discovery.showingMatches?` · ${discovery.match(p)?.reasons[0]?.label||"Matches filters"}`:""}</small></div><ChevronRight size={16}/></button></div>)}</div></div>}
+              {libraryRows}
             </div>{visible.length === 0 && !discovery.busy && <div className="empty"><h3>{result.photos.length?"No matching media":"No saved media yet"}</h3><p>{result.photos.length?"Try another search or clear the active filters.":"Use Sync to read files in your folders."}</p>{result.photos.length>0&&<button className="secondary-button" onClick={clearLibraryFilters}>Clear filters</button>}</div>}</>}
           </section>
         </>}

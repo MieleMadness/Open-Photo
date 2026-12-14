@@ -159,9 +159,36 @@ it("keeps proposal rendering gated and preserves unsupported records on load fai
   editor(loaded);await screen.findByText(/Unsupported or inconsistent transition draft/);expect(screen.queryByRole("button",{name:"Preview crossfades"})).toBeNull();expect(vi.mocked(invoke).mock.calls.filter(([command,args])=>command==="edit_workspace_video_transitions"&&(args as {action:{type:string}}).action.type!=="load")).toHaveLength(0);
 });
 
-it("requests the saved project list once when opening a source directly",async()=>{
+it("waits for the Project menu before listing legacy and saved edits",async()=>{
   render(<StrictMode><VideoSequences roots={["/library"]} workspaceId="workspace" initial={value()}/></StrictMode>);
   await screen.findByDisplayValue("My edit");
   await act(async()=>{});
-  expect(vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==="workspace_video_projects")).toHaveLength(1);
+  const calls=()=>vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==="workspace_video_projects");
+  expect(calls()).toHaveLength(0);
+  const menu=screen.getByText("Project");
+  fireEvent.click(menu);
+  await screen.findByLabelText("Saved editing projects");
+  fireEvent.click(menu);fireEvent.click(menu);
+  await act(async()=>{});
+  expect(calls()).toHaveLength(1);
+});
+
+it("can retry a failed saved-project lookup without losing the edit or its migration warnings",async()=>{
+  const fallback=vi.mocked(invoke).getMockImplementation()!;
+  let attempts=0;
+  vi.mocked(invoke).mockImplementation(async(cmd,args)=>{
+    if(cmd!=="workspace_video_projects")return fallback(cmd,args);
+    if(++attempts===1)throw Error("Unavailable library");
+    return {projects:[{id:"b",title:"Second edit"}],warnings:["Legacy source unavailable"]};
+  });
+  editor(value());
+  await screen.findByDisplayValue("My edit");
+  fireEvent.click(screen.getByText("Project"));
+  await screen.findByText(/Unavailable library/);
+  fireEvent.click(screen.getByText("Switch or create project"));
+  fireEvent.click(await screen.findByText("Retry saved projects"));
+  await screen.findByText("Legacy source unavailable");
+  expect(screen.getByText("Second edit")).toBeTruthy();
+  expect(screen.getByDisplayValue("My edit")).toBeTruthy();
+  expect(attempts).toBe(2);
 });
