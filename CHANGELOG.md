@@ -1,5 +1,7 @@
 ## Unreleased — Content editing
 
+- Speed up direct video edits in workspaces with many saved drafts. Match candidates by source hash, verify the saved project and file size, and skip reading completed migrations.
+
 - Load saved projects when the Project menu opens during a direct edit. Keep lookup failures and migration warnings separate from save errors and let users retry the list.
 - Skip unchanged volume writes and redundant playback control updates during startup. Native controls use the current video duration for keyboard seeking.
 - Reuse unchanged library rows behind the viewer and skip scanning photos for map years when there are no GPS points.

@@ -54,6 +54,14 @@ pub struct ProjectList {
     warnings: Vec<String>,
 }
 
+// Keep the SQL identical for index construction and lookup. Invalid documents
+// remain available for recovery without blocking unrelated source opens.
+// Versions 2 and 3 share the assets array. Version 1 used a single asset.
+const SINGLE_SOURCE_HASH: &str = "CASE WHEN json_valid(data) THEN
+    CASE WHEN json_extract(data,'$.schema_version')=1 THEN json_extract(data,'$.asset.sha256')
+         WHEN json_array_length(data,'$.assets')=1 THEN json_extract(data,'$.assets[0].sha256')
+    END END";
+
 fn initialize(db: &Connection) -> Result<(), String> {
     video_sequence::initialize(db)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS workspace_video_projects(workspace TEXT NOT NULL,id TEXT NOT NULL,title TEXT NOT NULL,revision INTEGER NOT NULL,data TEXT NOT NULL,bindings TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(workspace,id));
@@ -62,7 +70,12 @@ fn initialize(db: &Connection) -> Result<(), String> {
       CREATE TRIGGER IF NOT EXISTS workspace_video_backup BEFORE UPDATE ON workspace_video_projects BEGIN
         INSERT INTO workspace_video_history(workspace,project_id,revision,data,bindings,saved_at) VALUES(old.workspace,old.id,old.revision,old.data,old.bindings,old.updated);
         DELETE FROM workspace_video_history WHERE workspace=old.workspace AND project_id=old.id AND id NOT IN (SELECT id FROM workspace_video_history WHERE workspace=old.workspace AND project_id=old.id ORDER BY id DESC LIMIT 20);
-      END;").map_err(|e| e.to_string())
+      END;").map_err(|e| e.to_string())?;
+    db.execute_batch(&format!(
+        "CREATE INDEX IF NOT EXISTS workspace_video_single_source
+         ON workspace_video_projects(workspace, {SINGLE_SOURCE_HASH}, updated)"
+    ))
+    .map_err(|e| e.to_string())
 }
 fn database() -> Result<Connection, String> {
     let db = video_project::database()?;
@@ -297,6 +310,34 @@ fn new_record() -> Record {
         bindings: Bindings::new(),
     }
 }
+fn matching_project(
+    db: &Connection,
+    workspace: &str,
+    asset: &crate::sequence_media::Asset,
+) -> Result<Option<Record>, String> {
+    let mut query = db
+        .prepare(&format!(
+            "SELECT id FROM workspace_video_projects
+             WHERE workspace=?1 AND {SINGLE_SOURCE_HASH}=?2
+             ORDER BY updated DESC,rowid DESC"
+        ))
+        .map_err(|e| e.to_string())?;
+    let ids = query
+        .query_map(params![workspace, asset.sha256], |row| row.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
+    for id in ids {
+        // The index only narrows the candidates. Always parse and validate the
+        // stored project, then compare both identity fields before relinking.
+        let record = read(db, workspace, &id.map_err(|e| e.to_string())?)?;
+        if let [saved] = record.project.assets.as_slice() {
+            if saved.sha256 == asset.sha256 && saved.bytes == asset.bytes {
+                return Ok(Some(record));
+            }
+        }
+    }
+    Ok(None)
+}
+
 fn open_source(
     db: &Connection,
     engine: &Path,
@@ -307,19 +348,8 @@ fn open_source(
     let mut fresh = new_record();
     let opening = add_media(engine, roots, &mut fresh, &[path.into()], true)?;
     let asset = &fresh.project.assets[0];
-    let mut q=db.prepare("SELECT id FROM workspace_video_projects WHERE workspace=?1 ORDER BY updated DESC,rowid DESC").map_err(|e|e.to_string())?;
-    let rows = q
-        .query_map([workspace], |r| r.get::<_, String>(0))
-        .map_err(|e| e.to_string())?;
-    for row in rows {
-        let mut existing = read(db, workspace, &row.map_err(|e| e.to_string())?)?;
-        if existing.project.assets.len() != 1 {
-            continue;
-        }
+    if let Some(mut existing) = matching_project(db, workspace, asset)? {
         let saved = &mut existing.project.assets[0];
-        if saved.sha256 != asset.sha256 || saved.bytes != asset.bytes {
-            continue;
-        }
         let root = fresh.bindings.get(&asset.id).unwrap();
         if saved.relative_path != asset.relative_path
             || existing.bindings.get(&saved.id) != Some(root)
@@ -478,11 +508,16 @@ fn migrate_legacy(
     for (kind, table) in [("single", "projects"), ("sequence", "video_sequences")] {
         let mut query = tx
             .prepare(&format!(
-                "SELECT id,root,data FROM {table} ORDER BY updated,rowid"
+                "SELECT old.id,old.root,old.data FROM {table} AS old
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM workspace_video_migrations AS m
+                     WHERE m.workspace=?1 AND m.kind=?2 AND m.legacy_id=old.id
+                 )
+                 ORDER BY old.updated,old.rowid"
             ))
             .map_err(|e| e.to_string())?;
         let rows = query
-            .query_map([], |r| {
+            .query_map(params![workspace, kind], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -493,10 +528,6 @@ fn migrate_legacy(
         for row in rows {
             let (legacy_id, root, data) = row.map_err(|e| e.to_string())?;
             if registered_root(roots, &root).is_err() {
-                continue;
-            }
-            let migrated:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM workspace_video_migrations WHERE workspace=?1 AND kind=?2 AND legacy_id=?3)",params![workspace,kind,legacy_id],|r|r.get(0)).map_err(|e|e.to_string())?;
-            if migrated {
                 continue;
             }
             let mut project = match video_sequence::parse(data.as_bytes()) {
@@ -981,6 +1012,7 @@ fn recover(
 mod tests {
     use super::*;
     include!("phase_j_workspace_admission_tests.rs");
+    include!("video_source_lookup_tests.rs");
 
     #[cfg(windows)]
     #[test]

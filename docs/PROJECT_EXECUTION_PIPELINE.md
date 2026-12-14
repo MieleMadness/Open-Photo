@@ -1,5 +1,24 @@
 # Open Photo project execution pipeline
 
+## December 13, 2026 · Source lookup and playback control
+
+A direct edit still checks for pending legacy drafts. SQLite now filters completed migrations by workspace, type and legacy ID before fetching documents or resolving their folders. The Project menu separately loads the saved-project list. A SQLite expression index identifies possible single-source projects by workspace and source hash across v1, v2 and v3. Candidates retain descending update and row order. The native reader still verifies the source, parses each matching project and its bindings, and checks the saved size and hash. Unrelated malformed JSON stays in place.
+
+Run the ignored saved_project_lookup_profile on generated in-memory data. With the matching draft last in the previous scan order, scanning 5,000 projects took 2.323 s in Windows debug. Initial index creation took 31.23 ms. The mean of 100 indexed lookups was 0.504 ms. These numbers exclude reading video bytes, opening a disk database and displaying frames.
+
+Run reopen_large_video_workspace_profile with OPENPHOTO_TEST_VIDEO_DIR pointing to the generated motion.mp4 folder. With a separate CPU model process starting, the three warm opens took 1.016, 1.167 and 1.039 s through source verification and ready status. Initialization and migration checks accounted for 6.9–8.5 ms each. The test used 5,000 in-memory drafts with 5,000 completed migration records. Each open restored the same edit, including 75% gain and revision 2, and left the project count unchanged.
+
+Two three-minute trials used the same production frontend in headless Edge with 50,000 generated items, a cached poster and a six-minute 3840 × 2160 H.264 clip at 30 fps. These browser timings use a simulated desktop bridge and exclude native project verification. The CPU trial forwarded playback requests to the Open Photo model process. The idle control started after that process exited.
+
+| Trial | First frame | Lost frames during continuous playback | Stalls | Seek to 5:30 |
+| --- | ---: | ---: | ---: | ---: |
+| CPU model running at startup | 225 ms | 6 / 5,400 | 0 | 34 ms |
+| No model process | 269 ms | 3 / 5,395 | 0 | 94 ms |
+
+The first trial recorded pairs of losses near 23.07, 86.27 and 149.53 seconds. The final pair occurred during bundle verification after inference finished. The idle trial lost one near 21.30 s and two near 145.17 s. Only startup showed a long main-thread task in either trace. These two trials cannot isolate the cause or establish a startup speed change. A plain HTML video element in the same headless browser lost 3/5,387 frames with no stalls at 24.03, 87.63 and 151.20 seconds. The roughly 63-second spacing also occurred outside the editor without a model process. A two-job Rust build ran during this check, so it cannot isolate the cost of the editor or AI. Check presentation timestamps and decoder activity in the installed player before changing scheduling further.
+
+The native video project, sequence and workspace suite passed 153 tests. A focused follow-up passed 13 overlapping workspace tests including the additional migration regression. Both opt-in profiles passed. Locked Clippy passed with warnings denied.
+
 ## December 13, 2026 · Direct edit startup under CPU load
 
 The player leaves transport state to native controls when no separate scrubber is displayed. Keyboard seeks read the current duration. Actual volume changes still synchronize across players. Opening a project skips the saved-project scan until the menu opens. An empty chooser still lists projects immediately. Library rows are memoized by the visible range, current data, selection and playback state. Empty map results require no photo scan.

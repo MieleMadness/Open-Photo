@@ -1,5 +1,13 @@
 # Open Photo and Offline shared AI
 
+## December 13, 2026 · Source lookup during model startup
+
+Open Photo's five generated 24 MP image and search pairs matched all reference components within 1e-5. The largest observed absolute difference was 2.78e-17. The CPU process completed in 177.32 s including load and verification, with a sampled peak working set of 1,065,336,832 bytes. The harness forwarded five playback requests while the worker was live. Native reopen measurements overlapped model startup. Playback continued after the model process exited. See [the timing and idle comparison](PROJECT_EXECUTION_PIPELINE.md).
+
+Offline now passes the validated JPEG or PNG buffer directly from the registered archive to native inference. The desktop response keeps its MIME type and Base64 payload. A separate 4 MiB padded PNG read profile in the desktop library averaged 158.05 ms before and 10.45 ms after in debug over ten reads each. The comparison excludes pixel decoding and inference. See Offline's docs/NATIVE_PHOTO_ADAPTER.md for the worker evidence.
+
+Keep the desktop worker integration, representative archives, sustained performance and installed memory checks open.
+
 ## December 13, 2026 · Editing with active CPU inference
 
 Open Photo retained the existing native model and admission policy. Offline remained at 443709d13a40746775c171fbe73be84f3611148f. The generated playback harness forwarded priority requests to the native CPU test. The initial two five-pair Open Photo runs matched all reference components within tolerance in 255.64 and 321.93 seconds. These timings include model load and final verification. The Offline archive-switch deadline is a separate test.
