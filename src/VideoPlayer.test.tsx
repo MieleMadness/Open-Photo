@@ -349,3 +349,27 @@ it.each([true,false])("preserves native playback intent when switching previews,
   await waitFor(()=>expect((screen.getByLabelText("Selected video") as HTMLVideoElement).src).toBe("asset:compat.mp4"));
   expect((screen.getByLabelText("Selected video") as HTMLVideoElement).autoplay).toBe(playing);
 });
+
+it("gives UHD playback a bounded head start before buffer exhaustion at the selected speed",async()=>{
+  let now=100,position=10,end=14;
+  vi.spyOn(performance,"now").mockImplementation(()=>now);
+  render(<VideoPlayer autoLoad editorMode root="library" path="large.mp4" onOpenExternal={()=>{}}/>);
+  const video=await screen.findByLabelText("Selected video") as HTMLVideoElement;
+  const ranges={length:2,start:(i:number)=>i===0?0:80,end:(i:number)=>i===0?end:120};
+  Object.defineProperties(video,{
+    paused:{value:false},duration:{value:120},videoWidth:{value:3840},videoHeight:{value:2160},
+    readyState:{value:4},playbackRate:{value:2},currentTime:{get:()=>position},
+    buffered:{get:()=>ranges},getVideoPlaybackQuality:{value:undefined},
+  });
+  const calls=()=>vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==="video_playback_priority").length;
+  const tick=()=>{now+=550;fireEvent.timeUpdate(video);};
+  tick();tick();
+  expect(calls()).toBe(1);
+  end=11.75;tick(); // Less than one second ahead at 2x despite a later range.
+  expect(calls()).toBe(2);
+  for(let i=0;i<8;i++)tick();
+  expect(calls()).toBe(2);
+  position=119;
+  for(let i=0;i<4;i++)tick();
+  expect(calls()).toBe(2);
+});

@@ -1,5 +1,10 @@
 # Open Photo numbered development checklist
 
+## December 13, 2026 · Desktop photo search and 4K playback
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. Offline now has an [opt-in desktop launcher](SHARED_AI_WITH_OFFLINE.md) using the verified source registry. Test installed operation and resource use before considering a default change.
+- [#147](https://github.com/MieleMadness/Open-Photo/issues/147) remains in progress. The player now requests decoder priority when the current 4K buffer runs low. [Long playback checks](PROJECT_EXECUTION_PIPELINE.md) still show frame losses. #127 remains blocked on another hardware configuration.
+
 ## December 13, 2026 · Resuming saved edits
 
 - [#147](https://github.com/MieleMadness/Open-Photo/issues/147) remains in progress. See the [5,000-project test and paired 4K playback trials](PROJECT_EXECUTION_PIPELINE.md). The editor preserved revision 2 and the audio edit. Frame losses remain.

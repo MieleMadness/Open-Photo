@@ -1,5 +1,22 @@
 # Open Photo project execution pipeline
 
+## December 13, 2026 · Long playback under two AI workloads
+
+The player samples existing time updates at most twice per second during steady playback. For a visible, playing 4K source with less than a second of buffered video at the selected speed, request the existing 1.5-second playback priority window. Later buffered ranges beyond a gap do not count. Ignore the natural end of a clip and reset observations around seeking, pauses and source changes. The same five-second recovery limit covers both low buffers and dropped frames. A graph already running may complete before yielding.
+
+All trials used a generated six-minute 3840 × 2160 H.264 clip at 30 fps, a cached poster, 50,000 simulated items and the production frontend in headless Edge. The frontend used a simulated desktop bridge. Timings exclude native source validation. Continuous playback counts exclude the subsequent seek and twelve-second resume check.
+
+| Offline native comparison running separately | First frame | Continuous frames lost | Stalls | Seek to 5:30 | Worker test |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Initial desktop integration | 323 ms | 3 / 5,399 | 0 | 152 ms | 184.42 s |
+| Buffer guard and lower worker priority | 287 ms | 2 / 5,400 | 0 | 96 ms | 183.59 s |
+
+These are single three-minute trials with variable machine load. Both recorded only one time update with less than one second buffered. The initial run reported losses near 104.27 and 168.03 seconds. The repeat reported losses near 87.87 and 151.10 seconds. There was no direct communication between apps. The small difference cannot establish a speedup.
+
+The five-minute Open Photo trial overlapped two consecutive CPU test processes for about 276 seconds. First frame was 215 ms. Continuous playback lost 11 of 9,001 frames without stalling. Six losses appeared together near 30.63 s. Individual losses appeared near 41.23, 105.20, 167.80, 231.43 and 294.77 s. The last occurred after the CPU processes exited. A seek to 5:30 took 41 ms and playback resumed. Only startup showed a long main-thread task (74 ms). Buffer samples fell below one second once. The low-buffer guard cannot explain or prevent all of these losses.
+
+The player, media and sequence editor suites passed 62 checks. TypeScript and the production build passed with the existing bundle-size warning. Frame loss remains open. Capture installed presentation and media decoding timings before drawing conclusions about the recurring interval.
+
 ## December 13, 2026 · Source lookup and playback control
 
 A direct edit still checks for pending legacy drafts. SQLite now filters completed migrations by workspace, type and legacy ID before fetching documents or resolving their folders. The Project menu separately loads the saved-project list. A SQLite expression index identifies possible single-source projects by workspace and source hash across v1, v2 and v3. Candidates retain descending update and row order. The native reader still verifies the source, parses each matching project and its bindings, and checks the saved size and hash. Unrelated malformed JSON stays in place.

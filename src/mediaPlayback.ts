@@ -61,6 +61,21 @@ export function useVideoElement(editor=false){
   return [video,bindVideo] as const;
 }
 
+// Check the range containing the playhead. A later, disconnected range
+// cannot protect the decoder. Exclude startup and natural end-of-clip drain.
+function needsBufferTime(video:HTMLVideoElement){
+  const {currentTime,playbackRate,duration}=video;
+  if(!Number.isFinite(duration)||playbackRate<=0||currentTime<=0||
+    duration-currentTime<=1.5*playbackRate||video.readyState<2)return false;
+  const ranges=video.buffered;
+  for(let i=0;i<ranges.length;i++){
+    if(ranges.start(i)>currentTime)break;
+    const end=ranges.end(i);
+    if(end>=currentTime)return end-currentTime<playbackRate;
+  }
+  return video.readyState===2;
+}
+
 /** Coalesce play, seek and buffering bursts without waiting for scheduling IPC. */
 export function usePlaybackPriority(editor=false){
   const nextPriority=useRef(0);
@@ -78,20 +93,22 @@ export function usePlaybackPriority(editor=false){
   // Sample only on existing timeupdate events. Recovery buys the decoder
   // 1.5 s between AI items, with room for indexing even during a long movie.
   const monitorPlayback=useCallback((video:HTMLVideoElement)=>{
-    if(document.hidden||video.paused||video.seeking||video.ended||!video.getVideoPlaybackQuality){
+    if(document.hidden||video.paused||video.seeking||video.ended){
       sample.current=null;
       return;
     }
     const now=performance.now(),last=sample.current;
     if(last&&now-last.at<500)return;
-    const drops=video.getVideoPlaybackQuality().droppedVideoFrames;
+    const drops=video.getVideoPlaybackQuality?.().droppedVideoFrames??0;
     const source=video.currentSrc;
     sample.current={video,source,at:now,drops};
     if(!last||last.video!==video||last.source!==source||now-last.at>2000)return;
     // A single late UHD frame can precede a burst. Keep the same five-second
     // cooldown so a long edit never continuously holds off background work.
-    const threshold=isLargeVideo(video)?1:2;
-    if(drops-last.drops>=threshold&&now>=nextRecovery.current){
+    if(now<nextRecovery.current)return;
+    const large=isLargeVideo(video);
+    const lost=drops-last.drops;
+    if(lost>=(large?1:2)||(large&&needsBufferTime(video))){
       nextRecovery.current=now+5000;
       prioritizePlayback();
     }

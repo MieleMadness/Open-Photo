@@ -1,5 +1,7 @@
 ## Editing photos and videos · local preview
 
+For 4K playback, Open Photo briefly gives the decoder priority when less than one second of video is buffered at the current playback speed. Background indexing can continue between recovery requests.
+
 Opening a video from the library resumes the most recently updated single-source project for the same file contents in that workspace. The editor checks for older drafts on open and loads the project list when you open **Project**.
 
 When you edit a video directly from the library, open **Project** to load your saved projects. You can retry that list without leaving the current edit. Opening Edits without a project still shows the project chooser immediately.

@@ -1,5 +1,15 @@
 # Open Photo and Offline shared AI
 
+## December 13, 2026 · Opt-in Offline desktop integration
+
+Offline ffa6806491694fa4b43d98c3ecbff7548b1f0a39 installs a provider only in its separate native desktop launcher. The Tauri command uses the same verified ZIP registry as the gallery. It selects up to eight JPEG or PNG entries and returns progress and ranked matches to Local AI search. Stop drops the active ticket. Switching source invalidates obsolete requests, and page reload clears the session. The dedicated worker requests below-normal Windows priority. The default build keeps existing search providers. The 512-component native vectors stay in memory and separate from saved text indexes.
+
+The synthetic controller test compared seven 24 MP images against the Open Photo reference score, skipped an unreadable entry and excluded the ninth. It passed twice under the 300 s limit. Seven adapter, 14 archive and media, and 26 frontend checks passed along with Clippy, TypeScript, the launcher build and the production frontend bundle. Headless Edge used simulated replies to exercise progress, stop and retry at 460 and 960 pixels. The native dispatcher and renderer were tested separately. See Offline docs/NATIVE_PHOTO_ADAPTER.md for setup.
+
+The Open Photo harness sent seven playback priority signals while the two native CPU test processes were active. They finished in 147.54 and 133.01 s including model loading and final verification. All ten generated 24 MP image and query pairs matched within 1e-5. Peak observed process working set was 1,064,325,120 bytes. The final 24 seconds of continuous playback ran after the CPU processes finished.
+
+See [the playback measurements](PROJECT_EXECUTION_PIPELINE.md). Keep installed WebView2, representative archives and sustained CPU and memory acceptance open. No index migration, packaging, model publication or default activation.
+
 ## December 13, 2026 · Source lookup during model startup
 
 Open Photo's five generated 24 MP image and search pairs matched all reference components within 1e-5. The largest observed absolute difference was 2.78e-17. The CPU process completed in 177.32 s including load and verification, with a sampled peak working set of 1,065,336,832 bytes. The harness forwarded five playback requests while the worker was live. Native reopen measurements overlapped model startup. Playback continued after the model process exited. See [the timing and idle comparison](PROJECT_EXECUTION_PIPELINE.md).
