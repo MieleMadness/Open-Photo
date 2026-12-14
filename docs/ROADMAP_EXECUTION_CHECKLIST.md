@@ -1,5 +1,9 @@
 # Open Photo numbered development checklist
 
+## December 14, 2026 · Optimized CPU verification
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. The [CPU comparison](SHARED_AI_WITH_OFFLINE.md) verified all three thread counts against the synthetic reference. Check concurrent loads and cancellation before adjusting defaults. Installed acceptance remains open and #129 remains blocked.
+
 ## December 14, 2026 · Uncached searches
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [Four archive passes](SHARED_AI_WITH_OFFLINE.md) verified 20 fresh image calculations and model release on closure. Measure optimized builds and installed resource use. #129 remains blocked.

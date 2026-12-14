@@ -1,5 +1,21 @@
 # Open Photo and Offline shared AI
 
+## December 14, 2026 · Optimized archive search
+
+Offline `e27efee8adcd76c655938269b98cd8cd2b1976e2` ran the optimized `uncached_archive_switches` test with the same Open Photo batch and model. Each fresh process performed four five-photo searches in A → B → A → B order. Only the ignored test reads `OFFLINE_TEST_INTRA_THREADS`. See Offline's `docs/NATIVE_PHOTO_ADAPTER.md` for reproduction steps.
+
+| CPU threads | Four searches | Process CPU | Mean vision stage per image | Peak working set |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 272.57 s | 271.06 s | 11.92 s | 1,119,313,920 bytes |
+| 2 | 147.20 s | 282.47 s | 6.34 s | 1,120,174,080 bytes |
+| 4 | 87.94 s | 313.63 s | 3.67 s | 1,122,705,408 bytes |
+
+All 60 fresh image vectors and 12 query vectors matched Open Photo within 5.56e-17 against a 1e-5 tolerance. Each process loaded the model once, rejected prior tickets and released its model within 364 ms of closing the archives. With one thread the vision stage used 238.39 s of 272.57 s. Archive reads, hashing, decoding and preprocessing together took about 1.20 s across 20 images.
+
+Four threads cut elapsed time by 68% with 16% more CPU time than one thread. Two threads cut elapsed time by 46% with 4% more CPU time. These are sequential synthetic runs on one Windows PC. The default remains one thread. Compare responsiveness, cancellation and concurrent workloads before changing the CPU policy. Representative archives and installed acceptance remain open.
+
+The 11 ordinary adapter tests, formatting, warnings-denied Clippy and the locked release build of the optional launcher passed. The launcher was not installed or run.
+
 ## December 14, 2026 · Uncached archive changes
 
 Offline `c83f0b5f3d766b2b94c32801b8463591663b0ca1` ran `uncached_archive_switches` with Open Photo’s generated full batch. The two ZIPs used identical paths and indices with different JPEGs and a shared PNG. A → B → A → B took 103.73, 107.24, 84.29 and 81.75 seconds per five-photo search. The working set after each pass ranged from 972.9 to 974.1 MB.
