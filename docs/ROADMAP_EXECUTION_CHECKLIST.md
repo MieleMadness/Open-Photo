@@ -1,5 +1,9 @@
 # Open Photo numbered development checklist
 
+## December 14, 2026 · Full photo comparison
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. The [eight-photo ZIP test](SHARED_AI_WITH_OFFLINE.md) verified decoded pixels, CPU vectors, cache reuse and memory after accelerated idle release. Confirm sustained use, representative workloads and installed behavior. #127 still needs unsupported hardware and #129 remains blocked.
+
 ## December 14, 2026 · Windows presentation timing and idle model release
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. The optional Offline worker can release and reload its model with the archive still connected. See [session lifetime](SHARED_AI_WITH_OFFLINE.md). Sustained resource measurements and installed behavior are outstanding.

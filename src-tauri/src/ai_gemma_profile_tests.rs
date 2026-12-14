@@ -346,6 +346,16 @@ fn concurrent_large_source_parity() {
 #[test]
 #[ignore = "writes a new synthetic comparison directory and needs the verified CPU bundle"]
 fn varied_archive_reference() {
+    archive_reference(false);
+}
+
+#[test]
+#[ignore = "writes a full synthetic desktop batch and needs the verified CPU bundle"]
+fn full_batch_archive_reference() {
+    archive_reference(true);
+}
+
+fn archive_reference(full_batch: bool) {
     let bundle = PathBuf::from(std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").unwrap());
     let out = PathBuf::from(std::env::var_os("OP_VARIETY_DIR").unwrap());
     assert!(!out
@@ -357,11 +367,25 @@ fn varied_archive_reference() {
     fs::create_dir(&out).unwrap();
     let mut session = GemmaSession::load_with_threads(&bundle, Some("cpu"), true, 1).unwrap();
     let mut cases = Vec::new();
-    for (name, w, h, orientation, query) in [
+    let mut fixtures = vec![
         ("portrait.jpg", 4032, 3024, 6u8, "vertical colored stripes"),
         ("wide.jpg", 4097, 513, 2, "wide mirrored landscape"),
         ("alpha.png", 1537, 2049, 1, "transparent blue tiles"),
-    ] {
+    ];
+    let kind = if full_batch {
+        // Complete the EXIF transforms and include the archive host's 25 MP ceiling.
+        fixtures.extend([
+            ("half-turn.jpg", 1601, 1201, 3, "upside down pattern"),
+            ("flipped.jpg", 640, 960, 4, "reflected colors"),
+            ("transpose.jpg", 301, 199, 5, "diagonal gradient"),
+            ("transverse.jpg", 1280, 721, 7, "red and green tiles"),
+            ("limit.jpg", 6250, 4000, 8, "a tall colorful mosaic"),
+        ]);
+        "desktop-batch-v1"
+    } else {
+        "oriented-archive-v1"
+    };
+    for (name, w, h, orientation, query) in fixtures {
         let path = out.join(name);
         let mut bytes = Vec::new();
         if name.ends_with(".jpg") {
@@ -407,7 +431,7 @@ fn varied_archive_reference() {
         let (width, height) = (image.width(), image.height());
         assert_eq!(
             (width, height),
-            if orientation == 6 { (h, w) } else { (w, h) }
+            if orientation >= 5 { (h, w) } else { (w, h) }
         );
         let rgb_hash = format!("{:x}", Sha256::digest(image.to_rgb8().as_raw()));
         let vector = session.image(image).unwrap();
@@ -418,11 +442,15 @@ fn varied_archive_reference() {
         }
         cases.push(serde_json::json!({"name":name,"width":width,"height":height,"sha256":format!("{:x}",Sha256::digest(&bytes)),
             "rgbSha256":rgb_hash,"text":query,"image":vector,"query":text}));
-        println!("{name} {width}x{height} {} bytes", bytes.len());
+        println!(
+            "{name} {width}x{height} {} bytes, memory {}",
+            bytes.len(),
+            memory()
+        );
     }
     drop(session);
     verify_bundle(&bundle).unwrap();
-    let data = serde_json::json!({"kind":"oriented-archive-v1","syntheticOnly":true,"key":key(),"cases":cases});
+    let data = serde_json::json!({"kind":kind,"syntheticOnly":true,"key":key(),"cases":cases});
     fs::File::create_new(out.join("reference.json"))
         .unwrap()
         .write_all(&serde_json::to_vec(&data).unwrap())

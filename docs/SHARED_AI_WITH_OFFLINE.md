@@ -1,5 +1,23 @@
 # Open Photo and Offline shared AI
 
+## December 14, 2026 · Full desktop batch comparison
+
+Set `OPENPHOTO_GEMMA_BUNDLE` to the verified CPU model directory. Set `OP_VARIETY_DIR` to a nonexistent child of an existing scratch directory outside the model. Run the following from Open Photo in the native development shell.
+
+    cargo test --locked --manifest-path src-tauri/Cargo.toml --lib full_batch_archive_reference -- --ignored --nocapture --test-threads=1
+
+The generator writes seven JPEGs with EXIF orientations 2 through 8, a transparent PNG and a `desktop-batch-v1` reference. The largest JPEG starts at 6250 × 4000 pixels, exactly the 25 MP host limit. Each image has a different RGB hash. The existing three-image comparison still uses its original format. The new Windows debug run took 198.56 s including fixture generation and bundle verification. Peak process working set reached 1,130,074,112 bytes.
+
+Keep the same output directory. In Offline set `OFFLINE_TEST_GEMMA` to the same CPU model, then run the following from its project root.
+
+    cargo test --locked --manifest-path crates/offline-native-ai/Cargo.toml --lib full_batch_archive_parity -- --ignored --nocapture --test-threads=1
+
+Offline `1f7ea4b5f3854be501c1f11664a7412fad00a424` checked the ZIP member bytes, dimensions and decoded RGB hashes. Its CPU worker compared each 512-component result from each query against the reference. A separate test checked pixel placement for all eight EXIF orientations. The Open Photo profile guard, 11 ordinary Offline adapter tests and Clippy with warnings denied in both projects passed.
+
+On this Windows debug run, all eight decoded images matched exactly. Every component of the eight query vectors and 64 image results matched within 5.56e-17 against a tolerance of 1e-5. One model load and eight image encodes served all eight searches. The first search took 173.42 s. The next seven took 1.06–1.16 s each. The test took 202.43 s overall, including preparation.
+
+Offline's process working set peaked at 1,127,665,664 bytes. With the idle period shortened to two seconds, the worker released its lease after 2.22 s while the archive stayed connected. Working set dropped from 975,790,080 to 49,065,984 bytes and private bytes from 807,403,520 to 25,559,040. This measures one synthetic worker run. The installed launcher, normal five-minute timer, longer sessions and representative archive budgets remain open.
+
 ## December 14, 2026 · Desktop session lifetime
 
 Offline local `aa8da84c2af41d769aa8787683bd4bb334bb60f8` now releases the model session and archive-bound image vectors after five minutes without work. The timer starts when processing finishes. The worker blocks without periodic checks while unloaded. Source revocation still wins over any queued request. A subsequent valid search reloads the verified model automatically. The first search after a long pause can take longer.
