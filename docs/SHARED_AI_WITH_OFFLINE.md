@@ -1,5 +1,28 @@
 # Open Photo and Offline shared AI
 
+## December 16, 2026 · First search CPU and ZIP access
+
+Offline `1261eeadc3c2e4cc87893250afdd72fdc754006c` follows the separate host lint cleanup `2aaa78efb52184559d06e1d587d1b606747bf22f` and retains shared engine 0.1.3 at `5906728b341f978e58e07e778c4b67660e60044a`.
+
+The optional desktop worker compares SHA-256 over the oriented dimensions and every RGB byte when file hashes differ. Exact matches within one registered archive reuse the successful vector. Each file retains its own result position. The worker still checks cancellation during hashing and revalidates members on cache hits. The cache remains bounded to eight files. No pixels or queries are saved. The new ZIP reader retains read-ahead across redundant seeks only while it holds the verified file lock.
+
+| Synthetic Windows release test | Before | After | CPU before | CPU after |
+| --- | ---: | ---: | ---: | ---: |
+| First search, four JPEGs and four comment-only copies | 81.91 s | 44.60 s | 146.08 s | 79.69 s |
+| Eight registered reads from 25,000 ZIP entries, median of three | 2.457 s | 0.125 s | 2.406 s | 0.125 s |
+
+The mixed test uses four generated JPEGs, including a 25 MP image, and four copies with comment-only edits. All eight files have different hashes. The worker needed four image inferences instead of eight. It kept all eight result positions and one model load. The second query reused all eight entries. A repeat with both changes took 43.60 s and 75.47 CPU-seconds for the first search. Every 512-component vector matched the Open Photo reference within 1e-5.
+
+The ZIP test times eight distinct PNG reads and header checks over a generated 25,000-entry archive. It excludes archive registration, candidate selection, inference and rendering. Each read must return the exact original bytes. A wrong member/index pair and a closed token must fail. The three trials ranged from 2.383–2.524 s before buffering and 0.123–0.130 s after.
+
+With two competing hash workers the native dispatcher acknowledged Stop in 18 µs. Image inference stopped in 71 ms and replacement image inference began after 0.746 s. The correct ranked result arrived 9.28 s after switching sources. Closure released the model in 0.401 s. These are local observations on a single Windows PC using synthetic data. Wall time varies with other activity. Installed responsiveness and representative resource budgets remain open.
+
+Eight distinct synthetic photos still required eight inferences. With both changes, the first search took 80.53 s and 143.61 CPU-seconds. The next seven queries took 0.406 s median. Peak working set was 641 MiB and fell to 42 MiB after the shortened idle period. All reference vectors matched within 1e-5. The previous two-thread runs took 64–91 s on this host. The extra pixel hash costs a pass over each new image. No speedup is established for distinct images in small archives.
+
+The synthetic Open Photo provider profile passed in CPU and automatic modes, with zero vector difference. Quantized matrix multiplication and attention accounted for roughly 92% of the vision kernel time. Offline passed 84 ordinary host tests and 15 ordinary adapter tests, including seek behavior, changed orientation, dimensions, single-pixel differences, cancellation and invalidation. Both crates passed warnings-denied Clippy. The optional launcher built in release mode. The shared engine pin, model, thread policy, standard launcher and saved indexes are unchanged. #129 remains blocked. No push or remote CI.
+
+For reproduction, see Offline's `docs/NATIVE_PHOTO_ADAPTER.md` and the Gemma profile instructions in [Windows provider checks](WINDOWS_PROVIDER_CHECKS.md).
+
 ## December 16, 2026 · Memory and CPU policy for Offline searches
 
 Open Photo shared engine 0.1.3 `5906728b341f978e58e07e778c4b67660e60044a`. Offline adapter `873a061aeb0ac8c93f9a6256efe64c610e2d309f`.

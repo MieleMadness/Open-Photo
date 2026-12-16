@@ -1,5 +1,9 @@
 # Open Photo numbered development checklist
 
+## December 16, 2026 · First search CPU use
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [The new tests](SHARED_AI_WITH_OFFLINE.md) verified savings for files with identical oriented pixels and for large ZIP directory reads. Eight distinct photos still needed eight model runs. Representative archive and installed resource acceptance remain open. #129 remains blocked.
+
 ## December 16, 2026 · Native search memory use
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. The [worker comparison](SHARED_AI_WITH_OFFLINE.md) verified the automatic and single-thread settings against the same eight synthetic photos. The automatic run held 449 MiB between searches, down from 924 MiB. Check representative archives and installed resource limits before acceptance. #127 still needs unsupported Windows hardware and #129 remains blocked.
