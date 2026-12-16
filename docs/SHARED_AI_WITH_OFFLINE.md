@@ -1,5 +1,24 @@
 # Open Photo and Offline shared AI
 
+## December 15, 2026 · Responsiveness and cancellation under load
+
+Offline `0aba12507a62afce891d11a410dde2b6516ed65e` sends Stop for a known ticket while its progress request is in flight. A late success or failure can no longer delay cancellation. The initial start reply still supplies the ticket ID.
+
+The optimized `cancellation_under_load` test used two synthetic ZIPs with different JPEGs under the same path. It stopped 250 ms into the vision graph, cancelled a queued job, retried, switched archives during inference and then closed a source mid-search. Each competing CPU thread continuously hashed a 1 MiB buffer. Stop measures native dispatch. Retry runs from Stop until replacement vision inference starts. Switch runs until the ranked result. Poll times exclude rendering and WebView transport.
+
+| CPU threads | Hash workers | Stop | Retry to vision | Switch to result | Close to release | Poll p95 | Slowest poll |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0 | 30.9 µs | 20.47 s | 36.05 s | 12.73 s | 40.4 µs | 0.66 ms |
+| 1 | 2 | 37.7 µs | 26.51 s | 49.91 s | 23.04 s | 30.1 µs | 5.21 ms |
+| 2 | 0 | 16.6 µs | 10.73 s | 28.26 s | 15.96 s | 34.4 µs | 1.15 ms |
+| 2 | 2 | 19.4 µs | 13.98 s | 31.20 s | 14.81 s | 28.8 µs | 6.86 ms |
+| 4 | 0 | 24.3 µs | 5.07 s | 12.23 s | 4.69 s | 34.7 µs | 0.36 ms |
+| 4 | 2 | 18.8 µs | 11.53 s | 20.03 s | 9.41 s | 41.5 µs | 4.01 ms |
+
+All six optimized trials passed. The native dispatcher rejected cancelled and superseded tickets. Only the replacement ZIP produced a completed image result. Each run used one model load. These single observations per configuration include machine scheduling noise. The pinned model finishes a running graph before noticing cancellation. The default stays at one thread pending a broader CPU and responsiveness review.
+
+Both delayed-poll tests failed before the frontend fix and passed afterward. All 26 focused frontend tests, 11 ordinary adapter tests, formatting, warnings-denied Clippy, TypeScript and the Vite production build passed. The frontend tests used simulated IPC. Installed WebView responsiveness, representative archives and resource limits remain open.
+
 ## December 14, 2026 · Optimized archive search
 
 Offline `e27efee8adcd76c655938269b98cd8cd2b1976e2` ran the optimized `uncached_archive_switches` test with the same Open Photo batch and model. Each fresh process performed four five-photo searches in A → B → A → B order. Only the ignored test reads `OFFLINE_TEST_INTRA_THREADS`. See Offline's `docs/NATIVE_PHOTO_ADAPTER.md` for reproduction steps.

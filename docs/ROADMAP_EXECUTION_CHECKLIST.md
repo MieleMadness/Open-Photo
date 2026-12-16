@@ -1,5 +1,9 @@
 # Open Photo numbered development checklist
 
+## December 15, 2026 · Cancellation under load
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [Stop, retry and archive changes](SHARED_AI_WITH_OFFLINE.md) passed with and without competing CPU work. A running graph still delays retries. Verify installed responsiveness and representative workloads. #127 requires unsupported DirectML hardware and #129 remains blocked.
+
 ## December 14, 2026 · Optimized CPU verification
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. The [CPU comparison](SHARED_AI_WITH_OFFLINE.md) verified all three thread counts against the synthetic reference. Check concurrent loads and cancellation before adjusting defaults. Installed acceptance remains open and #129 remains blocked.
