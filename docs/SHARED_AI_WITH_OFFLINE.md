@@ -1,5 +1,28 @@
 # Open Photo and Offline shared AI
 
+## December 16, 2026 · Interrupting a running search
+
+Open Photo shared native library 0.1.2 `9df10b02d3514f9e85f8181481790043bf3b6dd4`. Offline adapter `8a5ad0b2a3c8723f33fc7de3e7950c7bf159a3a5`.
+
+The optional Offline desktop worker can interrupt a running model call on Stop, archive switch or closure. Each search has its own handle. A late Stop cannot cancel its replacement. The model session stays warm for retries. Model loading, ZIP reads and decoding still use checkpoints. Open Photo's existing callers keep their current behavior.
+
+Restart measures Stop to the start of replacement image inference, including a queued cancellation, a new query and photo preparation. The previous measurements used the December 15 build. With two competing CPU hash workers, the default one-thread runs took 1.45–2.28 s (median 1.54 s across four runs, previously 26.51 s in one run). The interrupted calculation ended in 25–85 ms. The two- and four-thread trials took 0.78 and 0.71 s. Measurements cover the native dispatcher on one Windows machine and exclude the installed UI.
+
+All nine dispatcher trials passed, including the unloaded controls. Each verified actual interruption on Stop, switch and close, rejection of stale results, the new ZIP's reference score and one model load. Six consecutive same-archive restarts on a 25 MP photo took 1.07–1.59 s to reach image inference. Only one image finished encoding. The cached result and all eight synthetic photo and query vectors matched the reference within 1e-5.
+
+The shared CPU test interrupted query, vision and image-text inference and reused the session. Three ordinary shared tests, four Open Photo Gemma tests and twelve Offline adapter tests passed. Formatting, warnings-denied Clippy and the optional launcher's release build passed. The model, single-thread default, standard launcher and indexes are unchanged. Installed responsiveness, representative archives and resource limits remain open. No publication or remote CI. #129 remains blocked.
+
+| CPU threads | Competing hash workers | Previous restart | New restart | Stop to interruption | Switch to ranked result | Close to model release | Native poll p95 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 2 | 26.51 s | 1.516 s | 74 ms | 23.82 s | 658 ms | 47.5 µs |
+| 2 | 2 | 13.98 s | 0.777 s | 34 ms | 11.53 s | 550 ms | 42.6 µs |
+| 4 | 2 | 11.53 s | 0.705 s | 39 ms | 7.82 s | 442 ms | 41.3 µs |
+| 1 | 0 | 20.47 s | 1.091 s | 173 ms | 17.06 s | 507 ms | 37.1 µs |
+| 2 | 0 | 10.73 s | 0.651 s | 74 ms | 8.69 s | 428 ms | 36.6 µs |
+| 4 | 0 | 5.07 s | 0.520 s | 39 ms | 5.22 s | 430 ms | 38.2 µs |
+
+The table shows one run per configuration. See Offline's `docs/NATIVE_PHOTO_ADAPTER.md` for the three additional default trials and reproduction commands.
+
 ## December 15, 2026 · Responsiveness and cancellation under load
 
 Offline `0aba12507a62afce891d11a410dde2b6516ed65e` sends Stop for a known ticket while its progress request is in flight. A late success or failure can no longer delay cancellation. The initial start reply still supplies the ticket ID.

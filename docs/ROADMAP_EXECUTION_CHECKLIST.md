@@ -1,5 +1,9 @@
 # Open Photo numbered development checklist
 
+## December 16, 2026 · Search restart timing
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [Active cancellation](SHARED_AI_WITH_OFFLINE.md) reduced the loaded default restart to a median 1.54 s before the next photo calculation. Installed responsiveness, representative archives and resource limits remain open. #127 still needs a Windows machine without DirectML support and #129 remains blocked.
+
 ## December 15, 2026 · Cancellation under load
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [Stop, retry and archive changes](SHARED_AI_WITH_OFFLINE.md) passed with and without competing CPU work. A running graph still delays retries. Verify installed responsiveness and representative workloads. #127 requires unsupported DirectML hardware and #129 remains blocked.
