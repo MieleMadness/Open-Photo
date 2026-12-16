@@ -1,5 +1,28 @@
 # Open Photo and Offline shared AI
 
+## December 16, 2026 · Memory and CPU policy for Offline searches
+
+Open Photo shared engine 0.1.3 `5906728b341f978e58e07e778c4b67660e60044a`. Offline adapter `873a061aeb0ac8c93f9a6256efe64c610e2d309f`.
+
+The optional Offline worker releases full-size RGB storage after preprocessing and disables the CPU memory arena for its two model graphs. It selects two inference threads with at least eight available logical processors and one otherwise, including unknown capacity. A single worker still owns one model session. Open Photo's default settings, source checks, model, caches and saved indexes are unchanged.
+
+On this 12-logical-processor Windows machine, the automatic run took 64.08 s for eight uncached synthetic photos and 0.386 s median for seven follow-up queries. The same build forced to one thread took 123.34 s and 0.691 s. A separate two-thread run took 90.88 s and 0.568 s. Total CPU time across the batch ranged from 123.91 to 164.45 s on two threads versus 124.95 s on one. Wall time improved, but CPU savings are unproven.
+
+Warm working set fell from 924 MiB on the earlier build to 449 MiB with automatic settings. Peak fell from 1,069 to 643 MiB. A two-thread control retaining the arena held 926 MiB and peaked at 1,071 MiB. All four new batch runs matched the Open Photo reference within 1e-5 and released the session after the shortened idle period.
+
+| Threads | CPU arena | First search | Warm median | Process CPU | Warm working set | Warm private | Peak working set |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Off | 123.34 s | 0.691 s | 124.95 s | 448 | 112 | 643 |
+| 2 | Off | 90.88 s | 0.568 s | 164.45 s | 453 | 112 | 642 |
+| 2 | On | 77.05 s | 0.470 s | 145.42 s | 926 | 770 | 1071 |
+| Auto (2) | Off | 64.08 s | 0.386 s | 123.91 s | 449 | 113 | 643 |
+
+Memory is in MiB. CPU time includes all threads in the test process. The times are single observations. For the commands and model setup see Offline's `docs/NATIVE_PHOTO_ADAPTER.md`.
+
+Under two competing hash workers, the one- and two-thread runs acknowledged Stop in 47 and 29 µs. Replacement image inference began after 1.10 s and 0.59 s respectively. Switching archives took 16.03 s and 8.85 s to return the correct ranked result. Both tests verified interruption on Stop, switch and close, rejected stale tickets and loaded the model once. Six same-archive restarts on a 25 MP photo reached replacement image inference in 0.56–0.74 s with automatic settings. Only one image completed encoding. These timings exclude the installed UI.
+
+The shared engine test confirmed owned pixel release before vision, interruption of all three model stages and session reuse. Three shared tests, four Open Photo Gemma tests and thirteen Offline adapter tests passed, along with formatting, warnings-denied Clippy and the optional launcher's release build. Installed responsiveness, representative archives and resource budgets remain open. #129 remains blocked. Local checkpoints only, with no push or remote CI.
+
 ## December 16, 2026 · Interrupting a running search
 
 Open Photo shared native library 0.1.2 `9df10b02d3514f9e85f8181481790043bf3b6dd4`. Offline adapter `8a5ad0b2a3c8723f33fc7de3e7950c7bf159a3a5`.
