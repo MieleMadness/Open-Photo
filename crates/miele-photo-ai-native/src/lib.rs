@@ -65,6 +65,7 @@ pub enum Checkpoint {
 pub struct SessionOptions {
     with_vision: bool,
     intra_threads: usize,
+    disable_cpu_arena: bool,
 }
 impl SessionOptions {
     pub fn new(with_vision: bool, intra_threads: usize) -> Result<Self, String> {
@@ -74,7 +75,15 @@ impl SessionOptions {
         Ok(Self {
             with_vision,
             intra_threads,
+            disable_cpu_arena: false,
         })
+    }
+
+    /// Trade buffer reuse for lower retained memory between requests.
+    #[must_use]
+    pub fn without_cpu_arena(mut self) -> Self {
+        self.disable_cpu_arena = true;
+        self
     }
 }
 pub struct Session {
@@ -189,6 +198,12 @@ impl Session {
             .map_err(|e| e.to_string())?
             .with_intra_threads(options.intra_threads)
             .map_err(|e| e.to_string())?;
+            if options.disable_cpu_arena {
+                let cpu = ort::ep::CPU::default().with_arena_allocator(false);
+                builder = builder
+                    .with_execution_providers([cpu.build().error_on_failure()])
+                    .map_err(|e| e.to_string())?;
+            }
             #[cfg(feature = "diagnostics")]
             if let Some(dir) = directory {
                 builder = builder
@@ -346,14 +361,16 @@ impl Session {
         &mut self,
         width: u32,
         height: u32,
-        rgb: &[u8],
+        rgb: impl AsRef<[u8]>,
         run: Option<&InferenceRun>,
         mut check: impl FnMut(Checkpoint) -> Result<(), String>,
     ) -> Result<Vec<f32>, String> {
         check(Checkpoint::PrepareImage)?;
         #[cfg(feature = "diagnostics")]
         let phase = std::time::Instant::now();
-        let input = miele_photo_ai_core::prepare_rgb(width, height, rgb)?;
+        let input = miele_photo_ai_core::prepare_rgb(width, height, rgb.as_ref())?;
+        // An owned full-resolution buffer can be much larger than the model input.
+        drop(rgb);
         let (pixels, positions, tokens) = (
             input.pixel_values,
             input.pixel_position_ids,

@@ -10,17 +10,31 @@ use std::{
 #[ignore = "requires the verified Open Photo CPU model bundle"]
 fn interrupt_graphs_and_reuse_session() {
     let root = PathBuf::from(std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").unwrap());
-    let mut session = Session::load(&root, SessionOptions::new(true, 1).unwrap(), || {
-        ort::init()
-            .with_name("Cancellation test")
-            .with_telemetry(false)
-            .build()
-            .map_err(|e| e.to_string())
-    })
+    let mut session = Session::load(
+        &root,
+        SessionOptions::new(true, 1).unwrap().without_cpu_arena(),
+        || {
+            ort::init()
+                .with_name("Cancellation test")
+                .with_telemetry(false)
+                .build()
+                .map_err(|e| e.to_string())
+        },
+    )
     .unwrap();
     let text = "a red square";
     let rgb = [255, 0, 0].repeat(64 * 64);
     let reference = session.query(text).unwrap();
+    let pixels: std::sync::Arc<[u8]> = rgb.clone().into();
+    let weak = std::sync::Arc::downgrade(&pixels);
+    let stopped = session.image_rgb_with_run(64, 64, pixels, None, |point| {
+        if point == Checkpoint::Vision {
+            assert!(weak.upgrade().is_none(), "pixels retained during inference");
+            return Err("before vision".into());
+        }
+        Ok(())
+    });
+    assert_eq!(stopped.unwrap_err(), "before vision");
 
     for target in [Checkpoint::Query, Checkpoint::Vision, Checkpoint::ImageText] {
         let run = InferenceRun::new().unwrap();

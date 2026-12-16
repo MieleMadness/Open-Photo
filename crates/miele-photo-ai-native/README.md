@@ -1,10 +1,12 @@
-# Miele Photo AI Native — 0.1.2 (private/local)
+# Miele Photo AI Native — 0.1.3 (private/local)
 
 Shared Windows-native pinned EmbeddingGemma 2 CPU inference, consumed by Open Photo. Offline uses a separate, pinned opt-in adapter. Rust 1.92 is declared; local verification uses installed Rust 1.99.1, not an exact minimum-version compiler.
 
 `Session::load(root, SessionOptions::new(with_vision, intra_threads)?, environment)` verifies the complete compiled ten-file manifest before calling the host's environment factory. The host must return its retained ONNX Runtime environment; this library does not initialize a competing process-global runtime. Gemma sessions exclude environment execution providers and use ONNX Runtime's default CPU provider. Thread options are limited to 1, 2 or 4; Open Photo ships with 1. The existing Windows ORT build also contains DirectML for other app models; Gemma does not enable it.
 
 `query` validates/formats text. `image_rgb` accepts contiguous, already oriented RGB8 bytes and uses `miele-photo-ai-core` preprocessing. Both return the existing normalized 512-value space. The checked variants accept a host callback before/after expensive stages; verification also checks between bounded reads. Errors discard the pending result, and a session can be reused. Hosts still own admission, generation checks and transactional publication.
+
+Version 0.1.3 lets a CPU host opt out of ONNX Runtime's memory arena with `SessionOptions::without_cpu_arena()`. The default allocator policy is unchanged. Compare execution time and retained memory on the host before opting in. Pass an owned RGB buffer to `image_rgb_with_run` to release it immediately after preprocessing. Borrowed slices remain supported.
 
 Version 0.1.2 adds `InferenceRun` for interruptible CPU inference. After loading the session, allocate one handle for each logical request. Pass it to `query_with_run` and `image_rgb_with_run` and call `terminate` from the cancelling thread. This requests interruption when the runtime can yield. The flag stays set for that handle. Use a new handle for every replacement, even when retaining the session. The existing checked methods use the original cooperative path.
 
