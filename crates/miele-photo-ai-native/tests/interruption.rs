@@ -1,0 +1,65 @@
+use miele_photo_ai_native::{Checkpoint, InferenceRun, Session, SessionOptions};
+use std::{
+    path::PathBuf,
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+
+#[test]
+#[ignore = "requires the verified Open Photo CPU model bundle"]
+fn interrupt_graphs_and_reuse_session() {
+    let root = PathBuf::from(std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").unwrap());
+    let mut session = Session::load(&root, SessionOptions::new(true, 1).unwrap(), || {
+        ort::init()
+            .with_name("Cancellation test")
+            .with_telemetry(false)
+            .build()
+            .map_err(|e| e.to_string())
+    })
+    .unwrap();
+    let text = "a red square";
+    let rgb = [255, 0, 0].repeat(64 * 64);
+    let reference = session.query(text).unwrap();
+
+    for target in [Checkpoint::Query, Checkpoint::Vision, Checkpoint::ImageText] {
+        let run = InferenceRun::new().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let started = Instant::now();
+        let error = thread::scope(|scope| {
+            let handle = &run;
+            scope.spawn(move || {
+                rx.recv_timeout(Duration::from_secs(120)).unwrap();
+                thread::sleep(Duration::from_millis(50));
+                handle.terminate().unwrap();
+            });
+            let check = |point| {
+                if point == target {
+                    tx.send(()).unwrap();
+                }
+                Ok(())
+            };
+            match target {
+                Checkpoint::Query => session.query_with_run(text, Some(&run), check),
+                _ => session.image_rgb_with_run(64, 64, &rgb, Some(&run), check),
+            }
+            .unwrap_err()
+        });
+        println!("{target:?} stopped after {:?}: {error}", started.elapsed());
+        assert!(error.to_lowercase().contains("terminat"), "{error}");
+        let next = InferenceRun::new().unwrap();
+        run.terminate().unwrap();
+        let actual = session
+            .query_with_run(text, Some(&next), |_| Ok(()))
+            .unwrap();
+        assert_eq!(reference.len(), 512);
+        assert_eq!(actual.len(), reference.len());
+        assert!(actual
+            .iter()
+            .zip(&reference)
+            .all(|(a, b)| (a - b).abs() <= 1e-5));
+    }
+    let actual = session.image_rgb(64, 64, &rgb).unwrap();
+    assert_eq!(actual.len(), 512);
+    assert!(actual.iter().all(|x| x.is_finite()));
+}

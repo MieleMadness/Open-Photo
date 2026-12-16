@@ -23,7 +23,26 @@ pub fn configure_session_pool(
         .map_err(|e| e.to_string())
 }
 
-/// Cooperative host checks. Graph calls themselves remain non-preemptive.
+/// One logical request, including its query, vision and image-text calls.
+/// Share with the request owner only. Termination is sticky, so a replacement
+/// must use a fresh handle even when reusing the same model session.
+pub struct InferenceRun(ort::session::RunOptions);
+
+impl InferenceRun {
+    pub fn new() -> Result<Self, String> {
+        ort::session::RunOptions::new()
+            .map(Self)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Ask the runtime to stop at its next opportunity. Host ownership and
+    /// publication checks remain mandatory even if termination succeeds.
+    pub fn terminate(&self) -> Result<(), String> {
+        self.0.terminate().map_err(|e| e.to_string())
+    }
+}
+
+/// Cooperative host checks, independent of optional in-flight termination.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Checkpoint {
     VerifyBundle,
@@ -233,7 +252,13 @@ impl Session {
     pub fn image_profile(&self) -> Option<&ImageProfile> {
         self.image_profile.as_ref()
     }
-    fn embed(&mut self, text: &str, features: Vec<f32>, tokens: usize) -> Result<Vec<f32>, String> {
+    fn embed(
+        &mut self,
+        text: &str,
+        features: Vec<f32>,
+        tokens: usize,
+        run: Option<&InferenceRun>,
+    ) -> Result<Vec<f32>, String> {
         let encoding = self
             .tokenizer
             .encode(text, true)
@@ -267,8 +292,18 @@ impl Session {
             vec![1i64; ids.len()].into_boxed_slice(),
         ))
         .map_err(|e| e.to_string())?;
-        let outputs=self.text.run(ort::inputs!["input_ids"=>input_ids,"attention_mask"=>attention,
-            "image_features"=>tensor(vec![tokens,512],features)?,"video_features"=>tensor(vec![0,512],vec![])?,"audio_features"=>tensor(vec![0,512],vec![])?]).map_err(|e|e.to_string())?;
+        let inputs = ort::inputs![
+            "input_ids" => input_ids,
+            "attention_mask" => attention,
+            "image_features" => tensor(vec![tokens, 512], features)?,
+            "video_features" => tensor(vec![0, 512], vec![])?,
+            "audio_features" => tensor(vec![0, 512], vec![])?
+        ];
+        let outputs = match run {
+            Some(run) => self.text.run_with_options(inputs, &run.0),
+            None => self.text.run(inputs),
+        }
+        .map_err(|e| e.to_string())?;
         let (_, values) = outputs["sentence_embedding"]
             .try_extract_tensor::<f32>()
             .map_err(|e| e.to_string())?;
@@ -280,10 +315,18 @@ impl Session {
     pub fn query_checked(
         &mut self,
         text: &str,
+        check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<Vec<f32>, String> {
+        self.query_with_run(text, None, check)
+    }
+    pub fn query_with_run(
+        &mut self,
+        text: &str,
+        run: Option<&InferenceRun>,
         mut check: impl FnMut(Checkpoint) -> Result<(), String>,
     ) -> Result<Vec<f32>, String> {
         check(Checkpoint::Query)?;
-        let result = self.embed(&miele_photo_ai_core::search_query(text)?, vec![], 0)?;
+        let result = self.embed(&miele_photo_ai_core::search_query(text)?, vec![], 0, run)?;
         check(Checkpoint::QueryFinished)?;
         Ok(result)
     }
@@ -295,6 +338,16 @@ impl Session {
         width: u32,
         height: u32,
         rgb: &[u8],
+        check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<Vec<f32>, String> {
+        self.image_rgb_with_run(width, height, rgb, None, check)
+    }
+    pub fn image_rgb_with_run(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgb: &[u8],
+        run: Option<&InferenceRun>,
         mut check: impl FnMut(Checkpoint) -> Result<(), String>,
     ) -> Result<Vec<f32>, String> {
         check(Checkpoint::PrepareImage)?;
@@ -318,12 +371,16 @@ impl Session {
         let phase = std::time::Instant::now();
         let features = {
             check(Checkpoint::Vision)?;
-            let outputs = self
+            let vision = self
                 .vision
                 .as_mut()
-                .ok_or("Gemma image session is unavailable")?
-                .run(ort::inputs!["pixel_values"=>pixels,"pixel_position_ids"=>positions])
-                .map_err(|e| e.to_string())?;
+                .ok_or("Gemma image session is unavailable")?;
+            let inputs = ort::inputs!["pixel_values" => pixels, "pixel_position_ids" => positions];
+            let outputs = match run {
+                Some(run) => vision.run_with_options(inputs, &run.0),
+                None => vision.run(inputs),
+            }
+            .map_err(|e| e.to_string())?;
             let (_, values) = outputs["image_features"]
                 .try_extract_tensor::<f32>()
                 .map_err(|e| e.to_string())?;
@@ -339,6 +396,7 @@ impl Session {
             &format!("<|image>{}<image|>", "<|image|>".repeat(tokens)),
             features,
             tokens,
+            run,
         )?;
         check(Checkpoint::ImageFinished)?;
         #[cfg(feature = "diagnostics")]
