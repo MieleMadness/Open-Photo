@@ -1,5 +1,26 @@
 # Open Photo and Offline shared AI
 
+## December 16, 2026 · Distinct photo inference
+
+Offline `eefec66561b66b649e05e2daa5518aa43dc8386b` retains the shared 0.1.3 engine. See Offline’s `docs/NATIVE_PHOTO_ADAPTER.md` for the test procedure.
+
+On a plugged-in Windows PC with 12 logical processors, eight distinct synthetic photos took 40.29 s on average, down from 63.59 s. The model took 4.58 s per photo, down from 7.46 s. Total first-search CPU time rose 15.3% while peak working set stayed near 640 MiB. Offline selects four threads when loading the model on Windows with at least 12 logical processors available, mains power and energy saver off. Other configurations retain the previous limits. The comparison used four independent release test processes in the order 2, 4, 4, 2. Each loaded the model once, encoded eight images and checked all eight image and query vectors against Open Photo within 1e-5. The model times include the vision and image-text stages.
+
+In a separate loaded comparison, two background tasks in another process continuously hashed 1 MiB buffers with SHA-256. The eight-photo first search took 66.99 s at two threads and 44.57 s on automatic (four). Search process CPU time rose from 125.05 to 148.72 CPU-s. Both runs matched the reference and peaked near 640 MiB. These were single runs in that order. With the background tasks stopped, six rapid cancellations of a 25 MP image reached replacement image processing in 469–554 ms. Only one encode completed.
+
+### Automatic desktop checks
+
+The worker selected four threads on this PC. A separate test through the native dispatcher reported its first completed photo at 7.70 s and all eight results at 39.78 s. It checked ordered paths and formatted scores against the reference vectors for all eight queries, with no skips, one model load and eight encodes. The direct worker test took 41.36 s for its first search. Its maximum component difference across the eight searches was 5.56e-17 or less. Working set fell to 40 MiB after the shortened two-second idle interval. A separate idle test confirmed a fresh thread selection on reload and matching vectors.
+
+| Competing hash workers | Stop to interruption | Stop to replacement image processing | Native poll p95 | Close to release |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 18 ms | 503 ms | 22.5 µs | 367 ms |
+| 4 | 48 ms | 579 ms | 19 µs | 406 ms |
+
+The cancellation tests exercised an active 25 MP photo, an immediately cancelled queued request, a late Stop, switching archives and source closure. Timings exclude UI transport. The four-thread policy was exercised on mains power. Smaller and power-limited configurations were checked through the selection logic. A physical battery transition was not tested.
+
+All 16 ordinary adapter tests, formatting, warnings-denied Clippy and the optional launcher release build passed locally. The shared model and native package pin did not change. Installed acceptance and representative hardware and archive resource limits remain open. #129 remains blocked. No push or remote CI.
+
 ## December 16, 2026 · ZIP scan cancellation and sustained search
 
 Offline `d9dc63af1317bfc2a2dafb1e9fdc6f10c8111ad2` retains the shared 0.1.3 engine. See Offline's `docs/NATIVE_PHOTO_ADAPTER.md` for reproduction commands.

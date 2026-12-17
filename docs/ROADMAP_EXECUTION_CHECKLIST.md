@@ -1,5 +1,9 @@
 # Open Photo numbered development checklist
 
+## December 16, 2026 · Distinct photo inference
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [CPU and ranking tests](SHARED_AI_WITH_OFFLINE.md) passed on eight distinct synthetic photos. The first search took 36.6% less time with 15.3% more total CPU time on a plugged-in Windows PC. Installed responsiveness and representative resource limits remain open. #129 remains blocked.
+
 ## December 16, 2026 · ZIP scan cancellation and sustained search
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [Early Stop and 129 searches](SHARED_AI_WITH_OFFLINE.md) passed locally. The model released after the normal five-minute idle interval. Verify installed responsiveness and representative resource limits before acceptance. #129 remains blocked.
