@@ -1,5 +1,19 @@
 # Open Photo and Offline shared AI
 
+## December 16, 2026 · ZIP scan cancellation and sustained search
+
+Offline `d9dc63af1317bfc2a2dafb1e9fdc6f10c8111ad2` retains the shared 0.1.3 engine. See Offline's `docs/NATIVE_PHOTO_ADAPTER.md` for reproduction commands.
+
+The desktop client reserves a host-issued ID before requesting a ZIP scan. The reservation itself performs no ZIP or model work. Once the ID is known, Stop can interrupt a scan or a progress request. The host checks for cancellation while parsing the directory and visiting entries, then checks the reservation again before handing off to the model worker. A cancelled scan cannot start inference or displace a newer search. The updated client and optional host must be built together.
+
+The host now skips unrelated names using the central directory before constructing individual readers. It still validates previewable paths, duplicate names, sizes and indices. In a generated ZIP with 60,000 text entries followed by eight photo candidates, the median of three scans fell from 47.85 ms to 37.34 ms. Stop at 0, 2, 5 and 10 ms was acknowledged in 5.1–7.3 µs. The cancelled request returned in 0.24–3.05 ms. These timings cover the native dispatcher and exclude UI transport, rendering and model inference.
+
+With two competing CPU workers, Stop interrupted active image inference in 69 ms. The replacement reached image inference in 0.688 s. Switching ZIPs returned the correct ranked result in 8.58 s and closing the source released the session in 0.357 s.
+
+A separate release-mode run on the unchanged model worker exercised the normal five-minute idle timeout. The first search across eight distinct synthetic photos took 63.79 s and 118.80 CPU-seconds. Across four blocks of 32 additional searches, median times were 385.7–386.2 ms and the slowest query took 488.6 ms. All 129 searches matched the Open Photo reference within 1e-5, using one model load and eight photo encodes. Working set held near 447 MiB across the four blocks and fell to 40 MiB after 300.15 s idle. This test bypasses the desktop request layer. It does not establish faster model inference on distinct photos.
+
+Passed 87 ordinary host tests, 16 adapter tests and 24 focused frontend tests with simulated desktop messaging. Warnings-denied Clippy, the standard host check, TypeScript, the production frontend build and the optional native release build passed. The shared model pin, CPU settings, eight-photo cap and saved indexes are unchanged. Installed acceptance and representative archive resource budgets remain open. #129 remains blocked. No push or remote CI.
+
 ## December 16, 2026 · First search CPU and ZIP access
 
 Offline `1261eeadc3c2e4cc87893250afdd72fdc754006c` follows the separate host lint cleanup `2aaa78efb52184559d06e1d587d1b606747bf22f` and retains shared engine 0.1.3 at `5906728b341f978e58e07e778c4b67660e60044a`.

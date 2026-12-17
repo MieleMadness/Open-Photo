@@ -1,5 +1,9 @@
 # Open Photo numbered development checklist
 
+## December 16, 2026 · ZIP scan cancellation and sustained search
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [Early Stop and 129 searches](SHARED_AI_WITH_OFFLINE.md) passed locally. The model released after the normal five-minute idle interval. Verify installed responsiveness and representative resource limits before acceptance. #129 remains blocked.
+
 ## December 16, 2026 · First search CPU use
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [The new tests](SHARED_AI_WITH_OFFLINE.md) verified savings for files with identical oriented pixels and for large ZIP directory reads. Eight distinct photos still needed eight model runs. Representative archive and installed resource acceptance remain open. #129 remains blocked.
