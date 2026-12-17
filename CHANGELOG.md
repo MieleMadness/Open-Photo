@@ -1,5 +1,7 @@
 ## Unreleased — Shared AI
 
+- Reduce temporary GPU memory in the Windows image recognition diagnostic by processing attention queries in three groups. Check every group against the full image and verify the resulting graph in private library 0.1.7.
+
 - Add a Windows diagnostic for Gemma image recognition with DirectML in the private native library 0.1.6. Check GPU execution, results and CPU fallback while keeping both applications on CPU.
 
 - Let four-thread desktop search sessions use three threads for text calculations while retaining four for vision. The shared library leaves existing host defaults unchanged.

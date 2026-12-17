@@ -87,6 +87,27 @@ fn vision_provider_parity_and_fallback() {
             let kernels = count(1);
             println!("DirectML vision kernels {kernels}");
             assert!(kernels > 0);
+
+            // Each of 16 layers must run three independent query groups on
+            // DirectML. The key and value tensors still span the entire image.
+            let vision: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&paths[1]).unwrap()).unwrap();
+            let mut groups = 0;
+            for event in vision.as_array().unwrap() {
+                let args = &event["args"];
+                if args["op_name"] != "MultiHeadAttention" {
+                    continue;
+                }
+                assert_eq!(args["provider"], "DmlExecutionProvider");
+                let inputs = &args["input_type_shape"];
+                let rows = |i: usize| inputs[i]["float"][1].as_u64().unwrap();
+                assert!(rows(0) > 0 && rows(0) <= 840);
+                assert_eq!(rows(0) * 3, rows(1));
+                assert_eq!(rows(1), rows(2));
+                groups += 1;
+            }
+            println!("DirectML attention groups {groups}");
+            assert_eq!(groups, shapes.len() * 16 * 3);
         }
     }
     let mut attempts = 0;

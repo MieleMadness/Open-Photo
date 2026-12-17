@@ -1,4 +1,6 @@
 //! Diagnostic-only DirectML compatibility for one pinned image encoder.
+mod attention;
+
 use ort::session::{builder::SessionBuilder, Session};
 use sha2::{Digest, Sha256};
 use std::{fs::File, io::Read, path::Path};
@@ -18,7 +20,7 @@ pub(super) fn verified_graph(root: &Path) -> Result<Vec<u8>, String> {
         .read_to_end(&mut graph)
         .map_err(|e| e.to_string())?;
     prepare(&mut graph)?;
-    Ok(graph)
+    attention::tile(&graph)
 }
 
 fn prepare(graph: &mut [u8]) -> Result<(), String> {

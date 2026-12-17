@@ -1,4 +1,4 @@
-# Miele Photo AI Native — 0.1.6 (private/local)
+# Miele Photo AI Native — 0.1.7 (private/local)
 
 Shared Windows-native pinned EmbeddingGemma 2 CPU inference, consumed by Open Photo. Offline uses a separate, pinned opt-in adapter. Rust 1.92 is declared; local verification uses installed Rust 1.99.1, not an exact minimum-version compiler.
 
@@ -6,7 +6,9 @@ Shared Windows-native pinned EmbeddingGemma 2 CPU inference, consumed by Open Ph
 
 `query` validates/formats text. `image_rgb` accepts contiguous, already oriented RGB8 bytes and uses `miele-photo-ai-core` preprocessing. Both return the existing normalized 512-value space. The checked variants accept a host callback before/after expensive stages; verification also checks between bounded reads. Errors discard the pending result, and a session can be reused. Hosts still own admission, generation checks and transactional publication.
 
-Version 0.1.6 adds a Windows-only vision experiment behind `diagnostics` and an explicit `with_directml_vision_probe(adapter)` call. It verifies the bundle, then checks both hashes and the replacement count for an in-memory copy of the pinned vision graph. Only the Reshape zero-handling flag changes, since the target shapes never contain zero. Model files stay intact. Text runs on CPU. Setup failure checks cancellation before one fresh CPU attempt. A running inference is never retried. Registration alone does not establish kernel placement.
+Version 0.1.7 reduces temporary memory in the Windows DirectML vision diagnostic by dividing each layer's attention queries into three groups of at most 840 rows. Each group uses all the original keys and values, all 12 heads and the same scale. The groups rejoin in order. This works because the verified graph has independent query rows and every valid patch count is divisible by nine. The replacement checks all 16 original nodes and verifies a third hash for the resulting in-memory graph. The provider trace test also checks the query, key and value lengths of all 336 attention calls over seven shapes. CPU graphs are unchanged.
+
+Version 0.1.6 adds a Windows-only vision experiment behind `diagnostics` and an explicit `with_directml_vision_probe(adapter)` call. It verifies the bundle, then checks both hashes and the replacement count for an in-memory copy of the pinned vision graph. In 0.1.6 only the Reshape zero-handling flag changes, since the target shapes never contain zero. Model files stay intact. Text runs on CPU. Setup failure checks cancellation before one fresh CPU attempt. A running inference is never retried. Registration alone does not establish kernel placement.
 
 For a hardware comparison set `OPENPHOTO_GEMMA_BUNDLE` to the verified folder and `OPENPHOTO_VISION_TRACE` to a new local trace directory. Run `cargo test --release --locked --manifest-path crates/miele-photo-ai-native/Cargo.toml --features diagnostics --test directml -- --ignored --nocapture --test-threads=1`. This checks actual provider events, seven synthetic shapes, text parity, invalid-adapter fallback and cancellation before retry. Keep traces local. The experiment does not authorize enabling Gemma GPU search in either app.
 
