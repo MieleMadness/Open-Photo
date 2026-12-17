@@ -31,8 +31,26 @@ pub(super) fn node(op: &str, inputs: &[&str], outputs: &[&str], attributes: &[u8
     bytes.extend(attributes);
     match op {
         "MultiHeadAttention" | "FusedMatMul" => bytes.extend(field(58, b"com.microsoft")),
-        "UnpackQ8" => bytes.extend(field(58, super::weights::DOMAIN.as_bytes())),
+        "UnpackQ8" | "Rotate64" => bytes.extend(field(58, super::weights::DOMAIN.as_bytes())),
         _ => {}
     }
     field(10, &bytes)
+}
+
+pub(super) fn attention(query: &str, key: &str, value: &str, output: &str) -> Vec<u8> {
+    // Preserve the original scale (float32 1.0), head count and domain.
+    let mut attrs = field(42, b"\n\x05scale\x15\0\0\x80\x3f\xa0\x01\x01");
+    attrs.extend(integer("num_heads", 12));
+    node(
+        "MultiHeadAttention",
+        &[query, key, value],
+        &[output],
+        &attrs,
+    )
+}
+
+pub(super) fn pinned_gelu(input: &str, output: &str) -> Vec<u8> {
+    // Require the exact tanh approximation. Never substitute this for erf GELU.
+    let attr = field(42, b"\n\x0bapproximate\x22\x04tanh\xa0\x01\x03");
+    node("Gelu", &[input], &[output], &attr)
 }

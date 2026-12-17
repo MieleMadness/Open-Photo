@@ -1,5 +1,6 @@
 //! CPU projections for the pinned Q8 text and vision models. Decode one weight
 //! matrix when its activation is ready, then let ORT run float32 MatMul.
+mod vision;
 use super::graph::{field, integer, node};
 use ort::{
     operator::{
@@ -39,7 +40,12 @@ const VISION: PinnedGraph = PinnedGraph {
 const BLOCK: usize = 32;
 const INVALID: &str = "Unexpected Gemma Q8 projection";
 
-pub(super) fn load(builder: SessionBuilder, folder: &Path, name: &str) -> Result<Session, String> {
+pub(super) fn load(
+    builder: SessionBuilder,
+    folder: &Path,
+    name: &str,
+    unpadded: bool,
+) -> Result<Session, String> {
     // The full bundle has already been verified. Check the exact bytes we use
     // again before transforming them. Keep external initializers on disk.
     let pin = match name {
@@ -59,6 +65,14 @@ pub(super) fn load(builder: SessionBuilder, folder: &Path, name: &str) -> Result
     let ops = OperatorDomain::new(DOMAIN)
         .and_then(|domain| domain.add(UnpackQ8))
         .map_err(|e| e.to_string())?;
+    let (graph, ops) = if unpadded && name == "vision_encoder_quantized.onnx" {
+        (
+            vision::compact(&graph)?,
+            ops.add(vision::Rotate).map_err(|e| e.to_string())?,
+        )
+    } else {
+        (graph, ops)
+    };
     let mut builder = builder
         .with_operators(ops)
         .map_err(|e| e.to_string())?

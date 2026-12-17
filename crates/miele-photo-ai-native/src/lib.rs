@@ -140,6 +140,7 @@ impl SessionOptions {
 
     /// Use on-demand Q8 projections in the CPU vision graph. A successful
     /// DirectML session uses its own graph and ignores this option.
+    /// With unpadded input, also compact attention and group feed-forward rows.
     #[must_use]
     pub fn with_streamed_vision_weights(mut self) -> Self {
         self.stream_vision_weights = true;
@@ -342,7 +343,7 @@ impl Session {
             if (options.stream_text_weights && name == "model_quantized.onnx")
                 || (options.stream_vision_weights && name == "vision_encoder_quantized.onnx")
             {
-                return weights::load(builder, &root.join("onnx"), name);
+                return weights::load(builder, &root.join("onnx"), name, options.unpadded_vision);
             }
             builder
                 .commit_from_file(root.join("onnx").join(name))

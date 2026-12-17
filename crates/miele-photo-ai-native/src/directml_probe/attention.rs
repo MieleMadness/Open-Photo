@@ -6,25 +6,7 @@ const GROUPS: u8 = 3;
 const LAYERS: usize = 16;
 const TILED: &str = "2b4654b3d772cfa123e6cd8f40f67582ea89ffaf4e3c8c766eb68978b2f7d11c";
 
-use crate::graph::{field, integer, node};
-
-fn attention(query: &str, key: &str, value: &str, output: &str) -> Vec<u8> {
-    // Preserve the original scale (float32 1.0), head count and domain.
-    let mut attrs = field(42, b"\n\x05scale\x15\0\0\x80\x3f\xa0\x01\x01");
-    attrs.extend(integer("num_heads", 12));
-    node(
-        "MultiHeadAttention",
-        &[query, key, value],
-        &[output],
-        &attrs,
-    )
-}
-
-fn pinned_gelu(input: &str, output: &str) -> Vec<u8> {
-    // Require the exact tanh approximation. Never substitute this for erf GELU.
-    let attr = field(42, b"\n\x0bapproximate\x22\x04tanh\xa0\x01\x03");
-    node("Gelu", &[input], &[output], &attr)
-}
+use crate::graph::{attention, field, integer, node, pinned_gelu};
 
 fn scalar(name: &str, value: f32) -> Vec<u8> {
     let mut attr = field(10, b"value_float");

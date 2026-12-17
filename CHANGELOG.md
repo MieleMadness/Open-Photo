@@ -1,5 +1,7 @@
 ## Unreleased — Shared AI
 
+- Reduce CPU vision scratch space in private library 0.1.11. Group feed-forward rows, combine rotary calculations and drop the unused mask channels on verified unpadded input. Open Photo defaults and the GPU graph are unchanged.
+
 - Extend on-demand weight decoding to CPU image recognition in private library 0.1.10. The GPU vision graph is unchanged.
 
 - Add optional CPU processing for the pinned Q8 model in private library 0.1.9. Decode one weight matrix at a time for queries and the final image calculation. Open Photo keeps its existing defaults.

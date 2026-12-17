@@ -1,10 +1,12 @@
-# Miele Photo AI Native — 0.1.10 (private/local)
+# Miele Photo AI Native — 0.1.11 (private/local)
 
 Shared Windows-native pinned EmbeddingGemma 2 CPU inference, consumed by Open Photo. Offline uses a separate, pinned opt-in adapter. Rust 1.92 is declared; local verification uses installed Rust 1.99.1, not an exact minimum-version compiler.
 
 `Session::load(root, SessionOptions::new(with_vision, intra_threads)?, environment)` verifies the complete compiled ten-file manifest before calling the host's environment factory. The host must return its retained ONNX Runtime environment; this library does not initialize a competing process-global runtime. Gemma sessions exclude environment execution providers and use ONNX Runtime's default CPU provider. Thread options are limited to 1, 2 or 4; Open Photo ships with 1. The existing Windows ORT build also contains DirectML for other app models; production Gemma sessions do not enable it.
 
 `query` validates/formats text. `image_rgb` accepts contiguous, already oriented RGB8 bytes and uses `miele-photo-ai-core` preprocessing. Both return the existing normalized 512-value space. The checked variants accept a host callback before/after expensive stages; verification also checks between bounded reads. Errors discard the pending result, and a session can be reused. Hosts still own admission, generation checks and transactional publication.
+
+Version 0.1.11 compacts CPU vision when both `with_streamed_vision_weights()` and `with_unpadded_vision()` are enabled. Each call validates the position pairs before inference. With all padding removed, the four mask lanes per attention head are redundant. The CPU graph uses 64 lanes per head, combines the rotary gather and arithmetic in one operator and divides the independent feed-forward rows into three groups. It preserves all query/key pairs, matrix dimensions and image patches. The compact graph has a separate SHA-256 pin. The standard padded, unstreamed and successful DirectML paths are unchanged.
 
 Version 0.1.10 extends this option to 113 projections in the verified CPU vision graph through `with_streamed_vision_weights()`. It applies to CPU fallback but leaves DirectML vision processing unchanged. Hosts can opt in to either graph independently.
 
