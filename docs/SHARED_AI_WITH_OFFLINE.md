@@ -1,5 +1,43 @@
 # Open Photo and Offline shared AI
 
+## December 16, 2026 · Windows image recognition experiment
+
+Offline `9f5f89c07b0df040031931e59a66f96060d2f9d3` pins the shared revision. See its `docs/NATIVE_PHOTO_ADAPTER.md` for test commands.
+
+The shared library 0.1.6 at Open Photo `df3a848904efb2ab6f33d800eb9bd7cdf7de7f00` adds a DirectML test for the Gemma vision encoder. Only Windows tests opt in. Both applications still use CPU for Gemma, including the optional Offline launcher. The experiment does not change weights, the input resolution, on-disk graphs, archive access, existing indexes or cache keys.
+
+The original graph fails DirectML setup at a Reshape operation. After verifying the complete bundle, the diagnostic checks a second exact graph hash, changes 128 `allowzero` attributes in memory and checks the output hash. The four affected shape expressions cannot contain zero for valid batches and patches. Unknown graphs fail closed. Text stays on CPU. A failed provider setup checks cancellation before one fresh CPU attempt. An interrupted inference is never replayed. Offline's comparison fails on a silent CPU fallback.
+
+The SDK profile recorded 5,026 DirectML vision kernel events and none for text on a GeForce RTX 3060, driver 610.88. Across seven generated shapes the largest absolute difference from CPU was 4.28 × 10⁻⁶, within the 10⁻⁵ threshold. An invalid adapter yielded an exact CPU match on the fallback case. Cancelling before retry prevented the second load. These tests do not cover an independently unsupported Windows device.
+
+### Synthetic archive results
+
+On one Windows PC with 12 logical processors, each release test used a fresh process, one verified model load, eight distinct generated photos including a 25 MP JPEG, and seven subsequent searches over the same images. Both series used CPU, GPU, GPU, CPU order. The second series ran while two external workers hashed 1 MiB buffers. Every run matched all 512 values of every reference within 10⁻⁵. The maximum GPU difference was 6.67 × 10⁻⁷. The dispatcher also returned the expected rankings and displayed scores for all eight queries.
+
+| Measurement | CPU | DirectML vision | CPU with load | DirectML vision with load |
+| --- | ---: | ---: | ---: | ---: |
+| Vision active logical processors | 2.59 | 0.60 | 3.49 | 0.64 |
+| Vision time per photo | 5.63 s | 0.75 s | 4.95 s | 0.76 s |
+| First photo returned | 9.49 s | 5.74 s | 9.77 s | 6.50 s |
+| First search, eight photos | 56.27 s | 14.86 s | 50.34 s | 17.08 s |
+| First search process CPU time | 134.38 s | 20.22 s | 158.94 s | 23.93 s |
+| First search active logical processors | 2.39 | 1.36 | 3.16 | 1.40 |
+| Repeat search | 306 ms | 288 ms | 334 ms | 366 ms |
+
+Active logical processors are total process CPU seconds divided by total elapsed seconds for the indicated intervals. Times are means. Individual first-search times in run order were 73.26, 15.10, 14.62 and 39.29 s without added work, then 50.89, 16.54, 17.62 and 49.80 s under load. The first CPU run was unusually slow. Even the quickest CPU run took more than twice as long as the slowest GPU run. Repeat queries reuse the photo vectors and still run on CPU. These are worker measurements and exclude the installed interface.
+
+Across four batches per setting, vision utilization fell from 3.01 to 0.62 logical processors (79%). First-search CPU time fell from 146.66 to 22.07 CPU seconds (85%). Process CPU time excludes GPU work. Energy use remains unmeasured.
+
+### Resource costs and interruption
+
+Mean peak process working set rose from 631 to 713 MiB. After warm queries the mean private commit rose from 114 to 1,641 MiB. After the shortened idle release the mean working set was 40 versus 190 MiB. A separate passing GPU batch sampled the test process’s Windows GPU Process Memory counters 148 times with nonzero usage. Sampled peaks were 1,208 MiB dedicated and 107 MiB shared. These memory measures overlap and should not be added.
+
+With two and four competing hash workers, Stop interrupted the GPU graph in 9.1 ms in each trial. The new vision call began after 587 and 734 ms. Switching archives, rejecting stale results, closing a source and reloading after idle all passed. Six same-archive interruptions took 3–140 ms. Replacement vision started after 615–784 ms with one retained model and only one finished photo. In a separate six-restart CPU control, interruption took 2–36 ms and replacement vision started after 569–682 ms. GPU acceleration improved first searches but gave no consistent restart advantage.
+
+A separate CPU-only experiment compared the current four vision and three text threads with and without dynamic work blocks. Eight vision calls per setting averaged 4.96 s with dynamic blocks and 4.68 s without them, with matching results. Disabling dynamic blocks increased active vision CPU use from 3.42 to 3.60 logical processors. The desktop CPU policy stays unchanged.
+
+Keep the experiment out of normal builds pending hardware, memory, fallback, interruption and installed responsiveness acceptance.
+
 ## December 16, 2026 · Active CPU use during photo search
 
 Offline `7176e9a45fdf7f2c127da0fc4bd3a56a088f6bce` uses the following policy. See Offline’s `docs/NATIVE_PHOTO_ADAPTER.md` for the comparison commands.

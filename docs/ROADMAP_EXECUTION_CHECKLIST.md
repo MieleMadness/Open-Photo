@@ -1,5 +1,9 @@
 # Open Photo numbered development checklist
 
+## December 16, 2026 · Image recognition on Windows
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [Test results](SHARED_AI_WITH_OFFLINE.md) show substantially lower CPU utilization and faster first searches in a DirectML diagnostic on one machine. Memory costs and restart timing require further evaluation. Keep Gemma on CPU in the applications. #127 still needs an independently unsupported device. #129 remains blocked.
+
 ## December 16, 2026 · Active CPU use during photo search
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [Stage measurements](SHARED_AI_WITH_OFFLINE.md) show a 2.3% decrease in active CPU use over eight first searches on one Windows PC. A smaller text pool slowed repeat calculations. Simulated client timing tests passed with an earlier result check. Keep installed and representative hardware acceptance open. #129 remains blocked.
