@@ -30,6 +30,7 @@ fn vision_provider_parity_and_fallback() {
     for adapter in [None, Some(0), Some(i32::MAX)] {
         let options = adapter.map_or(opts, |i| {
             opts.with_streamed_text_weights()
+                .with_streamed_vision_weights()
                 .with_directml_vision_probe(i)
         });
         let mut session = if adapter == Some(0) {

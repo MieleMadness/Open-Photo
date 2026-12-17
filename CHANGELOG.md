@@ -1,5 +1,7 @@
 ## Unreleased — Shared AI
 
+- Extend on-demand weight decoding to CPU image recognition in private library 0.1.10. The GPU vision graph is unchanged.
+
 - Add optional CPU processing for the pinned Q8 model in private library 0.1.9. Decode one weight matrix at a time for queries and the final image calculation. Open Photo keeps its existing defaults.
 
 - Keep the vision activation on the graphics processor in the private Windows diagnostic 0.1.8. Verify provider placement and transfer sizes alongside reference results.

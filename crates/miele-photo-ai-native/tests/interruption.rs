@@ -27,7 +27,9 @@ fn interrupt_and_reuse(stream: bool) {
     let mut session = Session::load(
         &root,
         if stream {
-            options.with_streamed_text_weights()
+            options
+                .with_streamed_text_weights()
+                .with_streamed_vision_weights()
         } else {
             options
         },

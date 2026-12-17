@@ -144,7 +144,7 @@ Background photo indexing now passes its generation fence into shared Gemma load
 
 ## Shared CPU photo search
 
-The private native library lets a host skip unused image padding and use a smaller CPU pool for text processing. It keeps the same image resolution and embedding dimensions. The optional Offline adapter can also decode the model compressed weights one matrix at a time for text and image calculations. Open Photo keeps its existing inference defaults.
+The private native library lets a host skip unused image padding and use a smaller CPU pool for text processing. It keeps the same image resolution and embedding dimensions. The optional Offline adapter can also decode the model compressed weights one matrix at a time for text and CPU vision calculations. Open Photo keeps its existing inference defaults.
 
 ## Shared native photo-AI backend — local 0.56.146
 

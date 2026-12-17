@@ -31,7 +31,7 @@ pub(super) fn node(op: &str, inputs: &[&str], outputs: &[&str], attributes: &[u8
     bytes.extend(attributes);
     match op {
         "MultiHeadAttention" | "FusedMatMul" => bytes.extend(field(58, b"com.microsoft")),
-        "UnpackQ8" => bytes.extend(field(58, super::text_weights::DOMAIN.as_bytes())),
+        "UnpackQ8" => bytes.extend(field(58, super::weights::DOMAIN.as_bytes())),
         _ => {}
     }
     field(10, &bytes)

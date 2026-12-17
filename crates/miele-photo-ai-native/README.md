@@ -1,10 +1,12 @@
-# Miele Photo AI Native — 0.1.9 (private/local)
+# Miele Photo AI Native — 0.1.10 (private/local)
 
 Shared Windows-native pinned EmbeddingGemma 2 CPU inference, consumed by Open Photo. Offline uses a separate, pinned opt-in adapter. Rust 1.92 is declared; local verification uses installed Rust 1.99.1, not an exact minimum-version compiler.
 
 `Session::load(root, SessionOptions::new(with_vision, intra_threads)?, environment)` verifies the complete compiled ten-file manifest before calling the host's environment factory. The host must return its retained ONNX Runtime environment; this library does not initialize a competing process-global runtime. Gemma sessions exclude environment execution providers and use ONNX Runtime's default CPU provider. Thread options are limited to 1, 2 or 4; Open Photo ships with 1. The existing Windows ORT build also contains DirectML for other app models; production Gemma sessions do not enable it.
 
 `query` validates/formats text. `image_rgb` accepts contiguous, already oriented RGB8 bytes and uses `miele-photo-ai-core` preprocessing. Both return the existing normalized 512-value space. The checked variants accept a host callback before/after expensive stages; verification also checks between bounded reads. Errors discard the pending result, and a session can be reused. Hosts still own admission, generation checks and transactional publication.
+
+Version 0.1.10 extends this option to 113 projections in the verified CPU vision graph through `with_streamed_vision_weights()`. It applies to CPU fallback but leaves DirectML vision processing unchanged. Hosts can opt in to either graph independently.
 
 Version 0.1.9 adds `with_streamed_text_weights()` for the verified Q8 text graph used by search queries and the final image calculation. Each of 146 projections decodes its own 32-value blocks into the runtime output and uses float32 matrix multiplication. The activation is a required input so the runtime cannot prepare every matrix up front. The custom CPU operator is registered on that session alone. The source and transformed graph hashes are checked before loading. Model files, saved vectors and the default session path are unchanged.
 

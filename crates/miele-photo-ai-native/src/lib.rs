@@ -10,7 +10,7 @@ use std::{
 #[cfg(all(windows, feature = "diagnostics"))]
 mod directml_probe;
 mod graph;
-mod text_weights;
+mod weights;
 
 pub const PINNED_MANIFEST_JSON: &str = include_str!("../models/gemma-models.json");
 
@@ -72,6 +72,7 @@ pub struct SessionOptions {
     intra_threads: usize,
     disable_cpu_arena: bool,
     stream_text_weights: bool,
+    stream_vision_weights: bool,
     balance_cpu: bool,
     #[cfg(all(windows, feature = "diagnostics"))]
     vision_adapter: Option<i32>,
@@ -87,6 +88,7 @@ impl SessionOptions {
             intra_threads,
             disable_cpu_arena: false,
             stream_text_weights: false,
+            stream_vision_weights: false,
             balance_cpu: false,
             #[cfg(all(windows, feature = "diagnostics"))]
             vision_adapter: None,
@@ -133,6 +135,14 @@ impl SessionOptions {
     #[must_use]
     pub fn with_streamed_text_weights(mut self) -> Self {
         self.stream_text_weights = true;
+        self
+    }
+
+    /// Use on-demand Q8 projections in the CPU vision graph. A successful
+    /// DirectML session uses its own graph and ignores this option.
+    #[must_use]
+    pub fn with_streamed_vision_weights(mut self) -> Self {
+        self.stream_vision_weights = true;
         self
     }
 
@@ -329,8 +339,10 @@ impl Session {
                     .with_profiling(dir.join(name))
                     .map_err(|e| e.to_string())?;
             }
-            if options.stream_text_weights && name == "model_quantized.onnx" {
-                return text_weights::load(builder, &root.join("onnx"));
+            if (options.stream_text_weights && name == "model_quantized.onnx")
+                || (options.stream_vision_weights && name == "vision_encoder_quantized.onnx")
+            {
+                return weights::load(builder, &root.join("onnx"), name);
             }
             builder
                 .commit_from_file(root.join("onnx").join(name))

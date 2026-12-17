@@ -28,6 +28,8 @@ fn unpadded_vision_matches_full_length() {
                 options
                     .with_unpadded_vision()
                     .with_balanced_cpu_scheduling()
+                    .with_streamed_vision_weights()
+                    .with_streamed_text_weights()
             } else {
                 options
             },

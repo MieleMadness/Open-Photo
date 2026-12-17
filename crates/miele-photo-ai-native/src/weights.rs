@@ -1,4 +1,4 @@
-//! CPU projections for the exact pinned Q8 text model. Decode one weight
+//! CPU projections for the pinned Q8 text and vision models. Decode one weight
 //! matrix when its activation is ready, then let ORT run float32 MatMul.
 use super::graph::{field, integer, node};
 use ort::{
@@ -14,24 +14,48 @@ use sha2::{Digest, Sha256};
 use std::{fs::File, io::Read, path::Path};
 
 pub(super) const DOMAIN: &str = "org.openphoto";
-const ORIGINAL: &str = "d06edd601f851c633a2519304cbeb8dc6170d7ceb61b436625c17fb9b6e74953";
-const STREAMED: &str = "0e2a4248bc98edbb01ccc80323adbcad78dd6561683c33ebae1d463c4abb9ab3";
-const SIZE: usize = 495_165;
+struct PinnedGraph {
+    size: usize,
+    header: usize,
+    projections: usize,
+    original: &'static str,
+    streamed: &'static str,
+}
+
+const TEXT: PinnedGraph = PinnedGraph {
+    size: 495_165,
+    header: 15,
+    projections: 146,
+    original: "d06edd601f851c633a2519304cbeb8dc6170d7ceb61b436625c17fb9b6e74953",
+    streamed: "0e2a4248bc98edbb01ccc80323adbcad78dd6561683c33ebae1d463c4abb9ab3",
+};
+const VISION: PinnedGraph = PinnedGraph {
+    size: 162_495,
+    header: 19,
+    projections: 113,
+    original: "bb0de2df53a2448a32dc7908a187c168c8afd514d4d6f674f7f46024875fa4e3",
+    streamed: "202d7812646e2b1b5aaab2218101320d04e9ddbf87b767dc58f442456c16574b",
+};
 const BLOCK: usize = 32;
 const INVALID: &str = "Unexpected Gemma Q8 projection";
 
-pub(super) fn load(builder: SessionBuilder, folder: &Path) -> Result<Session, String> {
+pub(super) fn load(builder: SessionBuilder, folder: &Path, name: &str) -> Result<Session, String> {
     // The full bundle has already been verified. Check the exact bytes we use
     // again before transforming them. Keep external initializers on disk.
-    let path = folder.join("model_quantized.onnx");
+    let pin = match name {
+        "model_quantized.onnx" => &TEXT,
+        "vision_encoder_quantized.onnx" => &VISION,
+        _ => return Err(INVALID.into()),
+    };
+    let path = folder.join(name);
     super::ordinary(&path, true)?;
-    let mut bytes = Vec::with_capacity(SIZE);
+    let mut bytes = Vec::with_capacity(pin.size);
     File::open(path)
         .map_err(|e| e.to_string())?
-        .take((SIZE + 1) as u64)
+        .take((pin.size + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    let graph = rewrite(&bytes)?;
+    let graph = rewrite(&bytes, pin)?;
     let ops = OperatorDomain::new(DOMAIN)
         .and_then(|domain| domain.add(UnpackQ8))
         .map_err(|e| e.to_string())?;
@@ -70,12 +94,12 @@ fn name<'a>(rest: &mut &'a [u8], tag: u8) -> Result<&'a str, &'static str> {
     std::str::from_utf8(take(rest, tag)?).map_err(|_| INVALID)
 }
 
-fn rewrite(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    if bytes.len() != SIZE || format!("{:x}", Sha256::digest(bytes)) != ORIGINAL {
+fn rewrite(bytes: &[u8], pin: &PinnedGraph) -> Result<Vec<u8>, String> {
+    if bytes.len() != pin.size || format!("{:x}", Sha256::digest(bytes)) != pin.original {
         return Err(INVALID.into());
     }
     // Preserve the header, all unrelated nodes, initializers and opsets.
-    let (header, mut model) = bytes.split_at(15);
+    let (header, mut model) = bytes.split_at(pin.header);
     let mut graph = take(&mut model, 58)?;
     let mut out = Vec::with_capacity(graph.len());
     let mut count = 0;
@@ -98,7 +122,7 @@ fn rewrite(bytes: &[u8]) -> Result<Vec<u8>, String> {
             return Err(INVALID.into());
         }
         // The activation is a dependency, not an operand of the decoder.
-        // Without it ORT can expand all 146 matrices before the first layer.
+        // Without it ORT can expand every matrix before the first layer.
         let decoded = format!("decoded_weight_{count}");
         out.extend(node(
             "UnpackQ8",
@@ -121,7 +145,7 @@ fn rewrite(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut opset = field(10, DOMAIN.as_bytes());
     opset.extend([16, 1]); // OperatorSetIdProto.version
     result.extend(field(66, &opset));
-    if count != 146 || format!("{:x}", Sha256::digest(&result)) != STREAMED {
+    if count != pin.projections || format!("{:x}", Sha256::digest(&result)) != pin.streamed {
         return Err(INVALID.into());
     }
     Ok(result)
@@ -216,7 +240,9 @@ mod tests {
 
     #[test]
     fn only_the_pinned_model_can_be_rewritten() {
-        assert!(rewrite(&vec![0; SIZE]).is_err());
+        for pin in [&TEXT, &VISION] {
+            assert!(rewrite(&vec![0; pin.size], pin).is_err());
+        }
         for mut bytes in [&[10, 1][..], &[10, 128, 128, 128], &[11, 0]] {
             assert!(take(&mut bytes, 10).is_err());
         }
