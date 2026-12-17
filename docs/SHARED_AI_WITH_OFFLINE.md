@@ -1,5 +1,47 @@
 # Open Photo and Offline shared AI
 
+## December 16, 2026 · Active CPU use during photo search
+
+Offline `7176e9a45fdf7f2c127da0fc4bd3a56a088f6bce` uses the following policy. See Offline’s `docs/NATIVE_PHOTO_ADAPTER.md` for the comparison commands.
+
+Offline’s optional desktop worker uses the private 0.1.5 engine at Open Photo `67891641a5c7fd7ff4bb0fdb2da5b9dcff3a0c21`. Where the previous policy selected four threads, `with_balanced_cpu_scheduling()` keeps four for vision and uses three for the text graph that runs both queries and the final image calculation. Both runtime pools use dynamic block sizing with base 4. Other configurations, including the one- and two-thread policies, Open Photo defaults, power checks, model, preprocessing, arena setting and embedding key are unchanged. An exploratory three-thread vision setting slowed image processing, so the worker keeps its existing vision limit. No processor affinity changes are applied.
+
+### Measurements
+
+Each fresh release test process loaded the verified model once, encoded eight distinct synthetic images, then ran seven more queries over those images. On one 12-logical-processor Windows PC the order was original, new, new, original. The original used four threads throughout and the runtime’s default block sizing. Active CPU is measured as process CPU seconds divided by elapsed seconds. A value of three means the equivalent of three logical processors busy across the interval. Windows test counters now isolate the query, vision and final image stages. The first-search rows also include loading and host work.
+
+| Measurement | Original | New |
+| --- | ---: | ---: |
+| Query stage active processors | 3.40 | 2.65 |
+| Vision stage active processors | 3.47 | 3.57 |
+| Final image stage active processors | 3.34 | 2.62 |
+| All model stages during first search | 3.45 | 3.42 |
+| First search active processors | 3.25 | 3.20 |
+| First search elapsed | 46.42 s | 44.55 s |
+| First search process CPU time | 150.91 s | 142.72 s |
+| Mean peak working set | 630 MiB | 632 MiB |
+| Repeat search elapsed | 320 ms | 373 ms |
+
+Stage values are the mean of the two runs’ CPU-to-wall ratios for that stage. First-search active processors use the aggregate CPU-to-wall ratio. Most processing time is in vision. The approximately 22% lower CPU use in the two text stages translated to a 1.5% reduction across the first search. The four first searches took 42.28, 41.61, 47.49 and 50.55 seconds. Machine load varied. The small timing differences do not establish a general speed increase.
+
+### Repeat queries
+
+The smaller pool added 53 ms on average to repeat queries in the direct worker test. Without added load all 14 repeats with the new setting took 303–427 ms. The desktop client now checks at 200, 450 and 600 ms before the previous 800 ms backoff. Simulated requests ready at 303 and 427 ms were collected on the second poll at 450 ms instead of 600 ms. A search still pending at 450 ms incurs one extra request. The progress cadence after a completed image stays unchanged. Timings exclude actual WebView transport and rendering.
+
+### Competing CPU work
+
+Two other tasks continuously hashed 1 MiB buffers outside the search process. In the first pair, the original and new first searches took 47.13 and 44.99 s. In the reverse pair, new and original took 46.86 and 42.65 s. Mean active processors fell from 3.233 to 3.135 under load, while mean elapsed time rose from 44.89 to 45.93 s. Warm searches under load averaged 287 and 402 ms respectively.
+
+Giving the ordinary and loaded comparisons equal weight (four batches per setting), first searches averaged 45.65 and 45.24 s. Active processors decreased from 3.242 to 3.169 across first searches and from 3.47 to 3.38 during model calculations. Query utilization fell from 3.36 to 2.53 and final image utilization fell from 3.34 to 2.62. Vision remained near 3.5. Average process CPU time fell from 148.02 to 143.34 CPU-s.
+
+Repeat calculations averaged 304 and 388 ms overall. All 28 original repeat timings fell between 200 and 600 ms. With the new setting 25 of 28 fell between 200 and 450 ms, two between 450 and 600 ms and one took 642 ms. Applying the client’s timer schedule to these worker times with zero messaging delay gives estimated mean collection at 495 ms instead of 600 ms. The slowest new example would wait until 1,400 ms. This estimate is separate from installed performance.
+
+### Correctness and responsiveness
+
+Every synthetic batch matched the Open Photo reference within 1e-5 with one model load and eight encodes. The native dispatcher returned the expected order and displayed scores for all eight queries. Six same-source restarts on a 25 MP photo reached replacement vision in 508–533 ms. Stop interrupted inference in 59 and 21 ms with two and four competing hash workers. Replacement vision started after 749 and 561 ms respectively. Source switches, stale requests, source closure and shortened idle release and reload all passed.
+
+Also passed the shared library tests, seven-shape comparison and interruption checks, four Open Photo Gemma tests, 16 Offline adapter tests, 26 focused client tests, native lint, TypeScript, the frontend build and the optional launcher release build. Installed acceptance and representative hardware and archive budgets remain open. #129 remains blocked. No push or remote CI.
+
 ## December 16, 2026 · Skipping unused vision patches
 
 Open Photo shared package `44d600a2b407d85f188442887e10c83ea27d3aa9` and Offline `a23ccca86afed70e7cf84acc6a37dbdee45219b8`. See Offline’s `docs/NATIVE_PHOTO_ADAPTER.md` for reproduction steps.

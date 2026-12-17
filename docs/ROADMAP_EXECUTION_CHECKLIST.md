@@ -1,5 +1,9 @@
 # Open Photo numbered development checklist
 
+## December 16, 2026 · Active CPU use during photo search
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [Stage measurements](SHARED_AI_WITH_OFFLINE.md) show a 2.3% decrease in active CPU use over eight first searches on one Windows PC. A smaller text pool slowed repeat calculations. Simulated client timing tests passed with an earlier result check. Keep installed and representative hardware acceptance open. #129 remains blocked.
+
 ## December 16, 2026 · Skipping unused vision patches
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. The [shared CPU library and Offline tests](SHARED_AI_WITH_OFFLINE.md) matched all reference values within tolerance. Search time was similar across eight trials without added load. Both loaded pairs used less total CPU time, with mixed active utilization. Keep installed and representative hardware acceptance open. #129 remains blocked.
