@@ -1,10 +1,10 @@
-//! Reduce the temporary attention scores on the pinned DirectML probe only.
+//! Bound attention memory and keep the pinned vision activation on DirectML.
 //! This encodes a few exact ONNX messages, never parses arbitrary model data.
 use sha2::{Digest, Sha256};
 
 const GROUPS: u8 = 3;
 const LAYERS: usize = 16;
-const TILED: &str = "db3cb8bf896f24f91be4006bd6a94f2aab0c5d965a802778a7d55e4006d0c1cc";
+const TILED: &str = "2b4654b3d772cfa123e6cd8f40f67582ea89ffaf4e3c8c766eb68978b2f7d11c";
 
 // Length-delimited protobuf fields in ModelProto, GraphProto and NodeProto.
 fn field(tag: u8, bytes: &[u8]) -> Vec<u8> {
@@ -55,6 +55,51 @@ fn attention(query: &str, key: &str, value: &str, output: &str) -> Vec<u8> {
     )
 }
 
+fn pinned_gelu(input: &str, output: &str) -> Vec<u8> {
+    // Require the exact tanh approximation. Never substitute this for erf GELU.
+    let attr = field(42, b"\n\x0bapproximate\x22\x04tanh\xa0\x01\x03");
+    node("Gelu", &[input], &[output], &attr)
+}
+
+fn scalar(name: &str, value: f32) -> Vec<u8> {
+    let mut attr = field(10, b"value_float");
+    attr.push(21); // AttributeProto.f
+    attr.extend(value.to_le_bytes());
+    attr.extend([160, 1, 1]); // type FLOAT
+    node("Constant", &[], &[name], &field(42, &attr))
+}
+
+// DirectML falls back to the host for this graph's ONNX Gelu(tanh).
+// Keep its formula on device using (1 + tanh(z)) / 2 = sigmoid(2z).
+// Each output is x * sigmoid(2 * sqrt(2/pi) * (x + 0.044715 * x^3)).
+fn emit_gelu(bytes: &mut Vec<u8>, layer: usize, x: &str, out: &str) {
+    if layer == 0 {
+        bytes.extend(scalar("g_cubic", 0.044715));
+        bytes.extend(scalar("g_twice", 1.595_769_2)); // 2 * sqrt(2/pi) as f32
+    }
+    let mut emit = |op: &str, args: &[&str], suffix: &str| {
+        let name = format!("{out}_{suffix}");
+        bytes.extend(node(op, args, &[&name], &[]));
+        name
+    };
+    let square = emit("Mul", &[x, x], "square");
+    let cube = emit("Mul", &[&square, x], "cube");
+    let scaled = emit("Mul", &[&cube, "g_cubic"], "scaled");
+    let sum = emit("Add", &[x, &scaled], "sum");
+    let arg = emit("Mul", &[&sum, "g_twice"], "arg");
+    let gate = emit("Sigmoid", &[&arg], "sigmoid");
+    bytes.extend(node("Mul", &[x, &gate], &[out], &[]));
+}
+
+fn take_node<'a>(rest: &'a [u8], expected: &[u8], dest: &mut Vec<u8>) -> Result<&'a [u8], String> {
+    let offset = rest
+        .windows(expected.len())
+        .position(|v| v == expected)
+        .ok_or("Unexpected DirectML vision layer")?;
+    dest.extend_from_slice(&rest[..offset]);
+    Ok(&rest[offset + expected.len()..])
+}
+
 // Each query row attends independently to ALL keys and values. The graph
 // has no causal mask, cache or dropout. Only split the query sequence axis.
 // Every accepted patch count is a multiple of nine (including padded 2520).
@@ -68,12 +113,7 @@ fn replace_layers(mut rest: &[u8]) -> Result<Vec<u8>, String> {
             format!("multi_head_attention_{layer}")
         };
         let original = attention(&query, &key, &value, &output);
-        let offset = rest
-            .windows(original.len())
-            .position(|v| v == original)
-            .ok_or("Unexpected DirectML attention layer")?;
-        rewritten.extend_from_slice(&rest[..offset]);
-        rest = &rest[offset + original.len()..];
+        rest = take_node(rest, &original, &mut rewritten)?;
 
         let parts: Vec<_> = (0..GROUPS).map(|i| format!("part_{query}_{i}")).collect();
         let mut attrs = integer("axis", 1);
@@ -88,6 +128,15 @@ fn replace_layers(mut rest: &[u8]) -> Result<Vec<u8>, String> {
         }
         let inputs: Vec<_> = results.iter().map(String::as_str).collect();
         rewritten.extend(node("Concat", &inputs, &[&output], &integer("axis", 1)));
+
+        let x = format!("linear_{}", 7 * layer + 5);
+        let activation = if layer == 0 {
+            "gelu".to_owned()
+        } else {
+            format!("gelu_{layer}")
+        };
+        rest = take_node(rest, &pinned_gelu(&x, &activation), &mut rewritten)?;
+        emit_gelu(&mut rewritten, layer, &x, &activation);
     }
     rewritten.extend_from_slice(rest);
     Ok(rewritten)
@@ -126,9 +175,21 @@ fn rejects_missing_layers_and_modified_model() {
             &v,
             &format!("multi_head_attention{suffix}"),
         ));
+        assert!(replace_layers(&body).is_err());
+        body.extend(pinned_gelu(
+            &format!("linear_{}", 7 * i + 5),
+            &format!("gelu{suffix}"),
+        ));
     }
     let tiled = replace_layers(&body).unwrap();
-    for (op, count) in [("MultiHeadAttention", 48), ("Split", 16), ("Concat", 16)] {
+    for (op, count) in [
+        ("MultiHeadAttention", 48),
+        ("Split", 16),
+        ("Concat", 16),
+        ("Sigmoid", 16),
+        ("Constant", 2),
+        ("Gelu", 0),
+    ] {
         let tag = field(34, op.as_bytes());
         assert_eq!(
             tiled.windows(tag.len()).filter(|w| *w == tag).count(),
@@ -142,6 +203,6 @@ fn rejects_missing_layers_and_modified_model() {
     model[25] ^= 1;
     assert_eq!(
         tile(&model).unwrap_err(),
-        "Unexpected DirectML attention layer"
+        "Unexpected DirectML vision layer"
     );
 }

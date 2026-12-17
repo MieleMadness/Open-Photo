@@ -1,10 +1,12 @@
-# Miele Photo AI Native — 0.1.7 (private/local)
+# Miele Photo AI Native — 0.1.8 (private/local)
 
 Shared Windows-native pinned EmbeddingGemma 2 CPU inference, consumed by Open Photo. Offline uses a separate, pinned opt-in adapter. Rust 1.92 is declared; local verification uses installed Rust 1.99.1, not an exact minimum-version compiler.
 
 `Session::load(root, SessionOptions::new(with_vision, intra_threads)?, environment)` verifies the complete compiled ten-file manifest before calling the host's environment factory. The host must return its retained ONNX Runtime environment; this library does not initialize a competing process-global runtime. Gemma sessions exclude environment execution providers and use ONNX Runtime's default CPU provider. Thread options are limited to 1, 2 or 4; Open Photo ships with 1. The existing Windows ORT build also contains DirectML for other app models; production Gemma sessions do not enable it.
 
 `query` validates/formats text. `image_rgb` accepts contiguous, already oriented RGB8 bytes and uses `miele-photo-ai-core` preprocessing. Both return the existing normalized 512-value space. The checked variants accept a host callback before/after expensive stages; verification also checks between bounded reads. Errors discard the pending result, and a session can be reused. Hosts still own admission, generation checks and transactional publication.
+
+Version 0.1.8 keeps the vision feed-forward activation on DirectML. The pinned model requests the tanh approximation of GELU. The diagnostic represents that same formula with a sigmoid and elementary arithmetic. This avoids transferring the full 3,072-channel intermediate tensors to CPU and back in each layer. It verifies the exact original operators and pins the final in-memory bytes. The hardware test checks GPU execution of all 112 activations, reports the sum of activation sizes on copy events and rejects full-width transfers. The three attention groups, CPU path and input checks remain unchanged.
 
 Version 0.1.7 reduces temporary memory in the Windows DirectML vision diagnostic by dividing each layer's attention queries into three groups of at most 840 rows. Each group uses all the original keys and values, all 12 heads and the same scale. The groups rejoin in order. This works because the verified graph has independent query rows and every valid patch count is divisible by nine. The replacement checks all 16 original nodes and verifies a third hash for the resulting in-memory graph. The provider trace test also checks the query, key and value lengths of all 336 attention calls over seven shapes. CPU graphs are unchanged.
 

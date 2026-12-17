@@ -1,5 +1,7 @@
 ## Unreleased — Shared AI
 
+- Keep the vision activation on the graphics processor in the private Windows diagnostic 0.1.8. Verify provider placement and transfer sizes alongside reference results.
+
 - Reduce temporary GPU memory in the Windows image recognition diagnostic by processing attention queries in three groups. Check every group against the full image and verify the resulting graph in private library 0.1.7.
 
 - Add a Windows diagnostic for Gemma image recognition with DirectML in the private native library 0.1.6. Check GPU execution, results and CPU fallback while keeping both applications on CPU.

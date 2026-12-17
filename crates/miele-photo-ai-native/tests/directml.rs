@@ -71,30 +71,41 @@ fn vision_provider_parity_and_fallback() {
         }
         if adapter == Some(0) {
             let paths = session.finish_profiles().unwrap();
-            let count = |i: usize| {
-                let events: serde_json::Value =
-                    serde_json::from_slice(&std::fs::read(&paths[i]).unwrap()).unwrap();
-                events
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .filter(|e| {
-                        e["cat"] == "Node" && e["args"]["provider"] == "DmlExecutionProvider"
-                    })
-                    .count()
+            let read = |i: usize| -> serde_json::Value {
+                serde_json::from_slice(&std::fs::read(&paths[i]).unwrap()).unwrap()
             };
-            assert_eq!(count(0), 0);
-            let kernels = count(1);
-            println!("DirectML vision kernels {kernels}");
-            assert!(kernels > 0);
-
-            // Each of 16 layers must run three independent query groups on
-            // DirectML. The key and value tensors still span the entire image.
-            let vision: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(&paths[1]).unwrap()).unwrap();
+            let text = read(0);
+            assert!(text
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|event| event["args"]["provider"] != "DmlExecutionProvider"));
+            let vision = read(1);
+            let mut activations = 0;
+            let mut copied_bytes = 0u64;
+            // Each attention group must keep the full keys and values.
             let mut groups = 0;
             for event in vision.as_array().unwrap() {
                 let args = &event["args"];
+                match args["op_name"].as_str() {
+                    Some("Gelu" | "FastGelu") => panic!("Unexpected vision activation"),
+                    Some("Sigmoid") => {
+                        assert_eq!(args["provider"], "DmlExecutionProvider");
+                        activations += 1;
+                    }
+                    Some("MemcpyToHost" | "MemcpyFromHost") => {
+                        let bytes = args["activation_size"]
+                            .as_str()
+                            .unwrap()
+                            .parse::<u64>()
+                            .unwrap();
+                        // A full [1, patches, 3072] feed-forward tensor must never
+                        // cross to the host. Smaller embedding transfers are expected.
+                        assert_ne!(args["input_type_shape"][0]["float"][2], 3072);
+                        copied_bytes += bytes;
+                    }
+                    _ => {}
+                }
                 if args["op_name"] != "MultiHeadAttention" {
                     continue;
                 }
@@ -106,7 +117,8 @@ fn vision_provider_parity_and_fallback() {
                 assert_eq!(rows(1), rows(2));
                 groups += 1;
             }
-            println!("DirectML attention groups {groups}");
+            println!("DirectML attention groups {groups}, GPU activations {activations}, copy bytes {copied_bytes}");
+            assert_eq!(activations, shapes.len() * 16);
             assert_eq!(groups, shapes.len() * 16 * 3);
         }
     }
