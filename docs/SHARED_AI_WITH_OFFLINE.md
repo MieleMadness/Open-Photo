@@ -1,5 +1,98 @@
 # Open Photo and Offline shared AI
 
+## December 17, 2026 · Lower CPU use during search
+
+Offline `f05f8f418bd06f9ca3f3e19e144f3f3b49cad454` uses this revision. Reproduction steps are in Offline `docs/NATIVE_PHOTO_ADAPTER.md`.
+
+The optional Offline worker uses private library 0.1.10 at Open Photo `047232507409b1a68f9571010cbd45ee5c6b188a`. The earlier worker `300bf575646fb75aa750e121f0c55436f2db4719` keeps the same scheduling policy and serves as the control. Open Photo itself still uses its existing defaults. Normal searches in both applications use CPU recognition. DirectML remains a Windows test option.
+
+A previous CPU trace showed the text model spending most of its time in quantized matrix multiplication. That graph runs on every query and again after each new photo, including GPU-assisted searches. The new option changes 146 projections in the text graph. Each group of 32 unsigned bytes has its own scale and zero point. A session-local CPU operator computes `(byte - zero) * scale` directly into a float32 matrix. The runtime then multiplies the activation by the transposed matrix. Making the activation a dependency prevents the runtime from expanding all weights in advance. There is no cache of unpacked model weights or queries.
+
+The verified source graph and resulting in-memory graph each have an exact SHA-256 check. The bundle, weight files, image preprocessing, archive access, index keys, thread counts, priority and idle release policy are unchanged. In the seven-shape DirectML trace, all 1,168 projection decodes ran on CPU. The query matched the original results exactly. The largest image deviation with GPU vision was 4.93 × 10⁻⁶ within the 10⁻⁵ limit. Invalid-adapter fallback matched CPU exactly. The isolated library test also interrupted queries, vision and the final image graph and reused the session.
+
+An alternative using a separate scale for each row produced matching results but raised the process peak working set from 579 to 1,090 MiB in an exploratory multi-session run. The activation-dependent version kept the high-water mark near 583 MiB in the same experiment. We rejected the high-memory version.
+
+The CPU-only vision graph uses the same decoding method for 113 projections. DirectML vision is unchanged. In an isolated vision trial under six competing tasks, four baseline calls averaged 5.33 s and 18.71 CPU-seconds versus 5.04 s and 17.55 CPU-seconds with the change. Without added contention the averages were 4.79 and 4.51 s. The two synthetic shapes produced identical normalized vectors. The CPU and GPU paths use the same updated query and final image calculation. With the final library, all seven CPU image shapes matched the original model exactly.
+
+### GPU-assisted search under heavy CPU load
+
+The first eight GPU runs compared the control with private library 0.1.9 at `8eaf0c2bb80ec14939a4f65553a12306273cdc33`. The subsequent CPU-only vision change leaves these GPU-assisted calculations unchanged. The two optimized test binaries used the same name in separate directories. Eight other tasks continuously hashed 1 MiB buffers in the measurement process. A fresh worker loaded the verified model, processed the same eight generated photos up to 25 MP and ran seven more distinct queries. The order was control, updated, updated, control, then updated, control, control, updated. No profiler ran during the comparisons.
+
+| Average unless marked | Previous worker | Streamed text weights |
+| --- | ---: | ---: |
+| First search | 20.44 s | 17.10 s |
+| First search median | 18.20 s | 16.94 s |
+| First search CPU time | 25.33 s | 19.49 s |
+| Active processors during first search | 1.28 | 1.14 |
+| Active processors during recognition | 1.58 | 1.31 |
+| CPU time per photo across both graphs | 2.41 s | 1.76 s |
+| Active processors during query calculation | 2.41 | 1.43 |
+| Mean repeat search | 407 ms | 188 ms |
+| CPU time for all eight searches | 31.98 s | 21.25 s |
+| Peak process working set | 658 MiB | 657 MiB |
+| Sampled dedicated / shared graphics peaks | 573 / 49 MiB | 573 / 49 MiB |
+| Private commit after warm queries | 960 MiB | 964 MiB |
+| Private commit on release | 287 MiB | 295 MiB |
+| Private commit five seconds later | 49.0 MiB | 49.0 MiB |
+| Working set five seconds later | 79.1 MiB | 79.0 MiB |
+
+Active processors are process CPU seconds divided by elapsed seconds in the same intervals, averaged across workers. Recognition includes vision and final image processing. The previous checkpoint reported vision alone as recognition. That stage used 0.37 active processors in both builds. CPU utilization fell 17% across the two graphs together and 11% across the first search. First-search CPU time fell 23% and all eight searches used 34% less CPU time. First-search times were 27.99, 17.36, 18.21 and 18.19 s before, then 16.68, 17.19, 18.37 and 16.16 s with the update. A 12.83 s model load raised the first control mean. The median improved 7%. All results were within 7.81 × 10⁻⁷ of the references.
+
+The tests ran on one Windows PC with 12 logical processors and an RTX 3060. Memory categories overlap. The graphics sampler waits 100 ms between observations and can miss short peaks.
+
+### Confirmation on the final library
+
+A second comparison on 0.1.10 used control, updated, updated, control under eight competing tasks. The two first searches went from 21.42 and 22.91 s to 19.59 and 22.13 s. All vectors remained within 7.81 × 10⁻⁷. These four processes independently reproduced the lower CPU utilization and faster repeat searches.
+
+| Mean | Previous worker | Final worker |
+| --- | ---: | ---: |
+| First search | 22.16 s | 20.86 s |
+| First search CPU time | 26.55 s | 20.19 s |
+| Active processors during first search | 1.20 | 0.97 |
+| Active processors during recognition | 1.44 | 1.21 |
+| Active processors during query calculation | 2.36 | 1.09 |
+| Mean repeat search | 461 ms | 235 ms |
+| CPU time for all eight searches | 33.93 s | 22.00 s |
+| Peak process working set | 664 MiB | 661 MiB |
+| Sampled dedicated / shared graphics peaks | 573 / 49 MiB | 573 / 49 MiB |
+| Private commit after warm queries | 955 MiB | 967 MiB |
+| Private commit on release | 283 MiB | 292 MiB |
+| Private commit five seconds later | 48.8 MiB | 48.8 MiB |
+| Working set five seconds later | 78.7 MiB | 79.2 MiB |
+
+This works out to 16% lower utilization during recognition and 19% lower utilization during the first search. CPU time for the full batch fell 35%. Private commit was slightly higher when warm and immediately after unloading. Graphics memory, peak working set and retained memory five seconds later were similar. The run-to-run variation in model load time makes the exact change in first search speed uncertain.
+
+### CPU-only launcher under six competing tasks
+
+One trial with only the text change cut repeat queries from 406 to 188 ms but the first search went from 55.72 to 58.08 s. We therefore evaluated the CPU vision change too. The final comparison ran updated, control, control, updated with the same input and a fresh process each time. The first searches took 59.38 and 59.11 s before, 51.45 and 52.60 s after. All results matched the reference to within 5.56 × 10⁻¹⁷.
+
+| Mean | Previous worker | Updated worker |
+| --- | ---: | ---: |
+| First search | 59.25 s | 52.02 s |
+| First search CPU time | 171.01 s | 153.76 s |
+| Active processors during first search | 2.89 | 2.96 |
+| Active processors during recognition | 3.09 | 3.14 |
+| Active processors during query calculation | 2.38 | 1.37 |
+| Mean repeat search | 444 ms | 188 ms |
+| CPU time for all eight searches | 178.01 s | 155.45 s |
+| Peak working set | 632 MiB | 652 MiB |
+| Working set after warm queries | 451 MiB | 450 MiB |
+| Private commit after warm queries | 115.7 MiB | 115.6 MiB |
+| Working set five seconds after release | 40.1 MiB | 40.1 MiB |
+| Private commit five seconds after release | 22.3 MiB | 22.4 MiB |
+
+The CPU-only worker finished the first search 12% sooner with 10% less processor time. Query calculation used 42% fewer active processors. During the first search, average CPU utilization rose slightly from 24.05% to 24.63% of machine capacity and the peak working set grew by 20 MiB. Warm and idle memory were similar.
+
+We kept the existing thread limits. A two-thread trial used 1.30 processors on average but took 111.30 s for the first search and peaked at 652 MiB. The public configuration accepts one, two or four threads, so we also used an isolated copy of the vision experiment to compare four, three, three and four threads under six competing tasks. Two generated shapes per session gave identical vectors. The three-thread runs averaged 2.39 active processors and 7.92 s per vision call versus 3.17 and 5.67 s with four. One three-thread session took 26.73 s to load the model. Even the fastest three-thread vision call took longer than every four-thread call in that small sample.
+
+### Interruption and correctness
+
+With four competing SHA-256 tasks in the test process and four outside, the slowest cancel call returned in 31 µs. The in-flight graph ended in 103 ms on CPU and 106 ms on DirectML. The replacement reached vision in 711 and 596 ms respectively. Closing the archive released the session in 467 and 588 ms. A separate GPU test without added contention exercised seven same-archive restarts. Interruption took 1.4–282.3 ms and replacement vision started after 355–649 ms. One stop arrived after vision and interrupted the final calculation. Ranking, release and reopen checks passed.
+
+A separate 129-search GPU run began without added load. The first search took 12.40 s. In four blocks of 32 warm searches the medians were 122, 122, 122 and 142 ms. At every block boundary the working set was 517.5 MiB and private commit was 969.0 MiB. The other stress tests started once this session was idle. The worker released the model after 300.43 s. Private commit fell to 281.8 MiB immediately and 48.6 MiB within three seconds. The working set settled at 78.9 MiB. There was no progressive growth at these checkpoints.
+
+Local validation passed for all ten standard shared library tests, CPU and GPU comparisons, fallback and interruption, four Open Photo host tests, 18 standard Offline adapter tests, the focused archive tests above, locked release lint checks and the CPU launcher build. Both measurement script modes were exercised. In the additional CPU-only script check with six PowerShell background tasks, the child used CPU even with an inherited DirectML setting. Its first search took 58.42 s and its peak working set was 651 MiB. All tests used generated media. Interactive use in the installed app, other devices and release validation remain open.
+
 ## December 17, 2026 · Searches under CPU contention
 
 Offline `300bf575646fb75aa750e121f0c55436f2db4719` keeps the shared library at 0.1.8. See the Offline adapter report for reproduction.
