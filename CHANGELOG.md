@@ -1,5 +1,7 @@
 ## Unreleased — Shared AI
 
+- Add optional CPU processing for the pinned Q8 model in private library 0.1.9. Decode one weight matrix at a time for queries and the final image calculation. Open Photo keeps its existing defaults.
+
 - Keep the vision activation on the graphics processor in the private Windows diagnostic 0.1.8. Verify provider placement and transfer sizes alongside reference results.
 
 - Reduce temporary GPU memory in the Windows image recognition diagnostic by processing attention queries in three groups. Check every group against the full image and verify the resulting graph in private library 0.1.7.

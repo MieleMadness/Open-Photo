@@ -1,0 +1,224 @@
+//! CPU projections for the exact pinned Q8 text model. Decode one weight
+//! matrix when its activation is ready, then let ORT run float32 MatMul.
+use super::graph::{field, integer, node};
+use ort::{
+    operator::{
+        ComputeContext, Kernel, KernelContext, Operator, OperatorDomain, OperatorInput,
+        OperatorOutput,
+    },
+    session::{builder::SessionBuilder, Session},
+    value::TensorElementType::{Float32, Uint8},
+    Error,
+};
+use sha2::{Digest, Sha256};
+use std::{fs::File, io::Read, path::Path};
+
+pub(super) const DOMAIN: &str = "org.openphoto";
+const ORIGINAL: &str = "d06edd601f851c633a2519304cbeb8dc6170d7ceb61b436625c17fb9b6e74953";
+const STREAMED: &str = "0e2a4248bc98edbb01ccc80323adbcad78dd6561683c33ebae1d463c4abb9ab3";
+const SIZE: usize = 495_165;
+const BLOCK: usize = 32;
+const INVALID: &str = "Unexpected Gemma Q8 projection";
+
+pub(super) fn load(builder: SessionBuilder, folder: &Path) -> Result<Session, String> {
+    // The full bundle has already been verified. Check the exact bytes we use
+    // again before transforming them. Keep external initializers on disk.
+    let path = folder.join("model_quantized.onnx");
+    super::ordinary(&path, true)?;
+    let mut bytes = Vec::with_capacity(SIZE);
+    File::open(path)
+        .map_err(|e| e.to_string())?
+        .take((SIZE + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    let graph = rewrite(&bytes)?;
+    let ops = OperatorDomain::new(DOMAIN)
+        .and_then(|domain| domain.add(UnpackQ8))
+        .map_err(|e| e.to_string())?;
+    let mut builder = builder
+        .with_operators(ops)
+        .map_err(|e| e.to_string())?
+        .with_config_entry(
+            "session.model_external_initializers_file_folder_path",
+            folder.to_str().ok_or("Invalid model folder")?,
+        )
+        .map_err(|e| e.to_string())?;
+    builder
+        .commit_from_memory(&graph)
+        .map_err(|e| e.to_string())
+}
+
+// Only length-delimited fields with short tags in the hash-checked graph.
+// No generic model importer. Limit lengths to three varint bytes.
+fn take<'a>(rest: &mut &'a [u8], tag: u8) -> Result<&'a [u8], &'static str> {
+    let mut input = rest.strip_prefix(&[tag]).ok_or(INVALID)?;
+    let mut len = 0usize;
+    for shift in [0, 7, 14] {
+        let (&byte, tail) = input.split_first().ok_or(INVALID)?;
+        len |= usize::from(byte & 127) << shift;
+        input = tail;
+        if byte < 128 {
+            let (value, remaining) = input.split_at_checked(len).ok_or(INVALID)?;
+            *rest = remaining;
+            return Ok(value);
+        }
+    }
+    Err(INVALID)
+}
+
+fn name<'a>(rest: &mut &'a [u8], tag: u8) -> Result<&'a str, &'static str> {
+    std::str::from_utf8(take(rest, tag)?).map_err(|_| INVALID)
+}
+
+fn rewrite(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if bytes.len() != SIZE || format!("{:x}", Sha256::digest(bytes)) != ORIGINAL {
+        return Err(INVALID.into());
+    }
+    // Preserve the header, all unrelated nodes, initializers and opsets.
+    let (header, mut model) = bytes.split_at(15);
+    let mut graph = take(&mut model, 58)?;
+    let mut out = Vec::with_capacity(graph.len());
+    let mut count = 0;
+    while graph.first() == Some(&10) {
+        let mut op = take(&mut graph, 10)?;
+        if !op
+            .windows(b"MatMulNBits".len())
+            .any(|w| w == b"MatMulNBits")
+        {
+            out.extend(field(10, op));
+            continue;
+        }
+        let x = name(&mut op, 10)?;
+        let weights = name(&mut op, 10)?;
+        let scales = name(&mut op, 10)?;
+        let zeros = name(&mut op, 10)?;
+        let y = name(&mut op, 18)?;
+        let _original_name = name(&mut op, 26)?;
+        if name(&mut op, 34)? != "MatMulNBits" {
+            return Err(INVALID.into());
+        }
+        // The activation is a dependency, not an operand of the decoder.
+        // Without it ORT can expand all 146 matrices before the first layer.
+        let decoded = format!("decoded_weight_{count}");
+        out.extend(node(
+            "UnpackQ8",
+            &[weights, scales, zeros, x],
+            &[&decoded],
+            &[],
+        ));
+        out.extend(node(
+            "FusedMatMul",
+            &[x, &decoded],
+            &[y],
+            &integer("transB", 1),
+        ));
+        count += 1;
+    }
+    out.extend_from_slice(graph);
+    let mut result = header.to_vec();
+    result.extend(field(58, &out));
+    result.extend_from_slice(model);
+    let mut opset = field(10, DOMAIN.as_bytes());
+    opset.extend([16, 1]); // OperatorSetIdProto.version
+    result.extend(field(66, &opset));
+    if count != 146 || format!("{:x}", Sha256::digest(&result)) != STREAMED {
+        return Err(INVALID.into());
+    }
+    Ok(result)
+}
+
+struct UnpackQ8;
+impl Operator for UnpackQ8 {
+    type Kernel<'a> = Self;
+    fn name(&self) -> &str {
+        "UnpackQ8"
+    }
+    fn inputs(&self) -> impl IntoIterator<Item = OperatorInput> {
+        [Uint8, Float32, Uint8, Float32].map(OperatorInput::required)
+    }
+    fn outputs(&self) -> impl IntoIterator<Item = OperatorOutput> {
+        [OperatorOutput::required(Float32)]
+    }
+    fn create_kernel<'a>(&self, _: &KernelContext<'a>) -> ort::Result<Self> {
+        Ok(Self)
+    }
+}
+
+impl Kernel for UnpackQ8 {
+    fn compute(&mut self, ctx: &ComputeContext) -> ort::Result<()> {
+        let invalid = || Error::new(INVALID);
+        let weights = ctx.input(0)?.ok_or_else(invalid)?;
+        let scales = ctx.input(1)?.ok_or_else(invalid)?;
+        let zeros = ctx.input(2)?.ok_or_else(invalid)?;
+        let (shape, weights) = weights.try_extract_tensor::<u8>()?;
+        let (s, scales) = scales.try_extract_tensor::<f32>()?;
+        let (z, zeros) = zeros.try_extract_tensor::<u8>()?;
+        let &[rows, groups, width] = &shape[..] else {
+            return Err(invalid());
+        };
+        if width != BLOCK as i64 || s[..] != [rows, groups] || z[..] != s[..] {
+            return Err(invalid());
+        }
+        let columns = groups.checked_mul(width).ok_or_else(invalid)?;
+        let mut out = ctx.output(0, [rows, columns])?.ok_or_else(invalid)?;
+        let (_, output) = out.try_extract_tensor_mut::<f32>()?;
+        unpack(weights, scales, zeros, output)
+    }
+}
+
+fn unpack(weights: &[u8], scales: &[f32], zeros: &[u8], output: &mut [f32]) -> ort::Result<()> {
+    if weights.len() != output.len()
+        || scales.len() != zeros.len()
+        || scales.len().checked_mul(BLOCK) != Some(weights.len())
+    {
+        return Err(Error::new(INVALID));
+    }
+    // Each output row has one affine scale and zero point per 32 columns.
+    // Write straight into ORT's output. No extra copies or persistent buffers.
+    for (((src, dst), &scale), &zero) in weights
+        .as_chunks::<BLOCK>()
+        .0
+        .iter()
+        .zip(output.as_chunks_mut::<BLOCK>().0)
+        .zip(scales)
+        .zip(zeros)
+    {
+        for j in 0..BLOCK {
+            dst[j] = (f32::from(src[j]) - f32::from(zero)) * scale;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scales_and_zero_points_change_at_block_boundaries() {
+        let mut out = [0.0; 64];
+        let weights = std::array::from_fn::<_, 64, _>(|i| (i * 4) as u8);
+        unpack(&weights, &[0.5, 0.25], &[255, 0], &mut out).unwrap();
+        assert_eq!(
+            [out[0], out[31], out[32], out[63]],
+            [-127.5, -65.5, 32.0, 63.0]
+        );
+    }
+
+    #[test]
+    fn inconsistent_blocks_rejected_before_writing() {
+        let mut out = [1.0; BLOCK];
+        assert!(unpack(&[0; 31], &[1.0], &[0], &mut out).is_err());
+        assert!(unpack(&[0; BLOCK], &[1.0], &[], &mut out).is_err());
+        assert!(unpack(&[0; BLOCK], &[], &[], &mut out).is_err());
+        assert_eq!(out, [1.0; BLOCK]);
+    }
+
+    #[test]
+    fn only_the_pinned_model_can_be_rewritten() {
+        assert!(rewrite(&vec![0; SIZE]).is_err());
+        for mut bytes in [&[10, 1][..], &[10, 128, 128, 128], &[11, 0]] {
+            assert!(take(&mut bytes, 10).is_err());
+        }
+    }
+}

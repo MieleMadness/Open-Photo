@@ -9,13 +9,28 @@ use std::{
 #[test]
 #[ignore = "requires the verified Open Photo CPU model bundle"]
 fn interrupt_graphs_and_reuse_session() {
+    interrupt_and_reuse(false);
+}
+
+#[test]
+#[ignore = "requires the verified Open Photo CPU model bundle"]
+fn interrupt_streamed_graphs_and_reuse_session() {
+    interrupt_and_reuse(true);
+}
+
+fn interrupt_and_reuse(stream: bool) {
     let root = PathBuf::from(std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").unwrap());
+    let options = SessionOptions::new(true, 1)
+        .unwrap()
+        .without_cpu_arena()
+        .with_unpadded_vision();
     let mut session = Session::load(
         &root,
-        SessionOptions::new(true, 1)
-            .unwrap()
-            .without_cpu_arena()
-            .with_unpadded_vision(),
+        if stream {
+            options.with_streamed_text_weights()
+        } else {
+            options
+        },
         || {
             ort::init()
                 .with_name("Cancellation test")

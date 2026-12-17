@@ -9,6 +9,8 @@ use std::{
 };
 #[cfg(all(windows, feature = "diagnostics"))]
 mod directml_probe;
+mod graph;
+mod text_weights;
 
 pub const PINNED_MANIFEST_JSON: &str = include_str!("../models/gemma-models.json");
 
@@ -69,6 +71,7 @@ pub struct SessionOptions {
     with_vision: bool,
     intra_threads: usize,
     disable_cpu_arena: bool,
+    stream_text_weights: bool,
     balance_cpu: bool,
     #[cfg(all(windows, feature = "diagnostics"))]
     vision_adapter: Option<i32>,
@@ -83,6 +86,7 @@ impl SessionOptions {
             with_vision,
             intra_threads,
             disable_cpu_arena: false,
+            stream_text_weights: false,
             balance_cpu: false,
             #[cfg(all(windows, feature = "diagnostics"))]
             vision_adapter: None,
@@ -121,6 +125,14 @@ impl SessionOptions {
     #[must_use]
     pub fn with_unpadded_vision(mut self) -> Self {
         self.unpadded_vision = true;
+        self
+    }
+
+    /// Decode Q8 weights one matrix at a time for the pinned CPU text graph.
+    /// Opt in independently of the image provider and thread policy.
+    #[must_use]
+    pub fn with_streamed_text_weights(mut self) -> Self {
+        self.stream_text_weights = true;
         self
     }
 
@@ -316,6 +328,9 @@ impl Session {
                 builder = builder
                     .with_profiling(dir.join(name))
                     .map_err(|e| e.to_string())?;
+            }
+            if options.stream_text_weights && name == "model_quantized.onnx" {
+                return text_weights::load(builder, &root.join("onnx"));
             }
             builder
                 .commit_from_file(root.join("onnx").join(name))

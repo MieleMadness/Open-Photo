@@ -28,7 +28,10 @@ fn vision_provider_parity_and_fallback() {
     let mut reference = Vec::<Vec<f32>>::new();
     let mut query = Vec::new();
     for adapter in [None, Some(0), Some(i32::MAX)] {
-        let options = adapter.map_or(opts, |i| opts.with_directml_vision_probe(i));
+        let options = adapter.map_or(opts, |i| {
+            opts.with_streamed_text_weights()
+                .with_directml_vision_probe(i)
+        });
         let mut session = if adapter == Some(0) {
             let target = PathBuf::from(std::env::var_os("OPENPHOTO_VISION_TRACE").unwrap());
             Session::load_profiled(&root, options, || Ok(env.clone()), &target)
@@ -80,6 +83,17 @@ fn vision_provider_parity_and_fallback() {
                 .unwrap()
                 .iter()
                 .all(|event| event["args"]["provider"] != "DmlExecutionProvider"));
+            // One query plus seven image-text runs, each using all projections.
+            let unpacked = text
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|event| {
+                    event["args"]["op_name"] == "UnpackQ8"
+                        && event["args"]["provider"] == "CPUExecutionProvider"
+                })
+                .count();
+            assert_eq!(unpacked, (1 + shapes.len()) * 146);
             let vision = read(1);
             let mut activations = 0;
             let mut copied_bytes = 0u64;
