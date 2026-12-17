@@ -1,3 +1,7 @@
+## Unreleased — Shared AI
+
+- Add optional variable-length vision inputs to the private native library 0.1.4. Check for trailing padding before shortening the input and compare the resulting vectors against full-length inference.
+
 ## Unreleased — Content editing
 
 - Use recent 4K playback timing to request one early recovery window when losses recur at regular intervals. Reset the estimate after seeks, playback-rate changes and interruptions. The editor keeps its existing frame rate and audio timing.

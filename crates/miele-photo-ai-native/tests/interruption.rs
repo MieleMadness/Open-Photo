@@ -12,7 +12,10 @@ fn interrupt_graphs_and_reuse_session() {
     let root = PathBuf::from(std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").unwrap());
     let mut session = Session::load(
         &root,
-        SessionOptions::new(true, 1).unwrap().without_cpu_arena(),
+        SessionOptions::new(true, 1)
+            .unwrap()
+            .without_cpu_arena()
+            .with_unpadded_vision(),
         || {
             ort::init()
                 .with_name("Cancellation test")

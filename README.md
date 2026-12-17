@@ -142,6 +142,10 @@ Workspace semantic search now checks cancellation/request replacement during pin
 
 Background photo indexing now passes its generation fence into shared Gemma loading and image inference. Pause/exclusion/configuration changes can stop verification or skip later graph stages; active ONNX calls and source decoding remain non-preemptive. The existing final database commit fence remains in place. See [scope and verification](docs/GEMMA_GENERATION_CHECKPOINTS_0_56_147.md).
 
+## Shared CPU photo search
+
+The private native library now lets a host skip unused image padding before inference. It keeps the same image resolution and embedding dimensions. The optional Offline adapter can use this setting. Open Photo keeps its existing inference defaults.
+
 ## Shared native photo-AI backend — local 0.56.146
 
 Open Photo now consumes the private `miele-photo-ai-native` package for pinned Gemma bundle verification, tokenization and CPU sessions. It uses the shared numeric core and a host-supplied runtime, with cooperative cancellation hooks. Open Photo keeps media decoding, source/generation checks and database publication. Offline integration remains pending; shipping vectors remain 512 values and inference stays at one thread. See [scope and verification](docs/SHARED_NATIVE_AI_0_56_146.md).

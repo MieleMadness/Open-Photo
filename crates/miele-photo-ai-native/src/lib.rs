@@ -66,6 +66,7 @@ pub struct SessionOptions {
     with_vision: bool,
     intra_threads: usize,
     disable_cpu_arena: bool,
+    unpadded_vision: bool,
 }
 impl SessionOptions {
     pub fn new(with_vision: bool, intra_threads: usize) -> Result<Self, String> {
@@ -76,7 +77,16 @@ impl SessionOptions {
             with_vision,
             intra_threads,
             disable_cpu_arena: false,
+            unpadded_vision: false,
         })
+    }
+
+    /// Supply just the real image patches to the pinned dynamic vision graph.
+    /// This preserves the original resize, patch order and soft token count.
+    #[must_use]
+    pub fn with_unpadded_vision(mut self) -> Self {
+        self.unpadded_vision = true;
+        self
     }
 
     /// Trade buffer reuse for lower retained memory between requests.
@@ -86,10 +96,42 @@ impl SessionOptions {
         self
     }
 }
+// The pinned graph accepts a variable patch axis. One soft token represents
+// a 3x3 group. Never remove a real patch, including a completely black one.
+fn unpadded_patch_count(positions: &[i64], tokens: usize) -> Result<usize, String> {
+    if positions.len() != MAX_PATCHES * 2 || !(1..=MAX_PATCHES / 9).contains(&tokens) {
+        return Err("Invalid Gemma patch count".into());
+    }
+    let count = tokens * 9;
+    let (real, padding) = positions.split_at(count * 2);
+    if real.iter().any(|&v| v < 0) || padding.iter().any(|&v| v != -1) {
+        return Err("Unexpected Gemma image padding".into());
+    }
+    Ok(count)
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_trailing_run_of_sentinel_pairs_is_padding() {
+    let mut positions = vec![-1; MAX_PATCHES * 2];
+    assert!(unpadded_patch_count(&positions, 0).is_err());
+    assert!(unpadded_patch_count(&positions, usize::MAX).is_err());
+    assert!(unpadded_patch_count(&positions, 1).is_err());
+    for tokens in 1..=MAX_PATCHES / 9 {
+        let count = tokens * 9;
+        positions[..count * 2].fill(0);
+        assert_eq!(unpadded_patch_count(&positions, tokens).unwrap(), count);
+        assert!(unpadded_patch_count(&positions, tokens - 1).is_err());
+    }
+    positions[1] = -1;
+    assert!(unpadded_patch_count(&positions, MAX_PATCHES / 9).is_err());
+}
+
 pub struct Session {
     text: ort::session::Session,
     vision: Option<ort::session::Session>,
     tokenizer: tokenizers::Tokenizer,
+    unpadded_vision: bool,
     #[cfg(feature = "diagnostics")]
     load_profile: LoadProfile,
     #[cfg(feature = "diagnostics")]
@@ -240,6 +282,7 @@ impl Session {
             text,
             vision,
             tokenizer,
+            unpadded_vision: options.unpadded_vision,
             #[cfg(feature = "diagnostics")]
             load_profile: LoadProfile {
                 bundle_verification_ms,
@@ -371,16 +414,23 @@ impl Session {
         let input = miele_photo_ai_core::prepare_rgb(width, height, rgb.as_ref())?;
         // An owned full-resolution buffer can be much larger than the model input.
         drop(rgb);
-        let (pixels, positions, tokens) = (
+        let (mut pixels, mut positions, tokens) = (
             input.pixel_values,
             input.pixel_position_ids,
             input.soft_tokens,
         );
-        let pixels =
-            ort::value::Tensor::from_array(([1, MAX_PATCHES, 768], pixels.into_boxed_slice()))
-                .map_err(|e| e.to_string())?;
+        let patches = if self.unpadded_vision {
+            let count = unpadded_patch_count(&positions, tokens)?;
+            pixels.truncate(count * 768);
+            positions.truncate(count * 2);
+            count
+        } else {
+            MAX_PATCHES
+        };
+        let pixels = ort::value::Tensor::from_array(([1, patches, 768], pixels.into_boxed_slice()))
+            .map_err(|e| e.to_string())?;
         let positions =
-            ort::value::Tensor::from_array(([1, MAX_PATCHES, 2], positions.into_boxed_slice()))
+            ort::value::Tensor::from_array(([1, patches, 2], positions.into_boxed_slice()))
                 .map_err(|e| e.to_string())?;
         #[cfg(feature = "diagnostics")]
         let preprocessing_and_tensors_ms = phase.elapsed().as_millis();
