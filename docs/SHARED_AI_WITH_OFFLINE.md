@@ -1,5 +1,45 @@
 # Open Photo and Offline shared AI
 
+## December 17, 2026 · Memory after model unload
+
+Offline `c57821403310888492a77cc1b8a9e81384c32760` keeps the existing Open Photo library at `23362d97520f19d809c693ea1450bd86922b83c4`. Reproduction steps and alternative measurements are in `docs/NATIVE_PHOTO_ADAPTER.md` in Offline.
+
+The previous 295 MiB figure described private commit immediately after the session was released. In a control run with 100 ms observations, commit fell from 298 to 53 MiB about 2.9 seconds later with no intervention. The source stayed connected. The earlier figure overstates longer idle retention on this PC. The time and size of this drop can vary by device.
+
+After a successfully loaded model releases its graphs and tokenizer, the optional Windows adapter now asks the [default process heap to return unused pages](https://learn.microsoft.com/en-us/windows/win32/api/heapapi/nf-heapapi-heapsetinformation) before admitting another model. This is one best-effort request on teardown. The heap is shared with the rest of this process. The change keeps the existing allocator, avoids touching other heaps and leaves the working set limit alone. It adds no wait to the worker. The five-minute timeout, scheduling, model bundle, private library 0.1.8, indexes and archive checks are unchanged. Only the Windows tests opt into GPU recognition.
+
+### How to read the comparison
+
+The release test now records memory immediately and after one, three and five seconds with the archive still open. Only the test observer sleeps. The control uses the same extra readings without the cleanup request. Both builds used the same local model, eight distinct generated photos up to 25 MP and seven follow-up queries per fresh process. We ran control, updated, updated, control with no added work and the opposite order with two concurrent tasks hashing 1 MiB buffers. Results below are averages on one 12-logical-processor Windows PC with an RTX 3060. Working set is physical process memory. Private commit includes memory that can be backed by the page file. The columns for different types of memory overlap and should not be summed.
+
+| Measurement | Control | Cleanup on unload |
+| --- | ---: | ---: |
+| Private commit after warm queries | 961.7 MiB | 959.2 MiB |
+| Private commit immediately and at 1 s | 294.3 MiB | 292.4 MiB |
+| Private commit at 3 s and 5 s | 54.0 MiB | 49.2 MiB |
+| Working set immediately and at 1 s | 134.2 MiB | 134.1 MiB |
+| Working set at 3 s and 5 s | 81.4 MiB | 79.4 MiB |
+| Process peak working set | 664.0 MiB | 659.3 MiB |
+| Sampled peak dedicated / shared graphics | 572.8 / 48.7 MiB | 572.8 / 48.7 MiB |
+| First search without added work | 15.20 s | 15.76 s |
+| First search with two competing tasks | 15.36 s | 15.26 s |
+| First search overall | 15.28 s | 15.51 s |
+| First search CPU time | 21.64 s | 22.07 s |
+| Active logical processors during first search | 1.415 | 1.421 |
+| Active logical processors during recognition | 0.323 | 0.313 |
+| Recognition per image | 582 ms | 568 ms |
+| Repeat search mean / median | 351 / 355 ms | 336 / 325 ms |
+
+Five seconds after release, private commit fell 9% and the working set fell 2.5%. The updated range was 48.7–49.7 MiB of private commit versus 50.8–60.2 MiB. The large drop between one and three seconds occurred in both builds. The first search was 0.23 s (1.5%) slower on average. Its range was 14.60–16.32 s versus 13.57–16.83 s. The cleanup occurs after the timed searches. This small sample cannot establish identical performance. All vectors agreed with the reference within 7.81 × 10⁻⁷ against a 10⁻⁵ tolerance.
+
+### Idle, closure and cancellation
+
+The full idle test ran 129 searches with one model load and eight image calculations. Across four blocks of 32 repeat queries, the medians were 365–375 ms. Warm private commit varied by 48 KiB. The model released after 300.34 s without closing the archive. Private commit went from 954.2 MiB while warm to 282.0 MiB on release and 49.3 MiB at both three and five seconds. Working set went from 512.7 to 128.2 to 79.5 MiB.
+
+The same CPU-only test ran once per build. Five seconds after unload, private commit went from 28.6 to 22.6 MiB and working set from 42.1 to 41.5 MiB. The first search took 48.64 and 49.84 s respectively. Recognition used 3.61 and 3.56 active logical processors. These single observations need replication.
+
+Both CPU and GPU tests confirmed that idle release and closing a reloaded archive each triggered cleanup once. Cancelled admission skipped cleanup. GPU ranking and all seven interruption tests passed. Six timed restarts interrupted the graph in 1–261 ms and reached replacement vision in 588–853 ms. The extra final-stage stop interrupted in 18 ms. With two and four competing tasks, Stop interrupted recognition in 9.0 and 9.2 ms and replacement vision started after 621 and 695 ms. Closing a source mid-search released its model in 590 and 597 ms. Keep restart variability, installed behavior, representative archive budgets and other devices open.
+
 ## December 16, 2026 · Fewer transfers during GPU recognition
 
 Offline `f0d672b0c2056d6dc646701a8099ece622ee6df5` pins this revision. See `docs/NATIVE_PHOTO_ADAPTER.md` there for reproduction and the four-cycle memory test.
