@@ -66,6 +66,7 @@ pub struct SessionOptions {
     with_vision: bool,
     intra_threads: usize,
     disable_cpu_arena: bool,
+    balance_cpu: bool,
     unpadded_vision: bool,
 }
 impl SessionOptions {
@@ -77,8 +78,26 @@ impl SessionOptions {
             with_vision,
             intra_threads,
             disable_cpu_arena: false,
+            balance_cpu: false,
             unpadded_vision: false,
         })
+    }
+
+    /// On four-thread multimodal sessions keep four vision threads and
+    /// use three for text. Use dynamic work blocks in both pools. Smaller
+    /// sessions and text-only sessions retain their existing scheduling.
+    #[must_use]
+    pub fn with_balanced_cpu_scheduling(mut self) -> Self {
+        self.balance_cpu = self.with_vision && self.intra_threads == 4;
+        self
+    }
+
+    fn text_threads(self) -> usize {
+        if self.balance_cpu {
+            3
+        } else {
+            self.intra_threads
+        }
     }
 
     /// Supply just the real image patches to the pinned dynamic vision graph.
@@ -96,6 +115,23 @@ impl SessionOptions {
         self
     }
 }
+#[cfg(test)]
+#[test]
+fn scheduling_only_reduces_the_four_thread_multimodal_text_pool() {
+    for vision in [false, true] {
+        for threads in [1, 2, 4] {
+            let normal = SessionOptions::new(vision, threads).unwrap();
+            assert!(!normal.balance_cpu);
+            assert_eq!(normal.text_threads(), threads);
+            let tuned = normal.with_balanced_cpu_scheduling();
+            let active = vision && threads == 4;
+            assert_eq!(tuned.balance_cpu, active);
+            assert_eq!(tuned.text_threads(), if active { 3 } else { threads });
+            assert_eq!(tuned.intra_threads, threads);
+        }
+    }
+}
+
 // The pinned graph accepts a variable patch axis. One soft token represents
 // a 3x3 group. Never remove a real patch, including a completely black one.
 fn unpadded_patch_count(positions: &[i64], tokens: usize) -> Result<usize, String> {
@@ -232,14 +268,21 @@ impl Session {
         let environment = environment()?;
         #[cfg(feature = "diagnostics")]
         let environment_ms = phase.elapsed().as_millis();
-        let load = |name: &str| -> Result<ort::session::Session, String> {
+        let load = |name: &str, threads: usize| -> Result<ort::session::Session, String> {
             let mut builder = configure_session_pool(
                 ort::session::Session::builder(&environment).map_err(|e| e.to_string())?,
             )?
             .with_no_environment_execution_providers()
             .map_err(|e| e.to_string())?
-            .with_intra_threads(options.intra_threads)
+            .with_intra_threads(threads)
             .map_err(|e| e.to_string())?;
+            if options.balance_cpu {
+                // Smaller work blocks near the end of an operator let available
+                // threads finish work when another thread is preempted.
+                builder = builder
+                    .with_dynamic_block_base(4)
+                    .map_err(|e| e.to_string())?;
+            }
             if options.disable_cpu_arena {
                 let cpu = ort::ep::CPU::default().with_arena_allocator(false);
                 builder = builder
@@ -259,14 +302,17 @@ impl Session {
         #[cfg(feature = "diagnostics")]
         let phase = std::time::Instant::now();
         check(Checkpoint::LoadText)?;
-        let text = load("model_quantized.onnx")?;
+        let text = load("model_quantized.onnx", options.text_threads())?;
         #[cfg(feature = "diagnostics")]
         let text_graph_ms = phase.elapsed().as_millis();
         #[cfg(feature = "diagnostics")]
         let phase = std::time::Instant::now();
         let vision = if options.with_vision {
             check(Checkpoint::LoadVision)?;
-            Some(load("vision_encoder_quantized.onnx")?)
+            Some(load(
+                "vision_encoder_quantized.onnx",
+                options.intra_threads,
+            )?)
         } else {
             None
         };

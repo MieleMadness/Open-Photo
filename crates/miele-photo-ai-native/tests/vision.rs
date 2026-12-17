@@ -25,7 +25,9 @@ fn unpadded_vision_matches_full_length() {
         let mut session = Session::load(
             &root,
             if compact {
-                options.with_unpadded_vision()
+                options
+                    .with_unpadded_vision()
+                    .with_balanced_cpu_scheduling()
             } else {
                 options
             },

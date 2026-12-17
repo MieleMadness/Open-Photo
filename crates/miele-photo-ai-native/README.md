@@ -1,10 +1,12 @@
-# Miele Photo AI Native — 0.1.4 (private/local)
+# Miele Photo AI Native — 0.1.5 (private/local)
 
 Shared Windows-native pinned EmbeddingGemma 2 CPU inference, consumed by Open Photo. Offline uses a separate, pinned opt-in adapter. Rust 1.92 is declared; local verification uses installed Rust 1.99.1, not an exact minimum-version compiler.
 
 `Session::load(root, SessionOptions::new(with_vision, intra_threads)?, environment)` verifies the complete compiled ten-file manifest before calling the host's environment factory. The host must return its retained ONNX Runtime environment; this library does not initialize a competing process-global runtime. Gemma sessions exclude environment execution providers and use ONNX Runtime's default CPU provider. Thread options are limited to 1, 2 or 4; Open Photo ships with 1. The existing Windows ORT build also contains DirectML for other app models; Gemma does not enable it.
 
 `query` validates/formats text. `image_rgb` accepts contiguous, already oriented RGB8 bytes and uses `miele-photo-ai-core` preprocessing. Both return the existing normalized 512-value space. The checked variants accept a host callback before/after expensive stages; verification also checks between bounded reads. Errors discard the pending result, and a session can be reused. Hosts still own admission, generation checks and transactional publication.
+
+Version 0.1.5 adds `SessionOptions::with_balanced_cpu_scheduling()`. Four-thread multimodal sessions keep four threads for the vision encoder and use three for the text graph, which handles both queries and the final image calculation. Both graphs use dynamic block sizing with base 4. This option leaves the one-thread, two-thread and text-only policies intact. The pools still sleep between operations. The opt-in vision test compares the combined desktop settings with full-length four-thread inference.
 
 Version 0.1.4 adds `SessionOptions::with_unpadded_vision()` for the pinned CPU model. The input still uses the same resize and ordered 16×16 RGB patches. The dynamic vision axis can omit the trailing pairs of -1 coordinates. The adapter checks the coordinates against the soft token count before shortening both tensors. A black patch with valid coordinates is retained. Full length remains the default. With the verified bundle set as below, run `cargo test --release --locked --manifest-path crates/miele-photo-ai-native/Cargo.toml --test vision -- --ignored --nocapture` to compare all 512 values on seven generated aspect ratios.
 

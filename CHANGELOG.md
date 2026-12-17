@@ -1,5 +1,7 @@
 ## Unreleased — Shared AI
 
+- Let four-thread desktop search sessions use three threads for text calculations while retaining four for vision. The shared library leaves existing host defaults unchanged.
+
 - Add optional variable-length vision inputs to the private native library 0.1.4. Check for trailing padding before shortening the input and compare the resulting vectors against full-length inference.
 
 ## Unreleased — Content editing
