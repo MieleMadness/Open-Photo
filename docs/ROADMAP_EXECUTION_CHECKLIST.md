@@ -1,5 +1,9 @@
 # Open Photo numbered development checklist
 
+## December 16, 2026 · Skipping unused vision patches
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. The [shared CPU library and Offline tests](SHARED_AI_WITH_OFFLINE.md) matched all reference values within tolerance. Search time was similar across eight trials without added load. Both loaded pairs used less total CPU time, with mixed active utilization. Keep installed and representative hardware acceptance open. #129 remains blocked.
+
 ## December 16, 2026 · Distinct photo inference
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [CPU and ranking tests](SHARED_AI_WITH_OFFLINE.md) passed on eight distinct synthetic photos. The first search took 36.6% less time with 15.3% more total CPU time on a plugged-in Windows PC. Installed responsiveness and representative resource limits remain open. #129 remains blocked.

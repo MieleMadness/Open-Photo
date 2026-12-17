@@ -1,5 +1,35 @@
 # Open Photo and Offline shared AI
 
+## December 16, 2026 · Skipping unused vision patches
+
+Open Photo shared package `44d600a2b407d85f188442887e10c83ea27d3aa9` and Offline `a23ccca86afed70e7cf84acc6a37dbdee45219b8`. See Offline’s `docs/NATIVE_PHOTO_ADAPTER.md` for reproduction steps.
+
+The optional desktop worker uses private native library 0.1.4 at Open Photo `44d600a2b407d85f188442887e10c83ea27d3aa9`. The worker opts into `with_unpadded_vision()` on the same verified CPU model. It preserves the original resize, every real 16×16 RGB patch, position order and soft token count. The library checks the count against the coordinate pairs before shortening the two inputs along the dynamic patch axis. Only trailing positions marked (-1, -1) are dropped. A black patch with valid coordinates remains. No change to the embedding key, thread limits, power checks, CPU memory arena setting, archive ownership or saved indexes. Open Photo keeps full input length by default.
+
+The eight synthetic images needed 18,693 real patches out of 20,160 available, avoiding 1,467 padding positions (7.3%). Savings depend on aspect ratio. There are no patches to skip when the image fills the entire budget. Full-length and shortened inference matched exactly across all 512 values for seven synthetic shapes in the shared-library test, including a square, a narrow panorama and a full-budget image.
+
+### First searches over eight distinct synthetic photos
+
+Four Windows release processes per setting, each with one model load and eight encodes. The order was full, shortened, shortened, full, then the reverse. The second group used the same compiled test executable directly. Automatic selection gave four inference threads on 12 logical processors throughout. CPU-s measures process CPU time, including loading, ZIP reads, decoding and inference. Mean active processors is total process CPU time divided by elapsed time. Each row shows both runs per setting for that group, or all four per setting for the combined result.
+
+| Group | Full elapsed | Shortened elapsed | Full CPU-s | Shortened CPU-s |
+| --- | ---: | ---: | ---: | ---: |
+| First | 44.99 s | 47.29 s | 152.14 | 155.82 |
+| Reverse | 41.07 s | 39.32 s | 137.94 | 130.37 |
+| Combined | 43.03 s | 43.30 s | 145.04 | 143.09 |
+
+Without added load the combined mean used 1.3% less CPU time and took 0.6% longer. Mean active processors fell from 3.371 to 3.304 and mean peak working set from 641 to 631 MiB. Warm queries averaged 286 ms at both settings. The two rounds moved in opposite directions. Host activity varied enough that the timings do not establish a general speed or CPU advantage. All image and query vectors stayed within the Open Photo tolerance of 1e-5.
+
+### Load and responsiveness
+
+With two separate CPU tasks continuously hashing 1 MiB buffers, the first search went from 47.48 s and 155.92 CPU-s to 43.02 s and 138.42 CPU-s. This single pair saved 11.2% of search CPU time. Average CPU use while active fell from 3.284 to 3.218 logical processors. The hash workers ran outside the measured process.
+
+The reverse pair ran during heavier contention. Overall Windows CPU load reached 93% in a sample. Shortened input took 67.55 s and 162.20 CPU-s, then full length took 81.32 s and 177.08 CPU-s. That saved 8.4% of total search CPU time. Average active CPU use rose from 2.178 to 2.401 logical processors for shortened input in this pair. Both pairs finished faster with less total CPU time, but active utilization did not consistently fall. These are observations on one machine. Avoid using them as a fixed budget.
+
+The native desktop dispatcher reported the first completed image after 7.52 s and all eight ranked results after 36.61 s. Every query returned the expected order and displayed scores. Six same-source restarts on a 25 MP image reached replacement inference in 455–568 ms. With two and four competing hash workers, active inference stopped after 23 and 32 ms, and replacements reached vision after 510 and 575 ms respectively. Both switch and revocation tests passed. A shortened idle test released and reloaded the model with matching results. These timings exclude installed UI transport and rendering.
+
+Passed the 0.1.4 padding and admission tests, real graph interruption and seven-shape comparison, four ordinary Open Photo Gemma tests, 16 ordinary Offline adapter tests, the focused native lint checks and the optional launcher release build. The exploratory processor affinity tests affected temporary test processes only. No production affinity changes. Keep representative device and archive resource acceptance and installed testing open. #129 remains blocked. No push or remote CI.
+
 ## December 16, 2026 · Distinct photo inference
 
 Offline `eefec66561b66b649e05e2daa5518aa43dc8386b` retains the shared 0.1.3 engine. See Offline’s `docs/NATIVE_PHOTO_ADAPTER.md` for the test procedure.
