@@ -1,5 +1,43 @@
 # Open Photo and Offline shared AI
 
+## December 17, 2026 · Searches under CPU contention
+
+Offline `300bf575646fb75aa750e121f0c55436f2db4719` keeps the shared library at 0.1.8. See the Offline adapter report for reproduction.
+
+The optional Windows photo worker used to lower its own priority at startup. That included the thread driving model load and foreground searches. Explicit desktop batches now retain their inherited priority. Other jobs, including speculative photos, still lower a normally scheduled worker. A guard restores that change at the end of the job, including error paths. A test covers the transition from background to desktop work and preservation of non-default priorities. No work is raised above its inherited priority. The UI thread, runtime pool settings, power policy, archive verification, cache lifetime and model are unchanged.
+
+### Windows measurements
+
+The control is Offline `c57821403310888492a77cc1b8a9e81384c32760`. Both optimized test executables used the same name in separate directories. Each process checked the same eight distinct generated photos including a 25 MP JPEG and seven follow-up queries on a 12-logical-processor Windows PC with an RTX 3060. Timings include model verification. Active processors mean process CPU seconds divided by elapsed seconds. The computer also had other activity, so these are small local samples.
+
+Four fresh processes ran in control, updated, updated, control order with eight hashing tasks outside the worker. These tasks used PowerShell runspaces in the sampler process. The script waits for each task to hash its first 1 MiB and checks that all ran through worker exit. Sampling waits 100 ms between observations and can miss brief peaks.
+
+| GPU-assisted diagnostic | Previous | Updated |
+| --- | ---: | ---: |
+| Both first searches | 84.48, 87.87 s | 20.56, 18.67 s |
+| First search CPU time | 26.02 s | 25.65 s |
+| First search active logical processors | 0.30 | 1.31 |
+| Recognition active logical processors | 0.17 | 0.37 |
+| Repeat search mean / median | 702 / 685 ms | 459 / 442 ms |
+| Process peak working set | 656 MiB | 660 MiB |
+| Sampled peak dedicated / shared graphics | 573 / 49 MiB | 573 / 49 MiB |
+| Working set after five seconds unloaded | 80.1 MiB | 79.7 MiB |
+| Private commit after five seconds unloaded | 50.1 MiB | 49.3 MiB |
+
+Both controls stalled. One took 20.78 s to load and 3.71 s per vision call. The other took 68.93 s just to load. The updated loads took 6.60 and 5.22 s. Peak usage and idle memory were similar. All vectors matched the reference within 7.81 × 10⁻⁷. The faster searches used similar total CPU time over a shorter interval, so concurrent CPU utilization increased. Recognition in the new GPU tests averaged about 3.1% of machine capacity. The effect on unrelated interactive work needs installed testing. These four runs do not predict a general speedup factor.
+
+### Other trials
+
+In a preliminary four-process experiment with eight external SHA-256 tasks, the same test executable alternated between the two scheduling policies in updated, control, control, updated order. First searches averaged 28.27 s at lowered priority and 19.82 s at inherited priority. The two policies both consumed about 25.8 CPU-seconds per search. Shorter elapsed time increased average CPU use during those searches from 0.91 to 1.30 active processors. The old policy had a slow repeat series averaging 1.63 s. Separate trials with two inference threads gave mixed results and included searches of 36–47 s at inherited priority. We kept the existing thread counts.
+
+### CPU-only launcher and correctness
+
+With six external SHA-256 tasks, one CPU-only run per build took 55.46 s before and 50.89 s after. Total process CPU time was 165.95 and 165.50 s. Average utilization increased from 2.99 to 3.25 logical processors. Repeat queries averaged 365 ms in both runs. Peak working set was 636 and 631 MiB and private commit at five seconds after release was 22.3 and 22.8 MiB. One pair is insufficient to establish a typical gain. The normal launcher still uses CPU recognition.
+
+With background workers disabled, one GPU-assisted pair took 12.99 s before and 13.48 s after, with repeat means of 284 and 316 ms. Private commit after five seconds was 48.8 and 49.1 MiB. This run showed no unloaded speed advantage.
+
+With four in-process and four external hashing tasks, Stop interrupted CPU recognition in 11.7 ms and GPU-assisted recognition in 11.1 ms. Replacement recognition started after 677 and 700 ms respectively. Switching archives and closing the active source passed. In the separate seven-stop GPU run, timed interruptions ranged from 1 to 242 ms. The late image-text interruption took 7.8 ms. Restart variability remains open. The eight desktop rankings, 18 focused tests, formatting, warnings-denied lint and release launcher build passed. The measurements cover generated data on one PC. Installed behavior and cross-device validation remain open.
+
 ## December 17, 2026 · Memory after model unload
 
 Offline `c57821403310888492a77cc1b8a9e81384c32760` keeps the existing Open Photo library at `23362d97520f19d809c693ea1450bd86922b83c4`. Reproduction steps and alternative measurements are in `docs/NATIVE_PHOTO_ADAPTER.md` in Offline.
