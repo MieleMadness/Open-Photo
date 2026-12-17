@@ -1,5 +1,9 @@
 # Open Photo numbered development checklist
 
+## December 16, 2026 · Image transfers during recognition
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. The Windows test kept the full-width vision activation on the GPU. Compared with 0.1.7, average first-search time fell from 18.85 to 16.99 seconds and active recognition CPU use fell 48%. Peak dedicated graphics memory stayed near 573 MiB. Keep slower repeat queries under load, cancellation variability and higher private commit after release open for review. Both applications still run Gemma on CPU. See the [comparison and lifetime tests](SHARED_AI_WITH_OFFLINE.md). #127 and #129 remain blocked.
+
 ## December 16, 2026 · Memory use during GPU recognition
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [GPU memory tests](SHARED_AI_WITH_OFFLINE.md) reduced sampled peak dedicated graphics memory from 1,208 to 572 MiB with unchanged recognition CPU utilization. First searches took 4.5% longer at the median and 12% longer on average than in the earlier GPU test. Keep speed and hardware acceptance open. Both applications still use CPU for Gemma. #127 and #129 remain blocked.

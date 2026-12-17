@@ -1,5 +1,56 @@
 # Open Photo and Offline shared AI
 
+## December 16, 2026 · Fewer transfers during GPU recognition
+
+Offline `f0d672b0c2056d6dc646701a8099ece622ee6df5` pins this revision. See `docs/NATIVE_PHOTO_ADAPTER.md` there for reproduction and the four-cycle memory test.
+
+The Windows diagnostic now uses private Open Photo library 0.1.8 at `23362d97520f19d809c693ea1450bd86922b83c4`. The 0.1.7 trace showed a round trip through the CPU for a 3,072-channel activation in each of the 16 vision layers. The test path now computes the same tanh approximation of GELU with an equivalent sigmoid expression on DirectML. It checks the exact source operators and final graph digest. The three attention groups, original model files, full resolution, CPU text graph, saved indexes and normal CPU builds are unchanged.
+
+Seven shapes on a GeForce RTX 3060 (driver 610.88) produced 112 GPU activations and 336 GPU attention calls. The sum of tensor sizes on explicit copy events fell from 6,117,913,888 to 94,631,200 bytes (98.45%). This counts runtime copy events. Actual bus traffic was not measured. No full-width feed-forward tensor went back to the CPU. The largest absolute difference from CPU was 4.93 × 10⁻⁶ within the existing 10⁻⁵ tolerance. The invalid adapter case matched CPU exactly and cancellation prevented a retry.
+
+A separate FastGelu trial exceeded the error tolerance and was discarded. Five attention groups offered no memory advantage in the smaller tests. Nine used less graphics memory with longer recognition times, so the diagnostic keeps three.
+
+### Matched desktop worker comparisons
+
+Each test process loaded one model, encoded the same eight generated images including a 25 MP JPEG and made seven repeat queries. The saved local release tests were the original GPU version 0.1.6 (Offline `9f5f89c07b0df040031931e59a66f96060d2f9d3`), 0.1.7 with smaller attention groups (Offline `11f7b0018d6b08bebaea7200904d7c2c0cabcaa6`) and 0.1.8 with the new activation. We ran 7, 8, 6, 6, 8, 7, then 8, 6, 7, 7, 6, 8 with two external tasks hashing 1 MiB buffers throughout the second set. The existing Windows sampler measured each process separately. Profile tracing was off.
+
+| Measurement | Original GPU 0.1.6 | Smaller groups 0.1.7 | New 0.1.8 |
+| --- | ---: | ---: | ---: |
+| First search, no added work | 17.47 s | 18.29 s | 15.86 s |
+| First search, competing work | 18.98 s | 19.41 s | 18.12 s |
+| First search mean | 18.23 s | 18.85 s | 16.99 s |
+| First search median | 18.19 s | 19.00 s | 16.32 s |
+| Vision time per photo | 826 ms | 841 ms | 623 ms |
+| Vision active logical processors | 0.64 | 0.69 | 0.36 |
+| First search active logical processors | 1.44 | 1.43 | 1.42 |
+| First search CPU seconds | 26.20 | 27.01 | 24.15 |
+| Repeat search median | 406 ms | 376 ms | 367 ms |
+| Repeat search mean | 400 ms | 384 ms | 432 ms |
+| Sampled dedicated graphics peak | 1,208 MiB | 572 MiB | 573 MiB |
+| Sampled shared graphics peak | 107 MiB | 107 MiB | 49 MiB |
+| Sampled peak private commit | 1,795 MiB | 1,141 MiB | 1,105 MiB |
+| Process peak working set | 714 MiB | 712 MiB | 668 MiB |
+| Working set after short idle release | 189 MiB | 191 MiB | 134 MiB |
+| Private commit after short idle release | 216 MiB | 220 MiB | 295 MiB |
+
+Measurements are means unless marked otherwise. Active processors are aggregate process CPU seconds divided by elapsed seconds for the indicated intervals on one 12-logical-processor PC. Peak memory figures use overlapping accounting categories and should not be added. The 100 ms sampler can miss short peaks.
+
+Compared with 0.1.7, recognition used 48% less active CPU capacity while whole-search utilization changed little. First searches used 11% less CPU time and finished 10% sooner on average. The new first searches took 16.40 and 15.32 s without added work, then 20.00 and 16.23 s under load. The repeat queries reuse image vectors and still run on CPU. Their median was similar, but slower repeats of up to 959 ms increased the mean. The new diagnostic retained less physical memory and more private commit after release. Keep the latter and delayed repeats under review.
+
+### Reuse and responsiveness
+
+The archive-switch test forced 20 image encodes in one session. Compared with 0.1.7 the updated worker finished four passes in 33.54 s versus 38.65 s. Vision used 2.61 versus 9.83 CPU seconds. The desktop dispatcher returned the expected rankings and scores across eight queries. All reference comparisons stayed within tolerance.
+
+A separate 129-search run loaded one model and encoded eight distinct images once. Across four 32-query blocks median times were 366–386 ms. Private commit varied by 40 KiB. After 300.27 seconds idle with the archive connected the model released. Working set fell from 516 to 129 MiB and private commit from 960 to 298 MiB.
+
+### Cancellation timing
+
+A stop scheduled for 500 ms initially failed a test because vision finished at 374 ms and the final image calculation had begun. The test previously required vision to be the active stage. The revised check accepts an intervening vision completion only if a real interruption follows before replacement inference. It keeps all six stop times and verifies zero cancelled image encodes. It also stops a seventh search 40 ms after vision finishes. A unit test rejects a replacement that starts without interruption. Fixture cleanup still verifies the generated ZIP before removal and avoids a second panic during unwinding.
+
+Both CPU and GPU passed the seven-stop sequence with one retained model, one successful photo encode and a cached follow-up. In the final run the GPU timed interruptions ranged from 2 to 501 ms with replacement vision at 568–1,079 ms. CPU interruptions took 3–35 ms with replacement vision at 565–602 ms. The explicit final-stage interruption took 22 ms on GPU-assisted search and 26 ms on CPU. In separate GPU tests with two and four competing tasks, Stop interrupted the graph in 7.0 and 7.5 ms and replacement vision started after 592 and 748 ms. The longer GPU interruption in the restart sequence remains a concern. Source switching, stale requests, closure and reload passed.
+
+Four model loads and releases in the same process left 301, 293, 311 and 301 MiB of private commit immediately after idle eviction. After worker drop the corresponding figures were 296, 287, 302 and 296 MiB. Retained commit showed no steady increase over four cycles. Warm commit rose from 961 to 1,003 MiB and the idle working set rose from 137 to 148 MiB. Longer lifetime testing is still needed.
+
 ## December 16, 2026 · Lower peak graphics memory for image recognition
 
 Offline `11f7b0018d6b08bebaea7200904d7c2c0cabcaa6` pins this revision and provides `scripts/measure-native-vision-memory.ps1`. See its `docs/NATIVE_PHOTO_ADAPTER.md` for the local commands.
