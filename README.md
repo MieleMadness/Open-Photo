@@ -88,7 +88,7 @@ Native Semantic, OCR and People batch callers can reserve a job ID and cancel qu
 
 ## Explicit AI compute policy — local 0.56.160
 
-OCR and People now request one ORT-managed intra-op thread with sequential graph execution, matching Gemma's conservative shipping CPU setting. Automatic mode tries DirectML first. If a verified People or OCR model fails to initialize, the app checks for cancellation and retries that model once on CPU. Explicit CPU mode skips DirectML. Gemma search uses the CPU under both settings. AI diagnostics describe the selected policy. [Windows provider checks](docs/WINDOWS_PROVIDER_CHECKS.md) record actual execution for controlled runs. The smaller compute pool may reduce throughput and does not cap whole-process CPU use. See [scope and verification](docs/AI_COMPUTE_POLICY_0_56_160.md).
+OCR and People now request one ORT-managed intra-op thread with sequential graph execution, matching Gemma's conservative shipping CPU setting. Automatic mode tries DirectML first. If a verified People or OCR model fails to initialize, the app checks for cancellation and retries that model once on CPU. Explicit CPU mode skips DirectML. Gemma search uses the CPU under both settings. A separate [Windows vision comparison](crates/miele-photo-ai-native/README.md) measures DirectML on generated inputs only. AI diagnostics describe the selected policy. [Windows provider checks](docs/WINDOWS_PROVIDER_CHECKS.md) record actual execution for controlled runs. The smaller compute pool may reduce throughput and does not cap whole-process CPU use. See [scope and verification](docs/AI_COMPUTE_POLICY_0_56_160.md).
 
 ## Retained AI model-group bound — local 0.56.159
 

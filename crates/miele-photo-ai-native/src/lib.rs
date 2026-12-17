@@ -7,6 +7,9 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
+#[cfg(all(windows, feature = "diagnostics"))]
+mod directml_probe;
+
 pub const PINNED_MANIFEST_JSON: &str = include_str!("../models/gemma-models.json");
 
 /// Session-local ORT pools sleep between work, without changing thread counts or providers.
@@ -67,6 +70,8 @@ pub struct SessionOptions {
     intra_threads: usize,
     disable_cpu_arena: bool,
     balance_cpu: bool,
+    #[cfg(all(windows, feature = "diagnostics"))]
+    vision_adapter: Option<i32>,
     unpadded_vision: bool,
 }
 impl SessionOptions {
@@ -79,8 +84,19 @@ impl SessionOptions {
             intra_threads,
             disable_cpu_arena: false,
             balance_cpu: false,
+            #[cfg(all(windows, feature = "diagnostics"))]
+            vision_adapter: None,
             unpadded_vision: false,
         })
+    }
+
+    /// Windows diagnostic trials only. Text stays on CPU. If provider setup
+    /// fails, build a fresh CPU vision session before running any images.
+    #[cfg(all(windows, feature = "diagnostics"))]
+    #[must_use]
+    pub fn with_directml_vision_probe(mut self, adapter: i32) -> Self {
+        self.vision_adapter = Some(adapter);
+        self
     }
 
     /// On four-thread multimodal sessions keep four vision threads and
@@ -164,6 +180,8 @@ fn only_a_trailing_run_of_sentinel_pairs_is_padding() {
 }
 
 pub struct Session {
+    #[cfg(all(windows, feature = "diagnostics"))]
+    directml_vision: bool,
     text: ort::session::Session,
     vision: Option<ort::session::Session>,
     tokenizer: tokenizers::Tokenizer,
@@ -268,7 +286,7 @@ impl Session {
         let environment = environment()?;
         #[cfg(feature = "diagnostics")]
         let environment_ms = phase.elapsed().as_millis();
-        let load = |name: &str, threads: usize| -> Result<ort::session::Session, String> {
+        let make_builder = |threads: usize| -> Result<_, String> {
             let mut builder = configure_session_pool(
                 ort::session::Session::builder(&environment).map_err(|e| e.to_string())?,
             )?
@@ -283,6 +301,10 @@ impl Session {
                     .with_dynamic_block_base(4)
                     .map_err(|e| e.to_string())?;
             }
+            Ok(builder)
+        };
+        let load = |name: &str, threads: usize| -> Result<ort::session::Session, String> {
+            let mut builder = make_builder(threads)?;
             if options.disable_cpu_arena {
                 let cpu = ort::ep::CPU::default().with_arena_allocator(false);
                 builder = builder
@@ -307,12 +329,38 @@ impl Session {
         let text_graph_ms = phase.elapsed().as_millis();
         #[cfg(feature = "diagnostics")]
         let phase = std::time::Instant::now();
+        #[cfg(all(windows, feature = "diagnostics"))]
+        let mut directml_vision = false;
         let vision = if options.with_vision {
             check(Checkpoint::LoadVision)?;
-            Some(load(
-                "vision_encoder_quantized.onnx",
-                options.intra_threads,
-            )?)
+            let cpu = || load("vision_encoder_quantized.onnx", options.intra_threads);
+            #[cfg(all(windows, feature = "diagnostics"))]
+            let mut load_vision = || {
+                let Some(adapter) = options.vision_adapter else {
+                    return cpu();
+                };
+                // Admission errors must propagate. Only retry provider setup,
+                // never cancellation, model verification or an inference.
+                let graph = directml_probe::verified_graph(&root)?;
+                let builder = make_builder(options.intra_threads)?;
+                match directml_probe::load(builder, &root, &graph, adapter, directory) {
+                    Ok(session) => {
+                        directml_vision = true;
+                        Ok(session)
+                    }
+                    Err(error) => {
+                        check(Checkpoint::LoadVision)?;
+                        cpu().map_err(|second| {
+                            format!("DirectML setup failed: {error}. CPU retry failed: {second}")
+                        })
+                    }
+                }
+            };
+            #[cfg(all(windows, feature = "diagnostics"))]
+            let session = load_vision()?;
+            #[cfg(not(all(windows, feature = "diagnostics")))]
+            let session = cpu()?;
+            Some(session)
         } else {
             None
         };
@@ -325,6 +373,8 @@ impl Session {
             .map_err(|e| e.to_string())?;
         check(Checkpoint::Ready)?;
         Ok(Self {
+            #[cfg(all(windows, feature = "diagnostics"))]
+            directml_vision,
             text,
             vision,
             tokenizer,
@@ -341,6 +391,13 @@ impl Session {
             image_profile: None,
         })
     }
+    /// Indicates successful registration and graph creation. Use a profile to
+    /// determine actual kernel placement.
+    #[cfg(all(windows, feature = "diagnostics"))]
+    pub fn has_directml_vision(&self) -> bool {
+        self.directml_vision
+    }
+
     pub fn has_vision(&self) -> bool {
         self.vision.is_some()
     }
