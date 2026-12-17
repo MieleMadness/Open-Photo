@@ -1,5 +1,49 @@
 # Open Photo and Offline shared AI
 
+## December 16, 2026 · Lower peak graphics memory for image recognition
+
+Offline `11f7b0018d6b08bebaea7200904d7c2c0cabcaa6` pins this revision and provides `scripts/measure-native-vision-memory.ps1`. See its `docs/NATIVE_PHOTO_ADAPTER.md` for the local commands.
+
+The Windows test path in private library 0.1.7 at Open Photo `1d804d8c6e2d60ff954be4032b1f714a4484245b` splits each vision attention operation into three groups. Every query row still compares with the full set of keys and values. With at most 2,520 patches, a single group handles at most 840 query rows. The groups rejoin in their original order. This needs no changes to photo resolution, preprocessing, stored vectors or model files. Both applications continue to run Gemma on CPU.
+
+The diagnostic checks the original bundle, the DirectML-compatible graph, all 16 attention nodes and the final in-memory graph digest. Tests reject missing layers and changed graph bytes. The seven-shape trace on an RTX 3060 (driver 610.88) verified 336 DirectML attention calls with one-third query length and full keys and values. The maximum absolute difference from CPU was 4.28 × 10⁻⁶ within the 10⁻⁵ limit. An invalid adapter retried on CPU with an exact match. Cancellation before retry passed.
+
+### Comparing release test processes
+
+Each fresh worker loaded one model, processed eight distinct synthetic photos including a 25 MP JPEG, then ran seven repeat searches. The original 0.1.6 DirectML test at Offline `9f5f89c07b0df040031931e59a66f96060d2f9d3` is the control. Windows samples for each worker cover the search and the shortened idle interval, with a 100 ms wait between samples. Samples can miss brief peaks. The working set high-water mark comes from the process itself. Dedicated graphics memory, shared graphics memory, private commit and resident memory are different measures and must not be summed.
+
+We compared eight searches per build across four ordered sets. With A as the control and B as the new diagnostic, the order was ABBA without added work, BAAB under load, BAAB without added work and ABBA under load. Two external workers continuously hashed 1 MiB buffers in the loaded sets. All 16 runs matched the reference to within 6.67 × 10⁻⁷. The dispatcher returned the expected order and displayed scores for all eight queries.
+
+| Across all sets | Previous GPU test | Three groups |
+| --- | ---: | ---: |
+| Sampled peak dedicated graphics memory | 1,208 MiB | 572 MiB |
+| Sampled peak shared graphics memory | 107 MiB | 107 MiB |
+| Sampled peak private commit | 1,791 MiB | 1,157 MiB |
+| Private commit after the repeat queries | 1,647 MiB | 1,013 MiB |
+| Peak process working set | 710 MiB | 715 MiB |
+| Working set after idle release | 191 MiB | 190 MiB |
+| Vision active logical processors | 0.59 | 0.59 |
+| First search active logical processors | 1.39 | 1.32 |
+| First search CPU seconds | 23.82 | 25.31 |
+| First search median | 17.45 s | 18.23 s |
+| First search mean | 17.11 s | 19.18 s |
+| First search mean without added work | 16.49 s | 18.26 s |
+| First search mean with two other tasks | 17.73 s | 20.10 s |
+| Repeat search median | 366 ms | 365 ms |
+| Repeat search mean | 372 ms | 411 ms |
+
+Times and memory are means unless marked otherwise. Active processors are aggregate process CPU time divided by elapsed time for the given stage on this 12-logical-processor PC. The dedicated GPU peak fell 53% and private commit fell 35%. Physical working set and shared GPU memory barely changed. Recognition CPU utilization held steady. Longer searches used 6% more total CPU time. The first-search median rose 4.5% and the mean rose 12%. One loaded run took 26.33 s and included repeat queries up to 1.87 s. The data include that run. Faster first searches than the earlier CPU-only trials remain evident on this machine, but matching the original GPU timing remains open.
+
+### Stability and alternatives
+
+Four five-image passes alternating between two generated archives required 20 encodes in one model session per build. Private commit after each pass stayed within 1 MiB of 1,012 MiB in the updated test. Peak dedicated memory was again 572 MiB. The four searches took 42.14 s before and 46.81 s after, including 4.24 s and 7.18 s for loading. Vision alone took 12.44 s and 12.48 s over the last three passes.
+
+Six stops and restarts on the same source interrupted the updated graph in 2–103 ms and reached replacement vision in 579–724 ms. Stop interrupted recognition in 20 and 32 ms with two and four competing tasks respectively. Replacement vision started after 703 ms and 1.06 s. Stale results, archive switching, source closure, shortened idle release and reload checks passed.
+
+In separate four-image experiments, two groups needed about 694 MiB compared with 570 MiB for three. Two groups sometimes ran faster but showed no consistent advantage. Nine groups saved more memory but increased processing time in the initial comparison. Fixing the input to the maximum length raised memory use. Three groups preserve the dynamic image length and divide every supported patch count evenly.
+
+These are local worker measurements. Keep the diagnostic separate from the applications pending broader hardware, fallback, latency, memory and installed acceptance.
+
 ## December 16, 2026 · Windows image recognition experiment
 
 Offline `9f5f89c07b0df040031931e59a66f96060d2f9d3` pins the shared revision. See its `docs/NATIVE_PHOTO_ADAPTER.md` for test commands.

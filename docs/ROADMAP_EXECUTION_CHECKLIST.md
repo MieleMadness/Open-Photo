@@ -1,5 +1,9 @@
 # Open Photo numbered development checklist
 
+## December 16, 2026 · Memory use during GPU recognition
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [GPU memory tests](SHARED_AI_WITH_OFFLINE.md) reduced sampled peak dedicated graphics memory from 1,208 to 572 MiB with unchanged recognition CPU utilization. First searches took 4.5% longer at the median and 12% longer on average than in the earlier GPU test. Keep speed and hardware acceptance open. Both applications still use CPU for Gemma. #127 and #129 remain blocked.
+
 ## December 16, 2026 · Image recognition on Windows
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. [Test results](SHARED_AI_WITH_OFFLINE.md) show substantially lower CPU utilization and faster first searches in a DirectML diagnostic on one machine. Memory costs and restart timing require further evaluation. Keep Gemma on CPU in the applications. #127 still needs an independently unsupported device. #129 remains blocked.
