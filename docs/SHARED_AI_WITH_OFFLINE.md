@@ -1,5 +1,72 @@
 # Open Photo and Offline shared AI
 
+## December 20, 2026 · First CPU search timing variation
+
+Offline `5c53200e50b18ff379146e98a630ccf7340a5cbf` uses shared library 0.1.14 at `3ad19dfbca16c4b9b01499109ba67be7619e075c`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the timings, scripts and reproduction steps.
+
+**Keep the existing CPU allocation policy.** The experiment cut recognition CPU time by 2.9% across four fresh starts per build under eight competing tasks. Its elapsed times varied more. The standard deviation of recognition rose from 2.10 to 4.79 s. The same photos also varied more between runs. Mean CPU utilization and peak memory rose slightly. The prototype stays behind a test switch in Offline. Neither launcher enables it.
+
+### What changed
+
+The optional desktop worker uses the runtime's CPU arena for one vision call at a time on the existing four-thread policy. The arena lets operators reuse temporary memory. Each call asks the runtime to release unused regions when the graph returns. Its output uses a separate allocation of 512 floats per soft token. This keeps a small result from holding a whole region open during that release. Memory patterns are off for this graph because patch counts vary.
+
+Each feed-forward layer now processes nine groups of rows on this path. One soft token represents nine real patches, so the groups are equal even for unusual aspect ratios. At 2,394 patches, a 3,072-channel output occupies 3.12 MiB per group instead of 9.35 MiB. Every attention query still sees all keys. Decoded weight matrices are shared across the groups. The library checks the original graph, the streamed graph and the exact transformed bytes with separate hashes. No model files, saved vectors or index keys change.
+
+The new policy applies when a foreground desktop batch creates a CPU session with streamed weights, unpadded input and four threads. Automatic selection still requires mains power, energy saver off and at least 12 logical processors. Warm sessions keep their original configuration. Background loads, smaller thread counts, the text graph, explicit test policies, DirectML probes and Open Photo defaults retain their prior allocation behavior. The worker keeps its normal priority and sleeping thread pools.
+
+Text and vision can require different runtime options. Each request prepares both cancellation handles before publication. Stop signals both, including a graph that has yet to start. A replacement gets fresh handles. Archive admission, post-inference checks, the eight-image cache and the five-minute idle timeout stay in place.
+
+### Eight fresh competitors
+
+| Across four starts per build | A · 0.1.12 | B · 0.1.14 |
+| --- | ---: | ---: |
+| Mean recognition | 53.59 s | 52.01 s |
+| Recognition sample standard deviation | 2.10 s | 4.79 s |
+| Slowest recognition | 55.23 s | 56.59 s |
+| Pooled standard deviation for the same photo | 0.580 s | 0.816 s |
+| Mean first search | 57.00 s | 55.16 s |
+| First-search sample standard deviation | 2.09 s | 4.89 s |
+| Median first search | 57.86 s | 56.17 s |
+| Mean model load | 2.33 s | 2.13 s |
+| Mean repeat query | 111 ms | 119 ms |
+| Mean recognition CPU time | 149.90 s | 145.55 s |
+| Mean recognition CPU use | 23.3% | 23.5% |
+| Mean first-search CPU time | 154.58 s | 150.36 s |
+| Mean first-search CPU use | 22.6% | 22.8% |
+| Mean peak working set | 598.7 MiB | 602.0 MiB |
+| Mean sampled peak private commit | 355.4 MiB | 369.3 MiB |
+| Mean private commit after warm searches | 120.1 MiB | 129.7 MiB |
+| Mean private commit five seconds after release | 22.2 MiB | 21.6 MiB |
+
+| Run | Build | Recognition (s) | First search (s) | Recognition CPU (s) | Peak working set (MiB) | Peak sampled private commit (MiB) |
+| ---: | :---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | A | 54.53 | 57.84 | 148.92 | 596.3 | 354.9 |
+| 2 | B | 45.26 | 48.33 | 144.14 | 601.3 | 367.8 |
+| 3 | B | 52.90 | 55.91 | 144.84 | 602.1 | 387.6 |
+| 4 | A | 54.08 | 57.89 | 149.48 | 599.8 | 341.5 |
+| 5 | B | 53.28 | 56.43 | 146.78 | 602.9 | 370.8 |
+| 6 | A | 55.23 | 58.38 | 150.67 | 598.5 | 356.7 |
+| 7 | A | 50.53 | 53.88 | 150.50 | 600.3 | 368.6 |
+| 8 | B | 56.59 | 59.95 | 146.42 | 601.8 | 350.9 |
+
+A single fast run contributes to the candidate's lower mean and wider range. The measured worst case also increased. Four starts per version on one PC cannot predict the slowest searches on other machines. The first diagnostic search on this machine, outside this series, took 91.89 s with 82.49 s spent on recognition. CPU availability changed during development, so that observation is excluded from the paired comparison.
+
+A local copy of the sampler recorded time, working set and private commit with each sample for both builds. Within the 15–35 s window after process start, away from startup and the last 25 MP image, the average of the four sampled private peaks fell from 339.5 to 265.4 MiB. Sampled working set peaks in this window fell from 598.7 to 571.4 MiB. This exploratory interval explains where scratch reuse helps. The full-process figures in the table include loading, host work, decoding, warm queries and teardown.
+
+### Ten fresh competitors
+
+Four additional fresh processes used the same final 0.1.14 test executable, with per-image reuse on, off, off and on. All four started ten new hash tasks. Default recognition took 64.00 and 64.06 s. Per-image reuse took 63.44 and 59.93 s. The mean first search fell from 68.19 to 65.56 s and recognition CPU time from 155.25 to 148.09 s. Mean recognition utilization went from 20.2% to 20.0%. Mean peak working set rose from 599.4 to 602.0 MiB and sampled peak private commit from 348.8 to 367.6 MiB. The pooled standard deviation for an individual photo increased from 0.224 to 0.611 s. This two-start check per policy showed a CPU-time saving and no evidence of steadier timing.
+
+### Verification
+
+The seven CPU image shapes stayed within 1.31 × 10⁻⁶ of the reference. The eight-photo ZIP and query differences stayed within 1.20 × 10⁻⁷. DirectML placement, invalid-adapter CPU fallback and cancellation before retry passed. The largest DirectML difference was 4.93 × 10⁻⁶. All comparisons kept the 10⁻⁵ tolerance.
+
+The shared interruption test now uses one runtime environment per process. The short warm query could finish before the 50 ms delayed stop. The test uses a longer generated query for the interruption only and still requires a runtime termination error and successful reuse. It passed in all three policies.
+
+In the candidate build, with four hash tasks inside the test process and four outside, cancel returned within 18.2 µs. The graph stopped after 33.4 ms, replacement vision began after 502 ms and closure released the session in 468 ms. In a separate seven-restart test, interruption took 5.3–41.3 ms and replacement vision began after 285–480 ms. Ranking and idle reopen checks passed. In 129 searches without added contention, process memory matched at all four warm block boundaries. After 300.36 s idle, private commit fell from 129.3 to 21.4 MiB and stayed there five seconds later.
+
+Passed 17 shared tests, four Open Photo host tests, 18 Offline tests, the extra checks above, formatting, lint with warnings denied and the locked CPU launcher build. The log reader reproduced known sample variances and rejected six mismatched or incomplete cases. Installed responsiveness, other hardware, aggregate budgets and release checks remain open.
+
 ## December 20, 2026 · CPU startup with new background tasks
 
 Offline `bf0485211ef6eb5b530106fbdaf9488bd475af2a` uses this revision. Reproduction steps are in Offline `docs/NATIVE_PHOTO_ADAPTER.md`.

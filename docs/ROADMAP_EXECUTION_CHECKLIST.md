@@ -1,5 +1,11 @@
 # Open Photo numbered development checklist
 
+## December 20, 2026 · First CPU search timing variation
+
+Offline `5c53200e50b18ff379146e98a630ccf7340a5cbf` uses shared library 0.1.14 at `3ad19dfbca16c4b9b01499109ba67be7619e075c`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the timings, scripts and reproduction steps.
+
+The nine-group CPU vision experiment used 2.9% less recognition CPU time with eight new background tasks. Mean recognition fell from 53.59 to 52.01 s, but sample standard deviation rose from 2.10 to 4.79 s and the slowest run took 56.59 versus 55.23 s. The same photos varied more between starts. Mean recognition utilization changed from 23.3% to 23.5% and peak working set from 598.7 to 602.0 MiB. A separate ten-task check also saved CPU time with wider variation. Keep the existing launcher behavior. The new allocator is available only in Offline tests. Cross-device timing and installed acceptance remain open.
+
 ## December 20, 2026 · First CPU search under load
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. For eligible foreground CPU searches, the optional Offline worker now prepares the two graphs and tokenizer together after verification. Across eight matched runs with eight newly started competing tasks each, model load fell from 10.89 to 6.55 s and repeat queries from 294 to 172 ms. First searches averaged 92.49 s before and 90.35 s after, with nearly unchanged medians. First-search CPU time fell 1.2%, average utilization rose from 14.7% to 14.9% and peak working set rose 3.2 MiB to 599.7 MiB. Timing consistency, other hardware and installed acceptance remain open. See [measurements](SHARED_AI_WITH_OFFLINE.md). #127 and #129 remain blocked.
