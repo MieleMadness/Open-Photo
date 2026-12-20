@@ -1,5 +1,123 @@
 # Open Photo and Offline shared AI
 
+## December 20, 2026 · CPU text graph initialization under load
+
+Offline `cbb292580117a62dc23346efdbcc15ec7ab29ada` uses shared library 0.1.17 at `ecce426fc0a4757b9d2327a4eb397164325b1c2f`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the sampling procedure and reproduction commands.
+
+The shared CPU text graph now reads its small constants together and shares one external range for the 146 projection matrices. In 32 fresh model starts on one Windows PC, mean text initialization fell 83% at both eight and ten competing tasks. Total model load fell 15–16%, startup CPU time fell 26% and peak working set at readiness stayed near 236 MiB. In 12 full desktop searches, CPU time per search was similar and peak working set stayed within about 2 MiB of the previous build. Average CPU utilization during the shorter first searches rose by 1.8 and 0.3 percentage points respectively. Cross-device timing and installed acceptance remain open.
+
+### Finding the bottleneck
+
+On this Windows PC the existing streamed text graph exposed 590 external tensors to ONNX Runtime. A diagnostic trace took 981 ms to build the text session, including 810 ms between the runtime messages about saving initialized tensors. This stage prepares weights for the session. It does not save a model to disk. A separate local probe tried the runtime's basic, extended and layout optimization levels, disabling optimizations and disabling prepacking. The results ranged from 970 to 1,143 ms for text setup. Both default trials took about 1,124 ms. All eight generated query vectors matched exactly in that screen.
+
+The 146 projections use 438 consecutive weight, scale and zero-point tensors in the same file. One combined external byte range cut the traced weight setup to 237 ms. Reading the 149 small constants in one 456 KiB prefix brought that stage down to 8 ms. The text graph then took 169–224 ms in four probes, including one trace. The three token embedding tensors stay external. These exploratory probes guided the implementation. They are separate from the comparisons below.
+
+### What changed
+
+The loader checks the original graph and the existing streamed graph before transforming them. For each matrix, it checks the names, types, shapes, locations, offsets and lengths of all three tensors in order. All 146 must cover the expected 158,068,736 bytes with no gaps or overlaps. The final graph includes the small constants and the descriptor for that external range. Its SHA-256 digest must match a separate pin before session creation.
+
+The activation dependency still delays decoding until each layer needs its weights. The CPU kernel uses checked slices of the shared range, reads the little-endian scales directly and applies the same affine calculation in 32-value blocks. No second copy of the large weight file is created. The original model files, embedding format, bundle verification, cancellation checks, thread counts, CPU allocator, tokenizer and cache limits are unchanged. The transformation applies only when the host selects streamed CPU text weights. Open Photo's default session keeps its previous loading policy.
+
+### Isolated startup under load
+
+The previous worker (A) was Offline `924132765b8e4233eb4df1542983584861e31d7c` with 0.1.16. The new worker (B) uses 0.1.17 at Open Photo `ecce426fc0a4757b9d2327a4eb397164325b1c2f`. Both release library test executables used identical filenames in separate directories and the same instrumentation. The Windows PC had a Ryzen 5 5600G with 12 logical processors on mains power. Both workers selected four CPU threads for vision and three for text. Each trial started a new set of external tasks hashing 1 MiB buffers, waited for all tasks to finish one buffer and then started a fresh worker. Other programs were active. The system file cache was left alone.
+
+Each isolated trial connected a generated archive, loaded the verified model with foreground options and released it without inference. The text graph measurement includes preparation and native session construction. It runs concurrently with vision setup and tokenization. Total model load includes verification, runtime initialization and all three components. The component times overlap. Sample standard deviations use one observation per process.
+
+Startup CPU seconds include all process threads between verification start and readiness. Percentages are the mean of per-run CPU seconds divided by elapsed seconds and 12 logical processors. Windows process peak counters run through readiness. Working set and private commit overlap. The last row uses current private commit just after release.
+
+| Eight fresh starts per column | 8 tasks A | 8 tasks B | 10 tasks A | 10 tasks B |
+| --- | ---: | ---: | ---: | ---: |
+| Mean text graph initialization | 1.331 s | 0.230 s | 1.759 s | 0.291 s |
+| Text graph sample standard deviation | 0.196 s | 0.030 s | 0.433 s | 0.044 s |
+| Median text graph initialization | 1.228 s | 0.235 s | 1.611 s | 0.304 s |
+| Slowest text graph initialization | 1.671 s | 0.275 s | 2.625 s | 0.346 s |
+| Mean model load | 1.872 s | 1.585 s | 2.389 s | 1.998 s |
+| Model load sample standard deviation | 0.204 s | 0.188 s | 0.537 s | 0.368 s |
+| Median model load | 1.774 s | 1.634 s | 2.169 s | 1.972 s |
+| Slowest model load | 2.217 s | 1.825 s | 3.381 s | 2.726 s |
+| Mean verification and admission | 0.455 s | 0.462 s | 0.513 s | 0.487 s |
+| Mean setup after verification | 1.417 s | 1.124 s | 1.876 s | 1.511 s |
+| Setup sample standard deviation | 0.200 s | 0.169 s | 0.471 s | 0.356 s |
+| Mean tokenizer construction | 0.814 s | 0.778 s | 0.876 s | 0.827 s |
+| Mean vision graph construction | 0.966 s | 1.025 s | 1.287 s | 1.385 s |
+| Mean startup CPU time | 2.832 s | 2.100 s | 2.863 s | 2.113 s |
+| Mean startup CPU utilization | 12.7% | 11.1% | 10.3% | 9.0% |
+| Mean peak working set by model readiness | 237.2 MiB | 236.3 MiB | 237.4 MiB | 236.3 MiB |
+| Mean peak commit by model readiness | 241.5 MiB | 240.3 MiB | 241.7 MiB | 240.3 MiB |
+| Mean private commit immediately after release | 18.8 MiB | 19.0 MiB | 19.1 MiB | 19.5 MiB |
+
+| Group | Text graph, ms in run order | Model load, ms in run order |
+| --- | --- | --- |
+| 8 tasks A | 1671 · 1204 · 1610 · 1166 · 1231 · 1224 · 1316 · 1225 | 2217 · 1737 · 2165 · 1689 · 1791 · 1757 · 1867 · 1752 |
+| 8 tasks B | 234 · 239 · 236 · 190 · 198 · 275 · 208 · 260 | 1773 · 1825 · 1685 · 1336 · 1346 · 1676 · 1449 · 1592 |
+| 10 tasks A | 1989 · 2625 · 2017 · 1442 · 1720 · 1387 · 1387 · 1502 | 2804 · 3381 · 2759 · 1986 · 2297 · 1924 · 1920 · 2042 |
+| 10 tasks B | 346 · 315 · 311 · 331 · 253 · 238 · 232 · 298 | 2726 · 2168 · 2009 · 2174 · 1626 · 1641 · 1700 · 1936 |
+
+Mean text graph construction fell 83% at both loads. Even the slowest updated text setup (346 ms) finished faster than the fastest control (1,166 ms). The longest component was the text graph in all 16 control starts and the vision graph in all 16 updated starts. Overlap with that graph limits the effect on wall time. Total model load improved by 15–16%, and its sample standard deviation fell in both groups.
+
+Startup CPU time fell by 26% with lower average CPU utilization. Peak working set and commit at readiness each moved down about 1 MiB. Private commit immediately after release moved up by less than half a MiB. All measurements are from one machine with other activity. No unusually long bundle verification stall occurred in these isolated samples.
+
+### First searches in the desktop worker
+
+Each run started a fresh worker on the same generated ZIP with eight distinct images through 25 MP. The first search verified the query and all eight image vectors. Seven follow-up queries checked reuse. Readiness counters include earlier fixture preparation. The process peak covers the whole run. Sampled private commit uses a 100 ms interval, so short peaks can be missed. The last row is measured five seconds after the short test timeout released the model. The production idle timeout remains five minutes.
+
+We started with two searches per build and workload. In the first ten-task group, mean time through the verification checkpoint was 1.232 s for A and 0.544 s for B. Both controls were slower before either graph loader ran. We therefore repeated the ten-task group in reverse order, for four starts per build in total. The table keeps all runs. Neither group is large enough for a reliable estimate of rare stalls.
+
+| Desktop searches | 8 tasks A | 8 tasks B | 10 tasks A | 10 tasks B |
+| --- | ---: | ---: | ---: | ---: |
+| Mean text graph initialization | 1.763 s | 0.220 s | 3.210 s | 0.307 s |
+| Text graph sample standard deviation | 0.613 s | 0.001 s | 1.391 s | 0.066 s |
+| Median text graph initialization | 1.763 s | 0.220 s | 3.135 s | 0.290 s |
+| Slowest text graph initialization | 2.196 s | 0.220 s | 4.871 s | 0.397 s |
+| Mean model load | 2.511 s | 1.573 s | 4.900 s | 3.451 s |
+| Model load sample standard deviation | 0.904 s | 0.155 s | 1.875 s | 1.210 s |
+| Mean startup CPU time | 3.211 s | 2.180 s | 2.988 s | 2.285 s |
+| Mean startup CPU utilization | 11.1% | 11.6% | 5.9% | 5.9% |
+| Mean peak working set by model readiness | 238.4 MiB | 237.5 MiB | 238.6 MiB | 237.7 MiB |
+| Mean peak commit by model readiness | 242.8 MiB | 241.6 MiB | 243.0 MiB | 241.8 MiB |
+| Mean recognition time | 52.85 s | 48.82 s | 70.50 s | 70.07 s |
+| Mean first search | 56.42 s | 51.34 s | 76.80 s | 74.83 s |
+| First search sample standard deviation | 3.07 s | 3.31 s | 11.67 s | 3.57 s |
+| Slowest first search | 58.59 s | 53.68 s | 87.20 s | 78.90 s |
+| Mean repeat query | 106 ms | 122 ms | 155 ms | 155 ms |
+| Mean first search CPU time | 154.84 s | 152.10 s | 161.53 s | 162.36 s |
+| Mean first search CPU utilization | 22.9% | 24.7% | 17.8% | 18.1% |
+| Mean worker peak working set | 592.9 MiB | 593.8 MiB | 594.9 MiB | 592.7 MiB |
+| Mean sampled peak private commit | 334.5 MiB | 333.2 MiB | 335.4 MiB | 333.5 MiB |
+| Mean private commit five seconds after release | 21.9 MiB | 22.0 MiB | 21.1 MiB | 21.7 MiB |
+
+| Tasks | Build | Text setup (s) | Model load (s) | Recognition (s) | First search (s) | First search CPU (s) |
+| ---: | :---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | A | 1.329 | 1.872 | 51.38 | 54.25 | 151.58 |
+| 8 | B | 0.220 | 1.463 | 46.60 | 49.00 | 151.25 |
+| 8 | B | 0.219 | 1.682 | 51.05 | 53.68 | 152.95 |
+| 8 | A | 2.196 | 3.150 | 54.31 | 58.59 | 158.11 |
+| 10 | B | 0.264 | 2.414 | 71.90 | 75.58 | 161.31 |
+| 10 | A | 3.751 | 5.175 | 80.50 | 87.20 | 164.00 |
+| 10 | A | 4.871 | 6.775 | 75.70 | 84.33 | 165.47 |
+| 10 | B | 0.316 | 3.270 | 73.94 | 78.90 | 168.70 |
+| 10 | A | 2.518 | 5.347 | 67.72 | 74.25 | 159.58 |
+| 10 | B | 0.252 | 2.932 | 66.22 | 70.24 | 158.63 |
+| 10 | B | 0.397 | 5.188 | 68.20 | 74.61 | 160.78 |
+| 10 | A | 1.701 | 2.301 | 58.09 | 61.40 | 157.08 |
+
+The new text graph was ready in 219–397 ms on all six updated first searches. The previous graph took 1.33–4.87 s. In the updated ten-task trial with the longest model load, the vision graph took 4.37 s and the text graph took 397 ms. Vision setup now takes the most time after verification.
+
+Mean first search fell by 5.08 s at eight competing tasks and 1.97 s at ten. The second ten-task group reversed the result for the complete search. A averaged 67.83 s and B averaged 72.43 s in that group, compared with 85.77 s and 77.24 s in the first group. Recognition times and verification delays varied. Across all eight ten-task searches, the difference in mean verification and admission alone was 0.67 s. The new code runs after that checkpoint. The data support a clear text graph improvement and do not establish a repeatable whole-search speedup.
+
+Mean CPU time per first search fell by 2.74 s with eight tasks and rose by 0.82 s with ten. CPU utilization was higher during the shorter searches. The change leaves scheduling and inference thread counts unchanged. Worker peak working set changed by less than 1% under both loads.
+
+### Validation
+
+The shared library passed 19 unit tests and three admission tests. New cases check offset arithmetic, malformed dimensions, noncontiguous or reordered tensors, truncation and decoding from an unaligned byte offset. A separate test on the verified graph rejected a truncated constants buffer and a one-byte change in memory. The model files remained untouched.
+
+The first DirectML placement assertion still looked for the previous CPU operator name. The trace showed all 1,168 operations under the new name. The revised test checks the provider and both inputs including the shared 158,068,736-byte range, rejects the previous operator in the text graph and requires all 146 projections on each of eight calls. A fresh run passed placement and invalid-adapter fallback. Seven generated CPU shapes agreed with the reference within 1.31 × 10⁻⁶. The DirectML difference stayed within 4.93 × 10⁻⁶. Both were below the 10⁻⁵ tolerance. All four interruption and reuse cases, four Open Photo host tests and 18 Offline unit tests passed.
+
+The separate loaded cancellation check used four external and four internal tasks. Cancel returned in at most 20.4 µs, the running graph stopped after 6.5 ms and the replacement reached vision in 455 ms. A source switch reached vision in 361 ms. Seven separate interruptions took 4.3–20.8 ms with replacement vision starting in 290–314 ms. Desktop rankings matched the reference and the idle test released the worker after 2.17 s on a two-second timeout before reopening it. These checks are excluded from the timing tables.
+
+The largest absolute reference difference over the desktop searches was below 1.2 × 10⁻⁷. The source preparation script checks the complete pinned tree. The adapter build also checks the new text module. Formatting, warnings-denied Clippy, the locked native launcher release build and both benchmark reader tests passed. The reader accepted the 44 earlier startup and search logs. Other hardware and installed application acceptance remain open.
+
 ## December 20, 2026 · CPU model startup under heavy load
 
 Offline `924132765b8e4233eb4df1542983584861e31d7c` uses shared library 0.1.16 at `f7b615e9f4ae4c86d5445164a99f12136ce82eef`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the sampling procedure and reproduction commands.
