@@ -211,6 +211,27 @@ fn unpack(weights: &[u8], scales: &[f32], zeros: &[u8], output: &mut [f32]) -> o
     {
         return Err(Error::new(INVALID));
     }
+    // ORT's single-use matrices dominate this pass. Keep the same arithmetic
+    // on all hosts and let the compiler widen the 32-byte blocks on AVX2.
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        // SAFETY: the feature was detected on this host. Both paths operate
+        // on the same checked slices with no special alignment requirement.
+        unsafe { unpack_avx2(weights, scales, zeros, output) };
+        return Ok(());
+    }
+    decode(weights, scales, zeros, output);
+    Ok(())
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn unpack_avx2(weights: &[u8], scales: &[f32], zeros: &[u8], output: &mut [f32]) {
+    decode(weights, scales, zeros, output);
+}
+
+#[inline(always)]
+fn decode(weights: &[u8], scales: &[f32], zeros: &[u8], output: &mut [f32]) {
     // Each output row has one affine scale and zero point per 32 columns.
     // Write straight into ORT's output. No extra copies or persistent buffers.
     for (((src, dst), &scale), &zero) in weights
@@ -225,7 +246,6 @@ fn unpack(weights: &[u8], scales: &[f32], zeros: &[u8], output: &mut [f32]) -> o
             dst[j] = (f32::from(src[j]) - f32::from(zero)) * scale;
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -241,6 +261,18 @@ mod tests {
             [out[0], out[31], out[32], out[63]],
             [-127.5, -65.5, 32.0, 63.0]
         );
+    }
+
+    #[test]
+    fn dispatched_decode_matches_portable_for_every_byte() {
+        let bytes = std::array::from_fn::<_, 256, _>(|i| i as u8);
+        let zeros = [0, 32, 95, 100, 115, 209, 211, 255];
+        let scales = [0.001, 0.03, 0.05, 0.2, 0.25, 0.709, 0.123, 1.0];
+        let mut expected = [0.0; 256];
+        let mut actual = [0.0; 256];
+        decode(&bytes, &scales, &zeros, &mut expected);
+        unpack(&bytes, &scales, &zeros, &mut actual).unwrap();
+        assert_eq!(actual, expected);
     }
 
     #[test]

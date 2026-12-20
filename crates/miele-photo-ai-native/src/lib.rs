@@ -10,6 +10,7 @@ use std::{
 #[cfg(all(windows, feature = "diagnostics"))]
 mod directml_probe;
 mod graph;
+mod startup;
 mod weights;
 
 pub const PINNED_MANIFEST_JSON: &str = include_str!("../models/gemma-models.json");
@@ -74,6 +75,7 @@ pub struct SessionOptions {
     stream_text_weights: bool,
     stream_vision_weights: bool,
     balance_cpu: bool,
+    parallel_cpu_load: bool,
     #[cfg(all(windows, feature = "diagnostics"))]
     vision_adapter: Option<i32>,
     unpadded_vision: bool,
@@ -90,6 +92,7 @@ impl SessionOptions {
             stream_text_weights: false,
             stream_vision_weights: false,
             balance_cpu: false,
+            parallel_cpu_load: false,
             #[cfg(all(windows, feature = "diagnostics"))]
             vision_adapter: None,
             unpadded_vision: false,
@@ -120,6 +123,23 @@ impl SessionOptions {
         } else {
             self.intra_threads
         }
+    }
+
+    /// On four-thread CPU image sessions, prepare the graphs and tokenizer
+    /// together after verification. Load checkpoints admit work on the caller
+    /// before launch. Ready still runs after all components have completed.
+    #[must_use]
+    pub fn with_parallel_cpu_load(mut self) -> Self {
+        self.parallel_cpu_load = true;
+        self
+    }
+
+    fn parallel_setup(self) -> bool {
+        #[cfg(all(windows, feature = "diagnostics"))]
+        if self.vision_adapter.is_some() {
+            return false;
+        }
+        self.parallel_cpu_load && self.with_vision && self.intra_threads == 4
     }
 
     /// Supply just the real image patches to the pinned dynamic vision graph.
@@ -162,6 +182,11 @@ fn scheduling_only_reduces_the_four_thread_multimodal_text_pool() {
             let normal = SessionOptions::new(vision, threads).unwrap();
             assert!(!normal.balance_cpu);
             assert_eq!(normal.text_threads(), threads);
+            assert!(!normal.parallel_setup());
+            let startup = normal.with_parallel_cpu_load();
+            assert_eq!(startup.parallel_setup(), vision && threads == 4);
+            #[cfg(all(windows, feature = "diagnostics"))]
+            assert!(!startup.with_directml_vision_probe(0).parallel_setup());
             let tuned = normal.with_balanced_cpu_scheduling();
             let active = vision && threads == 4;
             assert_eq!(tuned.balance_cpu, active);
@@ -349,71 +374,78 @@ impl Session {
                 .commit_from_file(root.join("onnx").join(name))
                 .map_err(|e| format!("Cannot load Gemma {name}: {e}"))
         };
-        #[cfg(feature = "diagnostics")]
-        let phase = std::time::Instant::now();
-        check(Checkpoint::LoadText)?;
-        let text = load("model_quantized.onnx", options.text_threads())?;
-        #[cfg(feature = "diagnostics")]
-        let text_graph_ms = phase.elapsed().as_millis();
-        #[cfg(feature = "diagnostics")]
-        let phase = std::time::Instant::now();
+        let text = || startup::measure(|| load("model_quantized.onnx", options.text_threads()));
+        let cpu = || load("vision_encoder_quantized.onnx", options.intra_threads);
+        let tokenizer = || {
+            startup::measure(|| {
+                tokenizers::Tokenizer::from_file(root.join("tokenizer.json"))
+                    .map_err(|e| e.to_string())
+            })
+        };
         #[cfg(all(windows, feature = "diagnostics"))]
         let mut directml_vision = false;
-        let vision = if options.with_vision {
-            check(Checkpoint::LoadVision)?;
-            let cpu = || load("vision_encoder_quantized.onnx", options.intra_threads);
-            #[cfg(all(windows, feature = "diagnostics"))]
-            let mut load_vision = || {
-                let Some(adapter) = options.vision_adapter else {
-                    return cpu();
-                };
-                // Admission errors must propagate. Only retry provider setup,
-                // never cancellation, model verification or an inference.
-                let graph = directml_probe::verified_graph(&root)?;
-                let builder = make_builder(options.intra_threads)?;
-                match directml_probe::load(builder, &root, &graph, adapter, directory) {
-                    Ok(session) => {
-                        directml_vision = true;
-                        Ok(session)
-                    }
-                    Err(error) => {
-                        check(Checkpoint::LoadVision)?;
-                        cpu().map_err(|second| {
+        let (text, vision, tokenizer) = if options.parallel_setup() {
+            startup::parallel(
+                &mut check,
+                text,
+                || startup::measure(|| cpu().map(Some)),
+                tokenizer,
+            )?
+        } else {
+            check(Checkpoint::LoadText)?;
+            let text = text()?;
+            let vision = startup::measure(|| {
+                if !options.with_vision {
+                    return Ok(None);
+                }
+                check(Checkpoint::LoadVision)?;
+                #[cfg(all(windows, feature = "diagnostics"))]
+                let mut load_vision =
+                    || {
+                        let Some(adapter) = options.vision_adapter else {
+                            return cpu();
+                        };
+                        // Admission errors must propagate. Only retry provider setup,
+                        // never cancellation, model verification or an inference.
+                        let graph = directml_probe::verified_graph(&root)?;
+                        let builder = make_builder(options.intra_threads)?;
+                        match directml_probe::load(builder, &root, &graph, adapter, directory) {
+                            Ok(session) => {
+                                directml_vision = true;
+                                Ok(session)
+                            }
+                            Err(error) => {
+                                check(Checkpoint::LoadVision)?;
+                                cpu().map_err(|second| {
                             format!("DirectML setup failed: {error}. CPU retry failed: {second}")
                         })
-                    }
-                }
-            };
-            #[cfg(all(windows, feature = "diagnostics"))]
-            let session = load_vision()?;
-            #[cfg(not(all(windows, feature = "diagnostics")))]
-            let session = cpu()?;
-            Some(session)
-        } else {
-            None
+                            }
+                        }
+                    };
+                #[cfg(all(windows, feature = "diagnostics"))]
+                let session = load_vision()?;
+                #[cfg(not(all(windows, feature = "diagnostics")))]
+                let session = cpu()?;
+                Ok(Some(session))
+            })?;
+            check(Checkpoint::LoadTokenizer)?;
+            (text, vision, tokenizer()?)
         };
-        #[cfg(feature = "diagnostics")]
-        let vision_graph_ms = phase.elapsed().as_millis();
-        #[cfg(feature = "diagnostics")]
-        let phase = std::time::Instant::now();
-        check(Checkpoint::LoadTokenizer)?;
-        let tokenizer = tokenizers::Tokenizer::from_file(root.join("tokenizer.json"))
-            .map_err(|e| e.to_string())?;
         check(Checkpoint::Ready)?;
         Ok(Self {
             #[cfg(all(windows, feature = "diagnostics"))]
             directml_vision,
-            text,
-            vision,
-            tokenizer,
+            text: text.value,
+            vision: vision.value,
+            tokenizer: tokenizer.value,
             unpadded_vision: options.unpadded_vision,
             #[cfg(feature = "diagnostics")]
             load_profile: LoadProfile {
                 bundle_verification_ms,
                 environment_ms,
-                text_graph_ms,
-                vision_graph_ms,
-                tokenizer_ms: phase.elapsed().as_millis(),
+                text_graph_ms: text.ms,
+                vision_graph_ms: vision.ms,
+                tokenizer_ms: tokenizer.ms,
             },
             #[cfg(feature = "diagnostics")]
             image_profile: None,

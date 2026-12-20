@@ -1,5 +1,7 @@
 ## Unreleased — Shared AI
 
+- Add opt-in concurrent CPU model setup in private library 0.1.12. Keep host admission and result checks on the calling thread. Use runtime-selected AVX2 for streamed Q8 weight decoding on supported x86-64 systems.
+
 - Reduce CPU vision scratch space in private library 0.1.11. Group feed-forward rows, combine rotary calculations and drop the unused mask channels on verified unpadded input. Open Photo defaults and the GPU graph are unchanged.
 
 - Extend on-demand weight decoding to CPU image recognition in private library 0.1.10. The GPU vision graph is unchanged.

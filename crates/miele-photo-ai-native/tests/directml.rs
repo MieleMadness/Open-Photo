@@ -14,6 +14,7 @@ fn vision_provider_parity_and_fallback() {
     let opts = SessionOptions::new(true, 4)
         .unwrap()
         .with_balanced_cpu_scheduling()
+        .with_parallel_cpu_load()
         .with_unpadded_vision()
         .without_cpu_arena();
     let shapes = [
