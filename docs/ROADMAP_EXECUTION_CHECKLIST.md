@@ -1,5 +1,9 @@
 # Open Photo numbered development checklist
 
+## December 20, 2026 · First CPU search under load
+
+- [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. For eligible foreground CPU searches, the optional Offline worker now prepares the two graphs and tokenizer together after verification. Across eight matched runs with eight newly started competing tasks each, model load fell from 10.89 to 6.55 s and repeat queries from 294 to 172 ms. First searches averaged 92.49 s before and 90.35 s after, with nearly unchanged medians. First-search CPU time fell 1.2%, average utilization rose from 14.7% to 14.9% and peak working set rose 3.2 MiB to 599.7 MiB. Timing consistency, other hardware and installed acceptance remain open. See [measurements](SHARED_AI_WITH_OFFLINE.md). #127 and #129 remain blocked.
+
 ## December 17, 2026 · CPU-only recognition memory
 
 - [#128](https://github.com/MieleMadness/Open-Photo/issues/128) remains in progress. The optional Offline CPU worker now processes feed-forward rows in three groups. With six continuous background tasks, peak working set fell from 652 to 592 MiB and the first search improved from 51.97 to 49.26 s with nearly unchanged active CPU use. With eight freshly started tasks, recognition utilization fell 8.4% and peak private commit fell from 467 to 348 MiB, but first searches averaged 59.89 s versus 56.95 s. A separate pair with eight continuous tasks was faster. Keep latency under variable load, other hardware and installed responsiveness open. See [measurements](SHARED_AI_WITH_OFFLINE.md). #127 and #129 remain blocked.

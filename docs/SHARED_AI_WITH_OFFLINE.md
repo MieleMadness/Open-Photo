@@ -1,5 +1,60 @@
 # Open Photo and Offline shared AI
 
+## December 20, 2026 · CPU startup with new background tasks
+
+Offline `bf0485211ef6eb5b530106fbdaf9488bd475af2a` uses this revision. Reproduction steps are in Offline `docs/NATIVE_PHOTO_ADAPTER.md`.
+
+The optional Offline worker uses private engine 0.1.12 at Open Photo `6901249abcb79b2908fafc3fff0e621aba09302e`. The comparison worker uses 0.1.11 at Offline `12f5d96501e7bbc985b92e7a6fd2faf8569e9522`. The control build adds only startup timing to the test harness.
+
+### Startup and CPU work
+
+When a desktop search starts a new session on a host already eligible for four inference threads, the worker opts into concurrent CPU setup. The power policy still requires mains power without energy saver and at least 12 logical processors. The engine verifies all ten pinned files and initializes the host environment before setup. The original 64 KiB reads and cancellation callbacks are unchanged.
+
+On the calling thread, the worker checks admission to the text, vision and tokenizer stages before starting any of them. At most two temporary helpers prepare the text and vision graphs while the caller constructs the tokenizer. If a helper cannot start, the caller does its work. Both helpers are joined before returning a result or error. The caller rechecks cancellation and the archive source before accepting a successful load. A cancellation during native construction still waits for the in-flight setup to finish. Smaller thread budgets, background jobs, Open Photo defaults and DirectML probes retain sequential setup. Test logs now report cumulative load checkpoints. Component timings can overlap.
+
+With streamed Q8 weights on x86-64, the engine detects AVX2 at runtime and lets the compiler vectorize the same 32-value block calculation. Other hosts use the portable code. Both produce the same float32 results for the tested blocks. The helpers exit after startup. The worker saves no new weights or search results. Inference thread limits, scheduling priority, image resolution and the previous three groups of feed-forward rows are unchanged.
+
+### Diagnostic observations
+
+Early runs on this busy PC took 113 and 117 s. In one, bundle verification took 16.8 s of 26.9 s startup. Concurrent builds and the changing system load made these unsuitable controls. The matched runs began after the local builds and other test jobs for this checkpoint ended. Separate tests confirmed that verification elapsed time varied much more than its CPU time. Larger reads of 256 KiB and 1 MiB did not show consistent savings. The worker retains the original checks and read size.
+
+An isolated trial with three starts per mode and the same 256 KiB experimental buffer averaged 9.53 s sequentially and 4.75 s with overlapping setup. Both used about four CPU-seconds per start. Another four-process trial with two synthetic images per process put the maximum startup working set at 389 MiB sequentially and 390 MiB with overlapping setup. The paired calculation test gave identical output vectors in the portable and vectorized trials. The worker comparison below uses the normal read size and no profiler.
+
+### Eight matched first searches
+
+Four fresh CPU-only worker processes ran per build on December 20 on one Windows PC with a Ryzen 5 5600G and 12 logical processors. The first set ran previous, updated, updated, previous. The second reversed that order. Each process handled the same eight distinct generated images including a 25 MP JPEG, followed by seven more queries. Each invocation of the Windows sampler created eight new SHA-256 tasks outside the search process, each with a 1 MiB buffer. Existing machine activity varied substantially. Compare the builds within this series, separately from the December 17 timings.
+
+| Mean unless marked | Previous | Updated |
+| --- | ---: | ---: |
+| Model load including verification | 10.89 s | 6.55 s |
+| Median model load | 10.87 s | 4.87 s |
+| Verification and initial checks | 1.73 s | 2.66 s |
+| Remaining runtime and model setup | 9.17 s | 3.89 s |
+| First search | 92.49 s | 90.35 s |
+| Median first search | 91.44 s | 91.23 s |
+| First search CPU time | 162.41 s | 160.52 s |
+| Active processors during first search | 1.76 | 1.79 |
+| Active processors during recognition | 1.97 | 1.90 |
+| Repeat search mean / median | 294 / 285 ms | 172 / 168 ms |
+| Peak process working set | 596.5 MiB | 599.7 MiB |
+| Sampled peak private commit | 368.9 MiB | 367.6 MiB |
+| Private commit after warm searches | 115.6 MiB | 117.6 MiB |
+| Private commit five seconds after release | 22.6 MiB | 22.2 MiB |
+
+The previous first searches took 98.92, 88.15, 89.38 and 93.50 s. The updated ones took 99.56, 91.05, 91.42 and 79.37 s. Model load ranged from 8.48 to 13.37 s before and 3.51 to 12.94 s after. The slowest updated load spent 8.48 s reaching the environment checkpoint. Recognition includes vision and the final image calculation. It averaged 79.89 s before and 82.07 s after, absorbing part of the startup savings. The first set was slower overall with the update and the second faster. A 2.3% lower first-search mean with nearly equal medians does not establish a consistent speedup. The 40% reduction in mean load time and 42% reduction across 28 repeat queries per build were larger.
+
+Active processors are process CPU seconds divided by elapsed seconds for the specified work, averaged across the four runs. First-search CPU use went from about 14.7% to 14.9% of machine capacity, while recognition went from 16.4% to 15.9%. Peak working set rose 3.2 MiB. Total first-search CPU time and sampled peak private memory were slightly lower. All query and image differences remained within 1.20 × 10⁻⁷ of the reference.
+
+### Correctness and cancellation
+
+All seven CPU image shapes matched the reference within 1.31 × 10⁻⁶. DirectML stayed within 4.93 × 10⁻⁶ and invalid-adapter fallback within 3.26 × 10⁻⁷. All stayed below the original 10⁻⁵ limit. Query and image calculations remained reusable after interruption.
+
+With four competing tasks in the cancellation test process and four outside it, cancel returned in at most 23 µs, the interrupted graph stopped in 21 ms and replacement vision started in 617 ms. Closing the archive released the session in 416 ms. Another seven same-archive restarts interrupted in 3.4–56.4 ms, with replacement vision after 340–579 ms. Distinct ranking and idle close/reopen checks passed. These are worker timings, excluding the installed UI.
+
+In the separate 129-search CPU run the first search finished in 58.34 s without added synthetic contention. Over four blocks of 32 repeats, working set and private commit varied by less than 0.11 MiB at block boundaries. The worker released the model after 300.34 s. Private commit was 22.1 MiB at release and five seconds later. The working set at that point was 14.2 MiB, which also depends on Windows paging.
+
+Local verification passed for 16 shared package tests, CPU parity, GPU placement and fallback, interruption and reuse, 4 Open Photo host tests, 18 standard Offline tests, the targeted archive checks above, formatting, release lint and the locked CPU launcher build. Tests used generated images on one PC. Timing consistency on other hardware, installed responsiveness and release validation remain open.
+
 ## December 17, 2026 · CPU-only photo recognition under load
 
 Offline `12f5d96501e7bbc985b92e7a6fd2faf8569e9522` uses this revision. Reproduction steps are in Offline `docs/NATIVE_PHOTO_ADAPTER.md`.
