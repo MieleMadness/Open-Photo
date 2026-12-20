@@ -34,8 +34,11 @@ fn vision_provider_parity_and_fallback() {
                 .with_streamed_vision_weights()
                 .with_directml_vision_probe(i)
         });
-        let mut session = if adapter == Some(0) {
-            let target = PathBuf::from(std::env::var_os("OPENPHOTO_VISION_TRACE").unwrap());
+        let mut session = if let Some(index) = adapter {
+            let mut target = PathBuf::from(std::env::var_os("OPENPHOTO_VISION_TRACE").unwrap());
+            if index == i32::MAX {
+                target.push("fallback");
+            }
             Session::load_profiled(&root, options, || Ok(env.clone()), &target)
         } else {
             Session::load(&root, options, || Ok(env.clone()))
@@ -73,6 +76,27 @@ fn vision_provider_parity_and_fallback() {
             if adapter == Some(i32::MAX) {
                 break;
             }
+        }
+        if adapter == Some(i32::MAX) {
+            // An unavailable adapter must use the checked CPU decoder for every projection.
+            let paths = session.finish_profiles().unwrap();
+            let vision: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&paths[1]).unwrap()).unwrap();
+            let mut unpacked = 0;
+            for event in vision.as_array().unwrap() {
+                let args = &event["args"];
+                assert_ne!(args["provider"], "DmlExecutionProvider");
+                assert_ne!(args["op_name"], "UnpackQ8");
+                if args["op_name"] == "UnpackVisionQ8" {
+                    assert_eq!(args["provider"], "CPUExecutionProvider");
+                    let inputs = args["input_type_shape"].as_array().unwrap();
+                    assert_eq!(inputs.len(), 2);
+                    assert_eq!(inputs[0]["uint8"], serde_json::json!([175_269_888]));
+                    assert!(inputs[1]["float"].is_array());
+                    unpacked += 1;
+                }
+            }
+            assert_eq!(unpacked, 113);
         }
         if adapter == Some(0) {
             let paths = session.finish_profiles().unwrap();

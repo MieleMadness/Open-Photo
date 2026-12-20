@@ -29,6 +29,8 @@ fn unpadded_vision_matches_full_length() {
         .with_streamed_text_weights();
     for (label, policy) in [
         ("padded", options),
+        ("padded-stream", options.with_streamed_vision_weights()),
+        ("compact", compact),
         ("per-image", compact.with_per_image_cpu_arena()),
         ("larger-blocks", compact.with_larger_vision_blocks()),
     ] {

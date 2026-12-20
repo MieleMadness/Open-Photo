@@ -1,6 +1,6 @@
 //! CPU projections for the pinned Q8 text and vision models. Decode one weight
 //! matrix when its activation is ready, then let ORT run float32 MatMul.
-mod text;
+mod packed;
 mod vision;
 use super::graph::{field, integer, node};
 use ort::{
@@ -49,12 +49,13 @@ pub(super) fn load(
     per_image_arena: bool,
 ) -> Result<Session, String> {
     // The full bundle has already been verified. Check the exact bytes we use
-    // again before transforming them. Keep external initializers on disk.
-    let pin = match name {
-        "model_quantized.onnx" => &TEXT,
-        "vision_encoder_quantized.onnx" => &VISION,
+    // again before transforming them. Keep large weights external.
+    let layout = match name {
+        "model_quantized.onnx" => packed::TEXT_LAYOUT,
+        "vision_encoder_quantized.onnx" => packed::vision_layout(unpadded, per_image_arena),
         _ => return Err(INVALID.into()),
     };
+    let pin = layout.pin;
     let path = folder.join(name);
     super::ordinary(&path, true)?;
     let mut bytes = Vec::with_capacity(pin.size);
@@ -65,14 +66,6 @@ pub(super) fn load(
         .map_err(|e| e.to_string())?;
     let graph = rewrite(&bytes, pin)?;
     let ops = OperatorDomain::new(DOMAIN).map_err(|e| e.to_string())?;
-    let (graph, ops) = if name == "model_quantized.onnx" {
-        (
-            text::combine(&graph, folder)?,
-            ops.add(text::UnpackText).map_err(|e| e.to_string())?,
-        )
-    } else {
-        (graph, ops.add(UnpackQ8).map_err(|e| e.to_string())?)
-    };
     let (graph, ops) = if unpadded && name == "vision_encoder_quantized.onnx" {
         (
             vision::compact(&graph, per_image_arena)?,
@@ -81,6 +74,8 @@ pub(super) fn load(
     } else {
         (graph, ops)
     };
+    let graph = layout.combine(&graph, folder)?;
+    let ops = ops.add(layout).map_err(|e| e.to_string())?;
     let mut builder = builder
         .with_operators(ops)
         .map_err(|e| e.to_string())?
@@ -173,45 +168,7 @@ fn rewrite(bytes: &[u8], pin: &PinnedGraph) -> Result<Vec<u8>, String> {
     Ok(result)
 }
 
-struct UnpackQ8;
-impl Operator for UnpackQ8 {
-    type Kernel<'a> = Self;
-    fn name(&self) -> &str {
-        "UnpackQ8"
-    }
-    fn inputs(&self) -> impl IntoIterator<Item = OperatorInput> {
-        [Uint8, Float32, Uint8, Float32].map(OperatorInput::required)
-    }
-    fn outputs(&self) -> impl IntoIterator<Item = OperatorOutput> {
-        [OperatorOutput::required(Float32)]
-    }
-    fn create_kernel<'a>(&self, _: &KernelContext<'a>) -> ort::Result<Self> {
-        Ok(Self)
-    }
-}
-
-impl Kernel for UnpackQ8 {
-    fn compute(&mut self, ctx: &ComputeContext) -> ort::Result<()> {
-        let invalid = || Error::new(INVALID);
-        let weights = ctx.input(0)?.ok_or_else(invalid)?;
-        let scales = ctx.input(1)?.ok_or_else(invalid)?;
-        let zeros = ctx.input(2)?.ok_or_else(invalid)?;
-        let (shape, weights) = weights.try_extract_tensor::<u8>()?;
-        let (s, scales) = scales.try_extract_tensor::<f32>()?;
-        let (z, zeros) = zeros.try_extract_tensor::<u8>()?;
-        let &[rows, groups, width] = &shape[..] else {
-            return Err(invalid());
-        };
-        if width != BLOCK as i64 || s[..] != [rows, groups] || z[..] != s[..] {
-            return Err(invalid());
-        }
-        let columns = groups.checked_mul(width).ok_or_else(invalid)?;
-        let mut out = ctx.output(0, [rows, columns])?.ok_or_else(invalid)?;
-        let (_, output) = out.try_extract_tensor_mut::<f32>()?;
-        unpack(weights, scales, zeros, output)
-    }
-}
-
+#[cfg(test)]
 fn unpack(weights: &[u8], scales: &[f32], zeros: &[u8], output: &mut [f32]) -> ort::Result<()> {
     unpack_rows(weights, scales.iter().copied(), zeros, output)
 }
