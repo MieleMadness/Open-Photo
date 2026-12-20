@@ -1,10 +1,12 @@
-# Miele Photo AI Native — 0.1.15 (private/local)
+# Miele Photo AI Native — 0.1.16 (private/local)
 
 Shared Windows-native pinned EmbeddingGemma 2 CPU inference, consumed by Open Photo. Offline uses a separate, pinned opt-in adapter. Rust 1.92 is declared; local verification uses installed Rust 1.99.1, not an exact minimum-version compiler.
 
 `Session::load(root, SessionOptions::new(with_vision, intra_threads)?, environment)` verifies the complete compiled ten-file manifest before calling the host's environment factory. The host must return its retained ONNX Runtime environment; this library does not initialize a competing process-global runtime. Gemma sessions exclude environment execution providers and use ONNX Runtime's default CPU provider. Thread options are limited to 1, 2 or 4; Open Photo ships with 1. The existing Windows ORT build also contains DirectML for other app models; production Gemma sessions do not enable it.
 
 `query` validates/formats text. `image_rgb` accepts contiguous, already oriented RGB8 bytes and uses `miele-photo-ai-core` preprocessing. Both return the existing normalized 512-value space. The checked variants accept a host callback before/after expensive stages; verification also checks between bounded reads. Errors discard the pending result, and a session can be reused. Hosts still own admission, generation checks and transactional publication.
+
+Version 0.1.16 reads the verified tokenizer with the tokenizers library's BPE model type. This avoids constructing a generic JSON copy of the vocabulary and merge rules during startup. The library still loads normalization, added tokens, splitting, post-processing, decoding and the other pipeline settings from the same file. The resulting session exposes the same tokenizer. Verification, cancellation checks and the model files are unchanged.
 
 Version 0.1.15 adds `with_larger_vision_blocks()` for comparisons on a balanced four-thread CPU session. It changes the dynamic block base from four to two on the vision graph. The text graph keeps base four. Both pools sleep between work. The option leaves default sessions, DirectML diagnostics, the per-image allocator, model admission and thread budgets unchanged.
 

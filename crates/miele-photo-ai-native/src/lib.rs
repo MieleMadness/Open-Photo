@@ -547,12 +547,7 @@ impl Session {
         };
         let text = || startup::measure(|| load("model_quantized.onnx", options.text_threads()));
         let cpu = || load("vision_encoder_quantized.onnx", options.intra_threads);
-        let tokenizer = || {
-            startup::measure(|| {
-                tokenizers::Tokenizer::from_file(root.join("tokenizer.json"))
-                    .map_err(|e| e.to_string())
-            })
-        };
+        let tokenizer = || startup::measure(|| startup::tokenizer(&root.join("tokenizer.json")));
         #[cfg(all(windows, feature = "diagnostics"))]
         let mut directml_vision = false;
         let (text, vision, tokenizer) = if options.parallel_setup() {

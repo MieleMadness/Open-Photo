@@ -1,5 +1,7 @@
 ## Unreleased — Shared AI
 
+- Load the pinned Gemma tokenizer directly as BPE in private library 0.1.16 to reduce startup allocations. Compare the full vocabulary and generated multilingual encodings against the generic loader.
+
 - Add a vision scheduling comparison in private library 0.1.15. Hosts can opt into larger dynamic work blocks on a four-thread CPU vision pool while preserving the text and memory policies.
 
 - Limit growth of the per-image vision allocator in private library 0.1.14 with smaller, separately verified feed-forward groups.

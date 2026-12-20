@@ -1,5 +1,26 @@
 //! Optional bounded setup after bundle verification and environment creation.
 use super::Checkpoint;
+use tokenizers::{
+    models::bpe::BPE, DecoderWrapper, NormalizerWrapper, PostProcessorWrapper, PreTokenizerWrapper,
+    Tokenizer, TokenizerImpl,
+};
+
+// The verified Gemma bundle pins a BPE model. Deserialize it directly so
+// model detection doesn't materialize another copy of the vocabulary and
+// merges as generic JSON. The library still reads every pipeline setting.
+type GemmaTokenizer = TokenizerImpl<
+    BPE,
+    NormalizerWrapper,
+    PreTokenizerWrapper,
+    PostProcessorWrapper,
+    DecoderWrapper,
+>;
+
+pub(super) fn tokenizer(path: &std::path::Path) -> Result<Tokenizer, String> {
+    GemmaTokenizer::from_file(path)
+        .map(Into::into)
+        .map_err(|e| e.to_string())
+}
 
 pub(super) struct Loaded<T> {
     pub value: T,
@@ -57,6 +78,54 @@ fn finish<T>(
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn typed_tokenizer_preserves_merges_and_rejects_another_model_type() {
+        let json = r#"{"version":"1.0","model":{"type":"BPE","vocab":{"a":0,"b":1,"ab":2},"merges":[["a","b"]]}}"#;
+        let parsed: GemmaTokenizer = serde_json::from_str(json).unwrap();
+        let tokenizer: Tokenizer = parsed.into();
+        assert_eq!(tokenizer.encode("aba", false).unwrap().get_ids(), &[2, 0]);
+        assert!(serde_json::from_str::<GemmaTokenizer>(&json.replace("BPE", "WordLevel")).is_err());
+    }
+
+    #[test]
+    #[ignore = "verified local Gemma bundle, generated text only"]
+    fn pinned_tokenizer_matches_generic_loader() {
+        let root = std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").unwrap();
+        let path = crate::verify_bundle(std::path::Path::new(&root))
+            .unwrap()
+            .join("tokenizer.json");
+        let original = Tokenizer::from_file(&path).unwrap();
+        let typed = tokenizer(&path).unwrap();
+        assert_eq!(original.get_vocab(true), typed.get_vocab(true));
+        for text in [
+            "",
+            "a red kite over a tree",
+            "  family\tpicnic\nby the sea  ",
+            "Café Cafe\u{301} — Straße",
+            "京都の桜 · 한강 · 上海",
+            "صورة للعائلة २०२६",
+            "📷🌦️ 👨‍👩‍👧‍👦",
+            "IMG_0012.jpg <bos> <eos> <pad>",
+        ] {
+            for special in [false, true] {
+                let expected = original.encode(text, special).unwrap();
+                let actual = typed.encode(text, special).unwrap();
+                assert_eq!(expected.get_ids(), actual.get_ids());
+                assert_eq!(expected.get_tokens(), actual.get_tokens());
+                assert_eq!(expected.get_offsets(), actual.get_offsets());
+                assert_eq!(
+                    expected.get_special_tokens_mask(),
+                    actual.get_special_tokens_mask()
+                );
+                assert_eq!(
+                    original.decode(expected.get_ids(), special).unwrap(),
+                    typed.decode(actual.get_ids(), special).unwrap()
+                );
+            }
+        }
+    }
+
     #[test]
     fn cancellation_at_any_admission_prevents_all_construction() {
         let calls = AtomicUsize::new(0);
