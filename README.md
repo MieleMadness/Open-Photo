@@ -144,7 +144,7 @@ Background photo indexing now passes its generation fence into shared Gemma load
 
 ## Shared CPU photo search
 
-The private native library lets a host skip unused image padding and use a smaller CPU pool for text processing. It keeps the same image resolution and embedding dimensions. The optional Offline adapter decodes compressed weights on demand for text and CPU vision. Its unpadded CPU path uses three groups of feed-forward rows, or nine smaller groups with per-image buffer reuse. The shared library can prepare both CPU graphs and the tokenizer together for eligible foreground searches after bundle verification. For four-thread CPU vision the host can also reuse temporary memory within one photo and release unused buffers after the call. Open Photo keeps its existing inference defaults.
+The private native library lets a host skip unused image padding and use a smaller CPU pool for text processing. It keeps the same image resolution and embedding dimensions. The optional Offline adapter decodes compressed weights on demand for text and CPU vision. Its unpadded CPU path uses three groups of feed-forward rows, or nine smaller groups with per-image buffer reuse. The shared library can prepare both CPU graphs and the tokenizer together for eligible foreground searches after bundle verification. For four-thread CPU vision the host can also reuse temporary memory within one photo and release unused buffers after the call. The private library also supports testing larger work blocks in four-thread CPU vision. Open Photo keeps its existing inference defaults.
 
 ## Shared native photo-AI backend — local 0.56.146
 

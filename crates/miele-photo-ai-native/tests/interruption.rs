@@ -9,56 +9,50 @@ use std::{
 #[test]
 #[ignore = "requires the verified Open Photo CPU model bundle"]
 fn interrupt_graphs_and_reuse_session() {
-    interrupt_and_reuse(false, false);
+    interrupt_and_reuse(SessionOptions::new(true, 1).unwrap().without_cpu_arena());
 }
 
 #[test]
 #[ignore = "requires the verified Open Photo CPU model bundle"]
 fn interrupt_streamed_graphs_and_reuse_session() {
-    interrupt_and_reuse(true, false);
+    interrupt_and_reuse(streamed(1));
 }
 
 #[test]
 #[ignore = "requires the verified Open Photo CPU model bundle"]
 fn interrupt_per_image_graphs_and_reuse_session() {
-    interrupt_and_reuse(true, true);
+    interrupt_and_reuse(streamed(4).with_per_image_cpu_arena());
 }
 
-fn interrupt_and_reuse(stream: bool, scratch: bool) {
-    let root = PathBuf::from(std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").unwrap());
-    let options = SessionOptions::new(true, if scratch { 4 } else { 1 })
+#[test]
+#[ignore = "requires the verified Open Photo CPU model bundle"]
+fn interrupt_larger_vision_blocks_and_reuse_session() {
+    interrupt_and_reuse(streamed(4).with_larger_vision_blocks());
+}
+
+fn streamed(threads: usize) -> SessionOptions {
+    SessionOptions::new(true, threads)
         .unwrap()
         .without_cpu_arena()
-        .with_unpadded_vision();
-    let options = if scratch {
-        options
-            .with_per_image_cpu_arena()
-            .with_balanced_cpu_scheduling()
-    } else {
-        options
-    };
-    let mut session = Session::load(
-        &root,
-        if stream {
-            options
-                .with_streamed_text_weights()
-                .with_streamed_vision_weights()
-        } else {
-            options
-        },
-        || {
-            static ENV: std::sync::OnceLock<Result<ort::environment::Environment, String>> =
-                std::sync::OnceLock::new();
-            ENV.get_or_init(|| {
-                ort::init()
-                    .with_name("Cancellation test")
-                    .with_telemetry(false)
-                    .build()
-                    .map_err(|e| e.to_string())
-            })
-            .clone()
-        },
-    )
+        .with_balanced_cpu_scheduling()
+        .with_streamed_text_weights()
+        .with_streamed_vision_weights()
+}
+
+fn interrupt_and_reuse(options: SessionOptions) {
+    let root = PathBuf::from(std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").unwrap());
+    let mut session = Session::load(&root, options.with_unpadded_vision(), || {
+        static ENV: std::sync::OnceLock<Result<ort::environment::Environment, String>> =
+            std::sync::OnceLock::new();
+        ENV.get_or_init(|| {
+            ort::init()
+                .with_name("Cancellation test")
+                .with_telemetry(false)
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .clone()
+    })
     .unwrap();
     let text = "a red square";
     // A warm short query can finish before the stop thread wakes. Only the

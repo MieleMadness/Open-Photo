@@ -21,23 +21,18 @@ fn unpadded_vision_matches_full_length() {
         (2, 3),
     ];
     let mut reference = Vec::new();
-    for compact in [false, true] {
-        let mut session = Session::load(
-            &root,
-            if compact {
-                options
-                    .with_unpadded_vision()
-                    .with_balanced_cpu_scheduling()
-                    .with_parallel_cpu_load()
-                    .with_per_image_cpu_arena()
-                    .with_streamed_vision_weights()
-                    .with_streamed_text_weights()
-            } else {
-                options
-            },
-            || Ok(env.clone()),
-        )
-        .unwrap();
+    let compact = options
+        .with_unpadded_vision()
+        .with_balanced_cpu_scheduling()
+        .with_parallel_cpu_load()
+        .with_streamed_vision_weights()
+        .with_streamed_text_weights();
+    for (label, policy) in [
+        ("padded", options),
+        ("per-image", compact.with_per_image_cpu_arena()),
+        ("larger-blocks", compact.with_larger_vision_blocks()),
+    ] {
+        let mut session = Session::load(&root, policy, || Ok(env.clone())).unwrap();
         for (index, (w, h)) in shapes.into_iter().enumerate() {
             let rgb: Vec<_> = (0..w * h * 3)
                 .map(|i| ((i * 71 + index as u32 * 3) % 256) as u8)
@@ -47,13 +42,13 @@ fn unpadded_vision_matches_full_length() {
             let elapsed = start.elapsed();
             assert_eq!(result.len(), 512);
             assert!(result.iter().all(|v| v.is_finite()));
-            if compact {
+            if label != "padded" {
                 let delta = result
                     .iter()
                     .zip(&reference[index])
                     .map(|(x, y): (&f32, &f32)| (x - y).abs())
                     .fold(0.0_f32, f32::max);
-                println!("{w}x{h} unpadded {elapsed:?} delta {delta:e}");
+                println!("{w}x{h} {label} {elapsed:?} delta {delta:e}");
                 assert!(delta <= 1e-5);
             } else {
                 println!("{w}x{h} padded {elapsed:?}");

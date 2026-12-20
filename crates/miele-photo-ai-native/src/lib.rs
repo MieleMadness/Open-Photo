@@ -91,6 +91,7 @@ pub struct SessionOptions {
     stream_text_weights: bool,
     stream_vision_weights: bool,
     balance_cpu: bool,
+    larger_vision_blocks: bool,
     parallel_cpu_load: bool,
     #[cfg(all(windows, feature = "diagnostics"))]
     vision_adapter: Option<i32>,
@@ -109,6 +110,7 @@ impl SessionOptions {
             stream_text_weights: false,
             stream_vision_weights: false,
             balance_cpu: false,
+            larger_vision_blocks: false,
             parallel_cpu_load: false,
             #[cfg(all(windows, feature = "diagnostics"))]
             vision_adapter: None,
@@ -132,6 +134,34 @@ impl SessionOptions {
     pub fn with_balanced_cpu_scheduling(mut self) -> Self {
         self.balance_cpu = self.with_vision && self.intra_threads == 4;
         self
+    }
+
+    /// Use larger initial work blocks for the balanced four-thread CPU
+    /// vision pool. Text, other providers and the per-image arena keep their
+    /// normal scheduling. Does not enable balancing or change thread counts.
+    #[must_use]
+    pub fn with_larger_vision_blocks(mut self) -> Self {
+        self.larger_vision_blocks = true;
+        self
+    }
+
+    fn dynamic_block_base(self, vision: bool) -> Option<u32> {
+        if !self.balance_cpu {
+            return None;
+        }
+        #[cfg(all(windows, feature = "diagnostics"))]
+        if self.vision_adapter.is_some() {
+            return Some(4);
+        }
+        // A smaller base gives workers more rows per assignment. ORT still
+        // reduces block sizes as the operator approaches completion.
+        Some(
+            if vision && self.larger_vision_blocks && !self.per_image_arena {
+                2
+            } else {
+                4
+            },
+        )
     }
 
     fn text_threads(self) -> usize {
@@ -231,6 +261,38 @@ fn scheduling_only_reduces_the_four_thread_multimodal_text_pool() {
             assert_eq!(tuned.balance_cpu, active);
             assert_eq!(tuned.text_threads(), if active { 3 } else { threads });
             assert_eq!(tuned.intra_threads, threads);
+        }
+    }
+}
+
+#[test]
+fn larger_blocks_leave_text_and_other_pool_policies_unchanged() {
+    for vision in [false, true] {
+        for threads in [1, 2, 4] {
+            let original = SessionOptions::new(vision, threads).unwrap();
+            let balanced = original.with_balanced_cpu_scheduling();
+            let trial = balanced.with_larger_vision_blocks();
+            let normal = (vision && threads == 4).then_some(4);
+            assert_eq!(
+                original
+                    .with_larger_vision_blocks()
+                    .dynamic_block_base(true),
+                None
+            );
+            assert_eq!(balanced.dynamic_block_base(true), normal);
+            assert_eq!(trial.dynamic_block_base(true), normal.map(|_| 2));
+            assert_eq!(trial.dynamic_block_base(false), normal);
+            assert_eq!(trial.text_threads(), balanced.text_threads());
+            assert_eq!(trial.intra_threads, threads);
+            assert_eq!(
+                trial.with_per_image_cpu_arena().dynamic_block_base(true),
+                normal
+            );
+            #[cfg(all(windows, feature = "diagnostics"))]
+            assert_eq!(
+                trial.with_directml_vision_probe(0).dynamic_block_base(true),
+                normal
+            );
         }
     }
 }
@@ -431,7 +493,7 @@ impl Session {
         let environment = environment()?;
         #[cfg(feature = "diagnostics")]
         let environment_ms = phase.elapsed().as_millis();
-        let make_builder = |threads: usize| -> Result<_, String> {
+        let make_builder = |threads: usize, vision: bool| -> Result<_, String> {
             let mut builder = configure_session_pool(
                 ort::session::Session::builder(&environment).map_err(|e| e.to_string())?,
             )?
@@ -439,17 +501,15 @@ impl Session {
             .map_err(|e| e.to_string())?
             .with_intra_threads(threads)
             .map_err(|e| e.to_string())?;
-            if options.balance_cpu {
-                // Smaller work blocks near the end of an operator let available
-                // threads finish work when another thread is preempted.
+            if let Some(base) = options.dynamic_block_base(vision) {
                 builder = builder
-                    .with_dynamic_block_base(4)
+                    .with_dynamic_block_base(base)
                     .map_err(|e| e.to_string())?;
             }
             Ok(builder)
         };
         let load = |name: &str, threads: usize| -> Result<ort::session::Session, String> {
-            let mut builder = make_builder(threads)?;
+            let mut builder = make_builder(threads, name == "vision_encoder_quantized.onnx")?;
             if options.disable_cpu_arena {
                 let scratch =
                     options.use_per_image_arena() && name == "vision_encoder_quantized.onnx";
@@ -519,7 +579,7 @@ impl Session {
                         // Admission errors must propagate. Only retry provider setup,
                         // never cancellation, model verification or an inference.
                         let graph = directml_probe::verified_graph(&root)?;
-                        let builder = make_builder(options.intra_threads)?;
+                        let builder = make_builder(options.intra_threads, true)?;
                         match directml_probe::load(builder, &root, &graph, adapter, directory) {
                             Ok(session) => {
                                 directml_vision = true;
