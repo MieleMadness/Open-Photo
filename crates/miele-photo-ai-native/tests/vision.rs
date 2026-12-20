@@ -29,6 +29,7 @@ fn unpadded_vision_matches_full_length() {
                     .with_unpadded_vision()
                     .with_balanced_cpu_scheduling()
                     .with_parallel_cpu_load()
+                    .with_per_image_cpu_arena()
                     .with_streamed_vision_weights()
                     .with_streamed_text_weights()
             } else {

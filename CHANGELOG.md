@@ -1,5 +1,7 @@
 ## Unreleased — Shared AI
 
+- Add per-image scratch memory reuse for the compact four-thread CPU vision path in private library 0.1.13. Keep the small output independent of temporary storage. Cancellation covers both vision and text.
+
 - Add opt-in concurrent CPU model setup in private library 0.1.12. Keep host admission and result checks on the calling thread. Use runtime-selected AVX2 for streamed Q8 weight decoding on supported x86-64 systems.
 
 - Reduce CPU vision scratch space in private library 0.1.11. Group feed-forward rows, combine rotary calculations and drop the unused mask channels on verified unpadded input. Open Photo defaults and the GPU graph are unchanged.

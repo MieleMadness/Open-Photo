@@ -32,19 +32,34 @@ pub fn configure_session_pool(
 /// One logical request, including its query, vision and image-text calls.
 /// Share with the request owner only. Termination is sticky, so a replacement
 /// must use a fresh handle even when reusing the same model session.
-pub struct InferenceRun(ort::session::RunOptions);
+pub struct InferenceRun {
+    standard: ort::session::RunOptions,
+    // A run with CPU shrinkage must never reach a graph without a CPU arena.
+    // Prepare both handles before publication so cancellation stays sticky
+    // even when it races the transition from text to vision or back.
+    per_image: ort::session::RunOptions,
+}
+
+fn per_image_options() -> ort::Result<ort::session::RunOptions> {
+    let mut options = ort::session::RunOptions::new()?;
+    options.set("memory.enable_memory_arena_shrinkage", "cpu:0")?;
+    Ok(options)
+}
 
 impl InferenceRun {
     pub fn new() -> Result<Self, String> {
-        ort::session::RunOptions::new()
-            .map(Self)
-            .map_err(|e| e.to_string())
+        Ok(Self {
+            standard: ort::session::RunOptions::new().map_err(|e| e.to_string())?,
+            per_image: per_image_options().map_err(|e| e.to_string())?,
+        })
     }
 
     /// Ask the runtime to stop at its next opportunity. Host ownership and
     /// publication checks remain mandatory even if termination succeeds.
     pub fn terminate(&self) -> Result<(), String> {
-        self.0.terminate().map_err(|e| e.to_string())
+        let standard = self.standard.terminate();
+        let per_image = self.per_image.terminate();
+        standard.and(per_image).map_err(|e| e.to_string())
     }
 }
 
@@ -72,6 +87,7 @@ pub struct SessionOptions {
     with_vision: bool,
     intra_threads: usize,
     disable_cpu_arena: bool,
+    per_image_arena: bool,
     stream_text_weights: bool,
     stream_vision_weights: bool,
     balance_cpu: bool,
@@ -89,6 +105,7 @@ impl SessionOptions {
             with_vision,
             intra_threads,
             disable_cpu_arena: false,
+            per_image_arena: false,
             stream_text_weights: false,
             stream_vision_weights: false,
             balance_cpu: false,
@@ -171,7 +188,29 @@ impl SessionOptions {
     #[must_use]
     pub fn without_cpu_arena(mut self) -> Self {
         self.disable_cpu_arena = true;
+        self.per_image_arena = false;
         self
+    }
+
+    /// Reuse scratch buffers within each compact four-thread CPU vision call.
+    /// Keep arenas off for text, smaller sessions and diagnostic providers.
+    #[must_use]
+    pub fn with_per_image_cpu_arena(mut self) -> Self {
+        self.disable_cpu_arena = true;
+        self.per_image_arena = true;
+        self
+    }
+
+    fn use_per_image_arena(self) -> bool {
+        #[cfg(all(windows, feature = "diagnostics"))]
+        if self.vision_adapter.is_some() {
+            return false;
+        }
+        self.per_image_arena
+            && self.with_vision
+            && self.intra_threads == 4
+            && self.unpadded_vision
+            && self.stream_vision_weights
     }
 }
 #[cfg(test)]
@@ -194,6 +233,35 @@ fn scheduling_only_reduces_the_four_thread_multimodal_text_pool() {
             assert_eq!(tuned.intra_threads, threads);
         }
     }
+}
+
+#[test]
+fn per_image_memory_is_limited_to_opted_in_compact_cpu_vision() {
+    for threads in [1, 2, 4] {
+        let session = SessionOptions::new(true, threads)
+            .unwrap()
+            .with_unpadded_vision();
+        assert!(!session.with_per_image_cpu_arena().use_per_image_arena());
+        let compact = session.with_streamed_vision_weights();
+        assert!(!compact.use_per_image_arena());
+        let opt_in = compact.with_per_image_cpu_arena();
+        assert_eq!(opt_in.use_per_image_arena(), threads == 4);
+        assert!(opt_in.disable_cpu_arena);
+        assert!(!opt_in.without_cpu_arena().use_per_image_arena());
+        #[cfg(all(windows, feature = "diagnostics"))]
+        assert!(!opt_in.with_directml_vision_probe(0).use_per_image_arena());
+    }
+    let padded = SessionOptions::new(true, 4)
+        .unwrap()
+        .with_per_image_cpu_arena()
+        .with_streamed_vision_weights();
+    assert!(!padded.use_per_image_arena());
+    let text = SessionOptions::new(false, 4)
+        .unwrap()
+        .with_per_image_cpu_arena()
+        .with_streamed_vision_weights()
+        .with_unpadded_vision();
+    assert!(!text.use_per_image_arena());
 }
 
 // The pinned graph accepts a variable patch axis. One soft token represents
@@ -227,11 +295,40 @@ fn only_a_trailing_run_of_sentinel_pairs_is_padding() {
     assert!(unpadded_patch_count(&positions, MAX_PATCHES / 9).is_err());
 }
 
+// The arena shrinks when the graph returns, while its outputs are still live.
+// Bind the small output separately so it cannot pin a large scratch region.
+// Both the binding and the output are local to this one image.
+fn run_compact_vision(
+    vision: &mut ort::session::Session,
+    pixels: ort::value::Tensor<f32>,
+    positions: ort::value::Tensor<i64>,
+    tokens: usize,
+    run: Option<&InferenceRun>,
+) -> ort::Result<Vec<f32>> {
+    let mut binding = vision.create_binding()?;
+    binding.bind_input("pixel_values", &pixels)?;
+    binding.bind_input("pixel_position_ids", &positions)?;
+    let output = ort::value::Tensor::<f32>::new(&ort::memory::Allocator::default(), [tokens, 512])?;
+    binding.bind_output("image_features", output)?;
+    let local;
+    let options = match run {
+        Some(run) => &run.per_image,
+        None => {
+            local = per_image_options()?;
+            &local
+        }
+    };
+    let outputs = vision.run_binding_with_options(&binding, options)?;
+    let (_, values) = outputs["image_features"].try_extract_tensor::<f32>()?;
+    Ok(values.to_vec())
+}
+
 pub struct Session {
     #[cfg(all(windows, feature = "diagnostics"))]
     directml_vision: bool,
     text: ort::session::Session,
     vision: Option<ort::session::Session>,
+    per_image_arena: bool,
     tokenizer: tokenizers::Tokenizer,
     unpadded_vision: bool,
     #[cfg(feature = "diagnostics")]
@@ -354,7 +451,15 @@ impl Session {
         let load = |name: &str, threads: usize| -> Result<ort::session::Session, String> {
             let mut builder = make_builder(threads)?;
             if options.disable_cpu_arena {
-                let cpu = ort::ep::CPU::default().with_arena_allocator(false);
+                let scratch =
+                    options.use_per_image_arena() && name == "vision_encoder_quantized.onnx";
+                if scratch {
+                    // A plan for one patch count can inflate the next image's peak.
+                    builder = builder
+                        .with_memory_pattern(false)
+                        .map_err(|e| e.to_string())?;
+                }
+                let cpu = ort::ep::CPU::default().with_arena_allocator(scratch);
                 builder = builder
                     .with_execution_providers([cpu.build().error_on_failure()])
                     .map_err(|e| e.to_string())?;
@@ -437,6 +542,7 @@ impl Session {
             directml_vision,
             text: text.value,
             vision: vision.value,
+            per_image_arena: options.use_per_image_arena(),
             tokenizer: tokenizer.value,
             unpadded_vision: options.unpadded_vision,
             #[cfg(feature = "diagnostics")]
@@ -521,7 +627,7 @@ impl Session {
             "audio_features" => tensor(vec![0, 512], vec![])?
         ];
         let outputs = match run {
-            Some(run) => self.text.run_with_options(inputs, &run.0),
+            Some(run) => self.text.run_with_options(inputs, &run.standard),
             None => self.text.run(inputs),
         }
         .map_err(|e| e.to_string())?;
@@ -605,16 +711,22 @@ impl Session {
                 .vision
                 .as_mut()
                 .ok_or("Gemma image session is unavailable")?;
-            let inputs = ort::inputs!["pixel_values" => pixels, "pixel_position_ids" => positions];
-            let outputs = match run {
-                Some(run) => vision.run_with_options(inputs, &run.0),
-                None => vision.run(inputs),
-            }
-            .map_err(|e| e.to_string())?;
-            let (_, values) = outputs["image_features"]
-                .try_extract_tensor::<f32>()
+            if self.per_image_arena {
+                run_compact_vision(vision, pixels, positions, tokens, run)
+                    .map_err(|e| e.to_string())?
+            } else {
+                let inputs =
+                    ort::inputs!["pixel_values" => pixels, "pixel_position_ids" => positions];
+                let outputs = match run {
+                    Some(run) => vision.run_with_options(inputs, &run.standard),
+                    None => vision.run(inputs),
+                }
                 .map_err(|e| e.to_string())?;
-            values.to_vec()
+                let (_, values) = outputs["image_features"]
+                    .try_extract_tensor::<f32>()
+                    .map_err(|e| e.to_string())?;
+                values.to_vec()
+            }
         };
         check(Checkpoint::VisionFinished)?;
         #[cfg(feature = "diagnostics")]
