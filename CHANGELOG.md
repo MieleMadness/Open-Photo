@@ -1,5 +1,7 @@
 ## Unreleased — Shared AI
 
+- Reduce initialization work for hosts using streamed text weights in private library 0.1.17. Group the external projection data and read the small text constants together. Verify the resulting graph before creating the session.
+
 - Load the pinned Gemma tokenizer directly as BPE in private library 0.1.16 to reduce startup allocations. Compare the full vocabulary and generated multilingual encodings against the generic loader.
 
 - Add a vision scheduling comparison in private library 0.1.15. Hosts can opt into larger dynamic work blocks on a four-thread CPU vision pool while preserving the text and memory policies.

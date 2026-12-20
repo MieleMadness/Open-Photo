@@ -2521,7 +2521,7 @@ version = "0.1.0"
 
 [[package]]
 name = "miele-photo-ai-native"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "miele-photo-ai-core",
  "ort",

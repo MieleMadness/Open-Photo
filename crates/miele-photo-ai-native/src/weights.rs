@@ -1,5 +1,6 @@
 //! CPU projections for the pinned Q8 text and vision models. Decode one weight
 //! matrix when its activation is ready, then let ORT run float32 MatMul.
+mod text;
 mod vision;
 use super::graph::{field, integer, node};
 use ort::{
@@ -63,9 +64,15 @@ pub(super) fn load(
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     let graph = rewrite(&bytes, pin)?;
-    let ops = OperatorDomain::new(DOMAIN)
-        .and_then(|domain| domain.add(UnpackQ8))
-        .map_err(|e| e.to_string())?;
+    let ops = OperatorDomain::new(DOMAIN).map_err(|e| e.to_string())?;
+    let (graph, ops) = if name == "model_quantized.onnx" {
+        (
+            text::combine(&graph, folder)?,
+            ops.add(text::UnpackText).map_err(|e| e.to_string())?,
+        )
+    } else {
+        (graph, ops.add(UnpackQ8).map_err(|e| e.to_string())?)
+    };
     let (graph, ops) = if unpadded && name == "vision_encoder_quantized.onnx" {
         (
             vision::compact(&graph, per_image_arena)?,
@@ -206,6 +213,15 @@ impl Kernel for UnpackQ8 {
 }
 
 fn unpack(weights: &[u8], scales: &[f32], zeros: &[u8], output: &mut [f32]) -> ort::Result<()> {
+    unpack_rows(weights, scales.iter().copied(), zeros, output)
+}
+
+fn unpack_rows(
+    weights: &[u8],
+    scales: impl ExactSizeIterator<Item = f32>,
+    zeros: &[u8],
+    output: &mut [f32],
+) -> ort::Result<()> {
     if weights.len() != output.len()
         || scales.len() != zeros.len()
         || scales.len().checked_mul(BLOCK) != Some(weights.len())
@@ -227,15 +243,20 @@ fn unpack(weights: &[u8], scales: &[f32], zeros: &[u8], output: &mut [f32]) -> o
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-unsafe fn unpack_avx2(weights: &[u8], scales: &[f32], zeros: &[u8], output: &mut [f32]) {
+unsafe fn unpack_avx2(
+    weights: &[u8],
+    scales: impl Iterator<Item = f32>,
+    zeros: &[u8],
+    output: &mut [f32],
+) {
     decode(weights, scales, zeros, output);
 }
 
 #[inline(always)]
-fn decode(weights: &[u8], scales: &[f32], zeros: &[u8], output: &mut [f32]) {
+fn decode(weights: &[u8], scales: impl Iterator<Item = f32>, zeros: &[u8], output: &mut [f32]) {
     // Each output row has one affine scale and zero point per 32 columns.
     // Write straight into ORT's output. No extra copies or persistent buffers.
-    for (((src, dst), &scale), &zero) in weights
+    for (((src, dst), scale), &zero) in weights
         .as_chunks::<BLOCK>()
         .0
         .iter()
@@ -271,7 +292,7 @@ mod tests {
         let scales = [0.001, 0.03, 0.05, 0.2, 0.25, 0.709, 0.123, 1.0];
         let mut expected = [0.0; 256];
         let mut actual = [0.0; 256];
-        decode(&bytes, &scales, &zeros, &mut expected);
+        decode(&bytes, scales.into_iter(), &zeros, &mut expected);
         unpack(&bytes, &scales, &zeros, &mut actual).unwrap();
         assert_eq!(actual, expected);
     }

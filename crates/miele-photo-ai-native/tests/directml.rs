@@ -86,15 +86,19 @@ fn vision_provider_parity_and_fallback() {
                 .iter()
                 .all(|event| event["args"]["provider"] != "DmlExecutionProvider"));
             // One query plus seven image-text runs, each using all projections.
-            let unpacked = text
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|event| {
-                    event["args"]["op_name"] == "UnpackQ8"
-                        && event["args"]["provider"] == "CPUExecutionProvider"
-                })
-                .count();
+            let mut unpacked = 0;
+            for event in text.as_array().unwrap() {
+                let args = &event["args"];
+                assert_ne!(args["op_name"], "UnpackQ8");
+                if args["op_name"] == "UnpackTextQ8" {
+                    assert_eq!(args["provider"], "CPUExecutionProvider");
+                    let inputs = args["input_type_shape"].as_array().unwrap();
+                    assert_eq!(inputs.len(), 2);
+                    assert_eq!(inputs[0]["uint8"], serde_json::json!([158_068_736]));
+                    assert!(inputs[1]["float"].is_array());
+                    unpacked += 1;
+                }
+            }
             assert_eq!(unpacked, (1 + shapes.len()) * 146);
             let vision = read(1);
             let mut activations = 0;

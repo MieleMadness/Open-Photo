@@ -1,20 +1,29 @@
-// Length-delimited protobuf fields in ModelProto, GraphProto and NodeProto.
-pub(super) fn field(tag: u8, bytes: &[u8]) -> Vec<u8> {
+// The pinned graphs use one-byte tags for these fields. Lengths, dimensions
+// and positive integer attributes can take more than one varint byte.
+pub(super) fn number(tag: u8, mut value: usize) -> Vec<u8> {
     let mut out = vec![tag];
-    let mut len = bytes.len();
-    while len >= 128 {
-        out.push((len as u8) | 128);
-        len >>= 7;
+    while value >= 128 {
+        out.push(value as u8 | 128);
+        value >>= 7;
     }
-    out.push(len as u8);
+    out.push(value as u8);
+    out
+}
+
+pub(super) fn field(tag: u8, bytes: &[u8]) -> Vec<u8> {
+    let mut out = number(tag, bytes.len());
     out.extend_from_slice(bytes);
     out
 }
 
 pub(super) fn integer(name: &str, value: u8) -> Vec<u8> {
+    attribute(name, usize::from(value))
+}
+
+pub(super) fn attribute(name: &str, value: usize) -> Vec<u8> {
     let mut attr = field(10, name.as_bytes());
-    // AttributeProto.i (one byte) and type INT.
-    attr.extend([24, value, 160, 1, 2]);
+    attr.extend(number(24, value));
+    attr.extend([160, 1, 2]); // AttributeProto.type = INT
     field(42, &attr)
 }
 
@@ -31,7 +40,9 @@ pub(super) fn node(op: &str, inputs: &[&str], outputs: &[&str], attributes: &[u8
     bytes.extend(attributes);
     match op {
         "MultiHeadAttention" | "FusedMatMul" => bytes.extend(field(58, b"com.microsoft")),
-        "UnpackQ8" | "Rotate64" => bytes.extend(field(58, super::weights::DOMAIN.as_bytes())),
+        "UnpackQ8" | "UnpackTextQ8" | "Rotate64" => {
+            bytes.extend(field(58, super::weights::DOMAIN.as_bytes()))
+        }
         _ => {}
     }
     field(10, &bytes)
