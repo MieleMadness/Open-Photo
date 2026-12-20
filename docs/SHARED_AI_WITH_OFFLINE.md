@@ -1,5 +1,113 @@
 # Open Photo and Offline shared AI
 
+## December 20, 2026 · CPU model startup under heavy load
+
+Offline `924132765b8e4233eb4df1542983584861e31d7c` uses shared library 0.1.16 at `f7b615e9f4ae4c86d5445164a99f12136ce82eef`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the sampling procedure and reproduction commands.
+
+The shared engine now loads the verified BPE tokenizer directly. Across 32 isolated starts on one PC, startup sample standard deviation fell from 285 to 232 ms with eight competing tasks and from 802 to 258 ms with ten. Startup CPU time fell about 20% and peak working set fell about 153 MiB. In 12 complete desktop searches the model also started more consistently, with lower CPU utilization during startup. Mean first searches were faster, but total search times varied more and mean CPU utilization over the whole search rose by about half a percentage point. Cross-device timing and installed acceptance remain open.
+
+### What changed
+
+Shared library 0.1.16 at Open Photo `f7b615e9f4ae4c86d5445164a99f12136ce82eef` loads the pinned Gemma tokenizer through the tokenizers library's concrete BPE type. The generic model loader builds an intermediate JSON value to choose a model. The pinned file already fixes that choice. Avoiding the extra copy matters here because the file has 262,144 vocabulary entries and 514,906 merges. The library reads the same pipeline and converts the result to the existing tokenizer type. No derived files or new caches are created.
+
+This applies to both hosts after bundle verification. File length, checksum and archive checks remain in place. The same checks for cancellation and the same model lease still surround setup. Thread counts, priority, providers, inference graphs, image preprocessing, vector format, cache size and idle release are unchanged. The prior per-image arena and larger vision blocks remain test options.
+
+### Isolated startup
+
+The benchmark used a Ryzen 5 5600G Windows PC with 12 logical processors on mains power. A is Offline `9064c7e1daacfaf124df08cd98c3750bb7d9240b`, using the generic loader in 0.1.15. B uses 0.1.16. Both optimized test workers have the same filename in separate directories, the same instrumentation, and the automatic four-thread desktop CPU policy. Each invocation starts eight or ten new external tasks that repeatedly hash 1 MiB buffers. All tasks must complete one buffer before the new worker starts.
+
+Each of 32 isolated processes connects a small synthetic archive, loads the verified model with foreground options and releases it. Wall time ends at the model-ready checkpoint. CPU time covers verification and construction across process threads. CPU utilization is the mean of each trial's CPU seconds divided by its elapsed seconds and 12 processors. Windows reports process peak working set and peak commit through readiness. The two memory counters overlap. The final row measures current private commit immediately after dropping the model.
+
+Model setup includes the environment, text graph, vision graph and tokenizer after the verification checkpoint. The graph and tokenizer timings overlap and cannot be added. Each process contributes one value per metric. Other programs were active and the Windows file cache was left in its normal state. A fresh process does not guarantee a cold disk read.
+
+| Eight fresh starts per column | 8 tasks A | 8 tasks B | 10 tasks A | 10 tasks B |
+| --- | ---: | ---: | ---: | ---: |
+| Mean model load | 2.412 s | 2.358 s | 3.787 s | 2.759 s |
+| Model load sample standard deviation | 0.285 s | 0.232 s | 0.802 s | 0.258 s |
+| Median model load | 2.396 s | 2.400 s | 3.871 s | 2.707 s |
+| Slowest model load | 2.778 s | 2.705 s | 4.963 s | 3.288 s |
+| Mean verification and admission | 0.499 s | 0.563 s | 0.587 s | 0.570 s |
+| Mean setup after verification | 1.913 s | 1.795 s | 3.199 s | 2.189 s |
+| Setup sample standard deviation | 0.261 s | 0.165 s | 0.721 s | 0.245 s |
+| Mean tokenizer construction | 1.723 s | 0.942 s | 2.023 s | 0.996 s |
+| Tokenizer sample standard deviation | 0.160 s | 0.097 s | 0.131 s | 0.067 s |
+| Mean text graph construction | 1.733 s | 1.654 s | 2.989 s | 2.031 s |
+| Mean vision graph construction | 1.116 s | 1.226 s | 1.889 s | 1.323 s |
+| Mean startup CPU time | 3.674 s | 2.957 s | 3.725 s | 2.988 s |
+| Mean startup CPU utilization | 12.8% | 10.5% | 8.5% | 9.1% |
+| Mean peak working set by model readiness | 390.5 MiB | 237.4 MiB | 391.3 MiB | 237.6 MiB |
+| Mean peak commit by model readiness | 383.2 MiB | 241.7 MiB | 383.7 MiB | 241.8 MiB |
+| Mean private commit immediately after release | 19.9 MiB | 19.2 MiB | 19.7 MiB | 19.0 MiB |
+
+| Group | Load seconds in measurement order within the group |
+| --- | --- |
+| 8 tasks A | 2.778 · 2.631 · 2.280 · 2.512 · 2.024 · 2.093 · 2.706 · 2.271 |
+| 8 tasks B | 2.389 · 2.516 · 2.341 · 2.441 · 2.705 · 2.411 · 2.073 · 1.985 |
+| 10 tasks A | 4.355 · 4.375 · 4.963 · 3.836 · 3.906 · 2.532 · 3.352 · 2.971 |
+| 10 tasks B | 2.644 · 2.952 · 2.501 · 2.769 · 2.579 · 3.288 · 2.770 · 2.570 |
+
+At eight tasks the median was almost unchanged and the slowest start improved by 73 ms. At ten tasks, the slowest start improved by 1.68 s. The mean tokenizer time fell by 45% and 51% respectively. On every updated isolated start the text graph took longer than the tokenizer. Faster tokenization therefore saves less wall time than its individual timing might suggest. Under ten tasks the graphs also finished sooner, with variation in how much CPU time was available to them.
+
+Startup CPU time fell by about one fifth in both groups. Average CPU utilization fell by 2.3 percentage points at eight tasks and rose by 0.6 points at ten because the process finished sooner. Peak working set fell by about 153 MiB and peak commit by about 142 MiB through readiness. The measurement did not reproduce the 21 s pre-environment delay in the earlier scheduling study. That delay is still possible during verification.
+
+### Complete searches
+
+Each new process starts a desktop search in the generated archive of eight distinct photos up to 25 MP. It compares the first query and all images with reference vectors and then verifies seven warm searches. We used two starts per build at eight tasks. With ten tasks we added a second group in reverse order after a 79.88 s search, giving four starts per build. That search took 2.83 s to load and 75.81 s in recognition. All results are included.
+
+The columns for readiness capture process peaks up to that point, including fixture preparation. The worker peak working set covers the whole process. The private commit sampler polls every 100 ms and can miss short peaks. The final private memory sample is taken five seconds after release using a two-second idle timeout. The production timeout stays at five minutes.
+
+| Desktop searches | 8 tasks A | 8 tasks B | 10 tasks A | 10 tasks B |
+| --- | ---: | ---: | ---: | ---: |
+| Mean model load | 2.174 s | 2.151 s | 3.520 s | 2.967 s |
+| Model load sample standard deviation | 0.249 s | 0.068 s | 0.748 s | 0.299 s |
+| Mean startup CPU time | 3.523 s | 2.992 s | 3.738 s | 2.973 s |
+| Mean startup CPU utilization | 13.6% | 11.6% | 9.1% | 8.4% |
+| Mean peak working set by model readiness | 391.8 MiB | 238.5 MiB | 391.9 MiB | 238.4 MiB |
+| Mean peak commit by model readiness | 384.4 MiB | 242.9 MiB | 384.4 MiB | 242.8 MiB |
+| Mean recognition time | 54.77 s | 53.52 s | 68.89 s | 67.37 s |
+| Mean first search | 57.95 s | 56.67 s | 73.66 s | 71.49 s |
+| First search sample standard deviation | 1.37 s | 2.12 s | 4.80 s | 5.63 s |
+| Slowest first search | 58.92 s | 58.17 s | 80.57 s | 79.88 s |
+| Mean repeat query | 115 ms | 122 ms | 137 ms | 145 ms |
+| Mean first search CPU time | 154.77 s | 154.02 s | 158.98 s | 158.35 s |
+| Mean first search CPU utilization | 22.3% | 22.7% | 18.0% | 18.5% |
+| Mean worker peak working set | 599.4 MiB | 593.3 MiB | 599.5 MiB | 594.2 MiB |
+| Mean sampled peak private commit | 364.6 MiB | 335.4 MiB | 359.9 MiB | 335.3 MiB |
+| Mean private commit five seconds after release | 22.3 MiB | 22.1 MiB | 22.0 MiB | 21.6 MiB |
+
+| Tasks | Build | Startup (s) | Recognition (s) | First search (s) | First search CPU (s) |
+| ---: | :---: | ---: | ---: | ---: | ---: |
+| 8 | A | 2.349 | 55.54 | 58.92 | 155.56 |
+| 8 | B | 2.102 | 52.06 | 55.17 | 153.64 |
+| 8 | B | 2.199 | 54.98 | 58.17 | 154.41 |
+| 8 | A | 1.998 | 54.00 | 56.97 | 153.98 |
+| 10 | B | 2.985 | 65.17 | 69.27 | 157.50 |
+| 10 | A | 3.441 | 66.58 | 71.08 | 163.61 |
+| 10 | A | 2.588 | 66.21 | 69.86 | 158.47 |
+| 10 | B | 2.828 | 75.81 | 79.88 | 157.73 |
+| 10 | A | 4.407 | 74.49 | 80.57 | 157.13 |
+| 10 | B | 3.376 | 64.52 | 69.01 | 159.03 |
+| 10 | B | 2.680 | 63.97 | 67.79 | 159.14 |
+| 10 | A | 3.644 | 68.27 | 73.13 | 156.72 |
+
+During full searches, the new loader reduced startup time variation and startup CPU utilization under both workloads. The text graph took longer than the tokenizer in every updated run. The graph and tokenizer load in parallel. On these runs, graph setup is the main remaining cost after verification.
+
+The first four ten-task searches averaged 70.47 s on A and 74.58 s on B. The next four averaged 76.85 s on A and 68.40 s on B. The slowest runs on both builds spent over 74 s on recognition alone. Across the two workloads mean first search improved by 1.28 s and 2.17 s, but the sample standard deviation of whole-search time increased and warm queries averaged 7–8 ms longer. The data support a startup improvement. They give limited evidence about how consistently recognition or later searches will finish.
+
+CPU seconds per first search decreased slightly while the average percentage of CPU in use during those shorter searches rose by about 0.4–0.5 percentage points. Peak working set for the full process decreased by 5–6 MiB because image recognition still determines the overall peak. Sampled peak private commit fell by 25–29 MiB. The prior thread, scheduling and allocator settings remain in effect.
+
+### Validation
+
+The concrete and generic loaders matched on the full token-to-ID vocabulary. Eight generated strings with and without special tokens gave identical token IDs, token text, offsets, special token masks and decoded output. Cases included whitespace, combining characters, multilingual text, emoji and special tokens. A small fixture checks merges and rejection of an unexpected model type.
+
+The shared library passed 19 unit and admission tests, all four interruption and reuse cases and the DirectML placement and CPU fallback check. Four Open Photo host tests and 18 Offline tests passed. All eight generated images in each full search were compared with their pinned reference vectors.
+
+The largest absolute difference in the desktop runs was 1.20 × 10⁻⁷ or less at a tolerance of 10⁻⁵. Open Photo also cancelled a generated query and image, then reused the session successfully. Offline passed the separate desktop ranking test and released the model after 2.19 s using the short idle timeout before reopening it.
+
+In a separate cancellation check with four external and four internal background tasks, the graph stopped in 7.0 ms and the replacement reached vision in 407 ms. In another test seven real interruptions took 6.3–21.6 ms and replacement vision began in 309–364 ms. The cancellation and reuse tests are functional checks. They are excluded from the performance tables.
+
+Source preparation, Rust formatting, warnings-denied Clippy, the locked native launcher release build and both benchmark reader tests passed. These checks used local generated inputs. Other hardware and installed application acceptance remain open.
+
 ## December 20, 2026 · CPU vision scheduling under heavy load
 
 Offline `a6512fdfab4c831fbee68ce027727ef559cb0dbf` uses shared library 0.1.15 at `f41e88bbb6ffdd07ae9e72590a691ca5838db744`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the sampling procedure and reproduction commands.
