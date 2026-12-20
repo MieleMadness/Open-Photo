@@ -473,7 +473,13 @@ impl Session {
             if (options.stream_text_weights && name == "model_quantized.onnx")
                 || (options.stream_vision_weights && name == "vision_encoder_quantized.onnx")
             {
-                return weights::load(builder, &root.join("onnx"), name, options.unpadded_vision);
+                return weights::load(
+                    builder,
+                    &root.join("onnx"),
+                    name,
+                    options.unpadded_vision,
+                    options.use_per_image_arena(),
+                );
             }
             builder
                 .commit_from_file(root.join("onnx").join(name))

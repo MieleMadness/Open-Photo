@@ -8,7 +8,7 @@ use crate::graph::{attention, field, integer, node, pinned_gelu};
 
 const INVALID: &str = "Unexpected Gemma CPU vision layer";
 const COMPACT: &str = "3613118f45b90729725c49df7415fd0e121be030c2602de48135e8b3baf10985";
-const GROUPS: u8 = 3;
+const PER_IMAGE: &str = "ca2dcdb128c8052759869ad9afeddde3b82cb17f8c443b92f79014eb2a05e87f";
 
 // The full set of input nodes is pinned. Retain names and check arity and type
 // when consuming the two runs of nodes that change in each encoder layer.
@@ -69,8 +69,8 @@ fn matmul(x: &str, weights: &str, y: &str) -> Vec<u8> {
 }
 
 // Feed-forward rows are independent. Limit the 3072-channel intermediates
-// to a third of the patch sequence. Decode each weight matrix only once.
-fn feed_forward(graph: &mut &[u8], out: &mut Vec<u8>) -> Result<(), &'static str> {
+// to one group of patches. Decode each weight matrix only once.
+fn feed_forward(graph: &mut &[u8], out: &mut Vec<u8>, groups: u8) -> Result<(), &'static str> {
     copy_node(graph, out)?; // gate weights
     let ([input, gate], _) = read(graph, "FusedMatMul")?;
     copy_node(graph, out)?; // up weights
@@ -79,10 +79,10 @@ fn feed_forward(graph: &mut &[u8], out: &mut Vec<u8>) -> Result<(), &'static str
     read::<2>(graph, "Mul")?;
     let ([bytes, scales, zeros, _], down) = read(graph, "UnpackQ8")?;
     let (_, output) = read::<2>(graph, "FusedMatMul")?;
-    let parts: Vec<_> = (0..GROUPS).map(|i| format!("{input}_part_{i}")).collect();
+    let parts: Vec<_> = (0..groups).map(|i| format!("{input}_part_{i}")).collect();
     let inputs: Vec<_> = parts.iter().map(String::as_str).collect();
     let mut attrs = integer("axis", 1);
-    attrs.extend(integer("num_outputs", GROUPS));
+    attrs.extend(integer("num_outputs", groups));
     out.extend(node("Split", &[input], &inputs, &attrs));
     let mut results = Vec::new();
     for (i, x) in parts.iter().enumerate() {
@@ -112,7 +112,14 @@ fn feed_forward(graph: &mut &[u8], out: &mut Vec<u8>) -> Result<(), &'static str
     Ok(())
 }
 
-pub(super) fn compact(model: &[u8]) -> Result<Vec<u8>, String> {
+pub(super) fn compact(model: &[u8], per_image_arena: bool) -> Result<Vec<u8>, String> {
+    // Keep the original graph for hosts without per-image reuse. Smaller
+    // groups avoid a large arena extension on common patch counts.
+    let (groups, expected) = if per_image_arena {
+        (9, PER_IMAGE)
+    } else {
+        (3, COMPACT)
+    };
     let (header, mut rest) = model
         .split_at_checked(super::VISION.header)
         .ok_or(INVALID)?;
@@ -129,7 +136,7 @@ pub(super) fn compact(model: &[u8]) -> Result<Vec<u8>, String> {
             for _ in 0..5 {
                 copy_node(&mut graph, &mut out)?;
             }
-            feed_forward(&mut graph, &mut out)?;
+            feed_forward(&mut graph, &mut out, groups)?;
             layers += 1;
         } else {
             copy_node(&mut graph, &mut out)?;
@@ -139,7 +146,7 @@ pub(super) fn compact(model: &[u8]) -> Result<Vec<u8>, String> {
     let mut result = header.to_vec();
     result.extend(field(58, &out));
     result.extend_from_slice(rest);
-    if layers != 16 || format!("{:x}", Sha256::digest(&result)) != COMPACT {
+    if layers != 16 || format!("{:x}", Sha256::digest(&result)) != expected {
         return Err(INVALID.into());
     }
     Ok(result)
@@ -246,10 +253,12 @@ mod tests {
 
     #[test]
     fn truncated_or_changed_graph_is_rejected() {
-        assert!(compact(&[]).is_err());
+        assert!(compact(&[], false).is_err());
         let mut model = vec![0; super::super::VISION.header];
         model.extend(field(58, &node("Gather", &["q", "val_232"], &["x"], &[])));
-        assert!(compact(&model).is_err());
+        for arena in [false, true] {
+            assert!(compact(&model, arena).is_err());
+        }
         let bad = node("Mul", &["x", "y"], &["z"], &[]);
         assert!(read::<2>(&mut bad.as_slice(), "Gather").is_err());
         assert!(read::<1>(&mut bad.as_slice(), "Mul").is_err());

@@ -1,5 +1,7 @@
 ## Unreleased — Shared AI
 
+- Limit growth of the per-image vision allocator in private library 0.1.14 with smaller, separately verified feed-forward groups.
+
 - Add per-image scratch memory reuse for the compact four-thread CPU vision path in private library 0.1.13. Keep the small output independent of temporary storage. Cancellation covers both vision and text.
 
 - Add opt-in concurrent CPU model setup in private library 0.1.12. Keep host admission and result checks on the calling thread. Use runtime-selected AVX2 for streamed Q8 weight decoding on supported x86-64 systems.

@@ -45,6 +45,7 @@ pub(super) fn load(
     folder: &Path,
     name: &str,
     unpadded: bool,
+    per_image_arena: bool,
 ) -> Result<Session, String> {
     // The full bundle has already been verified. Check the exact bytes we use
     // again before transforming them. Keep external initializers on disk.
@@ -67,7 +68,7 @@ pub(super) fn load(
         .map_err(|e| e.to_string())?;
     let (graph, ops) = if unpadded && name == "vision_encoder_quantized.onnx" {
         (
-            vision::compact(&graph)?,
+            vision::compact(&graph, per_image_arena)?,
             ops.add(vision::Rotate).map_err(|e| e.to_string())?,
         )
     } else {

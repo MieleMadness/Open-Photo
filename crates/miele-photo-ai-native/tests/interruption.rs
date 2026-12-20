@@ -47,15 +47,23 @@ fn interrupt_and_reuse(stream: bool, scratch: bool) {
             options
         },
         || {
-            ort::init()
-                .with_name("Cancellation test")
-                .with_telemetry(false)
-                .build()
-                .map_err(|e| e.to_string())
+            static ENV: std::sync::OnceLock<Result<ort::environment::Environment, String>> =
+                std::sync::OnceLock::new();
+            ENV.get_or_init(|| {
+                ort::init()
+                    .with_name("Cancellation test")
+                    .with_telemetry(false)
+                    .build()
+                    .map_err(|e| e.to_string())
+            })
+            .clone()
         },
     )
     .unwrap();
     let text = "a red square";
+    // A warm short query can finish before the stop thread wakes. Only the
+    // query being interrupted needs a longer generated sequence.
+    let long_query = "a b ".repeat(120);
     let rgb = [255, 0, 0].repeat(64 * 64);
     let reference = session.query(text).unwrap();
     let pixels: std::sync::Arc<[u8]> = rgb.clone().into();
@@ -87,7 +95,7 @@ fn interrupt_and_reuse(stream: bool, scratch: bool) {
                 Ok(())
             };
             match target {
-                Checkpoint::Query => session.query_with_run(text, Some(&run), check),
+                Checkpoint::Query => session.query_with_run(&long_query, Some(&run), check),
                 _ => session.image_rgb_with_run(64, 64, &rgb, Some(&run), check),
             }
             .unwrap_err()

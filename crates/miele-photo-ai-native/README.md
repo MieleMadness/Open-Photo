@@ -1,10 +1,12 @@
-# Miele Photo AI Native — 0.1.13 (private/local)
+# Miele Photo AI Native — 0.1.14 (private/local)
 
 Shared Windows-native pinned EmbeddingGemma 2 CPU inference, consumed by Open Photo. Offline uses a separate, pinned opt-in adapter. Rust 1.92 is declared; local verification uses installed Rust 1.99.1, not an exact minimum-version compiler.
 
 `Session::load(root, SessionOptions::new(with_vision, intra_threads)?, environment)` verifies the complete compiled ten-file manifest before calling the host's environment factory. The host must return its retained ONNX Runtime environment; this library does not initialize a competing process-global runtime. Gemma sessions exclude environment execution providers and use ONNX Runtime's default CPU provider. Thread options are limited to 1, 2 or 4; Open Photo ships with 1. The existing Windows ORT build also contains DirectML for other app models; production Gemma sessions do not enable it.
 
 `query` validates/formats text. `image_rgb` accepts contiguous, already oriented RGB8 bytes and uses `miele-photo-ai-core` preprocessing. Both return the existing normalized 512-value space. The checked variants accept a host callback before/after expensive stages; verification also checks between bounded reads. Errors discard the pending result, and a session can be reused. Hosts still own admission, generation checks and transactional publication.
+
+Version 0.1.14 uses 9 groups of independent feed-forward rows for per-image scratch reuse. The smaller intermediates limit growth of the temporary allocator. The engine verifies a separate output graph hash for this layout. The earlier three groups still apply without automatic per-image reuse.
 
 Version 0.1.13 adds `with_per_image_cpu_arena()` for hosts using four threads, streamed vision weights and unpadded input. This policy disables arenas for text and ineligible sessions. On eligible CPU vision it enables scratch reuse within the graph, disables memory patterns for varying patch counts and requests arena shrinkage at each run. The output has a separate allocation of 512 floats per soft token so live results cannot hold a scratch region. Diagnostic DirectML requests and their CPU fallback stay outside this policy. Calling `without_cpu_arena()` last disables reuse. Cancellation terminates both the normal and shrinking run handles, including a graph that has not started yet. Use a new request handle after cancellation.
 
