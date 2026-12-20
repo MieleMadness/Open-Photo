@@ -1,5 +1,11 @@
 # Open Photo numbered development checklist
 
+## December 20, 2026 · CPU vision scheduling under heavy load
+
+Offline `a6512fdfab4c831fbee68ce027727ef559cb0dbf` uses shared library 0.1.15 at `f41e88bbb6ffdd07ae9e72590a691ca5838db744`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the sampling procedure and reproduction commands.
+
+Keep the existing CPU scheduling policy. Across 16 fresh CPU searches on one PC, larger vision work blocks reduced mean first-search time from 77.37 to 72.51 s with eight competing tasks and from 85.18 to 83.80 s with ten. First-search sample standard deviation rose from 4.88 to 8.93 s and from 0.77 to 5.24 s respectively. Average CPU utilization rose slightly and mean peak working set stayed near 600 MiB. Offline exposes the alternative only in tests. Cross-device and installed checks remain open.
+
 ## December 20, 2026 · First CPU search timing variation
 
 Offline `5c53200e50b18ff379146e98a630ccf7340a5cbf` uses shared library 0.1.14 at `3ad19dfbca16c4b9b01499109ba67be7619e075c`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the timings, scripts and reproduction steps.

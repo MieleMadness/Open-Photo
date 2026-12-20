@@ -1,5 +1,113 @@
 # Open Photo and Offline shared AI
 
+## December 20, 2026 · CPU vision scheduling under heavy load
+
+Offline `a6512fdfab4c831fbee68ce027727ef559cb0dbf` uses shared library 0.1.15 at `f41e88bbb6ffdd07ae9e72590a691ca5838db744`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the sampling procedure and reproduction commands.
+
+Keep the existing CPU scheduling policy. Across 16 fresh CPU searches on one PC, larger vision work blocks reduced mean first-search time from 77.37 to 72.51 s with eight competing tasks and from 85.18 to 83.80 s with ten. First-search sample standard deviation rose from 4.88 to 8.93 s and from 0.77 to 5.24 s respectively. Average CPU utilization rose slightly and mean peak working set stayed near 600 MiB. Offline exposes the alternative only in tests. Cross-device and installed checks remain open.
+
+### Scheduling a CPU search
+
+The comparison uses shared library 0.1.15 at Open Photo `f41e88bbb6ffdd07ae9e72590a691ca5838db744`. It tests the size of the work assignments in the four-thread CPU vision pool. The baseline uses ONNX Runtime's dynamic block base of four. The candidate uses two. This gives each thread more work per assignment while the runtime can still make the final assignments smaller. The aim was to reduce time spent sharing out work when other programs compete for CPU.
+
+Text keeps three threads and base four on this policy. Neither version changes thread priority, processor affinity, idle spinning, model verification, graph contents, precision, patch count, cache limits or the CPU allocator. The one- and two-thread policies, Open Photo defaults, DirectML diagnostics including fallback, and the per-image arena experiment retain their existing scheduling. No models or output vectors are saved by the comparison.
+
+### Screening
+
+Initial probes used a separate copy of the local shared package with the pinned bundle and generated RGB inputs. Only the probe process tried processor placement hints, restricted sets of processors or brief spinning. We left those settings out of both launchers. Under ten competing tasks, the small processor-placement trials took 8.76–12.73 s per image versus 8.02 s in the control. Brief waits before sleeping took 8.22–8.63 s and slightly more CPU time. In another trial with eight tasks, parallel execution of independent graph operations used 25.98 CPU-seconds per image versus 19.31 in the control.
+
+A further ten-task screen repeated patch counts across four generated shapes. Skipping memory patterns on both graphs lowered mean time but increased CPU use. Larger vision blocks gave recognition times of 8.56, 8.67, 9.10 and 8.59 s with about 2.27 active processors versus 2.28 in the control. These probes shared a process and selected the candidate. Only the fresh processes below measure first searches.
+
+### Eight freshly started tasks
+
+These are worker measurements on one Ryzen 5 5600G Windows PC with 12 logical processors. Each of the 16 fresh processes searched the same eight distinct generated images, then ran seven repeat queries. The sampler started new competing tasks before each process. Other programs were active on the PC. The trials used one release executable, the same automatic four-thread policy and the same pinned model. A is the existing policy. B is the larger-block candidate. Compare runs only within a given workload. Four starts per setting give limited evidence about the slowest searches.
+
+| Four starts per policy | A · Base 4 | B · Base 2 |
+| --- | ---: | ---: |
+| Mean recognition | 66.70 s | 64.99 s |
+| Recognition sample standard deviation | 11.37 s | 9.88 s |
+| Slowest recognition | 77.18 s | 73.86 s |
+| Pooled standard deviation for the same photo | 1.514 s | 1.668 s |
+| Mean first search | 77.37 s | 72.51 s |
+| First-search sample standard deviation | 4.88 s | 8.93 s |
+| Median first search | 75.64 s | 76.16 s |
+| Slowest first search | 84.44 s | 78.45 s |
+| Mean model load | 9.40 s | 6.31 s |
+| Mean verification and admission | 6.87 s | 3.53 s |
+| Verification and admission sample standard deviation | 9.49 s | 2.28 s |
+| Mean remaining model setup | 2.53 s | 2.78 s |
+| Mean repeat query | 143 ms | 128 ms |
+| Mean recognition CPU time | 152.75 s | 151.04 s |
+| Mean recognition CPU use | 19.5% | 19.7% |
+| Mean first-search CPU time | 157.82 s | 156.18 s |
+| Mean first-search CPU use | 17.1% | 18.2% |
+| Mean peak working set | 598.2 MiB | 597.2 MiB |
+| Mean sampled peak private commit | 367.2 MiB | 371.1 MiB |
+| Mean private commit after warm searches | 117.8 MiB | 116.4 MiB |
+| Mean private commit five seconds after release | 22.0 MiB | 22.5 MiB |
+
+| Run | Policy | Verification (s) | Recognition (s) | First search (s) | Recognition CPU (s) | Peak working set (MiB) | Peak sampled private commit (MiB) |
+| ---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | A | 21.10 | 50.69 | 74.55 | 150.05 | 599.1 | 354.9 |
+| 2 | B | 5.85 | 50.84 | 59.26 | 148.41 | 599.2 | 366.4 |
+| 3 | B | 0.53 | 73.86 | 78.45 | 151.05 | 595.5 | 377.6 |
+| 4 | A | 2.52 | 77.18 | 84.44 | 152.47 | 599.3 | 380.9 |
+| 5 | B | 3.16 | 67.68 | 75.27 | 152.95 | 599.7 | 379.3 |
+| 6 | A | 1.66 | 71.25 | 76.72 | 152.59 | 598.8 | 367.9 |
+| 7 | A | 2.20 | 67.66 | 73.76 | 155.88 | 595.4 | 365.2 |
+| 8 | B | 4.57 | 67.57 | 77.05 | 151.73 | 594.5 | 361.1 |
+
+Under eight background tasks, recognition varied less in total and more for a given photo. The whole first search varied more. The candidate's mean first search was 4.86 s faster, yet its median was 0.52 s slower. Verification and initial admission took 21.10 s on the first control start and 5.85 s on the next candidate start, while recognition took 50.69 and 50.84 s. Across all four starts per setting, a 3.34 s difference in mean time before the environment checkpoint accounts for most of the mean first-search gap. That checkpoint precedes configuration of the vision pool. The scheduling change cannot explain this part of the difference. All runs remain in the table.
+
+### Ten freshly started tasks
+
+| Four starts per policy | A · Base 4 | B · Base 2 |
+| --- | ---: | ---: |
+| Mean recognition | 78.31 s | 76.52 s |
+| Recognition sample standard deviation | 1.17 s | 4.72 s |
+| Slowest recognition | 79.74 s | 83.32 s |
+| Pooled standard deviation for the same photo | 0.861 s | 0.918 s |
+| Mean first search | 85.18 s | 83.80 s |
+| First-search sample standard deviation | 0.77 s | 5.24 s |
+| Median first search | 85.01 s | 82.76 s |
+| Slowest first search | 86.24 s | 90.91 s |
+| Mean model load | 5.30 s | 5.75 s |
+| Mean verification and admission | 0.56 s | 0.75 s |
+| Verification and admission sample standard deviation | 0.06 s | 0.23 s |
+| Mean remaining model setup | 4.75 s | 5.00 s |
+| Mean repeat query | 157 ms | 157 ms |
+| Mean recognition CPU time | 153.67 s | 155.16 s |
+| Mean recognition CPU use | 16.4% | 16.9% |
+| Mean first-search CPU time | 158.80 s | 160.32 s |
+| Mean first-search CPU use | 15.5% | 16.0% |
+| Mean peak working set | 599.5 MiB | 599.7 MiB |
+| Mean sampled peak private commit | 372.2 MiB | 360.5 MiB |
+| Mean private commit after warm searches | 120.2 MiB | 118.1 MiB |
+| Mean private commit five seconds after release | 22.1 MiB | 22.1 MiB |
+
+| Run | Policy | Verification (s) | Recognition (s) | First search (s) | Recognition CPU (s) | Peak working set (MiB) | Peak sampled private commit (MiB) |
+| ---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | B | 0.96 | 75.39 | 84.21 | 150.17 | 599.1 | 353.8 |
+| 2 | A | 0.60 | 78.59 | 84.47 | 148.42 | 599.0 | 367.7 |
+| 3 | A | 0.59 | 77.96 | 86.24 | 158.92 | 599.5 | 369.3 |
+| 4 | B | 0.55 | 72.44 | 78.74 | 153.27 | 599.0 | 368.0 |
+| 5 | A | 0.48 | 79.74 | 84.80 | 157.31 | 599.5 | 379.0 |
+| 6 | B | 0.55 | 74.94 | 81.32 | 157.17 | 601.3 | 355.5 |
+| 7 | B | 0.93 | 83.32 | 90.91 | 160.05 | 599.3 | 364.9 |
+| 8 | A | 0.54 | 76.94 | 85.23 | 150.02 | 600.1 | 372.7 |
+
+Under ten competing tasks, larger work blocks reduced the mean by 1.38 s, but the slowest first search took 90.91 s against 86.24 s for the control. Recognition varied more both across whole batches and for the same photo. Mean first-search CPU use rose by 0.5 percentage points. The 11.7 MiB decrease in sampled peak private commit did not repeat at eight tasks. These runs give no consistent reason to change the default. Future comparisons should retain the load checkpoints, use fresh processes in alternating order and check for both unusually slow model verification and unusually slow image recognition.
+
+### Validation
+
+Shared checks passed for 18 unit and admission tests, the four interruption and reuse policies, and the seven generated image shapes. The maximum CPU difference from the reference with larger blocks was 1.31 × 10⁻⁶ at a tolerance of 10⁻⁵. DirectML placement and CPU fallback passed with differences within 4.93 × 10⁻⁶. Four Open Photo host tests and 18 standard Offline tests passed.
+
+With the larger blocks and four background hashers inside the test plus four external hashers, cancellation returned within 31 µs. The graph stopped in 23.6 ms and replacement vision began in 489 ms. The switch to another archive took 340 ms to start vision. The 343 status polls had a 95th percentile of 20.6 µs. These numbers describe one separate stress check. Its internal hashers contribute to process counters, so the tables exclude it.
+
+The restart test now starts the worker with a complete desktop search on another photo. Its previous standalone query created a warm session before the desktop policy could be selected. The test still drops the completed ticket during the replacement, verifies a single load and checks the exact encode count. All seven restarts passed on the existing policy and with the larger blocks. The larger-block run interrupted six vision searches and one final image-text calculation in 2.7–44.2 ms, with replacement vision starting in 306–377 ms. Separate checks passed for all eight desktop rankings and a release after 2.13 s with a two-second test timeout, followed by a successful reload. The production idle timeout remains five minutes.
+
+The locked release build, pinned source preparation, Rust formatting and Clippy passed. The benchmark reader passed the synthetic statistics test and both groups of real logs. It rejects inconsistent timings, mismatched photos, mixed overrides within a group and unequal background workloads. It reports missing verification checkpoints as unavailable for older logs.
+
 ## December 20, 2026 · First CPU search timing variation
 
 Offline `5c53200e50b18ff379146e98a630ccf7340a5cbf` uses shared library 0.1.14 at `3ad19dfbca16c4b9b01499109ba67be7619e075c`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the timings, scripts and reproduction steps.
