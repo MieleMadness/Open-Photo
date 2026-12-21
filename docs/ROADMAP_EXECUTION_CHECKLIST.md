@@ -1,5 +1,11 @@
 # Open Photo numbered development checklist
 
+## December 21, 2026 · Stop during ZIP member reads and measure model verification
+
+Offline `f90723c27f9e5719d278f228c4b1aef337dae429` uses shared library 0.1.20 at `3d227eb6781a56c8c1c969996449040a20dd2035`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the reproduction commands.
+
+Offline now checks Stop while reading a selected ZIP member, including while decompressing it. In 12 trials on a generated 60,008-entry ZIP, interrupted reads returned within 12.8 ms and a replacement scan produced a ticket within 106 ms. In the two tests with eight and ten competing tasks, active inference stopped in 24.9 and 25.2 ms. The replacement image calculations began in 458 and 435 ms. Seven separate restarts on one archive took 6.6–75.4 ms to interrupt and 404–609 ms to resume image calculations. All eight full searches and 56 repeat queries matched the reference within 1.2 × 10⁻⁷. First-search times were mixed and CPU time was slightly higher. The earlier 7.47 s verification delay did not recur. Shared library 0.1.20 adds diagnostic timings to help investigate future stalls. Cross-device and installed acceptance remain open.
+
 ## December 20, 2026 · CPU tokenizer initialization under load
 
 Offline `9db40c8b227e953090961edc21d09adf59989bf1` uses shared library 0.1.19 at `f2006a1867138d068cd0eca033d5c4fe01a4acaf`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the sampling procedure and reproduction commands.

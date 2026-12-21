@@ -75,12 +75,14 @@ fn interrupt_and_reuse(options: SessionOptions) {
         let run = InferenceRun::new().unwrap();
         let (tx, rx) = mpsc::channel();
         let started = Instant::now();
-        let error = thread::scope(|scope| {
+        let (error, requested, call_time, returned) = thread::scope(|scope| {
             let handle = &run;
-            scope.spawn(move || {
+            let stopper = scope.spawn(move || {
                 rx.recv_timeout(Duration::from_secs(120)).unwrap();
                 thread::sleep(Duration::from_millis(50));
+                let requested = Instant::now();
                 handle.terminate().unwrap();
+                (requested, requested.elapsed())
             });
             let check = |point| {
                 if point == target {
@@ -88,13 +90,24 @@ fn interrupt_and_reuse(options: SessionOptions) {
                 }
                 Ok(())
             };
-            match target {
+            let error = match target {
                 Checkpoint::Query => session.query_with_run(&long_query, Some(&run), check),
                 _ => session.image_rgb_with_run(64, 64, &rgb, Some(&run), check),
             }
-            .unwrap_err()
+            .unwrap_err();
+            // ImageText follows a full vision pass. Time the return before
+            // joining the stop thread so neither cost counts as cancellation.
+            let returned = Instant::now();
+            let (requested, call_time) = stopper.join().unwrap();
+            (error, requested, call_time, returned)
         });
-        println!("{target:?} stopped after {:?}: {error}", started.elapsed());
+        let stop_to_return = returned
+            .checked_duration_since(requested)
+            .expect("inference failed before Stop");
+        println!(
+            "{target:?} before Stop {:?}, terminate call {call_time:?}, Stop to return {stop_to_return:?}: {error}",
+            requested.duration_since(started)
+        );
         assert!(error.to_lowercase().contains("terminat"), "{error}");
         let next = InferenceRun::new().unwrap();
         run.terminate().unwrap();

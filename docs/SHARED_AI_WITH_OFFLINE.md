@@ -1,5 +1,101 @@
 # Open Photo and Offline shared AI
 
+## December 21, 2026 · Stop during ZIP member reads and measure model verification
+
+Offline `f90723c27f9e5719d278f228c4b1aef337dae429` uses shared library 0.1.20 at `3d227eb6781a56c8c1c969996449040a20dd2035`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the reproduction commands.
+
+Offline now checks Stop while reading a selected ZIP member, including while decompressing it. In 12 trials on a generated 60,008-entry ZIP, interrupted reads returned within 12.8 ms and a replacement scan produced a ticket within 106 ms. In the two tests with eight and ten competing tasks, active inference stopped in 24.9 and 25.2 ms. The replacement image calculations began in 458 and 435 ms. Seven separate restarts on one archive took 6.6–75.4 ms to interrupt and 404–609 ms to resume image calculations. All eight full searches and 56 repeat queries matched the reference within 1.2 × 10⁻⁷. First-search times were mixed and CPU time was slightly higher. The earlier 7.47 s verification delay did not recur. Shared library 0.1.20 adds diagnostic timings to help investigate future stalls. Cross-device and installed acceptance remain open.
+
+### ZIP cancellation
+
+Stopping during candidate selection already interrupted the ZIP parser. Reading a selected member still parsed the directory and read the image while holding the source file lock. The next search could wait for that work, including when a vector was cached.
+
+The native worker now polls the ticket and source generation during member reads and seeks. It also checks the verified handle for revocation. The reader requests at most 64 KiB at a time from both the ZIP and the decompressor. Checking both sides matters when a short compressed stream expands into a large payload. Desktop batches recheck ownership before treating a failed read as an unreadable photo. Direct and background photo tickets use the same interruptible path. The adapter keeps the original verified handle and validates the member, index and CRC. The 4 MiB input and 25 MP image limits still apply. Cache hits still read the verified bytes. The ordinary gallery keeps its original read path.
+
+These are cooperative checks. Stop can still wait on a file lock held by unrelated work, an operating system read already in progress, the image decoder or a model construction step. The bounds apply to bytes requested, without a fixed deadline for completion.
+
+### Generated directory and active inference
+
+The directory test created 60,000 text entries followed by eight photo candidates. We stopped during selection and separately during a selected member read. The member tests used delays of 0, 2, 5 and 10 ms. For the member test the timer started when the blocking reader first polled for cancellation. After setting the flag we timed the return from the interrupted read, then immediately requested another scan using the same verified handle. Time to the next ticket includes both steps. This archive-only test uses synthetic placeholders, with no model inference.
+
+| Competing tasks | Member read returned after Stop | Stop to replacement ticket | Fresh scan to ticket |
+| ---: | ---: | ---: | ---: |
+| 0 | 0.12–2.95 ms | 38.17–56.59 ms | 37.62–55.05 ms |
+| 8 | 0.13–3.63 ms | 52.20–59.13 ms | 55.51–59.19 ms |
+| 10 | 0.85–12.78 ms | 60.43–105.10 ms | 59.60–70.46 ms |
+
+The separate inference test used the verified model and two generated ZIPs with the same member name but different photos. Each workload ran once. All competing tasks were external to the worker. The test required actual interruption, rejected stale tickets, checked the replacement ranking and verified release on close.
+
+| Competing tasks | Longest cancel call | Stop to graph end | Stop to retry vision | Switch to new vision | Poll p95 | Longest poll | Close to release |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 18.8 µs | 24.9 ms | 458 ms | 365 ms | 16.2 µs | 0.45 ms | 447 ms |
+| 10 | 21.8 µs | 25.2 ms | 435 ms | 284 ms | 17.0 µs | 3.37 ms | 439 ms |
+
+The graph timings begin at the cancellation request. The ZIP return times start at the flag change. These separate tests measure different stages of a search. A ticket means the worker accepted a new search. After switching archives, the first ranked result took 8.78 s with eight competing tasks and 8.69 s with ten.
+
+### Verification diagnostics and CPU startup
+
+In the previous comparison a single run took 7.47 s to verify the bundle. Shared library 0.1.20 records the elapsed time for each of the ten verified files in diagnostic session builds. The startup JSON's `verification.artifacts` list follows the compiled manifest order. It contains byte counts, elapsed read and hash-update times, remaining time, and the longest read duration and byte offset. The final EOF read can start at file length. No local paths, ZIP members, content or digests are included. Normal releases omit the timers. The checksums, cancellation boundaries and file limits remain unchanged.
+
+We compared the previous test worker A (Offline `9db40c8b227e953090961edc21d09adf59989bf1`, shared library 0.1.19) and B (0.1.20, Open Photo `3d227eb6781a56c8c1c969996449040a20dd2035`) on the same Windows computer with 12 logical processors. Each trial started a fresh release test process after eight or ten competing tasks each hashed one 1 MiB buffer. Automatic selection used four CPU vision threads and three text threads. We left other activity and the operating system file cache in place. CPU utilization is the mean of worker CPU seconds divided by elapsed seconds and 12 processors. The process memory counters overlap.
+
+| 8 runs per column | 8 tasks A | 8 tasks B | 10 tasks A | 10 tasks B |
+| --- | ---: | ---: | ---: | ---: |
+| Mean bundle verification and admission | 0.462 s | 0.452 s | 0.531 s | 0.545 s |
+| Mean model load | 1.056 s | 1.034 s | 1.225 s | 1.290 s |
+| Median model load | 1.053 s | 1.045 s | 1.210 s | 1.253 s |
+| Slowest model load | 1.104 s | 1.129 s | 1.374 s | 1.516 s |
+| Mean startup CPU time | 1.361 s | 1.336 s | 1.377 s | 1.369 s |
+| Mean startup CPU utilization | 10.8% | 10.8% | 9.4% | 8.9% |
+| Mean peak working set at readiness | 149.2 MiB | 149.4 MiB | 149.7 MiB | 149.8 MiB |
+| Mean peak commit at readiness | 138.8 MiB | 139.5 MiB | 139.0 MiB | 139.0 MiB |
+| Mean private commit after release | 18.8 MiB | 18.9 MiB | 18.5 MiB | 18.9 MiB |
+
+All 16 updated startup profiles accounted for 541,792,313 bytes. The comparison reader's cumulative verification and admission checkpoint includes work up to environment startup. The new nested measurements time the bundle verification itself. Read and hash times include scheduling delays. Other time includes directory checks, opening and closing files, cancellation checks, tokenizer capture, hash finalization and rounding.
+
+| Competing tasks | Mean verification | Mean reads | Mean hash updates | Mean other time | Slowest verification | Longest individual read |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 452.12 ms | 157.33 ms | 262.16 ms | 32.63 ms | 480.29 ms | 2.81 ms |
+| 10 | 544.82 ms | 188.15 ms | 300.85 ms | 55.82 ms | 628.90 ms | 9.67 ms |
+
+At eight tasks the longest read was in the vision weights at offset 53,477,376. At ten it was in the text weights at offset 190,840,832. The prior stall did not recur during isolated startup. These timings cannot distinguish a slow device from a scheduled-out thread. The diagnostic build loaded 22 ms faster on average at eight tasks and 65 ms slower at ten. Mean startup CPU time was slightly lower and peak working set changed by less than 1 MiB. The samples do not establish a startup speedup.
+
+### Complete desktop searches
+
+Each fresh CPU worker handled a generated ZIP with eight distinct photos up to 25 MP followed by seven repeat queries. The private memory sampler checks every 100 ms and may miss brief peaks. Peaks at readiness include fixture preparation. We measured private commit again five seconds after the model was released on a shortened test timer. The production idle timeout remains five minutes.
+
+| 2 runs per column | 8 tasks A | 8 tasks B | 10 tasks A | 10 tasks B |
+| --- | ---: | ---: | ---: | ---: |
+| Mean bundle verification and admission | 0.526 s | 0.587 s | 0.506 s | 0.638 s |
+| Mean model load | 1.372 s | 1.323 s | 1.371 s | 1.594 s |
+| Slowest model load | 1.666 s | 1.430 s | 1.504 s | 1.906 s |
+| Mean startup CPU time | 1.484 s | 1.516 s | 1.445 s | 1.422 s |
+| Mean startup CPU utilization | 9.3% | 9.6% | 8.9% | 7.7% |
+| Mean peak working set at readiness | 157.5 MiB | 157.5 MiB | 157.5 MiB | 157.5 MiB |
+| Mean peak commit at readiness | 152.5 MiB | 152.5 MiB | 152.4 MiB | 152.5 MiB |
+| Mean recognition | 56.45 s | 54.12 s | 65.56 s | 66.00 s |
+| Mean first search | 58.93 s | 56.47 s | 68.32 s | 68.84 s |
+| Mean first search CPU time | 153.59 s | 154.99 s | 157.25 s | 157.96 s |
+| Mean first search CPU utilization | 22.0% | 23.0% | 19.2% | 19.2% |
+| Mean peak working set | 591.0 MiB | 590.6 MiB | 591.4 MiB | 590.9 MiB |
+| Mean sampled peak private commit | 335.8 MiB | 332.9 MiB | 335.9 MiB | 333.2 MiB |
+
+With eight competing tasks, first searches took 65.26 and 52.61 s for A and 61.40 and 51.54 s for B. With ten they took 67.86 and 68.77 s for A and 65.48 and 72.20 s for B. Mean CPU time rose by 1.40 and 0.71 s respectively. Sampled peak private commit was about 3 MiB lower. Private commit five seconds after release ranged from 20.3 to 21.3 MiB for A and 20.9 to 21.6 MiB for B. Two runs per build at each load are too few to conclude that speed or memory use improved.
+
+The four new full-search profiles accounted for every byte of the bundle. The slowest verification took 794.46 ms. The longest individual read took 14.18 ms in the vision weights at offset 159,514,624. Keep investigating if the earlier stall returns. A process restart does not clear the operating system cache.
+
+### Validation
+
+Offline passed 21 adapter tests, 15 host tests for archive access and media, and both comparison script tests. The adapter tests include dropping a ticket inside the ZIP directory parser, a valid animated PNG and the inclusive 20,000-pixel side limit on both axes. Stored and deflated members both stopped mid-read and returned the complete bytes on retry. The sampler rejected all 12 invalid combinations of cancellation with other modes or missing CPU selection.
+
+In a separate series with no added background load, six vision interruptions and one image-text interruption on the same archive took 6.6–75.4 ms to stop and 404–609 ms to reach vision again. All eight desktop ranking passes matched. With a two-second test timer, the model released after 2.20 s and reopened on the same archive.
+
+Open Photo’s interruption test now starts its cancellation timer immediately before requesting termination and stops it on return from inference, before joining the stop thread. The earlier timer included the preceding vision pass and the deliberate 50 ms delay. This test-only change is separate from the library pin. On the rerun across four CPU configurations, all 12 interrupted calculations ended and the session could be used again. In one image-text trial, 11.35 s elapsed before Stop and 2.45 ms after it. Across the four trials per stage, Stop to return took 2.93–21.14 ms for queries, 6.50–23.17 ms for vision and 2.45–25.04 ms for image-text. The termination call itself took at most 1.9 µs.
+
+The DirectML probe verified 336 attention groups and 112 activations on the GPU across seven generated image shapes. The maximum absolute difference from CPU was 4.93 × 10⁻⁶. With an unavailable GPU, the fallback used CPU and the first shape differed by 3.26 × 10⁻⁷. Cancellation before the fallback attempt passed.
+
+The pin preparation script verified both committed source trees. The native library passed 17 regular and 20 diagnostic unit tests, three admission tests in each mode, and focused verification cancellation, accounting and tokenizer parity checks. Four Open Photo host checks passed. The adapter, ZIP reader and shared library passed formatting checks. Warnings-denied Clippy passed on the host with native search, the adapter and both shared build modes. The locked release launcher built locally. Tests used generated media only. The desktop versions, default CPU selection, vector indexes and release gates are unchanged.
+
 ## December 20, 2026 · CPU tokenizer initialization under load
 
 Offline `9db40c8b227e953090961edc21d09adf59989bf1` uses shared library 0.1.19 at `f2006a1867138d068cd0eca033d5c4fe01a4acaf`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the sampling procedure and reproduction commands.
