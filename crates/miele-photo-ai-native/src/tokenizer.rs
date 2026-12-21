@@ -154,11 +154,10 @@ mod tests {
     #[ignore = "verified local Gemma bundle, generated text only"]
     fn pinned_tokenizer_matches_generic_loader() {
         let root = std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").unwrap();
-        let (folder, bytes) =
-            crate::verify_files(std::path::Path::new(&root), |_| Ok(()), true).unwrap();
-        let path = folder.join("tokenizer.json");
-        assert_eq!(bytes, std::fs::read(&path).unwrap());
-        let typed = load(bytes).unwrap();
+        let verified = crate::verify_files(std::path::Path::new(&root), |_| Ok(()), true).unwrap();
+        let path = verified.root.join("tokenizer.json");
+        assert_eq!(verified.tokenizer, std::fs::read(&path).unwrap());
+        let typed = load(verified.tokenizer).unwrap();
         let original = Tokenizer::from_file(&path).unwrap();
         // Model equality covers both vocabularies, every merge rank and output ID.
         assert!(original.get_model() == typed.get_model());

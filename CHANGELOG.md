@@ -1,5 +1,7 @@
 ## Unreleased — Shared AI
 
+- Add per-file verification timings to diagnostic startup reports in private library 0.1.20. The counters distinguish read calls, hashing and other work, and identify the longest read by byte offset. Normal builds omit timing collection.
+
 - Reduce tokenizer startup work in private library 0.1.19. Use the verified input once, reserve the vocabulary and read the pinned merge pairs directly. The tokenizers library still builds the BPE model and the text pipeline.
 
 - Speed up streamed CPU vision initialization in private library 0.1.18. Load 65 small constants together and share one external range across 113 projections. Check each final graph before creating the session.

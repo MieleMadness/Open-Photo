@@ -1,4 +1,4 @@
-//! Optional bounded setup after bundle verification and environment creation.
+//! Diagnostic startup timings and optional bounded setup after verification.
 use super::Checkpoint;
 
 pub(super) struct Loaded<T> {
@@ -50,6 +50,98 @@ fn finish<T>(
     match thread {
         Ok(handle) => handle.join().map_err(|_| "CPU model loader panicked")?,
         Err(_) => local(),
+    }
+}
+
+// The profile is per load, in compiled manifest order. It never includes a
+// host path, member name, digest or input data. Accumulate before rounding.
+#[cfg(feature = "diagnostics")]
+pub(super) mod verification {
+    use std::time::{Duration, Instant};
+
+    #[derive(serde::Serialize)]
+    pub(crate) struct Profile {
+        pub(crate) wall_us: u128,
+        other_us: u128,
+        artifacts: Vec<Artifact>,
+    }
+
+    impl Profile {
+        pub(crate) fn new(wall: Duration, artifacts: Vec<Artifact>) -> Self {
+            let wall_us = wall.as_micros();
+            let files = artifacts.iter().map(|a| a.wall_us).sum();
+            Self {
+                wall_us,
+                other_us: wall_us.saturating_sub(files),
+                artifacts,
+            }
+        }
+    }
+
+    #[derive(serde::Serialize)]
+    pub(crate) struct Artifact {
+        bytes: u64,
+        wall_us: u128,
+        read_us: u128,
+        hash_us: u128,
+        other_us: u128,
+        max_read_us: u128,
+        max_read_offset: u64,
+    }
+
+    pub(crate) struct Timer {
+        start: Instant,
+        read: Duration,
+        pub(crate) hash: Duration,
+        max_read: Duration,
+        max_read_offset: u64,
+    }
+
+    impl Timer {
+        pub(crate) fn new() -> Self {
+            Self {
+                start: Instant::now(),
+                read: Duration::ZERO,
+                hash: Duration::ZERO,
+                max_read: Duration::ZERO,
+                max_read_offset: 0,
+            }
+        }
+
+        pub(crate) fn record_read(&mut self, elapsed: Duration, offset: u64) {
+            self.read += elapsed;
+            if elapsed > self.max_read {
+                self.max_read = elapsed;
+                self.max_read_offset = offset;
+            }
+        }
+
+        pub(crate) fn finish(self, bytes: u64) -> Artifact {
+            let wall_us = self.start.elapsed().as_micros();
+            let read_us = self.read.as_micros();
+            let hash_us = self.hash.as_micros();
+            Artifact {
+                bytes,
+                wall_us,
+                read_us,
+                hash_us,
+                other_us: wall_us.saturating_sub(read_us + hash_us),
+                max_read_us: self.max_read.as_micros(),
+                max_read_offset: self.max_read_offset,
+            }
+        }
+    }
+
+    #[test]
+    fn read_durations_accumulate_before_rounding_and_keep_first_maximum() {
+        let mut timer = Timer::new();
+        timer.record_read(Duration::from_nanos(800), 0);
+        timer.record_read(Duration::from_nanos(1_750), 64);
+        timer.record_read(Duration::from_nanos(1_750), 128);
+        let artifact = timer.finish(192);
+        assert_eq!(artifact.read_us, 4);
+        assert_eq!(artifact.max_read_us, 1);
+        assert_eq!(artifact.max_read_offset, 64);
     }
 }
 

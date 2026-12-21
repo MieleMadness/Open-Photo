@@ -404,6 +404,7 @@ pub struct Session {
 #[derive(serde::Serialize)]
 pub struct LoadProfile {
     bundle_verification_ms: u128,
+    verification: startup::verification::Profile,
     environment_ms: u128,
     text_graph_ms: u128,
     vision_graph_ms: u128,
@@ -485,9 +486,11 @@ impl Session {
     ) -> Result<Self, String> {
         #[cfg(feature = "diagnostics")]
         let phase = std::time::Instant::now();
-        let (root, tokenizer_bytes) = verify_files(root, &mut check, true)?;
+        let verified = verify_files(root, &mut check, true)?;
         #[cfg(feature = "diagnostics")]
-        let bundle_verification_ms = phase.elapsed().as_millis();
+        let verification = startup::verification::Profile::new(phase.elapsed(), verified.artifacts);
+        let root = verified.root;
+        let tokenizer_bytes = verified.tokenizer;
         #[cfg(feature = "diagnostics")]
         let phase = std::time::Instant::now();
         check(Checkpoint::LoadEnvironment)?;
@@ -609,7 +612,8 @@ impl Session {
             unpadded_vision: options.unpadded_vision,
             #[cfg(feature = "diagnostics")]
             load_profile: LoadProfile {
-                bundle_verification_ms,
+                bundle_verification_ms: verification.wall_us / 1000,
+                verification,
                 environment_ms,
                 text_graph_ms: text.ms,
                 vision_graph_ms: vision.ms,
@@ -856,7 +860,14 @@ pub fn verify_bundle_checked(
     root: &Path,
     check: impl FnMut(Checkpoint) -> Result<(), String>,
 ) -> Result<PathBuf, String> {
-    verify_files(root, check, false).map(|(root, _)| root)
+    verify_files(root, check, false).map(|files| files.root)
+}
+
+struct VerifiedFiles {
+    root: PathBuf,
+    tokenizer: Vec<u8>,
+    #[cfg(feature = "diagnostics")]
+    artifacts: Vec<startup::verification::Artifact>,
 }
 
 // Session construction can consume the exact bytes that passed verification.
@@ -865,7 +876,7 @@ fn verify_files(
     root: &Path,
     mut check: impl FnMut(Checkpoint) -> Result<(), String>,
     keep_tokenizer: bool,
-) -> Result<(PathBuf, Vec<u8>), String> {
+) -> Result<VerifiedFiles, String> {
     check(Checkpoint::VerifyBundle)?;
     let root = std::path::absolute(root).map_err(|e| e.to_string())?;
     ordinary(&root, false)?;
@@ -898,7 +909,11 @@ fn verify_files(
         }
     }
     let mut tokenizer = Vec::new();
+    #[cfg(feature = "diagnostics")]
+    let mut artifacts = Vec::new();
     for entry in &manifest.files {
+        #[cfg(feature = "diagnostics")]
+        let mut timer = keep_tokenizer.then(startup::verification::Timer::new);
         check(Checkpoint::ArtifactRead)?;
         let path = root.join(&entry.path);
         ordinary(&path, true)?;
@@ -918,7 +933,13 @@ fn verify_files(
         let mut bytes = 0u64;
         loop {
             check(Checkpoint::ArtifactRead)?;
+            #[cfg(feature = "diagnostics")]
+            let start = timer.as_ref().map(|_| std::time::Instant::now());
             let count = file.read(&mut buffer).map_err(|e| e.to_string())?;
+            #[cfg(feature = "diagnostics")]
+            if let (Some(timer), Some(start)) = (&mut timer, start) {
+                timer.record_read(start.elapsed(), bytes);
+            }
             check(Checkpoint::ArtifactRead)?;
             if count == 0 {
                 break;
@@ -927,7 +948,13 @@ fn verify_files(
             if bytes > entry.bytes {
                 return Err("Gemma artifact changed during verification".into());
             }
+            #[cfg(feature = "diagnostics")]
+            let start = timer.as_ref().map(|_| std::time::Instant::now());
             hash.update(&buffer[..count]);
+            #[cfg(feature = "diagnostics")]
+            if let (Some(timer), Some(start)) = (&mut timer, start) {
+                timer.hash += start.elapsed();
+            }
             if capture {
                 tokenizer.extend_from_slice(&buffer[..count]);
             }
@@ -935,6 +962,16 @@ fn verify_files(
         if bytes != entry.bytes || format!("{:x}", hash.finalize()) != entry.sha256 {
             return Err(format!("Gemma artifact checksum mismatch: {}", entry.path));
         }
+        #[cfg(feature = "diagnostics")]
+        if let Some(timer) = timer {
+            drop(file);
+            artifacts.push(timer.finish(bytes));
+        }
     }
-    Ok((root, tokenizer))
+    Ok(VerifiedFiles {
+        root,
+        tokenizer,
+        #[cfg(feature = "diagnostics")]
+        artifacts,
+    })
 }
