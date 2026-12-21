@@ -1,5 +1,126 @@
 # Open Photo and Offline shared AI
 
+## December 20, 2026 · CPU vision graph initialization under load
+
+Offline `3f9b16aa63192530ca6635373929710a37334841` uses shared library 0.1.18 at `39157c0700bbe48aa91961e9307a38bd7bbb3bc0`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the sampling procedure and reproduction commands.
+
+The streamed CPU vision model now reads 65 constants together and shares one external range across 113 projections. Across 32 isolated starts on one Windows PC with eight and ten competing tasks, mean vision initialization fell 79% and 84%. Total model load fell 13% and 21%, and startup CPU time fell 24% and 27%. Peak working set at readiness rose about 1 MiB. Across 16 full searches, mean first search time changed by less than 0.5%, CPU utilization held near the previous level and peak working set fell 2–4 MiB. The slowest complete searches took longer. Cross-device and installed acceptance remain open.
+
+### What changed
+
+A local runtime trace spent 503 ms of a 618 ms vision session preparing initialized tensors. With grouped weights this took 12 ms of 125 ms. These are two diagnostic runs. The synthetic image vector matched the control exactly. The timings below use the adapter without the trace.
+
+The streamed CPU graph now exposes eight external tensors in place of 411. The loader reads 65 small constants in one 195 KiB block and keeps seven embedding tensors unchanged. The 113 sets of weights, scales and zero points occupy one contiguous 175,269,888-byte range. The text and vision loaders share the descriptor checks and decoder. Each projection depends on its activation and expands directly into the runtime output when needed. The text graph keeps its existing digest.
+
+The loader checks the verified source and intermediate graphs, then validates the expected names, shapes, types, offsets and lengths before grouping. Each final vision variant has a separate digest that covers the inline constants. The worker creates no new model files or persistent caches. The DirectML vision graph, unstreamed sessions, thread policy, archive admission and cancellation checks are unchanged.
+
+### Isolated startup under load
+
+The control (A) used Offline `cbb292580117a62dc23346efdbcc15ec7ab29ada` with shared library 0.1.17. The updated worker (B) used 0.1.18 from Open Photo `39157c0700bbe48aa91961e9307a38bd7bbb3bc0`. Each locked release test executable ran under the same filename in its own directory. This Windows PC has a Ryzen 5 5600G with 12 logical processors. Both workers automatically selected four vision threads and three text threads. Each run started eight or ten independent tasks hashing 1 MiB buffers. Once each task completed one buffer, a new CPU-only worker opened the generated archive, verified the model and loaded it with foreground settings. The isolated test released it without inference. The operating system's file cache and other applications stayed active.
+
+Graph times include transformation and session construction. Text, vision and tokenizer setup overlap after verification and runtime initialization. CPU time covers the worker's threads from the start of verification through readiness. Utilization is the mean of each run's CPU seconds divided by elapsed seconds and 12 logical processors. Peak working set and peak commit come from process counters through readiness and overlap. The last row measures private commit immediately after release. Each sample is a fresh process.
+
+| Eight fresh starts per column | 8 tasks A | 8 tasks B | 10 tasks A | 10 tasks B |
+| --- | ---: | ---: | ---: | ---: |
+| Mean vision graph initialization | 1.052 s | 0.220 s | 1.361 s | 0.224 s |
+| Vision graph sample standard deviation | 0.187 s | 0.035 s | 0.238 s | 0.019 s |
+| Median vision graph initialization | 0.991 s | 0.230 s | 1.374 s | 0.217 s |
+| Slowest vision graph initialization | 1.461 s | 0.267 s | 1.729 s | 0.263 s |
+| Mean model load | 1.615 s | 1.408 s | 1.995 s | 1.566 s |
+| Model load sample standard deviation | 0.234 s | 0.214 s | 0.247 s | 0.190 s |
+| Median model load | 1.528 s | 1.396 s | 2.036 s | 1.606 s |
+| Slowest model load | 2.144 s | 1.876 s | 2.374 s | 1.835 s |
+| Mean verification and admission | 0.471 s | 0.506 s | 0.518 s | 0.567 s |
+| Mean setup after verification | 1.144 s | 0.902 s | 1.477 s | 1.000 s |
+| Setup sample standard deviation | 0.196 s | 0.126 s | 0.242 s | 0.141 s |
+| Mean tokenizer construction | 0.817 s | 0.806 s | 0.906 s | 0.878 s |
+| Mean text graph construction | 0.242 s | 0.265 s | 0.269 s | 0.290 s |
+| Mean startup CPU time | 2.162 s | 1.633 s | 2.244 s | 1.639 s |
+| Mean startup CPU utilization | 11.3% | 9.8% | 9.5% | 8.8% |
+| Mean peak working set by model readiness | 235.9 MiB | 237.0 MiB | 236.2 MiB | 237.1 MiB |
+| Mean peak commit by model readiness | 240.0 MiB | 241.0 MiB | 240.1 MiB | 241.1 MiB |
+| Mean private commit immediately after release | 19.0 MiB | 18.9 MiB | 19.0 MiB | 19.1 MiB |
+
+Mean vision startup fell by 79% at eight tasks and 84% at ten. Its sample standard deviation fell by 81% and 92% respectively. The slowest updated vision startup took 267 ms, below the fastest control at 905 ms. Vision took longest among the three parallel stages in every control. The tokenizer took longest in all 16 updated starts. This overlap limited the reduction in mean total load to 13% and 21%.
+
+Mean startup CPU time fell by 24% and 27%. Mean utilization fell at both loads. Peak working set and peak commit each increased by about 1 MiB at readiness, under 0.5%. Mean private commit immediately after release stayed within 0.1 MiB of the previous worker.
+
+### First searches in the desktop worker
+
+Each worker searched the same generated ZIP of eight distinct images up to 25 MP, checked the query and each image vector against the reference and ran seven more queries. Readiness peaks include earlier fixture preparation. Process peaks cover the full worker run. The 100 ms private memory sampler can miss brief peaks. The final reading is five seconds after release using the shorter test timeout. The production timeout remains five minutes.
+
+We ran four fresh workers per build at each load. A is the previous release test worker and B uses shared library 0.1.18.
+
+| Desktop searches | 8 tasks A | 8 tasks B | 10 tasks A | 10 tasks B |
+| --- | ---: | ---: | ---: | ---: |
+| Mean vision graph initialization | 1.121 s | 0.205 s | 2.529 s | 0.388 s |
+| Vision graph sample standard deviation | 0.277 s | 0.039 s | 1.413 s | 0.141 s |
+| Median vision graph initialization | 1.078 s | 0.192 s | 1.931 s | 0.398 s |
+| Slowest vision graph initialization | 1.445 s | 0.261 s | 4.636 s | 0.548 s |
+| Mean model load | 1.706 s | 1.962 s | 3.322 s | 2.017 s |
+| Model load sample standard deviation | 0.356 s | 1.416 s | 1.340 s | 0.598 s |
+| Median model load | 1.657 s | 1.267 s | 2.748 s | 2.083 s |
+| Mean setup after verification | 1.222 s | 0.836 s | 2.686 s | 1.356 s |
+| Mean verification and admission | 0.484 s | 1.125 s | 0.636 s | 0.660 s |
+| Mean tokenizer construction | 0.792 s | 0.737 s | 0.992 s | 1.092 s |
+| Mean startup CPU time | 2.207 s | 1.629 s | 2.316 s | 1.641 s |
+| Mean startup CPU utilization | 11.0% | 8.7% | 6.4% | 7.2% |
+| Mean peak working set by model readiness | 237.8 MiB | 238.3 MiB | 237.6 MiB | 238.4 MiB |
+| Mean peak commit by model readiness | 241.9 MiB | 242.4 MiB | 241.7 MiB | 242.8 MiB |
+| Mean recognition time | 55.71 s | 55.45 s | 75.80 s | 77.26 s |
+| Recognition sample standard deviation | 3.71 s | 6.42 s | 4.94 s | 8.72 s |
+| Mean recognition CPU time | 153.52 s | 152.36 s | 160.77 s | 161.24 s |
+| Mean recognition CPU utilization | 23.0% | 23.1% | 17.7% | 17.5% |
+| Mean first search | 58.49 s | 58.44 s | 80.40 s | 80.72 s |
+| Median first search | 58.09 s | 56.16 s | 79.11 s | 77.56 s |
+| First search sample standard deviation | 4.16 s | 5.64 s | 4.25 s | 8.15 s |
+| Slowest first search | 63.34 s | 66.73 s | 86.56 s | 92.58 s |
+| Mean repeat query | 122 ms | 120 ms | 176 ms | 222 ms |
+| Mean first search CPU time | 156.84 s | 155.03 s | 164.21 s | 163.99 s |
+| Mean first search CPU utilization | 22.4% | 22.2% | 17.0% | 17.0% |
+| Mean worker peak working set | 592.7 MiB | 590.9 MiB | 594.1 MiB | 590.3 MiB |
+| Mean sampled peak private commit | 334.1 MiB | 333.8 MiB | 335.0 MiB | 333.1 MiB |
+| Mean private commit five seconds after release | 21.3 MiB | 21.4 MiB | 21.6 MiB | 21.2 MiB |
+
+In the complete searches the mean vision initialization time fell by 82% and 85% at eight and ten tasks. Even the slowest updated vision graph (548 ms) beat the fastest previous graph (884 ms). The medians for total model load improved at both loads. One eight-task run spent 3.12 s in verification before the new code ran. This put the mean total load at 1.962 s, up from 1.706 s, even though mean setup after verification fell from 1.222 s to 0.836 s. At ten tasks, one control spent 4.636 s in vision setup.
+
+We repeated the first four trials at each load in reverse order because recognition varied. The first groups favored the control on total search time by 1.11 s and 3.04 s. The reversed groups favored the update by 1.21 s and 2.40 s. The table retains every trial. The mean first search changed by less than 0.5% in both workloads. The updated worker had a lower median but higher variability and a slower worst run in each group of eight. Recognition took most of the time. Repeat queries also varied, averaging 46 ms longer at ten tasks. The measurements support faster and more consistent vision initialization. They do not establish a speedup for the whole search or predict rare stalls on other machines.
+
+The updated worker spent 26–29% less CPU time during model load in these searches. Utilization during the shorter load rose by 0.8 percentage points at ten tasks. Over the full first search, mean CPU time fell slightly and utilization was similar. Peak working set fell by 1.8–3.8 MiB, sampled peak private commit fell by 0.4–1.9 MiB and retained private commit stayed near 21 MiB.
+
+### Individual full searches in order within each load
+
+| Tasks | Build | Vision setup (s) | Verification and admission (s) | Model load (s) | Recognition (s) | First search (s) | First search CPU (s) |
+| ---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | A | 0.884 | 0.436 | 1.390 | 52.09 | 54.44 | 155.06 |
+| 8 | B | 0.193 | 0.454 | 1.229 | 55.07 | 57.24 | 155.38 |
+| 8 | B | 0.191 | 0.466 | 1.303 | 52.77 | 55.09 | 153.63 |
+| 8 | A | 0.897 | 0.446 | 1.428 | 53.27 | 55.67 | 157.27 |
+| 8 | B | 0.261 | 3.120 | 4.084 | 49.51 | 54.71 | 154.02 |
+| 8 | A | 1.258 | 0.515 | 1.887 | 60.14 | 63.34 | 159.97 |
+| 8 | A | 1.445 | 0.540 | 2.118 | 57.34 | 60.51 | 155.05 |
+| 8 | B | 0.173 | 0.461 | 1.230 | 64.46 | 66.73 | 157.09 |
+| 10 | B | 0.206 | 0.459 | 1.255 | 89.91 | 92.58 | 169.91 |
+| 10 | A | 1.620 | 0.703 | 2.470 | 82.85 | 86.56 | 173.63 |
+| 10 | A | 1.854 | 0.726 | 2.712 | 75.55 | 79.47 | 163.94 |
+| 10 | B | 0.378 | 0.641 | 1.871 | 76.21 | 79.53 | 165.63 |
+| 10 | A | 4.636 | 0.509 | 5.322 | 72.14 | 78.74 | 162.13 |
+| 10 | B | 0.419 | 0.765 | 2.295 | 71.53 | 75.19 | 159.55 |
+| 10 | B | 0.548 | 0.777 | 2.645 | 71.39 | 75.59 | 160.89 |
+| 10 | A | 2.008 | 0.606 | 2.785 | 72.64 | 76.84 | 157.16 |
+
+### Validation
+
+The shared library passed 19 unit and three admission tests. Synthetic descriptors exercised both layouts, including nonadjacent, reordered and truncated data. A separate bundle test rejected a truncated prefix, a single-byte change in memory and the wrong final digest for each compact variant. The test used the original verified model files without changing them.
+
+For seven generated shapes, padded CPU streaming matched the original exactly. Compact, per-image and larger-block results differed by at most 1.31 × 10⁻⁶. DirectML differences were at most 4.93 × 10⁻⁶, within the 10⁻⁵ limit. Traces confirmed DirectML placement, 1,168 text projections on CPU and all 113 streamed vision projections on CPU after a failed adapter request. All four interruption and reuse tests, four Open Photo host tests and 18 Offline unit tests passed.
+
+In a separate cancellation test with four external and four internal competing tasks, all three cancel calls returned within 0.6 ms. The active graph stopped in 8.0 ms and the replacement reached vision in 515 ms. Switching source reached vision in 317 ms. The 338 polls had a 95th percentile of 27.3 µs and a maximum of 5.04 ms. Rankings matched the reference and the short idle test released the model in 2.16 s before a successful reopen.
+
+Seven same-archive restarts initially took 423–581 ms to reach replacement vision. Archive reading and decoding alone averaged 315 ms. A separate comparison ran the same test in A, B, B, A order with no added background workers. Each test checks six vision interruptions and one image-text interruption, a single model load, no publication of cancelled results and successful reuse. Across 14 restarts per build, median interruption was 12.6 ms for A and 12.5 ms for B. Median time to replacement vision was 360 ms for A and 357 ms for B. The means were 355 ms and 360 ms, with archive reading and decoding averaging 246 ms for both. These tests reuse the session and do not repeat model initialization.
+
+All 16 full searches and 112 repeat queries passed with a maximum absolute reference difference below 1.2 × 10⁻⁷. Pin verification covered the committed tree and the build checked the updated source digests. Formatting, warnings-denied Clippy, the locked release launcher build and both reader tests passed. The reader also accepted all 44 logs from the previous comparison. These are local checks on one computer. Other hardware, packaging and installed application acceptance remain open.
+
 ## December 20, 2026 · CPU text graph initialization under load
 
 Offline `cbb292580117a62dc23346efdbcc15ec7ab29ada` uses shared library 0.1.17 at `ecce426fc0a4757b9d2327a4eb397164325b1c2f`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the sampling procedure and reproduction commands.

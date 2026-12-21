@@ -1,5 +1,11 @@
 # Open Photo numbered development checklist
 
+## December 20, 2026 · CPU vision graph initialization under load
+
+Offline `3f9b16aa63192530ca6635373929710a37334841` uses shared library 0.1.18 at `39157c0700bbe48aa91961e9307a38bd7bbb3bc0`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the sampling procedure and reproduction commands.
+
+The streamed CPU vision model now reads 65 constants together and shares one external range across 113 projections. Across 32 isolated starts on one Windows PC with eight and ten competing tasks, mean vision initialization fell 79% and 84%. Total model load fell 13% and 21%, and startup CPU time fell 24% and 27%. Peak working set at readiness rose about 1 MiB. Across 16 full searches, mean first search time changed by less than 0.5%, CPU utilization held near the previous level and peak working set fell 2–4 MiB. The slowest complete searches took longer. Cross-device and installed acceptance remain open.
+
 ## December 20, 2026 · CPU text graph initialization under load
 
 Offline `cbb292580117a62dc23346efdbcc15ec7ab29ada` uses shared library 0.1.17 at `ecce426fc0a4757b9d2327a4eb397164325b1c2f`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the sampling procedure and reproduction commands.
