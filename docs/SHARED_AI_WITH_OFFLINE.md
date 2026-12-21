@@ -1,5 +1,123 @@
 # Open Photo and Offline shared AI
 
+## December 20, 2026 · CPU tokenizer initialization under load
+
+Offline `9db40c8b227e953090961edc21d09adf59989bf1` uses shared library 0.1.19 at `f2006a1867138d068cd0eca033d5c4fe01a4acaf`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the sampling procedure and reproduction commands.
+
+The shared tokenizer now reads the pinned merge pairs directly from the bytes checked during model verification. Across 48 fresh starts on one Windows PC, mean tokenizer setup fell 28% with eight competing tasks and 30% with ten. Mean model load fell 18% and 17%. Startup CPU time fell 9–11% and peak working set at readiness fell 36%. Utilization during the shorter load rose by less than one percentage point. In 16 full searches, mean first search time was 0.2–0.7% longer. CPU time was slightly lower and peak working set was within 1 MiB of the previous build. One 7.47 s verification delay remains unexplained. Cross-device and installed acceptance remain open.
+
+### What changed
+
+The earlier typed BPE loader still accepted both legacy strings and pairs in the merge list. Its format detection buffered 514,906 entries before building the model. In two isolated release probes the previous tokenizer process peaked at 195 MiB. Reading ordered pairs directly reduced that peak to 108 MiB. A separate comparison of six starts per parser averaged 188 ms parsing with a growing vocabulary map and 176 ms with capacity reserved for the 262,144 verified entries. We kept the reservation.
+
+Session loading now saves the tokenizer bytes during the existing size and checksum checks. This avoids reopening a 32,170,510-byte file. It also ensures the parser uses the verified contents. The loader releases the input after parsing and before building the reverse vocabulary and merge map. Standalone verification streams the file as before. The engine uses the existing tokenizers library to build the BPE model and pipeline, with all 24 added token IDs checked against the vocabulary. This path is specific to the pinned bundle. No permanent cache, new dependencies or scheduling changes were introduced.
+
+### Isolated startup under load
+
+The control (A) used Offline `3f9b16aa63192530ca6635373929710a37334841` with shared library 0.1.18. The updated worker (B) used 0.1.19 from Open Photo `f2006a1867138d068cd0eca033d5c4fe01a4acaf`. Both locked release test executables used the same filename in separate directories. The Windows PC has a Ryzen 5 5600G with 12 logical processors. Both workers automatically selected four vision threads and three text threads. Each run started eight or ten tasks hashing 1 MiB buffers. After each completed a buffer a fresh CPU-only worker opened the generated archive. The isolated tests loaded the model with foreground settings and released it without inference. Other programs and the system file cache remained active.
+
+Text, vision and tokenizer setup overlap after model verification and runtime initialization. For B, copying tokenizer bytes is charged to verification. A reads the input again during tokenizer setup. Total load and startup CPU time include verification in both builds. CPU utilization averages each run's CPU seconds divided by elapsed seconds and 12 logical processors. Working set and commit come from overlapping Windows counters. Each process contributes one sample.
+
+| 8 starts per build at 8 tasks and 16 at 10 | 8 tasks A | 8 tasks B | 10 tasks A | 10 tasks B |
+| --- | ---: | ---: | ---: | ---: |
+| Mean tokenizer setup | 0.847 s | 0.612 s | 0.930 s | 0.652 s |
+| Median tokenizer setup | 0.819 s | 0.596 s | 0.938 s | 0.669 s |
+| Tokenizer sample standard deviation | 0.137 s | 0.055 s | 0.141 s | 0.065 s |
+| Slowest tokenizer setup | 1.152 s | 0.721 s | 1.200 s | 0.793 s |
+| Mean model load | 1.500 s | 1.237 s | 1.675 s | 1.396 s |
+| Median model load | 1.404 s | 1.239 s | 1.695 s | 1.426 s |
+| Model load sample standard deviation | 0.315 s | 0.077 s | 0.263 s | 0.193 s |
+| Slowest model load | 2.263 s | 1.351 s | 2.001 s | 1.837 s |
+| Mean verification and admission | 0.520 s | 0.515 s | 0.580 s | 0.602 s |
+| Mean setup after verification | 0.981 s | 0.723 s | 1.096 s | 0.794 s |
+| Mean text graph | 0.282 s | 0.254 s | 0.341 s | 0.350 s |
+| Mean vision graph | 0.246 s | 0.244 s | 0.298 s | 0.284 s |
+| Mean startup CPU time | 1.621 s | 1.469 s | 1.636 s | 1.450 s |
+| Mean startup CPU utilization | 9.2% | 9.9% | 8.3% | 8.8% |
+| Mean peak working set by readiness | 237.0 MiB | 151.9 MiB | 237.2 MiB | 151.2 MiB |
+| Mean peak commit by readiness | 241.0 MiB | 139.6 MiB | 241.2 MiB | 139.0 MiB |
+| Mean private commit immediately after release | 18.9 MiB | 19.0 MiB | 19.1 MiB | 18.8 MiB |
+
+At eight and ten competing tasks, mean tokenizer setup fell by 28% and 30%. Its sample standard deviation fell by 60% and 54%. Tokenizer setup still took longest of the three parallel stages in all 48 runs. Mean verification and admission changed by −5 ms and +22 ms. Mean total load fell by 18% and 17%.
+
+CPU time to readiness fell by 9% and 11%. Average utilization during that shorter interval increased by 0.7 and 0.5 percentage points. Peak working set at readiness fell by 36% and peak commit by 42%. Private commit immediately after release stayed close to 19 MiB.
+
+### First searches in the desktop worker
+
+Each test used a fresh process and the same generated ZIP of eight distinct images up to 25 MP. It checked every image vector and query against the reference and repeated seven queries with the same session. Readiness peaks include fixture preparation. The worker peak includes recognition. The private memory sampler runs every 100 ms and can miss brief peaks. The last reading follows model release by five seconds. The test uses a shortened idle timeout. Production still uses five minutes.
+
+| 4 runs per column | 8 tasks A | 8 tasks B | 10 tasks A | 10 tasks B |
+| --- | ---: | ---: | ---: | ---: |
+| Mean tokenizer setup | 0.935 s | 0.695 s | 0.849 s | 0.717 s |
+| Median tokenizer setup | 0.901 s | 0.712 s | 0.835 s | 0.676 s |
+| Tokenizer sample standard deviation | 0.151 s | 0.092 s | 0.123 s | 0.136 s |
+| Slowest tokenizer setup | 1.128 s | 0.782 s | 1.005 s | 0.907 s |
+| Mean model load | 1.707 s | 1.432 s | 1.604 s | 3.215 s |
+| Median model load | 1.723 s | 1.439 s | 1.553 s | 1.651 s |
+| Model load sample standard deviation | 0.287 s | 0.236 s | 0.336 s | 3.369 s |
+| Slowest model load | 1.958 s | 1.713 s | 2.027 s | 8.262 s |
+| Mean verification and admission | 0.649 s | 0.558 s | 0.568 s | 2.304 s |
+| Mean setup after verification | 1.057 s | 0.874 s | 1.037 s | 0.911 s |
+| Mean text graph | 0.329 s | 0.324 s | 0.297 s | 0.347 s |
+| Mean vision graph | 0.300 s | 0.269 s | 0.265 s | 0.355 s |
+| Mean startup CPU time | 1.730 s | 1.508 s | 1.656 s | 1.535 s |
+| Mean startup CPU utilization | 8.6% | 8.9% | 8.8% | 6.7% |
+| Mean peak working set by readiness | 238.3 MiB | 158.3 MiB | 238.4 MiB | 158.4 MiB |
+| Mean peak commit by readiness | 242.6 MiB | 152.5 MiB | 242.5 MiB | 152.5 MiB |
+| Mean recognition | 58.32 s | 58.74 s | 72.75 s | 71.64 s |
+| Recognition sample standard deviation | 2.44 s | 4.92 s | 6.19 s | 2.88 s |
+| Mean recognition CPU time | 151.35 s | 151.02 s | 158.22 s | 155.56 s |
+| Mean recognition CPU utilization | 21.7% | 21.5% | 18.2% | 18.1% |
+| Mean first search | 61.16 s | 61.28 s | 75.58 s | 76.11 s |
+| Median first search | 61.97 s | 59.84 s | 76.34 s | 76.36 s |
+| First search sample standard deviation | 2.53 s | 5.04 s | 6.53 s | 1.07 s |
+| Slowest first search | 63.23 s | 68.39 s | 82.58 s | 77.05 s |
+| Mean repeat query | 147 ms | 125 ms | 148 ms | 158 ms |
+| Mean first search CPU time | 154.21 s | 153.58 s | 160.98 s | 158.21 s |
+| Mean first search CPU utilization | 21.0% | 21.0% | 17.8% | 17.3% |
+| Mean worker peak working set | 591.5 MiB | 591.0 MiB | 592.2 MiB | 592.5 MiB |
+| Mean sampled peak private commit | 333.8 MiB | 332.5 MiB | 334.6 MiB | 335.0 MiB |
+| Mean private commit five seconds after release | 21.2 MiB | 20.8 MiB | 21.1 MiB | 21.1 MiB |
+
+In complete searches, mean tokenizer setup improved by 26% at eight tasks and 15% at ten. Average setup after verification fell at both loads. Mean first search time increased by 0.12 s and 0.53 s. Recognition took 58–73 s on average and the outcome changed with trial order. At eight competing tasks the first four runs favored A by 3.63 s and the reverse group favored B by 3.39 s. At ten tasks the first group favored B by 3.77 s and the reverse group favored A by 4.84 s. All runs are included.
+
+At ten tasks, B took 7.468 s to verify the bundle in one run. That process spent 609 ms building the tokenizer and 8.262 s loading the model overall. Its startup CPU time was 1.563 s. This delay raised mean model load for B to 3.215 s against 1.604 s for A. The median rose by 98 ms. The recording identifies the verification phase but cannot isolate the cause.
+
+To check the delay, we repeated the isolated ten-task test in reverse order. Verification took 459–760 ms across those 16 starts. Mean tokenizer time fell from 834 to 617 ms and total load from 1.489 to 1.301 s. In the original ten-task group the same measures fell from 1,026 to 686 ms and from 1.862 to 1.490 s. The startup table pools both ten-task groups. A single machine and small samples do not establish how often a verification stall will occur.
+
+The release worker used slightly less CPU time across the first search. Whole-search utilization stayed level at eight tasks and fell by 0.5 percentage points at ten. Peak working set during the full test changed by less than 1 MiB. Recognition still sets the process peak and dominates first-search latency. These results support the tokenizer change for startup time and memory. They do not establish faster complete searches.
+
+### Individual full searches in order within each load
+
+| Tasks | Build | Tokenizer (s) | Verification and admission (s) | Model load (s) | Recognition (s) | First search (s) | First search CPU (s) |
+| ---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | A | 0.981 | 0.831 | 1.950 | 59.03 | 62.14 | 153.05 |
+| 8 | B | 0.748 | 0.514 | 1.425 | 55.93 | 58.49 | 152.27 |
+| 8 | B | 0.675 | 0.675 | 1.713 | 65.59 | 68.39 | 154.38 |
+| 8 | A | 0.821 | 0.532 | 1.497 | 54.94 | 57.47 | 153.88 |
+| 8 | B | 0.782 | 0.570 | 1.454 | 54.52 | 57.05 | 152.20 |
+| 8 | A | 0.808 | 0.515 | 1.422 | 60.75 | 63.23 | 152.50 |
+| 8 | A | 1.128 | 0.719 | 1.958 | 58.56 | 61.80 | 157.41 |
+| 8 | B | 0.575 | 0.475 | 1.137 | 58.90 | 61.19 | 155.47 |
+| 10 | B | 0.907 | 0.573 | 1.681 | 72.62 | 75.91 | 156.89 |
+| 10 | A | 0.879 | 0.529 | 1.715 | 75.02 | 77.93 | 159.59 |
+| 10 | A | 1.005 | 0.772 | 2.027 | 79.27 | 82.58 | 167.23 |
+| 10 | B | 0.722 | 0.621 | 1.620 | 74.16 | 77.05 | 165.08 |
+| 10 | A | 0.720 | 0.469 | 1.284 | 64.56 | 67.06 | 154.25 |
+| 10 | B | 0.631 | 0.553 | 1.297 | 72.27 | 74.67 | 153.50 |
+| 10 | B | 0.609 | 7.468 | 8.262 | 67.49 | 76.80 | 157.39 |
+| 10 | A | 0.791 | 0.500 | 1.391 | 72.15 | 74.74 | 162.84 |
+
+### Validation
+
+The shared library passed 19 unit tests and three admission tests. The small parser fixture checks ordered pairs and rejects legacy merge strings, duplicate vocabulary entries, unsupported model settings, inconsistent added token IDs and invalid UTF-8. The verified bundle test compared the captured bytes with the original input and checked complete BPE model equality, including both vocabularies, merge ranks and output IDs. Added tokens, multiscript and paired text, image placeholders, special tokens, offsets and decoding agreed with the generic loader.
+
+Open Photo passed four host tests plus a generated-image cancellation and session reuse test using the verified model. All four native interruption and reuse tests passed. DirectML placement and CPU fallback passed with maximum vector differences below 5 × 10⁻⁶ across the seven generated shapes. Offline passed 18 unit tests.
+
+The separate cancellation run used four external and four internal competing tasks. Cancel returned within 411 µs, the running graph stopped after 25.7 ms and replacement vision started after 432 ms. A source switch reached vision in 318 ms. Across 291 polls the 95th percentile was 15 µs and the maximum was 249 µs. Seven same-archive interruptions took 6.8–20.4 ms with replacement vision in 308–341 ms. Desktop rankings matched the reference. The model released in 2.15 s on a two-second test timer and reopened successfully.
+
+All 16 full searches and 112 repeat queries passed with a maximum absolute reference difference below 1.2 × 10⁻⁷. The source preparation script checked the committed tree and the adapter build verified the tokenizer source digest. Formatting, warnings-denied Clippy, both reader tests and the locked release launcher build passed. The reader also accepted all 48 earlier startup and full-search logs. Other hardware, packaging and installed application acceptance remain open.
+
 ## December 20, 2026 · CPU vision graph initialization under load
 
 Offline `3f9b16aa63192530ca6635373929710a37334841` uses shared library 0.1.18 at `39157c0700bbe48aa91961e9307a38bd7bbb3bc0`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the sampling procedure and reproduction commands.

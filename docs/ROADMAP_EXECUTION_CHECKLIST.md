@@ -1,5 +1,11 @@
 # Open Photo numbered development checklist
 
+## December 20, 2026 · CPU tokenizer initialization under load
+
+Offline `9db40c8b227e953090961edc21d09adf59989bf1` uses shared library 0.1.19 at `f2006a1867138d068cd0eca033d5c4fe01a4acaf`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the sampling procedure and reproduction commands.
+
+The shared tokenizer now reads the pinned merge pairs directly from the bytes checked during model verification. Across 48 fresh starts on one Windows PC, mean tokenizer setup fell 28% with eight competing tasks and 30% with ten. Mean model load fell 18% and 17%. Startup CPU time fell 9–11% and peak working set at readiness fell 36%. Utilization during the shorter load rose by less than one percentage point. In 16 full searches, mean first search time was 0.2–0.7% longer. CPU time was slightly lower and peak working set was within 1 MiB of the previous build. One 7.47 s verification delay remains unexplained. Cross-device and installed acceptance remain open.
+
 ## December 20, 2026 · CPU vision graph initialization under load
 
 Offline `3f9b16aa63192530ca6635373929710a37334841` uses shared library 0.1.18 at `39157c0700bbe48aa91961e9307a38bd7bbb3bc0`. See Offline `docs/NATIVE_PHOTO_ADAPTER.md` for the sampling procedure and reproduction commands.
