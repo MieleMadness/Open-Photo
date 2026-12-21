@@ -11,6 +11,7 @@ use std::{
 mod directml_probe;
 mod graph;
 mod startup;
+mod tokenizer;
 mod weights;
 
 pub const PINNED_MANIFEST_JSON: &str = include_str!("../models/gemma-models.json");
@@ -484,7 +485,7 @@ impl Session {
     ) -> Result<Self, String> {
         #[cfg(feature = "diagnostics")]
         let phase = std::time::Instant::now();
-        let root = verify_bundle_checked(root, &mut check)?;
+        let (root, tokenizer_bytes) = verify_files(root, &mut check, true)?;
         #[cfg(feature = "diagnostics")]
         let bundle_verification_ms = phase.elapsed().as_millis();
         #[cfg(feature = "diagnostics")]
@@ -547,7 +548,7 @@ impl Session {
         };
         let text = || startup::measure(|| load("model_quantized.onnx", options.text_threads()));
         let cpu = || load("vision_encoder_quantized.onnx", options.intra_threads);
-        let tokenizer = || startup::measure(|| startup::tokenizer(&root.join("tokenizer.json")));
+        let tokenizer = || startup::measure(|| tokenizer::load(tokenizer_bytes));
         #[cfg(all(windows, feature = "diagnostics"))]
         let mut directml_vision = false;
         let (text, vision, tokenizer) = if options.parallel_setup() {
@@ -853,8 +854,18 @@ pub fn verify_bundle(root: &Path) -> Result<PathBuf, String> {
 }
 pub fn verify_bundle_checked(
     root: &Path,
-    mut check: impl FnMut(Checkpoint) -> Result<(), String>,
+    check: impl FnMut(Checkpoint) -> Result<(), String>,
 ) -> Result<PathBuf, String> {
+    verify_files(root, check, false).map(|(root, _)| root)
+}
+
+// Session construction can consume the exact bytes that passed verification.
+// Standalone verification still streams every file without keeping a copy.
+fn verify_files(
+    root: &Path,
+    mut check: impl FnMut(Checkpoint) -> Result<(), String>,
+    keep_tokenizer: bool,
+) -> Result<(PathBuf, Vec<u8>), String> {
     check(Checkpoint::VerifyBundle)?;
     let root = std::path::absolute(root).map_err(|e| e.to_string())?;
     ordinary(&root, false)?;
@@ -886,6 +897,7 @@ pub fn verify_bundle_checked(
             return Err("Unlisted Gemma bundle artifact".into());
         }
     }
+    let mut tokenizer = Vec::new();
     for entry in &manifest.files {
         check(Checkpoint::ArtifactRead)?;
         let path = root.join(&entry.path);
@@ -893,6 +905,13 @@ pub fn verify_bundle_checked(
         let mut file = fs::File::open(&path).map_err(|e| e.to_string())?;
         if file.metadata().map_err(|e| e.to_string())?.len() != entry.bytes {
             return Err(format!("Gemma artifact size mismatch: {}", entry.path));
+        }
+        let capture = keep_tokenizer && entry.path == "tokenizer.json";
+        if capture {
+            let size = usize::try_from(entry.bytes).map_err(|_| "Gemma tokenizer too large")?;
+            tokenizer
+                .try_reserve_exact(size)
+                .map_err(|e| e.to_string())?;
         }
         let mut hash = Sha256::new();
         let mut buffer = [0u8; 65536];
@@ -909,10 +928,13 @@ pub fn verify_bundle_checked(
                 return Err("Gemma artifact changed during verification".into());
             }
             hash.update(&buffer[..count]);
+            if capture {
+                tokenizer.extend_from_slice(&buffer[..count]);
+            }
         }
         if bytes != entry.bytes || format!("{:x}", hash.finalize()) != entry.sha256 {
             return Err(format!("Gemma artifact checksum mismatch: {}", entry.path));
         }
     }
-    Ok(root)
+    Ok((root, tokenizer))
 }
