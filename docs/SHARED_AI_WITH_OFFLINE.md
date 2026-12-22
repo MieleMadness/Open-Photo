@@ -1,5 +1,110 @@
 # Open Photo and Offline shared AI
 
+## December 21, 2026 · Model verification without repeated registry locks
+
+Offline `f54c19b29ae77c23a1b3fec4b80907d7b3740044` uses shared library 0.1.21 at `2970e7d390bafce4f973a5cbb74538a8fbea7982`. Reproduction commands are in Offline `docs/NATIVE_PHOTO_ADAPTER.md`.
+
+Offline now checks the admitted ZIP source without taking the registry mutex around each 64 KiB model read. The verified source can still be revoked during loading. The guard passed a test with the registry locked by another thread. The original 30-second delay did not recur in 30 updated loads or 12 controls. Its cause remains unconfirmed. Isolated verification was similar at eight competing tasks and averaged 100 ms longer on the updated diagnostic worker at ten. All 14 consecutive restarts and 16 search passes succeeded. The new timing breakdown separates host callbacks from file checks and open delays.
+
+### Investigation
+
+The previous eight-task restart trial spent 30.019 s verifying a model. Reads accounted for 222 ms and hash updates for 419 ms. The remaining 29.378 s included host checks, checking paths, opening and closing files, saving the verified tokenizer and scheduling delays. The recorded profile did not separate those costs. The Windows System log showed no disk, power or clock events during the twelve-minute window around the test. That does not rule out slow filesystem operations or a process pause.
+
+We found one avoidable wait. The desktop worker looked up the ZIP token in the registry on every model file checkpoint. The adapter repeated the same lookup. Each lookup acquired the registry mutex and cloned a source reference. With ten files, full 64 KiB reads, checks before and after each read including EOF and one check before each file, that gives 16,578 callbacks and 33,156 registry acquisitions. Short reads add more. A different thread holding the registry could block a callback. The sampler's 30-second wait for competing tasks to start happens before launching the worker, so that timer cannot account for time recorded inside verification.
+
+### Change
+
+Offline resolves the verified source at admission and holds a weak reference for the duration of model loading. Each file callback checks ticket and owner cancellation, registry health, workspace generation and revocation of that exact source. It does not take the registry mutex or retain a closed file. All other phases keep full registry lookups, including before verification and at environment creation. Closing the source, resetting the workspace or a failed registry update still prevents use. The change removes this particular wait inside the file loop. Waiting on the registry at admission or other boundaries, an OS read or scheduling delay is still possible.
+
+Shared library 0.1.21 retains file membership, ordinary path, byte count and SHA-256 checks. Session diagnostics divide per-file time outside reads and hashing into the following categories under `loads.<mode>.fileTiming`. Standard builds omit the timers.
+
+| Field | Elapsed work |
+| --- | --- |
+| `checkMs` | All host callbacks inside file checks |
+| `maxCheckMs` | Longest such callback, already included in `checkMs` |
+| `pathMs` | Ordinary file and ancestor checks |
+| `openMs` | Opening each file and checking its size |
+| `captureMs` | Reserving and saving verified tokenizer bytes |
+| `closeMs` | Closing the files |
+| `residualMs` | Remaining per-file work including hash setup and finalization, bookkeeping and rounding |
+
+`outsideFilesMs` still covers work outside file timers, including the initial directory checks. The report identifies the largest category inside the file with the greatest other time. A tie has no single category. Older workers omit `fileTiming`. Elapsed measurements can include scheduling delays in any category.
+
+### Alternating isolated starts
+
+We compared a saved 0.1.20 release test worker (A) with the new 0.1.21 release test worker (B). Both used the same local verified bundle, four automatic CPU inference threads and a fresh worker process on the same Windows PC with 12 logical processors. Each group started new external CPU work before model verification. File cache and unrelated activity remained uncontrolled. These isolated starts use the direct loader, which previously performed one registry lookup per file callback. A desktop job previously performed two.
+
+The 24 trials used `scripts/measure-native-vision-memory.ps1 -CpuOnly -StartupOnly` with `-BackgroundWorkers` set to eight in order `ABBABAAB`, then ten in order `BAABABBA` followed by `ABBABAAB`. The second ten-task sequence reversed the order after the first showed longer verification on B. Keep both sequences. The numbers in parentheses are starts per column. Dashes indicate missing detail in the previous build.
+
+| Competing tasks | 8 previous (4) | 8 updated (4) | 10 previous (8) | 10 updated (8) |
+| --- | ---: | ---: | ---: | ---: |
+| Mean verification (ms) | 550.4 | 551.1 | 649.1 | 749.4 |
+| Slowest verification (ms) | 611.8 | 589.9 | 952.1 | 1164.2 |
+| Mean reads (ms) | 182.2 | 198.2 | 215.8 | 223.5 |
+| Mean hash updates (ms) | 291.4 | 284.6 | 330.3 | 379.1 |
+| Mean remaining verification (ms) | 76.9 | 68.3 | 103.0 | 146.8 |
+| Mean total load (ms) | 1282.3 | 1312.7 | 1624.6 | 1758.3 |
+| Slowest total load (ms) | 1479.2 | 1441.1 | 2271.9 | 2652.1 |
+| Mean startup CPU time (ms) | 1367.2 | 1367.2 | 1396.5 | 1439.5 |
+| Mean peak working set (MiB) | 148.9 | 150.1 | 149.1 | 148.9 |
+| Mean private commit after release (MiB) | 18.9 | 18.9 | 18.8 | 19.2 |
+| Longest sampler interval (ms) | 164 | 195 | 167 | 172 |
+| Mean file callbacks (ms) | — | 0.98 | — | 1.18 |
+| Slowest individual callback (ms) | — | 0.017 | — | 0.353 |
+| Mean path checks (ms) | — | 15.33 | — | 16.20 |
+| Mean open and size checks (ms) | — | 42.72 | — | 114.91 |
+| Mean tokenizer capture (ms) | — | 5.12 | — | 6.68 |
+| Mean close (ms) | — | 0.68 | — | 0.75 |
+| Mean outside file timers (ms) | 1.82 | 1.93 | 2.03 | 1.89 |
+
+Verification took about the same time at eight tasks. With ten tasks the mean increased by 100 ms on the updated diagnostic worker. With the reversed order alone it took 632 ms on the updated worker and 681 ms on the previous one. The overall measurements show no consistent speedup. The heaviest observed file open and size check total was 235.50 ms. The longest individual host callback across the updated isolated starts took 0.353 ms. These observations cannot identify the cause of the earlier 30-second outlier. They also cannot isolate the cost of the new diagnostic clocks from changes in scheduling or filesystem activity.
+
+- Control worker SHA-256 `DAAD3AA60917852BE239580E60ED1EC820484052FD885088DC0298CDE226ACC9`
+- Updated worker SHA-256 `6F15377327B70829D3589A65F8D66456057CA452A7B04D70CACC83AE0FC11EA3`
+
+### Full desktop checks
+
+We ran `scripts/test-native-desktop.ps1` on B with eight and ten competing tasks and the same synthetic Open Photo reference as the preceding report. Each workload starts three model processes, one each for an interrupted search with a source switch, seven consecutive restarts on one archive, and a full search with seven repeat queries. Selected intervals are in milliseconds. The longest callback is part of the host total.
+
+| Tasks | Process | Verification | Reads | Hash updates | Host checks | Paths | Open and size | Longest callback |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | inference | 3802.89 | 3438.83 | 300.92 | 2.74 | 15.84 | 32.93 | 0.166 |
+| 8 | restart | 487.40 | 158.10 | 277.88 | 1.29 | 18.51 | 22.17 | 0.040 |
+| 8 | search | 685.79 | 162.53 | 291.67 | 1.34 | 16.30 | 178.00 | 0.157 |
+| 10 | inference | 1582.82 | 400.79 | 495.73 | 1.17 | 42.50 | 613.88 | 0.010 |
+| 10 | restart | 1464.96 | 485.53 | 657.25 | 1.27 | 16.45 | 272.29 | 0.024 |
+| 10 | search | 577.84 | 216.66 | 303.88 | 1.25 | 20.70 | 18.16 | 0.080 |
+
+The first eight-task process spent 3.44 s reading bytes during 3.80 s of verification. The longest individual read took 20.15 ms. That is a different timing pattern from the original 30 s event. In the ten-task source switch process, 614 ms went to opening files and checking sizes. None of these results identifies a device, driver or system service as a cause.
+
+| Measurement | 8 tasks | 10 tasks |
+| --- | ---: | ---: |
+| Single stop | 19.48 ms | 26.70 ms |
+| Slowest of seven consecutive stops | 142.39 ms | 83.51 ms |
+| Slowest retry to replacement vision | 717.47 ms | 938.19 ms |
+| First full search | 74.76 s | 77.20 s |
+| First search CPU | 146.94 s | 164.86 s |
+| Mean first search CPU utilization | 16.4% | 17.8% |
+| Peak working set | 590.0 MiB | 591.3 MiB |
+| Sampled peak private commit | 338.0 MiB | 335.6 MiB |
+| Private commit five seconds after release | 20.9 MiB | 20.7 MiB |
+
+Both source switches and all 14 consecutive restarts recovered. Each of 16 full and repeat search passes matched the reference within 1.2 × 10⁻⁷. No system-wide resource budgets were assumed. A single complete run per load cannot establish changes in speed or resource use.
+
+### Follow-up after the release build
+
+Twelve more fresh starts of B with eight competing tasks took 422–473 ms to verify. The longest individual host callback took 0.069 ms. Opening files and checking sizes took 6.4–29.0 ms in total per run. The longest external sampler interval was 141 ms. These were additional probes to look for another long delay. They are separate from the paired averages.
+
+The 30 updated loads comprise 12 paired starts, six desktop loads and these 12 follow-ups. On the next slow load, compare the complete `verification` breakdown with sampler gaps before changing runtime policy. In particular, compare opens with reads and the largest callback. A long sampler interval need not coincide with the slow stage.
+
+### Validation
+
+Seven Offline host tests passed. The guard was able to check a live source while another thread held the registry mutex. It then rejected closure and workspace reset, including when a separate reader still held the source. A separate test rejected a poisoned registry. The 21 adapter tests include caller cancellation and source closure at the first file checkpoint before any file opens. All seven report tests passed, including simulated 30-second pauses, incomplete counters and compatibility with older workers.
+
+The shared library passed 17 ordinary and 20 diagnostic unit tests, three admission checks in each mode and an additional test with the verified bundle. A deliberately delayed 20 ms callback appeared in the first file's callback time. All ten artifacts and 541,792,313 bytes were accounted for. The test also cancels after the first bounded read before creating the runtime. Formatting of the shared library and adapter, warnings-denied Clippy for both library modes, the Offline host and the adapter, the pinned source checks and the locked release launcher build passed.
+
+This is a local checkpoint on one Windows PC. Default inference, index formats and model assets are unchanged. Hardware coverage, installed application acceptance and the original unexplained stall remain open.
+
 ## December 21, 2026 · Repeated restarts under CPU load
 
 Offline `5d2a863cc2b4df67747ef94190e5436be1113a9d` adds `scripts/test-native-desktop.ps1`. Reproduction steps and optional measurement limits are in Offline `docs/NATIVE_PHOTO_ADAPTER.md`.

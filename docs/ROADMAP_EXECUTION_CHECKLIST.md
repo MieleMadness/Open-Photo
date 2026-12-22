@@ -1,5 +1,11 @@
 # Open Photo numbered development checklist
 
+## December 21, 2026 · Model verification without repeated registry locks
+
+Offline `f54c19b29ae77c23a1b3fec4b80907d7b3740044` uses shared library 0.1.21 at `2970e7d390bafce4f973a5cbb74538a8fbea7982`. Reproduction commands are in Offline `docs/NATIVE_PHOTO_ADAPTER.md`.
+
+Offline now checks the admitted ZIP source without taking the registry mutex around each 64 KiB model read. The verified source can still be revoked during loading. The guard passed a test with the registry locked by another thread. The original 30-second delay did not recur in 30 updated loads or 12 controls. Its cause remains unconfirmed. Isolated verification was similar at eight competing tasks and averaged 100 ms longer on the updated diagnostic worker at ten. All 14 consecutive restarts and 16 search passes succeeded. The new timing breakdown separates host callbacks from file checks and open delays.
+
 ## December 21, 2026 · Repeated restarts under CPU load
 
 Offline `5d2a863cc2b4df67747ef94190e5436be1113a9d` adds `scripts/test-native-desktop.ps1`. Reproduction steps and optional measurement limits are in Offline `docs/NATIVE_PHOTO_ADAPTER.md`.
