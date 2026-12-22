@@ -914,25 +914,45 @@ fn verify_files(
     for entry in &manifest.files {
         #[cfg(feature = "diagnostics")]
         let mut timer = keep_tokenizer.then(startup::verification::Timer::new);
-        check(Checkpoint::ArtifactRead)?;
-        let path = root.join(&entry.path);
-        ordinary(&path, true)?;
-        let mut file = fs::File::open(&path).map_err(|e| e.to_string())?;
-        if file.metadata().map_err(|e| e.to_string())?.len() != entry.bytes {
-            return Err(format!("Gemma artifact size mismatch: {}", entry.path));
+        // Keep one verification path. In ordinary builds only the operation
+        // remains. Error returns still leave verify_files immediately.
+        macro_rules! timed {
+            ($part:ident, $operation:expr) => {{
+                #[cfg(feature = "diagnostics")]
+                let start = timer.as_ref().map(|_| std::time::Instant::now());
+                let result = $operation;
+                #[cfg(feature = "diagnostics")]
+                if let (Some(timer), Some(start)) = (&mut timer, start) {
+                    timer.$part.record(start.elapsed());
+                }
+                result
+            }};
         }
+        timed!(check, check(Checkpoint::ArtifactRead)?);
+        let path = root.join(&entry.path);
+        timed!(path, ordinary(&path, true)?);
+        let mut file = timed!(open, {
+            let file = fs::File::open(&path).map_err(|e| e.to_string())?;
+            if file.metadata().map_err(|e| e.to_string())?.len() != entry.bytes {
+                return Err(format!("Gemma artifact size mismatch: {}", entry.path));
+            }
+            file
+        });
         let capture = keep_tokenizer && entry.path == "tokenizer.json";
         if capture {
             let size = usize::try_from(entry.bytes).map_err(|_| "Gemma tokenizer too large")?;
-            tokenizer
-                .try_reserve_exact(size)
-                .map_err(|e| e.to_string())?;
+            timed!(
+                capture,
+                tokenizer
+                    .try_reserve_exact(size)
+                    .map_err(|e| e.to_string())?
+            );
         }
         let mut hash = Sha256::new();
         let mut buffer = [0u8; 65536];
         let mut bytes = 0u64;
         loop {
-            check(Checkpoint::ArtifactRead)?;
+            timed!(check, check(Checkpoint::ArtifactRead)?);
             #[cfg(feature = "diagnostics")]
             let start = timer.as_ref().map(|_| std::time::Instant::now());
             let count = file.read(&mut buffer).map_err(|e| e.to_string())?;
@@ -940,7 +960,7 @@ fn verify_files(
             if let (Some(timer), Some(start)) = (&mut timer, start) {
                 timer.record_read(start.elapsed(), bytes);
             }
-            check(Checkpoint::ArtifactRead)?;
+            timed!(check, check(Checkpoint::ArtifactRead)?);
             if count == 0 {
                 break;
             }
@@ -956,15 +976,15 @@ fn verify_files(
                 timer.hash += start.elapsed();
             }
             if capture {
-                tokenizer.extend_from_slice(&buffer[..count]);
+                timed!(capture, tokenizer.extend_from_slice(&buffer[..count]));
             }
         }
         if bytes != entry.bytes || format!("{:x}", hash.finalize()) != entry.sha256 {
             return Err(format!("Gemma artifact checksum mismatch: {}", entry.path));
         }
+        timed!(close, drop(file));
         #[cfg(feature = "diagnostics")]
         if let Some(timer) = timer {
-            drop(file);
             artifacts.push(timer.finish(bytes));
         }
     }

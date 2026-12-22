@@ -85,14 +85,38 @@ pub(super) mod verification {
         read_us: u128,
         hash_us: u128,
         other_us: u128,
+        check_us: u128,
+        max_check_us: u128,
+        path_us: u128,
+        open_us: u128,
+        capture_us: u128,
+        close_us: u128,
         max_read_us: u128,
         max_read_offset: u64,
+    }
+
+    #[derive(Default)]
+    pub(crate) struct Span {
+        total: Duration,
+        longest: Duration,
+    }
+
+    impl Span {
+        pub(crate) fn record(&mut self, elapsed: Duration) {
+            self.total += elapsed;
+            self.longest = self.longest.max(elapsed);
+        }
     }
 
     pub(crate) struct Timer {
         start: Instant,
         read: Duration,
         pub(crate) hash: Duration,
+        pub(crate) check: Span,
+        pub(crate) path: Span,
+        pub(crate) open: Span,
+        pub(crate) capture: Span,
+        pub(crate) close: Span,
         max_read: Duration,
         max_read_offset: u64,
     }
@@ -103,6 +127,11 @@ pub(super) mod verification {
                 start: Instant::now(),
                 read: Duration::ZERO,
                 hash: Duration::ZERO,
+                check: Span::default(),
+                path: Span::default(),
+                open: Span::default(),
+                capture: Span::default(),
+                close: Span::default(),
                 max_read: Duration::ZERO,
                 max_read_offset: 0,
             }
@@ -126,6 +155,12 @@ pub(super) mod verification {
                 read_us,
                 hash_us,
                 other_us: wall_us.saturating_sub(read_us + hash_us),
+                check_us: self.check.total.as_micros(),
+                path_us: self.path.total.as_micros(),
+                open_us: self.open.total.as_micros(),
+                capture_us: self.capture.total.as_micros(),
+                close_us: self.close.total.as_micros(),
+                max_check_us: self.check.longest.as_micros(),
                 max_read_us: self.max_read.as_micros(),
                 max_read_offset: self.max_read_offset,
             }
