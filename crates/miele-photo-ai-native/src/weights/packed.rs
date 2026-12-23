@@ -16,7 +16,7 @@ pub(super) struct Layout {
     file: &'static str,
     prefix_tensors: usize,
     external_constants: usize,
-    constant_bytes: usize,
+    pub(super) constant_bytes: usize,
     embedding_tensors: usize,
     start: usize,
     length: usize,
@@ -185,15 +185,11 @@ impl Layout {
         &self,
         model: &[u8],
         folder: &std::path::Path,
+        constants: &[u8],
     ) -> Result<Vec<u8>, String> {
-        use std::io::Read;
-        let path = folder.join(self.file);
-        crate::ordinary(&path, true)?;
-        let mut data = vec![0; self.constant_bytes];
-        std::fs::File::open(&path)
-            .and_then(|mut file| file.read_exact(&mut data))
-            .map_err(|e| e.to_string())?;
-        self.assemble(model, &data)
+        // The runtime still resolves external ranges relative to this folder.
+        crate::ordinary(&folder.join(self.file), true)?;
+        self.assemble(model, constants)
     }
 
     fn assemble(&self, model: &[u8], data: &[u8]) -> Result<Vec<u8>, String> {
@@ -441,9 +437,13 @@ mod tests {
         for arena in [false, true] {
             let compact = super::super::vision::compact(&padded, arena).unwrap();
             check(&vision_layout(true, arena), &compact);
-            assert!(vision_layout(true, !arena)
-                .combine(&compact, &folder)
-                .is_err());
+            let layout = vision_layout(true, !arena);
+            let mut data = vec![0; layout.constant_bytes];
+            std::fs::File::open(folder.join(layout.file))
+                .unwrap()
+                .read_exact(&mut data)
+                .unwrap();
+            assert!(layout.combine(&compact, &folder, &data).is_err());
         }
     }
 }

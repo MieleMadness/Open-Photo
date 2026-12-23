@@ -486,7 +486,7 @@ impl Session {
     ) -> Result<Self, String> {
         #[cfg(feature = "diagnostics")]
         let phase = std::time::Instant::now();
-        let verified = verify_files(root, &mut check, true)?;
+        let verified = verify_files(root, &mut check, Some(options))?;
         #[cfg(feature = "diagnostics")]
         let verification = startup::verification::Profile::new(phase.elapsed(), verified.artifacts);
         let root = verified.root;
@@ -539,6 +539,7 @@ impl Session {
             {
                 return weights::load(
                     builder,
+                    &verified.inputs,
                     &root.join("onnx"),
                     name,
                     options.unpadded_vision,
@@ -601,6 +602,7 @@ impl Session {
             check(Checkpoint::LoadTokenizer)?;
             (text, vision, tokenizer()?)
         };
+        drop(verified.inputs);
         check(Checkpoint::Ready)?;
         Ok(Self {
             #[cfg(all(windows, feature = "diagnostics"))]
@@ -860,12 +862,13 @@ pub fn verify_bundle_checked(
     root: &Path,
     check: impl FnMut(Checkpoint) -> Result<(), String>,
 ) -> Result<PathBuf, String> {
-    verify_files(root, check, false).map(|files| files.root)
+    verify_files(root, check, None).map(|files| files.root)
 }
 
 struct VerifiedFiles {
     root: PathBuf,
     tokenizer: Vec<u8>,
+    inputs: weights::Inputs,
     #[cfg(feature = "diagnostics")]
     artifacts: Vec<startup::verification::Artifact>,
 }
@@ -875,7 +878,7 @@ struct VerifiedFiles {
 fn verify_files(
     root: &Path,
     mut check: impl FnMut(Checkpoint) -> Result<(), String>,
-    keep_tokenizer: bool,
+    session: Option<SessionOptions>,
 ) -> Result<VerifiedFiles, String> {
     check(Checkpoint::VerifyBundle)?;
     let root = std::path::absolute(root).map_err(|e| e.to_string())?;
@@ -909,11 +912,12 @@ fn verify_files(
         }
     }
     let mut tokenizer = Vec::new();
+    let mut inputs = weights::Inputs::default();
     #[cfg(feature = "diagnostics")]
     let mut artifacts = Vec::new();
     for entry in &manifest.files {
         #[cfg(feature = "diagnostics")]
-        let mut timer = keep_tokenizer.then(startup::verification::Timer::new);
+        let mut timer = session.is_some().then(startup::verification::Timer::new);
         // Keep one verification path. In ordinary builds only the operation
         // remains. Error returns still leave verify_files immediately.
         macro_rules! timed {
@@ -938,14 +942,18 @@ fn verify_files(
             }
             file
         });
-        let capture = keep_tokenizer && entry.path == "tokenizer.json";
-        if capture {
-            let size = usize::try_from(entry.bytes).map_err(|_| "Gemma tokenizer too large")?;
+        let mut capture = match session {
+            Some(_) if entry.path == "tokenizer.json" => Some((
+                &mut tokenizer,
+                usize::try_from(entry.bytes).map_err(|_| "Gemma tokenizer too large")?,
+            )),
+            Some(options) => inputs.capture(&entry.path, options),
+            None => None,
+        };
+        if let Some((target, size)) = &mut capture {
             timed!(
                 capture,
-                tokenizer
-                    .try_reserve_exact(size)
-                    .map_err(|e| e.to_string())?
+                target.try_reserve_exact(*size).map_err(|e| e.to_string())?
             );
         }
         let mut hash = Sha256::new();
@@ -975,8 +983,11 @@ fn verify_files(
             if let (Some(timer), Some(start)) = (&mut timer, start) {
                 timer.hash += start.elapsed();
             }
-            if capture {
-                timed!(capture, tokenizer.extend_from_slice(&buffer[..count]));
+            if let Some((target, limit)) = &mut capture {
+                let take = count.min(*limit - target.len());
+                if take > 0 {
+                    timed!(capture, target.extend_from_slice(&buffer[..take]));
+                }
             }
         }
         if bytes != entry.bytes || format!("{:x}", hash.finalize()) != entry.sha256 {
@@ -985,12 +996,13 @@ fn verify_files(
         timed!(close, drop(file));
         #[cfg(feature = "diagnostics")]
         if let Some(timer) = timer {
-            artifacts.push(timer.finish(bytes));
+            artifacts.push(timer.finish(bytes, capture.map_or(0, |(target, _)| target.len())));
         }
     }
     Ok(VerifiedFiles {
         root,
         tokenizer,
+        inputs,
         #[cfg(feature = "diagnostics")]
         artifacts,
     })

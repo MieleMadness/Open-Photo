@@ -154,7 +154,12 @@ mod tests {
     #[ignore = "verified local Gemma bundle, generated text only"]
     fn pinned_tokenizer_matches_generic_loader() {
         let root = std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").unwrap();
-        let verified = crate::verify_files(std::path::Path::new(&root), |_| Ok(()), true).unwrap();
+        let verified = crate::verify_files(
+            std::path::Path::new(&root),
+            |_| Ok(()),
+            Some(crate::SessionOptions::new(false, 1).unwrap()),
+        )
+        .unwrap();
         let path = verified.root.join("tokenizer.json");
         assert_eq!(verified.tokenizer, std::fs::read(&path).unwrap());
         let typed = load(verified.tokenizer).unwrap();

@@ -1,10 +1,12 @@
-# Miele Photo AI Native — 0.1.21 (private/local)
+# Miele Photo AI Native — 0.1.22 (private/local)
 
 Shared Windows-native pinned EmbeddingGemma 2 CPU inference, consumed by Open Photo. Offline uses a separate, pinned opt-in adapter. Rust 1.92 is declared; local verification uses installed Rust 1.99.1, not an exact minimum-version compiler.
 
 `Session::load(root, SessionOptions::new(with_vision, intra_threads)?, environment)` verifies the complete compiled ten-file manifest before calling the host's environment factory. The host must return its retained ONNX Runtime environment; this library does not initialize a competing process-global runtime. Gemma sessions exclude environment execution providers and use ONNX Runtime's default CPU provider. Thread options are limited to 1, 2 or 4; Open Photo ships with 1. The existing Windows ORT build also contains DirectML for other app models; production Gemma sessions do not enable it.
 
 `query` validates/formats text. `image_rgb` accepts contiguous, already oriented RGB8 bytes and uses `miele-photo-ai-core` preprocessing. Both return the existing normalized 512-value space. The checked variants accept a host callback before/after expensive stages; verification also checks between bounded reads. Errors discard the pending result, and a session can be reused. Hosts still own admission, generation checks and transactional publication.
+
+Version 0.1.22 uses the verified graph bytes and just the constant prefixes for streamed CPU setup. With both encoders enabled it captures 657,660 bytes of graph definitions and 666,624 bytes of constants in addition to the tokenizer. This avoids four file opens and rereads after verification. Embeddings and projections still use the runtime's external data path. The temporary graph inputs are dropped before Ready. There is no cross-session cache. Standalone verification captures nothing. The per-file diagnostic counter `captured_bytes` covers the tokenizer, enabled graphs and constant prefixes. Run the ignored `startup_inputs_match_exact_graphs_and_prefixes` test with the verified bundle to check the bounds and rejection of changed inputs.
 
 Version 0.1.21 breaks each file's `other_us` down into host callback time (`check_us`), ancestor checks (`path_us`), opening and checking size (`open_us`), saving verified tokenizer bytes (`capture_us`) and file release (`close_us`). `max_check_us` is the longest individual callback and is included in `check_us`. Any remainder includes hashing setup and finalization, bookkeeping, scheduling and rounding. These are elapsed intervals. Only diagnostic session builds collect them.
 

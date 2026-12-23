@@ -13,7 +13,7 @@ use ort::{
     Error,
 };
 use sha2::{Digest, Sha256};
-use std::{fs::File, io::Read, path::Path};
+use std::path::Path;
 
 pub(super) const DOMAIN: &str = "org.openphoto";
 struct PinnedGraph {
@@ -41,8 +41,49 @@ const VISION: PinnedGraph = PinnedGraph {
 const BLOCK: usize = 32;
 const INVALID: &str = "Unexpected Gemma Q8 projection";
 
+// Only the original graphs and the constant prefixes are needed by our
+// rewrite. The runtime still maps embeddings and projections externally.
+#[derive(Default)]
+struct Graph {
+    bytes: Vec<u8>,
+    constants: Vec<u8>,
+}
+
+#[derive(Default)]
+pub(super) struct Inputs {
+    text: Graph,
+    vision: Graph,
+}
+
+impl Inputs {
+    pub(super) fn capture(
+        &mut self,
+        path: &str,
+        options: super::SessionOptions,
+    ) -> Option<(&mut Vec<u8>, usize)> {
+        let vision = options.with_vision && options.stream_vision_weights;
+        match path {
+            "onnx/model_quantized.onnx" if options.stream_text_weights => {
+                Some((&mut self.text.bytes, TEXT.size))
+            }
+            "onnx/model_quantized.onnx_data" if options.stream_text_weights => {
+                Some((&mut self.text.constants, packed::TEXT_LAYOUT.constant_bytes))
+            }
+            "onnx/vision_encoder_quantized.onnx" if vision => {
+                Some((&mut self.vision.bytes, VISION.size))
+            }
+            "onnx/vision_encoder_quantized.onnx_data" if vision => Some((
+                &mut self.vision.constants,
+                packed::vision_layout(false, false).constant_bytes,
+            )),
+            _ => None,
+        }
+    }
+}
+
 pub(super) fn load(
     builder: SessionBuilder,
+    inputs: &Inputs,
     folder: &Path,
     name: &str,
     unpadded: bool,
@@ -50,21 +91,16 @@ pub(super) fn load(
 ) -> Result<Session, String> {
     // The full bundle has already been verified. Check the exact bytes we use
     // again before transforming them. Keep large weights external.
-    let layout = match name {
-        "model_quantized.onnx" => packed::TEXT_LAYOUT,
-        "vision_encoder_quantized.onnx" => packed::vision_layout(unpadded, per_image_arena),
+    let (layout, input) = match name {
+        "model_quantized.onnx" => (packed::TEXT_LAYOUT, &inputs.text),
+        "vision_encoder_quantized.onnx" => (
+            packed::vision_layout(unpadded, per_image_arena),
+            &inputs.vision,
+        ),
         _ => return Err(INVALID.into()),
     };
-    let pin = layout.pin;
-    let path = folder.join(name);
-    super::ordinary(&path, true)?;
-    let mut bytes = Vec::with_capacity(pin.size);
-    File::open(path)
-        .map_err(|e| e.to_string())?
-        .take((pin.size + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    let graph = rewrite(&bytes, pin)?;
+    super::ordinary(&folder.join(name), true)?;
+    let graph = rewrite(&input.bytes, layout.pin)?;
     let ops = OperatorDomain::new(DOMAIN).map_err(|e| e.to_string())?;
     let (graph, ops) = if unpadded && name == "vision_encoder_quantized.onnx" {
         (
@@ -74,7 +110,7 @@ pub(super) fn load(
     } else {
         (graph, ops)
     };
-    let graph = layout.combine(&graph, folder)?;
+    let graph = layout.combine(&graph, folder, &input.constants)?;
     let ops = ops.add(layout).map_err(|e| e.to_string())?;
     let mut builder = builder
         .with_operators(ops)
@@ -230,6 +266,89 @@ fn decode(weights: &[u8], scales: impl Iterator<Item = f32>, zeros: &[u8], outpu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_is_limited_to_requested_streamed_graphs() {
+        use crate::SessionOptions;
+        for vision in [true, false] {
+            for text in [true, false] {
+                for stream_vision in [true, false] {
+                    let mut options = SessionOptions::new(vision, 1).unwrap();
+                    if text {
+                        options = options.with_streamed_text_weights();
+                    }
+                    if stream_vision {
+                        options = options.with_streamed_vision_weights();
+                    }
+                    let mut inputs = Inputs::default();
+                    let mut size = |path| inputs.capture(path, options).map_or(0, |(_, size)| size);
+                    assert_eq!(
+                        size("onnx/model_quantized.onnx"),
+                        if text { 495_165 } else { 0 }
+                    );
+                    assert_eq!(
+                        size("onnx/model_quantized.onnx_data"),
+                        if text { 466_944 } else { 0 }
+                    );
+                    let active = vision && stream_vision;
+                    assert_eq!(
+                        size("onnx/vision_encoder_quantized.onnx"),
+                        if active { 162_495 } else { 0 }
+                    );
+                    assert_eq!(
+                        size("onnx/vision_encoder_quantized.onnx_data"),
+                        if active { 199_680 } else { 0 }
+                    );
+                    assert_eq!(size("tokenizer.json"), 0);
+                    assert_eq!(size("onnx/not-a-model"), 0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "reads only the verified model, compares and mutates local buffers"]
+    fn startup_inputs_match_exact_graphs_and_prefixes() {
+        use std::io::Read;
+        let root = std::path::PathBuf::from(std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").unwrap());
+        let options = crate::SessionOptions::new(true, 4)
+            .unwrap()
+            .with_streamed_text_weights()
+            .with_streamed_vision_weights();
+        let mut files = crate::verify_files(&root, |_| Ok(()), Some(options)).unwrap();
+        let folder = files.root.join("onnx");
+        for (name, graph, layout) in [
+            (
+                "model_quantized.onnx",
+                &mut files.inputs.text,
+                packed::TEXT_LAYOUT,
+            ),
+            (
+                "vision_encoder_quantized.onnx",
+                &mut files.inputs.vision,
+                packed::vision_layout(false, false),
+            ),
+        ] {
+            assert_eq!(graph.bytes, std::fs::read(folder.join(name)).unwrap());
+            let mut expected = vec![0; layout.constant_bytes];
+            std::fs::File::open(folder.join(format!("{name}_data")))
+                .unwrap()
+                .read_exact(&mut expected)
+                .unwrap();
+            assert_eq!(graph.constants, expected);
+            let model = rewrite(&graph.bytes, layout.pin).unwrap();
+            layout.combine(&model, &folder, &graph.constants).unwrap();
+            graph.constants[0] ^= 1;
+            assert!(layout.combine(&model, &folder, &graph.constants).is_err());
+            graph.bytes[0] ^= 1;
+            assert!(rewrite(&graph.bytes, layout.pin).is_err());
+        }
+        let only_verify = crate::verify_files(&root, |_| Ok(()), None).unwrap();
+        assert!(only_verify.tokenizer.is_empty());
+        for graph in [only_verify.inputs.text, only_verify.inputs.vision] {
+            assert!(graph.bytes.is_empty() && graph.constants.is_empty());
+        }
+    }
 
     #[test]
     fn scales_and_zero_points_change_at_block_boundaries() {

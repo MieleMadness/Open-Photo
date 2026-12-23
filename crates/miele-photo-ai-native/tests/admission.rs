@@ -129,7 +129,10 @@ fn verification_profile_covers_each_pinned_artifact() {
             .map(counter)
             .sum::<u64>();
         assert!(timed <= counter("other_us"));
-        if file.path != "tokenizer.json" {
+        if file.path == "tokenizer.json" {
+            assert_eq!(counter("captured_bytes"), file.bytes);
+        } else {
+            assert_eq!(counter("captured_bytes"), 0);
             assert_eq!(counter("capture_us"), 0);
         }
         // EOF is also a read and starts at the length of the file.

@@ -81,6 +81,7 @@ pub(super) mod verification {
     #[derive(serde::Serialize)]
     pub(crate) struct Artifact {
         bytes: u64,
+        captured_bytes: usize,
         wall_us: u128,
         read_us: u128,
         hash_us: u128,
@@ -145,12 +146,13 @@ pub(super) mod verification {
             }
         }
 
-        pub(crate) fn finish(self, bytes: u64) -> Artifact {
+        pub(crate) fn finish(self, bytes: u64, captured_bytes: usize) -> Artifact {
             let wall_us = self.start.elapsed().as_micros();
             let read_us = self.read.as_micros();
             let hash_us = self.hash.as_micros();
             Artifact {
                 bytes,
+                captured_bytes,
                 wall_us,
                 read_us,
                 hash_us,
@@ -173,7 +175,7 @@ pub(super) mod verification {
         timer.record_read(Duration::from_nanos(800), 0);
         timer.record_read(Duration::from_nanos(1_750), 64);
         timer.record_read(Duration::from_nanos(1_750), 128);
-        let artifact = timer.finish(192);
+        let artifact = timer.finish(192, 0);
         assert_eq!(artifact.read_us, 4);
         assert_eq!(artifact.max_read_us, 1);
         assert_eq!(artifact.max_read_offset, 64);

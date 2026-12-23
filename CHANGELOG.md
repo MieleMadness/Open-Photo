@@ -1,5 +1,7 @@
 ## Unreleased — Shared AI
 
+- Reuse verified graph definitions and constant prefixes during streamed CPU model setup in private library 0.1.22. Avoid four duplicate file opens with both encoders enabled. Report captured byte counts in diagnostics.
+
 - Split diagnostic startup time in private library 0.1.21 into file checks, opening, host callbacks, tokenizer capture and closing, alongside existing read and hash measurements. Retain the original bundle checks.
 
 - Add per-file verification timings to diagnostic startup reports in private library 0.1.20. The counters distinguish read calls, hashing and other work, and identify the longest read by byte offset. Normal builds omit timing collection.
