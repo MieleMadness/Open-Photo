@@ -1,5 +1,50 @@
 # Open Photo and Offline shared AI
 
+## December 23, 2026 · Reusing completed photo recognition
+
+Offline `a48606b0a7f3151f37de7ea016128c98a9253021` uses unchanged shared engine 0.1.23 at `73e7568c46cba50aaa857bbd4430a036d2b05915`.
+
+With ten competing tasks, searching three already processed photos took 97 ms on average, down from 12.80 s. The mixed workload used 48.8% fewer CPU-seconds and finished 51.4% sooner. Its average CPU utilization rose from 17.08% to 18.00%. These savings depend on reuse. New photos still need full recognition.
+
+### What changed
+
+The optional native worker shares completed results across desktop batches, individual requests and background work on one archive. It holds at most eight 512-float vectors (16 KiB of vector data). No model, thread, indexing or ranking policy changed.
+
+Every request reads the member through the active archive and checks the full file digest. A changed file must decode and match all oriented RGB bytes and dimensions to reuse a result. The worker checks cancellation after each block of up to 4 MiB while hashing files and pixels. Neither is retained. Switching source generation, revoking the archive or unloading the idle model clears cached results.
+
+Individual requests can use spare slots and replace other individual entries. A full desktop batch stays protected. A desktop hit moves to the back of the eviction queue. In the eight-slot regression test the first batch, a batch with one replacement and two repeats required 8, 1, 7 and 0 image calculations with the earlier eviction order. The updated worker requires 8, 1, 0 and 0. The test counts calls with a substitute encoder.
+
+Dropping a single-photo ticket now signals its own active model call. A waiting query can still run after a background photo is decoded. The worker registers the image interruption handle after that query. Only completed results passing the ticket and source checks enter the cache.
+
+### Loaded worker comparison
+
+The generated test `worker::batch_tests::mixed_photo_reuse` searches one photo, processes a second in the background and a third individually, searches all three in a different order, then requests the first individually. The test uses the native worker API. The installed interface does not automatically perform this sequence. The final test also rejects a mismatched ZIP name and index after the timed sequence.
+
+A used the prior worker at `9825e1191f0374548b1600f0805b8a085a34a391` with the timing fixture added. B used the final worker. Each start used the same Windows PC with 12 logical processors, the verified CPU model and generated desktop reference. Each competing task repeatedly hashed a 1 MiB buffer, starting before the worker. The order was A10, A8, A10, B10, B8, B10 with development and screening between builds. Ten-task results average two starts per version and eight-task results cover one each. All reference differences were within 1.2 × 10⁻⁷.
+
+| Measurement | 8 tasks A | 8 tasks B | 10 tasks A | 10 tasks B |
+| --- | ---: | ---: | ---: | ---: |
+| Overlapping search (s) | 10.845 | 0.098 | 12.798 | 0.097 |
+| CPU time for that search (s) | 32.969 | 0.156 | 34.461 | 0.195 |
+| CPU use during that search | 25.33% | 13.25% | 22.45% | 16.78% |
+| Whole sequence (s) | 39.51 | 18.88 | 52.45 | 25.47 |
+| Whole sequence CPU (s) | 104.45 | 53.83 | 107.46 | 55.00 |
+| Whole sequence CPU use | 22.03% | 23.76% | 17.08% | 18.00% |
+| Peak working set (MiB) | 593.59 | 588.98 | 592.71 | 588.99 |
+| Private commit after requests (MiB) | 115.29 | 109.52 | 113.89 | 112.05 |
+
+The worker runs the image model three times instead of six. It still computes the new query. Percentages average process CPU time divided by elapsed time and 12 logical processors per start. Windows CPU counters advance in discrete steps, so percentages over very short searches are approximate.
+
+### Distinct images and verification
+
+A separate ten-task screen used one generated 60 × 80 input across nine sessions. The three-group vision graph averaged 6.70 s and 16.84 CPU-seconds. The pinned nine-group variant with the CPU arena still off took 6.44 s and 17.68 CPU-seconds. Disabling vision memory patterns took 5.97 s and 16.86 CPU-seconds. Both alternatives increased active CPU utilization. The worker kept the original layout and allocation settings.
+
+The final ten-task desktop suite searched eight new generated photos in 49.36 s, including 46.84 s of recognition at 25.95% CPU. Peak working set was 589.65 MiB. Sampled private commit peaked at 333.96 MiB and measured 21.30 MiB five seconds after release. Four archive interruptions, an active inference interruption, switching archives, seven consecutive restarts and all eight reference searches passed. Graph stops took at most 89.69 ms and replacement vision started within 536.05 ms. Separate background and individual photo stops interrupted active recognition within 7.65 and 10.95 ms, respectively. Neither cached a partial result.
+
+Passed 27 ordinary adapter tests, 19 shared library tests, formatting, warnings-denied Clippy and the unbundled release launcher build. The pre-change and final release test executables had SHA-256 `96975C2EB7B49547DD9FCE7DD4D18991471F8A2BE3308125FE88E4C6B71A7B02` and `D5CF0E25E83CF2A833025FCAD1903AE72B2D3ECF7A5D96FCD082F0C015D110E8` respectively. Use the generated desktop batch, `OFFLINE_TEST_GEMMA` and `OP_VARIETY_DIR`. Run the release adapter tests `worker::batch_tests::mixed_photo_reuse` and `worker::batch_tests::cancellation_tests::stop_single_and_background_images` individually with `--ignored --exact --test-threads=1 --nocapture` and external competing tasks.
+
+The ten-task desktop dispatcher matched all eight rankings and displayed scores. The accelerated idle test released and reopened the same archive with fresh recognition. Additional hardware and installed acceptance remain open.
+
 ## December 23, 2026 · CPU use during active image recognition
 
 Offline `9825e1191f0374548b1600f0805b8a085a34a391` uses shared engine 0.1.23 at `73e7568c46cba50aaa857bbd4430a036d2b05915`.

@@ -1,5 +1,11 @@
 # Open Photo numbered development checklist
 
+## December 23, 2026 · Reusing completed photo recognition
+
+Offline `a48606b0a7f3151f37de7ea016128c98a9253021` uses unchanged shared engine 0.1.23 at `73e7568c46cba50aaa857bbd4430a036d2b05915`.
+
+With ten competing tasks, searching three already processed photos took 97 ms on average, down from 12.80 s. The mixed workload used 48.8% fewer CPU-seconds and finished 51.4% sooner. Its average CPU utilization rose from 17.08% to 18.00%. These savings depend on reuse. New photos still need full recognition. See the [comparison and cancellation checks](SHARED_AI_WITH_OFFLINE.md).
+
 ## December 23, 2026 · CPU use during active image recognition
 
 Offline `9825e1191f0374548b1600f0805b8a085a34a391` uses shared engine 0.1.23 at `73e7568c46cba50aaa857bbd4430a036d2b05915`.
