@@ -1,5 +1,11 @@
 # Open Photo numbered development checklist
 
+## December 23, 2026 · Less waiting in CPU matrix multiplication and attention
+
+Offline `8152f4384dd4c81239bab3eac5098c7f6055251e` pins private library 0.1.23 at `73e7568c46cba50aaa857bbd4430a036d2b05915`. Run the desktop checks from Offline using `docs/NATIVE_PHOTO_ADAPTER.md`.
+
+The optional Windows desktop worker temporarily raises the priority of its three existing vision helpers during explicit recognition. In two starts per build with ten competing tasks, eight photos took 54.03 s to search, down from 62.71 s. With eight tasks the mean fell from 48.70 to 46.61 s. Both comparisons used less total CPU time, with slightly higher utilization while active. Peak working set stayed near 590 MiB. These results cover one Windows PC.
+
 ## December 23, 2026 · Per-image recognition under CPU contention
 
 Offline `722852fccf41420d4504eaea20274eef700fc147` continues to use shared library 0.1.22 at `d037c73129a327f41a9ae8535ef97a340753c7a4`. This Open Photo revision adds an opt-in synthetic operator profile under `tests/vision.rs`. Reproduce the desktop checks from Offline using `docs/NATIVE_PHOTO_ADAPTER.md`.
