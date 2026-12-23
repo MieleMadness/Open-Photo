@@ -14,3 +14,20 @@ it("supports keyboard tab navigation and linked panels",()=>{
   const canvas=screen.getByRole("tab",{name:"Canvas & export"});expect(document.activeElement).toBe(canvas);expect(canvas.getAttribute("aria-selected")).toBe("true");
   expect(screen.getByRole("tabpanel").id).toBe(canvas.getAttribute("aria-controls"));fireEvent.keyDown(canvas,{key:"Home"});expect(document.activeElement).toBe(clip);
 });
+
+it("includes the titles task in keyboard navigation and preserves its draft",()=>{
+  function Tasks(){
+    const [tab,onTab]=useState<InspectorTab>("clip");
+    return <EditorInspector open tab={tab} onTab={onTab} onClose={()=>{}} clip="Clip" canvas="Canvas" titles={<input aria-label="Pending caption"/>}/>;
+  }
+  render(<Tasks/>);
+  fireEvent.keyDown(screen.getByRole("tab",{name:"Clip"}),{key:"ArrowRight"});
+  const titles=screen.getByRole("tab",{name:"Titles"});
+  expect(document.activeElement).toBe(titles);
+  const draft=screen.getByLabelText("Pending caption");
+  fireEvent.change(draft,{target:{value:"Sunset"}});
+  fireEvent.keyDown(titles,{key:"End"});
+  expect(document.activeElement).toBe(screen.getByRole("tab",{name:"Canvas & export"}));
+  fireEvent.click(titles);
+  expect(screen.getByDisplayValue("Sunset")).toBe(draft);
+});

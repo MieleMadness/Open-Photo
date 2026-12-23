@@ -1,3 +1,5 @@
+import {clockTime} from "./videoTime";
+import * as geometry from "./timelineGeometry";
 import {StrictMode} from "react";
 import {videoInfo} from "./sequenceMedia";
 import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
@@ -106,7 +108,24 @@ it("previews a joined sequence on one stage and connects playback to the project
   const fallback=vi.mocked(invoke).getMockImplementation()!,loaded=value();loaded.project.clips.push({...structuredClone(loaded.project.clips[0]),id:"second"});
   vi.mocked(invoke).mockImplementation(async(command,args)=>command==="start_workspace_video_preview"?"joined-preview":command==="video_preview_status"?{state:"complete",result:{source:"joined.mp4",warnings:[]}}:fallback(command,args));
   const ui=editor(loaded);await screen.findByDisplayValue("My edit");fireEvent.click(screen.getByText("Preview project edits"));const video=await screen.findByLabelText("Edited project preview") as HTMLVideoElement;
+  const priority=()=>vi.mocked(invoke).mock.calls.filter(([name])=>name==="video_playback_priority").length;
+  expect(video.preload).toBe("metadata");
+  const before=priority();
+  fireEvent.loadStart(video);
+  expect(priority()).toBe(before+1);
+  const seek=vi.spyOn(video,"currentTime","set");
+  fireEvent.loadedMetadata(video);
+  expect(seek).not.toHaveBeenCalled();
   expect(ui.container.querySelectorAll("video")).toHaveLength(1);fireEvent.change(screen.getByLabelText("Project playhead"),{target:{value:"0.5"}});expect(video.currentTime).toBe(0.5);
+  // Only playhead consumers should update. A tick used to rebuild the
+  // ruler, clip controls and every poster even for a large media bin.
+  const ticks=vi.spyOn(geometry,"timelineTicks");
+  for(const seconds of [0.1,0.2,0.4,0.6]){
+    video.currentTime=seconds;fireEvent.timeUpdate(video);
+    expect(screen.getByLabelText("Project playhead time").textContent).toBe(clockTime(seconds));
+  }
+  expect(ticks).not.toHaveBeenCalled();
+  ticks.mockRestore();
   video.currentTime=0.75;fireEvent.timeUpdate(video);expect((screen.getByLabelText("Project playhead") as HTMLInputElement).value).toBe("0.75");
   fireEvent.click(screen.getByText("Show original source"));expect(screen.queryByLabelText("Edited project preview")).toBeNull();await waitFor(()=>expect(video.getAttribute("src")).toBeNull());expect(invoke).toHaveBeenCalledWith("cancel_video_preview",{id:"joined-preview"});
 });
@@ -149,4 +168,38 @@ it("keeps proposal rendering gated and preserves unsupported records on load fai
   const loaded=crossfadeValue(),fallback=vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation(async(command,args)=>{if(command==="workspace_transition_capabilities")return {rendering:false,reason:"Crossfade playback is unavailable in this build."};if(command==="edit_workspace_video_transitions")return {...proposalState(loaded),record:{schema_version:99}};return fallback(command,args);});
   editor(loaded);await screen.findByText(/Unsupported or inconsistent transition draft/);expect(screen.queryByRole("button",{name:"Preview crossfades"})).toBeNull();expect(vi.mocked(invoke).mock.calls.filter(([command,args])=>command==="edit_workspace_video_transitions"&&(args as {action:{type:string}}).action.type!=="load")).toHaveLength(0);
+});
+
+it("waits for the Project menu before listing legacy and saved edits",async()=>{
+  render(<StrictMode><VideoSequences roots={["/library"]} workspaceId="workspace" initial={value()}/></StrictMode>);
+  await screen.findByDisplayValue("My edit");
+  await act(async()=>{});
+  const calls=()=>vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==="workspace_video_projects");
+  expect(calls()).toHaveLength(0);
+  const menu=screen.getByText("Project");
+  fireEvent.click(menu);
+  await screen.findByLabelText("Saved editing projects");
+  fireEvent.click(menu);fireEvent.click(menu);
+  await act(async()=>{});
+  expect(calls()).toHaveLength(1);
+});
+
+it("can retry a failed saved-project lookup without losing the edit or its migration warnings",async()=>{
+  const fallback=vi.mocked(invoke).getMockImplementation()!;
+  let attempts=0;
+  vi.mocked(invoke).mockImplementation(async(cmd,args)=>{
+    if(cmd!=="workspace_video_projects")return fallback(cmd,args);
+    if(++attempts===1)throw Error("Unavailable library");
+    return {projects:[{id:"b",title:"Second edit"}],warnings:["Legacy source unavailable"]};
+  });
+  editor(value());
+  await screen.findByDisplayValue("My edit");
+  fireEvent.click(screen.getByText("Project"));
+  await screen.findByText(/Unavailable library/);
+  fireEvent.click(screen.getByText("Switch or create project"));
+  fireEvent.click(await screen.findByText("Retry saved projects"));
+  await screen.findByText("Legacy source unavailable");
+  expect(screen.getByText("Second edit")).toBeTruthy();
+  expect(screen.getByDisplayValue("My edit")).toBeTruthy();
+  expect(attempts).toBe(2);
 });

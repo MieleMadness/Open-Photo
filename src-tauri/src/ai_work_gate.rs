@@ -4,10 +4,11 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         Arc, OnceLock,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
+const PLAYBACK_GRACE: Duration = Duration::from_millis(1500);
 const POLL: Duration = Duration::from_millis(25);
 
 #[derive(Default)]
@@ -15,7 +16,37 @@ struct Gate {
     mutex: Arc<Mutex<()>>,
     retained: Arc<Mutex<()>>,
     waiting: AtomicUsize,
+    media: AtomicUsize,
+    playback_until: std::sync::Mutex<Option<Instant>>,
 }
+/// A media operation never waits for the AI mutex. Background work checks
+/// this signal between items. Explicit foreground searches remain eligible.
+#[must_use]
+pub(crate) struct MediaPriority(Arc<Gate>);
+impl Drop for MediaPriority {
+    fn drop(&mut self) {
+        self.0.media.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+pub(crate) fn media_priority() -> MediaPriority {
+    global().prioritize_media()
+}
+pub(crate) fn media_active() -> bool {
+    global().media_active_at(Instant::now())
+}
+
+/// A short, self-expiring head start for the decoder. A closed window or
+/// abandoned seek must never strand background indexing behind an open lease.
+#[tauri::command]
+pub fn video_playback_priority() {
+    global().prioritize_playback(Instant::now());
+}
+/// Only at background inference boundaries, never inside a transaction.
+/// A foreground search must not wait for the decoder's grace period.
+pub(crate) fn playback_checkpoint(cancelled: impl Fn() -> bool) {
+    global().playback_checkpoint(cancelled);
+}
+
 struct Waiting(Arc<Gate>);
 impl Drop for Waiting {
     fn drop(&mut self) {
@@ -46,6 +77,39 @@ async fn lock_cancelled(
     }
 }
 impl Gate {
+    fn prioritize_media(self: &Arc<Self>) -> MediaPriority {
+        self.media.fetch_add(1, Ordering::SeqCst);
+        MediaPriority(self.clone())
+    }
+    fn prioritize_playback(&self, now: Instant) {
+        if let Ok(mut until) = self.playback_until.lock() {
+            let next = now + PLAYBACK_GRACE;
+            *until = Some(until.map_or(next, |current| current.max(next)));
+        }
+    }
+    fn media_active_at(&self, now: Instant) -> bool {
+        self.media.load(Ordering::SeqCst) != 0
+            || self
+                .playback_until
+                .lock()
+                .is_ok_and(|until| until.is_some_and(|deadline| now < deadline))
+    }
+    fn playback_checkpoint(&self, cancelled: impl Fn() -> bool) {
+        // Snapshot the deadline. Repeated seeks cannot extend this wait, and
+        // the deadline mutex is always released before checking cancellation.
+        let Some(until) = self.playback_until.lock().ok().and_then(|guard| *guard) else {
+            return;
+        };
+        while let Some(remaining) = until.checked_duration_since(Instant::now()) {
+            if self.waiting.load(Ordering::SeqCst) != 0 || cancelled() {
+                break;
+            }
+            std::thread::sleep(POLL.min(remaining));
+        }
+    }
+    fn can_start_background(&self) -> bool {
+        self.waiting.load(Ordering::SeqCst) == 0 && !self.media_active_at(Instant::now())
+    }
     /// Acquire before inference admission, and retain until every owned model drops.
     /// Foreground work never waits on this slot: one retained group may coexist
     /// with the single foreground group protected by `mutex`.
@@ -108,13 +172,13 @@ impl Gate {
             if cancelled() {
                 return None;
             }
-            if self.waiting.load(Ordering::SeqCst) == 0 {
+            if self.can_start_background() {
                 if let Ok(permit) = self.mutex.clone().try_lock_owned() {
                     if cancelled() {
                         return None;
                     }
                     // A search may have registered between the first check and acquisition.
-                    if self.waiting.load(Ordering::SeqCst) == 0 {
+                    if self.can_start_background() {
                         return Some(permit);
                     }
                 }
@@ -130,8 +194,81 @@ pub(crate) async fn foreground(
 ) -> Option<(OwnedMutexGuard<()>, OwnedMutexGuard<()>)> {
     global().admitted(scope, cancelled).await
 }
-pub(crate) fn background(cancelled: impl Fn() -> bool) -> Option<OwnedMutexGuard<()>> {
-    global().background(cancelled)
+/// A blocking worker can already be processing a large photo when playback
+/// starts. Let the decoder preempt that CPU work between admission checks.
+#[must_use]
+pub(crate) struct BackgroundPermit {
+    #[cfg(windows)]
+    _priority: scheduling::BackgroundPriority,
+    _slot: OwnedMutexGuard<()>,
+}
+pub(crate) fn background(cancelled: impl Fn() -> bool) -> Option<BackgroundPermit> {
+    let slot = global().background(cancelled)?;
+    Some(BackgroundPermit {
+        #[cfg(windows)]
+        _priority: scheduling::BackgroundPriority::enter(),
+        _slot: slot,
+    })
+}
+
+#[cfg(windows)]
+mod scheduling {
+    use std::{marker::PhantomData, rc::Rc};
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, GetThreadPriority, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+        THREAD_PRIORITY_NORMAL,
+    };
+
+    // Worker threads can be reused. Never carry this guard across threads.
+    pub(super) struct BackgroundPriority {
+        changed: bool,
+        _same_thread: PhantomData<Rc<()>>,
+    }
+
+    fn priority() -> i32 {
+        // SAFETY: the pseudo-handle always refers to the calling thread.
+        unsafe { GetThreadPriority(GetCurrentThread()) }
+    }
+    fn set_priority(value: i32) -> bool {
+        // SAFETY: only this thread is changed, using a standard priority level.
+        unsafe { SetThreadPriority(GetCurrentThread(), value) != 0 }
+    }
+    impl BackgroundPriority {
+        pub(super) fn enter() -> Self {
+            // Respect non-default priorities and leave admission unaffected
+            // when Windows cannot report or adjust the scheduling level.
+            let changed =
+                priority() == THREAD_PRIORITY_NORMAL && set_priority(THREAD_PRIORITY_BELOW_NORMAL);
+            Self {
+                changed,
+                _same_thread: PhantomData,
+            }
+        }
+    }
+    impl Drop for BackgroundPriority {
+        fn drop(&mut self) {
+            if self.changed && priority() == THREAD_PRIORITY_BELOW_NORMAL {
+                set_priority(THREAD_PRIORITY_NORMAL);
+            }
+        }
+    }
+
+    #[test]
+    fn background_priority_is_thread_local_and_restores_after_nested_work() {
+        let before = priority();
+        std::thread::spawn(|| {
+            assert_eq!(priority(), THREAD_PRIORITY_NORMAL);
+            let outer = BackgroundPriority::enter();
+            assert_eq!(priority(), THREAD_PRIORITY_BELOW_NORMAL);
+            drop(BackgroundPriority::enter());
+            assert_eq!(priority(), THREAD_PRIORITY_BELOW_NORMAL);
+            drop(outer);
+            assert_eq!(priority(), THREAD_PRIORITY_NORMAL);
+        })
+        .join()
+        .unwrap();
+        assert_eq!(priority(), before);
+    }
 }
 /// Blocking-worker only. Declare before model owners; never call while holding
 /// an inference permit or database transaction. Drop models before this guard.

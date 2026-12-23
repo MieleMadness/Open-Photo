@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useState} from "react";
+import {useCallback,useEffect,useMemo,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {flushSettings} from "./userData";
 import {mediaIdentity,parseSearch,rankSearch,projectLiveEvidence,type SearchEvidence,type SearchMedia} from "./unifiedSearch";
@@ -10,7 +10,7 @@ export function useUnifiedSearch({photos,root,workspace,query,tags,ratings,aiEna
   const [pending,setPending]=useState(false);
   const [completed,setCompleted]=useState<{context:string;photos:SearchMedia[]|undefined;query:string;evidence:SearchEvidence[];warnings:string[];refresh:number;indexing:boolean}|null>(null);
   useEffect(()=>{
-    if(!photos||parsed.error||!query.trim()){setPending(false);return;}
+    if(!photos||parsed.error||!query.trim()){setPending(false);if(!query.trim())setCompleted(null);return;}
     setPending(true);
     let active=true;const requestId=crypto.randomUUID();
     const finish=(evidence:SearchEvidence[],warnings:string[])=>{if(active){setCompleted({context,photos,query,evidence:projectLiveEvidence(photos,root,livePairs,evidence),warnings,refresh,indexing});setPending(false);}};
@@ -27,8 +27,9 @@ export function useUnifiedSearch({photos,root,workspace,query,tags,ratings,aiEna
   },[query,context,photos,desktop,workspace,aiEnabled,indexing,refresh,parsed,submitted,device,livePairs,root]);
   const current=completed?.context===context&&completed.photos===photos?completed:null;
   const displayQuery=query.trim()?current?.query||"":"",displayParsed=useMemo(()=>parseSearch(displayQuery),[displayQuery]);
-  const results=useMemo(()=>rankSearch(photos||[],root,displayParsed,tags,ratings,current?.evidence||[]),[photos,root,displayParsed,tags,ratings,current]);
+  const results=useMemo(()=>displayQuery?rankSearch(photos||[],root,displayParsed,tags,ratings,current?.evidence||[]):[],[photos,root,displayQuery,displayParsed,tags,ratings,current]);
   const byId=useMemo(()=>new Map(results.map(result=>[result.media_id,result])),[results]);
+  const match=useCallback((photo:SearchMedia)=>byId.get(mediaIdentity(photo.libraryRoot||root,photo.path)),[byId,root]);
   const busy=!!query.trim()&&!parsed.error&&!!photos&&(pending||!current||current.query!==query||current.refresh!==refresh||current.indexing!==indexing);
-  return {parsed,results,active:!!query.trim(),busy,warnings:current?.warnings||[],match:(photo:SearchMedia)=>byId.get(mediaIdentity(photo.libraryRoot||root,photo.path)),submit:()=>setSubmitted(previous=>({query,context,nonce:(previous?.nonce||0)+1}))};
+  return {parsed,results,active:!!query.trim(),showingMatches:!!displayQuery,busy,warnings:current?.warnings||[],match,submit:()=>setSubmitted(previous=>({query,context,nonce:(previous?.nonce||0)+1}))};
 }

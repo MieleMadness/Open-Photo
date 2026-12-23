@@ -1,6 +1,66 @@
+## Editing photos and videos · local preview
+
+During steady 4K editing, Open Photo watches for repeated frame loss. When three loss bursts are evenly spaced, the editor can request a short break between AI tasks before the next expected interruption.
+
+In a project preview the playhead, time display and editing controls update without rebuilding the media bin and timeline clips on each playback tick.
+
+When you open, seek or resume a video, background face recognition, text recognition and video indexing can briefly yield to playback. On Windows the app also runs background video frame extraction at lower priority.
+
+For 4K playback, Open Photo briefly gives the decoder priority when less than one second of video is buffered at the current playback speed. Background indexing can continue between recovery requests.
+
+Opening a video from the library resumes the most recently updated single-source project for the same file contents in that workspace. The editor checks for older drafts on open and loads the project list when you open **Project**.
+
+When you edit a video directly from the library, open **Project** to load your saved projects. You can retry that list without leaving the current edit. Opening Edits without a project still shows the project chooser immediately.
+
+During 4K playback, the editor keeps cached thumbnails visible and waits until you pause to generate new ones. Background photo and video indexing can yield between AI processing steps during startup, seeks and playback recovery. Windows uses streaming SHA-256 to verify the full source before reusing edits.
+
+Opening a library video in the editor reuses its thumbnail when the verified file and content match. The preview can appear while playback loads. Background AI keeps working while you edit, and progress totals refresh when you return to the library.
+
+When you choose Edit on a video, the Windows editor can verify the source in a single read. During playback, cached filmstrip frames and media posters stay visible. Pause the video to let missing timeline frames fill in. Search remains available while the editor opens.
+
+When you open a video, Open Photo pauses queued library thumbnails and releases the hover preview. Filmstrip thumbnails still load. On players that report dropped frames, a burst can briefly delay the next background AI task. You can keep searching.
+
+Video opens on a rectangular playback surface with native controls. The viewer dims the library without blurring it while a video opens. During long AI tasks, the dashboard can reuse unchanged counts and still show when playback takes priority.
+
+Opening, resuming or seeking through video briefly gives playback priority over new AI indexing work. Hovering over a library video starts motion after a short pause. When available, the viewer reuses the matching library thumbnail while the first frame loads. Search keeps the last view visible while it updates. Select matching becomes available when results are ready.
+
+Long videos can use a smaller, lower-bitrate compatibility preview to fit the local cache. Export quality stays the same. During photo or video preview generation and export, background indexing finishes its current item and waits before starting more work. It resumes automatically.
+
+Brightness, contrast and hue can show an approximate quick preview while dragging. Release the slider to refine it. Save waits for the full native preview. Video project playback streams the original directly. Use Compatibility view for media the player cannot decode.
+
+Open a supported photo to adjust light and color, crop, rotate or change export size. Click a changed value to reset that control. Use Ctrl+Z and Ctrl+Y inside the photo editor to undo and redo. Show original compares the preview. Save edited copy writes a new file. Unsaved adjustments last only for the current photo.
+
+In Edits, select a clip for rotation, sound and crop tools. Use Titles to insert timed text or a bottom caption. Enter applies the text and Esc cancels typing. Preview project edits renders these changes. Captions use the existing title overlays and are burned into the rendered video.
+
+Focus a rating star and press 1–5 to rate or 0 to clear. For selected library items, type comma-separated tags. Remove unwanted tags from the preview and press Enter in the tag field to review the XMP action.
+
 ## Development roadmap
 
 See the [numbered roadmap](docs/ROADMAP_EXECUTION_CHECKLIST.md) for milestone progress and the [project execution pipeline](docs/PROJECT_EXECUTION_PIPELINE.md) for the bug queue, dependencies, acceptance criteria, and agent handoffs.
+
+## Indexed People and OCR search
+
+When the same photo needs reindexing, Open Photo keeps reviewed names across small CPU and Automatic differences. The match must be unique and use the same source and embedding model. For group photos, Open Photo checks the position and facial landmarks as well as the overall change in the face vector. A distant group may still need **Rescan for faces**. If a later scan misses a named face on an unchanged photo, Open Photo can keep the saved face and name when the embedding model is unchanged, the new results do not conflict and the photo has room within the 100-face limit. This cannot restore records already lost. [Windows provider checks](docs/WINDOWS_PROVIDER_CHECKS.md)
+
+Native matching follows the search field’s Unicode normalization and preserves stored names and OCR spelling in the results. Indexed search can cancel during folder exclusion setup, and each scope normalizes the saved exclusions once.
+
+## Word spacing on photographed signs
+
+Open Photo can separate words that were previously joined, such as “GARAGE BATH”. The recognizer checks for a repeated space signal between letters in the same pass. Older OCR entries need reindexing before they appear in search again. Original photos stay unchanged.
+
+## Wider OCR recognition for long lines
+
+Long text lines can use a wider input to the pinned OCR recognizer. Ordinary crops keep the 320-pixel input. Longer crops can use up to 960 pixels, which reduces horizontal compression without making a second recognition call. Older OCR results become eligible for reindexing. [Quality evidence](docs/AI_QUALITY_0_56_166.md)
+
+## People face recovery
+
+People runs a second detector pass when a face box has low confidence. Confirmed faces retain their original crop geometry, and the pass can add distinct faces missed at the first resolution. Older People cache entries become eligible for reindexing. [Quality evidence](docs/AI_FACE_RESOLUTION_PROBE.md)
+
+In the photo viewer, choose **Rescan for faces** under **Local AI** after People has indexed the photo. Open Photo can look for distant faces even if it already found some people. The scan can take several seconds. It keeps existing faces and names, and shows new detections in People suggestions.
+
+## People and AI report freshness
+
+People totals require the visible source version to match the face cache ledger. AI failure pages and their totals share the queue’s current-source rule, including Sync failures for sources without a verified version. Failed jobs are retained.
 
 ## Wider OCR crops in local 0.56.166
 
@@ -28,7 +88,7 @@ Native Semantic, OCR and People batch callers can reserve a job ID and cancel qu
 
 ## Explicit AI compute policy — local 0.56.160
 
-OCR and People now request one ORT-managed intra-op thread with sequential graph execution, matching Gemma's conservative shipping CPU setting. Automatic mode retains DirectML first and CPU fallback. This may trade CPU throughput for a smaller compute pool; it does not cap whole-process CPU use. See [scope and verification](docs/AI_COMPUTE_POLICY_0_56_160.md).
+OCR and People now request one ORT-managed intra-op thread with sequential graph execution, matching Gemma's conservative shipping CPU setting. Automatic mode tries DirectML first. If a verified People or OCR model fails to initialize, the app checks for cancellation and retries that model once on CPU. Explicit CPU mode skips DirectML. Gemma search uses the CPU under both settings. The shared engine builds the tokenizer from the verified bytes. It reads each BPE merge as a pair and releases the JSON before building the lookup tables. Hosts using streamed CPU weights reuse the verified graph bytes and small constants during setup. Each graph still shares one external projection range. An optional host can manage the four-thread CPU vision pool separately from the text pool. Open Photo keeps the single-thread configuration. The decoder expands each matrix when its input is ready. Diagnostic builds report how long each model file takes to check, open, read, hash and close. They also time host callbacks and report how many bytes were saved for setup. These counters contain no local paths. A separate [Windows vision comparison](crates/miele-photo-ai-native/README.md) measures DirectML on generated inputs and limits the number of image patches scored at once to reduce temporary GPU memory. It also checks that large intermediate image calculations stay on the GPU. AI diagnostics describe the selected policy. [Windows provider checks](docs/WINDOWS_PROVIDER_CHECKS.md) record actual execution for controlled runs. The smaller compute pool may reduce throughput and does not cap whole-process CPU use. See [scope and verification](docs/AI_COMPUTE_POLICY_0_56_160.md).
 
 ## Retained AI model-group bound — local 0.56.159
 
@@ -81,6 +141,10 @@ Workspace semantic search now checks cancellation/request replacement during pin
 ## Background Gemma cancellation checkpoints — local 0.56.147
 
 Background photo indexing now passes its generation fence into shared Gemma loading and image inference. Pause/exclusion/configuration changes can stop verification or skip later graph stages; active ONNX calls and source decoding remain non-preemptive. The existing final database commit fence remains in place. See [scope and verification](docs/GEMMA_GENERATION_CHECKPOINTS_0_56_147.md).
+
+## Shared CPU photo search
+
+The private native library lets a host skip unused image padding and use a smaller CPU pool for text processing. It keeps the same image resolution and embedding dimensions. The optional Offline adapter decodes compressed weights on demand for text and CPU vision. Its unpadded CPU path uses three groups of feed-forward rows, or nine smaller groups with per-image buffer reuse. The shared library can prepare both CPU graphs and the tokenizer together for eligible foreground searches after bundle verification. For four-thread CPU vision the host can also reuse temporary memory within one photo and release unused buffers after the call. The private library also supports testing larger work blocks in four-thread CPU vision. Open Photo keeps its existing inference defaults.
 
 ## Shared native photo-AI backend — local 0.56.146
 
@@ -873,7 +937,7 @@ After photos have current embeddings:
 1. Open an indexed photo.
 2. Choose **Find AI-similar photos**.
 3. Open-Photo compares local 512-value embeddings with cosine similarity.
-4. Results are ranked locally.
+4. Results are ranked locally. Changing photos or closing the viewer clears the matches and indexing messages.
 
 This is different from the non-AI dHash similar-photo tool.
 

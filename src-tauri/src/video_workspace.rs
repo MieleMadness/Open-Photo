@@ -54,6 +54,14 @@ pub struct ProjectList {
     warnings: Vec<String>,
 }
 
+// Keep the SQL identical for index construction and lookup. Invalid documents
+// remain available for recovery without blocking unrelated source opens.
+// Versions 2 and 3 share the assets array. Version 1 used a single asset.
+const SINGLE_SOURCE_HASH: &str = "CASE WHEN json_valid(data) THEN
+    CASE WHEN json_extract(data,'$.schema_version')=1 THEN json_extract(data,'$.asset.sha256')
+         WHEN json_array_length(data,'$.assets')=1 THEN json_extract(data,'$.assets[0].sha256')
+    END END";
+
 fn initialize(db: &Connection) -> Result<(), String> {
     video_sequence::initialize(db)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS workspace_video_projects(workspace TEXT NOT NULL,id TEXT NOT NULL,title TEXT NOT NULL,revision INTEGER NOT NULL,data TEXT NOT NULL,bindings TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(workspace,id));
@@ -62,7 +70,12 @@ fn initialize(db: &Connection) -> Result<(), String> {
       CREATE TRIGGER IF NOT EXISTS workspace_video_backup BEFORE UPDATE ON workspace_video_projects BEGIN
         INSERT INTO workspace_video_history(workspace,project_id,revision,data,bindings,saved_at) VALUES(old.workspace,old.id,old.revision,old.data,old.bindings,old.updated);
         DELETE FROM workspace_video_history WHERE workspace=old.workspace AND project_id=old.id AND id NOT IN (SELECT id FROM workspace_video_history WHERE workspace=old.workspace AND project_id=old.id ORDER BY id DESC LIMIT 20);
-      END;").map_err(|e| e.to_string())
+      END;").map_err(|e| e.to_string())?;
+    db.execute_batch(&format!(
+        "CREATE INDEX IF NOT EXISTS workspace_video_single_source
+         ON workspace_video_projects(workspace, {SINGLE_SOURCE_HASH}, updated)"
+    ))
+    .map_err(|e| e.to_string())
 }
 fn database() -> Result<Connection, String> {
     let db = video_project::database()?;
@@ -132,16 +145,25 @@ pub(crate) fn source(
     bindings: &Bindings,
     asset: &crate::sequence_media::Asset,
 ) -> Result<(PathBuf, PathBuf), String> {
+    source_for_open(roots, bindings, asset, None)
+}
+fn source_for_open(
+    roots: &[String],
+    bindings: &Bindings,
+    asset: &crate::sequence_media::Asset,
+    opening: Option<&video_project::OpeningVideo>,
+) -> Result<(PathBuf, PathBuf), String> {
     let root = registered_root(
         roots,
         bindings
             .get(&asset.id)
             .ok_or("Relink this project's original video")?,
     )?;
-    let file = crate::sequence_media::source(
+    let file = crate::sequence_media::source_with_open_video(
         root.to_str().ok_or("Unsupported folder path")?,
         asset,
         || false,
+        opening,
     )?;
     Ok((root, file))
 }
@@ -167,12 +189,19 @@ fn standalone_audio_source(
     Ok((root, path))
 }
 fn loaded(roots: &[String], record: Record) -> Loaded {
+    loaded_with_video(roots, record, None)
+}
+fn loaded_with_video(
+    roots: &[String],
+    record: Record,
+    opening: Option<&video_project::OpeningVideo>,
+) -> Loaded {
     let sources = record
         .project
         .assets
         .iter()
         .map(
-            |asset| match source(roots, &record.project, &record.bindings, asset) {
+            |asset| match source_for_open(roots, &record.bindings, asset, opening) {
                 Ok((root, path)) => Source {
                     asset_id: asset.id.clone(),
                     root: Some(root.to_string_lossy().into_owned()),
@@ -281,29 +310,46 @@ fn new_record() -> Record {
         bindings: Bindings::new(),
     }
 }
+fn matching_project(
+    db: &Connection,
+    workspace: &str,
+    asset: &crate::sequence_media::Asset,
+) -> Result<Option<Record>, String> {
+    let mut query = db
+        .prepare(&format!(
+            "SELECT id FROM workspace_video_projects
+             WHERE workspace=?1 AND {SINGLE_SOURCE_HASH}=?2
+             ORDER BY updated DESC,rowid DESC"
+        ))
+        .map_err(|e| e.to_string())?;
+    let ids = query
+        .query_map(params![workspace, asset.sha256], |row| row.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
+    for id in ids {
+        // The index only narrows the candidates. Always parse and validate the
+        // stored project, then compare both identity fields before relinking.
+        let record = read(db, workspace, &id.map_err(|e| e.to_string())?)?;
+        if let [saved] = record.project.assets.as_slice() {
+            if saved.sha256 == asset.sha256 && saved.bytes == asset.bytes {
+                return Ok(Some(record));
+            }
+        }
+    }
+    Ok(None)
+}
+
 fn open_source(
     db: &Connection,
     engine: &Path,
     workspace: &str,
     roots: &[String],
     path: &str,
-) -> Result<Record, String> {
+) -> Result<(Record, Option<video_project::OpeningVideo>), String> {
     let mut fresh = new_record();
-    add_files(engine, roots, &mut fresh, &[path.into()])?;
+    let opening = add_media(engine, roots, &mut fresh, &[path.into()], true)?;
     let asset = &fresh.project.assets[0];
-    let mut q=db.prepare("SELECT id FROM workspace_video_projects WHERE workspace=?1 ORDER BY updated DESC,rowid DESC").map_err(|e|e.to_string())?;
-    let rows = q
-        .query_map([workspace], |r| r.get::<_, String>(0))
-        .map_err(|e| e.to_string())?;
-    for row in rows {
-        let mut existing = read(db, workspace, &row.map_err(|e| e.to_string())?)?;
-        if existing.project.assets.len() != 1 {
-            continue;
-        }
+    if let Some(mut existing) = matching_project(db, workspace, asset)? {
         let saved = &mut existing.project.assets[0];
-        if saved.sha256 != asset.sha256 || saved.bytes != asset.bytes {
-            continue;
-        }
         let root = fresh.bindings.get(&asset.id).unwrap();
         if saved.relative_path != asset.relative_path
             || existing.bindings.get(&saved.id) != Some(root)
@@ -318,10 +364,10 @@ fn open_source(
                 Some(existing.revision),
             )?;
         }
-        return Ok(existing);
+        return Ok((existing, opening));
     }
     fresh.revision = store(db, workspace, &fresh.project, &fresh.bindings, None)?;
-    Ok(fresh)
+    Ok((fresh, opening))
 }
 fn add_audio_files(
     engine: &Path,
@@ -378,6 +424,16 @@ fn add_files(
     record: &mut Record,
     paths: &[String],
 ) -> Result<(), String> {
+    add_media(engine, roots, record, paths, false).map(|_| ())
+}
+fn add_media(
+    engine: &Path,
+    roots: &[String],
+    record: &mut Record,
+    paths: &[String],
+    pin_video: bool,
+) -> Result<Option<video_project::OpeningVideo>, String> {
+    let mut opening = None;
     if paths.is_empty() || paths.len() > 50 {
         return Err("Choose 1–50 media files".into());
     }
@@ -393,13 +449,15 @@ fn add_files(
                 file.to_str().ok_or("Unsupported media path")?,
             )?;
             let info = video_probe::probe(engine, &file, || false)?;
-            video_project::new_project(
-                root.to_str().ok_or("Unsupported folder path")?,
-                &file,
-                info,
-            )?
-            .asset
-            .into()
+            let library = root.to_str().ok_or("Unsupported folder path")?;
+            let draft = if pin_video && paths.len() == 1 {
+                let (draft, guard) = video_project::project_for_open(library, &file, info)?;
+                opening = guard;
+                draft
+            } else {
+                video_project::new_project(library, &file, info)?
+            };
+            draft.asset.into()
         };
         if project
             .assets
@@ -436,7 +494,7 @@ fn add_files(
     video_sequence::validate(&project)?;
     record.project = project;
     record.bindings = bindings;
-    Ok(())
+    Ok(opening)
 }
 /// Copies legacy drafts once, in one transaction, preserving the legacy documents and revisions.
 fn migrate_legacy(
@@ -450,11 +508,16 @@ fn migrate_legacy(
     for (kind, table) in [("single", "projects"), ("sequence", "video_sequences")] {
         let mut query = tx
             .prepare(&format!(
-                "SELECT id,root,data FROM {table} ORDER BY updated,rowid"
+                "SELECT old.id,old.root,old.data FROM {table} AS old
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM workspace_video_migrations AS m
+                     WHERE m.workspace=?1 AND m.kind=?2 AND m.legacy_id=old.id
+                 )
+                 ORDER BY old.updated,old.rowid"
             ))
             .map_err(|e| e.to_string())?;
         let rows = query
-            .query_map([], |r| {
+            .query_map(params![workspace, kind], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -465,10 +528,6 @@ fn migrate_legacy(
         for row in rows {
             let (legacy_id, root, data) = row.map_err(|e| e.to_string())?;
             if registered_root(roots, &root).is_err() {
-                continue;
-            }
-            let migrated:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM workspace_video_migrations WHERE workspace=?1 AND kind=?2 AND legacy_id=?3)",params![workspace,kind,legacy_id],|r|r.get(0)).map_err(|e|e.to_string())?;
-            if migrated {
                 continue;
             }
             let mut project = match video_sequence::parse(data.as_bytes()) {
@@ -595,10 +654,15 @@ pub async fn edit_workspace_video_project(
         let roots = user_data::workspace_roots_from(&settings, &workspace_id)?;
         let db = database()?;
         transitions::check_namespace(&db)?;
+        let mut opening = None;
+        let _priority =
+            matches!(&action, Action::OpenSource { .. }).then(crate::ai_work_gate::media_priority);
         let record = match action {
             Action::OpenSource { path } => {
                 migrate_legacy(&db, &workspace_id, &roots)?;
-                open_source(&db, &engine, &workspace_id, &roots, &path)?
+                let (record, guard) = open_source(&db, &engine, &workspace_id, &roots, &path)?;
+                opening = guard;
+                record
             }
             Action::Create { paths } => {
                 let mut record = new_record();
@@ -766,7 +830,7 @@ pub async fn edit_workspace_video_project(
             }
         };
         let has_proposal = transitions::has_saved_proposal(&db, &workspace_id, &record.project.id)?;
-        let mut result = loaded(&roots, record);
+        let mut result = loaded_with_video(&roots, record, opening.as_ref());
         result.transition_proposal = has_proposal;
         Ok(result)
     })
@@ -948,6 +1012,36 @@ fn recover(
 mod tests {
     use super::*;
     include!("phase_j_workspace_admission_tests.rs");
+    include!("video_source_lookup_tests.rs");
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires a generated video in an isolated temporary folder"]
+    fn opening_video_profile() {
+        let root = PathBuf::from(std::env::var_os("OPENPHOTO_TEST_VIDEO_DIR").unwrap());
+        let path = root.join("motion.mp4");
+        let roots = vec![root.to_string_lossy().into_owned()];
+        let engine = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/video-engine");
+        let db = db();
+        for reuse in [false, true, true, false] {
+            let start = std::time::Instant::now();
+            let (record, pin) =
+                open_source(&db, &engine, "fixture", &roots, path.to_str().unwrap()).unwrap();
+            let verified = start.elapsed();
+            let asset = &record.project.assets[0];
+            assert!(pin
+                .as_ref()
+                .unwrap()
+                .matches(&path, asset.bytes, &asset.sha256));
+            let pin = if reuse { pin } else { None };
+            let result = loaded_with_video(&roots, record, pin.as_ref());
+            assert_eq!(result.sources[0].status, "ready");
+            println!(
+                "reuse={reuse} first={verified:?} total={:?}",
+                start.elapsed()
+            );
+        }
+    }
     #[test]
     fn still_projects_roundtrip_duration_relink_history_and_failed_batches_without_changing_sources(
     ) {
@@ -1368,15 +1462,27 @@ mod tests {
         }
         assert!(bind_import(&[], &imported).is_empty());
 
-        let mut one = open_source(&db, &engine, "workspace", &roots, &paths[0]).unwrap();
+        let (mut one, guard) = open_source(&db, &engine, "workspace", &roots, &paths[0]).unwrap();
+        let pin = guard.as_ref().expect("local video should be pinned");
+        let asset = &one.project.assets[0];
+        assert!(pin.matches(Path::new(&paths[0]), asset.bytes, &asset.sha256));
+        assert!(!pin.matches(Path::new(&paths[1]), asset.bytes, &asset.sha256));
+        assert!(!pin.matches(Path::new(&paths[0]), asset.bytes, "wrong hash"));
+        assert!(fs::OpenOptions::new().write(true).open(&paths[0]).is_err());
+        drop(guard);
+        let writer = fs::OpenOptions::new().write(true).open(&paths[0]).unwrap();
+        let (shared, guard) = open_source(&db, &engine, "workspace", &roots, &paths[0]).unwrap();
+        assert!(guard.is_none());
+        drop(writer);
+        assert!(loaded(&roots, shared).sources[0].path.is_some());
         one.project.clips[0].edits.gain_percent = 75;
         store(&db, "workspace", &one.project, &one.bindings, Some(1)).unwrap();
-        let resumed = open_source(&db, &engine, "workspace", &roots, &paths[0]).unwrap();
+        let (resumed, _) = open_source(&db, &engine, "workspace", &roots, &paths[0]).unwrap();
         assert_eq!(resumed.project.id, one.project.id);
         assert_eq!(resumed.project.clips[0].edits.gain_percent, 75);
         let moved = second.join("moved short.mp4");
         fs::copy(&paths[0], &moved).unwrap();
-        let relinked =
+        let (relinked, _) =
             open_source(&db, &engine, "workspace", &roots, moved.to_str().unwrap()).unwrap();
         assert_eq!(relinked.project.id, one.project.id);
         assert_eq!(relinked.revision, 3);

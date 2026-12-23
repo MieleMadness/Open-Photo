@@ -3,6 +3,7 @@ export class ThumbnailCache {
   private entries=new Map<string,{value:string;bytes:number}>();
   private total=0;
   constructor(private readonly maxBytes=24*1024*1024,private readonly maxItems=80){}
+  peek(key:string){return this.entries.get(key)?.value;}
   get(key:string):string|undefined{
     const entry=this.entries.get(key);
     if(!entry)return undefined;

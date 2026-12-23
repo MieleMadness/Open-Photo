@@ -475,7 +475,8 @@ fn compatible_preview_preserves_vfr_frame_boundaries_and_audio_offsets() {
     let output = fixture.0.join("derivative");
     fs::create_dir(&output).unwrap();
     let result =
-        crate::video_preview::build_assets(&engine(), &source, &output, true, || false).unwrap();
+        crate::video_preview::build_assets(&engine(), &source, &output, true, true, || false)
+            .unwrap();
     let proxy = Path::new(&result.source);
     let source_times = frame_times(&source);
     let proxy_times = frame_times(proxy);
@@ -565,7 +566,8 @@ fn portrait_silent_preview_applies_rotation_and_preserves_source() {
     let directory = fixture.0.join("preview");
     fs::create_dir(&directory).unwrap();
     let result =
-        crate::video_preview::build_assets(&engine(), &source, &directory, true, || false).unwrap();
+        crate::video_preview::build_assets(&engine(), &source, &directory, true, true, || false)
+            .unwrap();
     let info = video_probe::probe(&engine(), Path::new(&result.source), || false).unwrap();
     assert!(info.height > info.width);
     assert_eq!(info.rotation_degrees, 0.0);
@@ -631,14 +633,15 @@ fn preview_rejects_hdr_and_cancelled_work_without_changing_sources() {
     .unwrap_err()
     .contains("HDR"));
     assert!(
-        crate::video_preview::build_assets(&engine(), &hdr, &directory, true, || false)
+        crate::video_preview::build_assets(&engine(), &hdr, &directory, true, true, || false)
             .err()
             .unwrap()
             .contains("HDR")
     );
     assert!(fs::read_dir(&directory).unwrap().next().is_none());
     assert!(
-        crate::video_preview::build_assets(&engine(), &base, &directory, true, || true).is_err()
+        crate::video_preview::build_assets(&engine(), &base, &directory, true, true, || true)
+            .is_err()
     );
     assert_eq!(fingerprint(&hdr), before);
 }
@@ -680,7 +683,7 @@ fn filmstrip_uses_original_streaming_path_for_a_large_clip() {
     let directory = fixture.0.join("filmstrip");
     fs::create_dir(&directory).unwrap();
     let result =
-        crate::video_preview::build_assets(&engine(), &original, &directory, false, || false)
+        crate::video_preview::build_assets(&engine(), &original, &directory, false, true, || false)
             .unwrap();
     assert_eq!(result.source, original.to_string_lossy());
     assert!(!result.proxy);
@@ -2066,7 +2069,8 @@ fn previews_and_exports_keep_regular_access_points_even_without_scene_changes() 
     let previews = fixture.0.join("proxy");
     fs::create_dir(&previews).unwrap();
     let proxy =
-        crate::video_preview::build_assets(&engine(), &source, &previews, true, || false).unwrap();
+        crate::video_preview::build_assets(&engine(), &source, &previews, true, true, || false)
+            .unwrap();
     random_access_gap(Path::new(&proxy.source));
     assert_eq!(fingerprint(&source), identity);
 }
@@ -2772,4 +2776,139 @@ fn verify_full_recording(source: &Path, report_path: &Path, minimum_duration: f6
     file.write_all(&serde_json::to_vec_pretty(&document).unwrap())
         .unwrap();
     file.sync_all().unwrap();
+}
+
+#[test]
+#[ignore = "explicit generated UHD playback performance probe"]
+fn editor_uhd_preview_without_hidden_frames() {
+    let fixture = Fixture::new();
+    let source = fixture.0.join("uhd.mp4");
+    ffmpeg_with_timeout(
+        &[
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=3840x2160:rate=24:duration=2",
+            "-c:v",
+            "libopenh264",
+            "-b:v",
+            "14000k",
+        ],
+        &source,
+        Duration::from_secs(120),
+    );
+    let before = fingerprint(&source);
+    let root = fixture.0.to_str().unwrap();
+    let path = source.to_str().unwrap();
+    let start = std::time::Instant::now();
+    let original = crate::media_stream::validated_video(root, path).unwrap();
+    println!("validated stream path {:?}", start.elapsed());
+    for (proxy, frames) in [(false, true), (true, false)] {
+        let directory = fixture
+            .0
+            .join(if proxy { "compatible" } else { "filmstrip" });
+        fs::create_dir(&directory).unwrap();
+        let start = std::time::Instant::now();
+        let result = crate::video_preview::build_assets(
+            &engine(),
+            &original,
+            &directory,
+            proxy,
+            frames,
+            || false,
+        )
+        .unwrap();
+        println!(
+            "proxy {proxy} filmstrip {frames} elapsed {:?}",
+            start.elapsed()
+        );
+        assert_eq!((result.info.width, result.info.height), (3840, 2160));
+        assert_eq!(result.filmstrip.len(), if frames { 6 } else { 0 });
+        assert_eq!(directory.join("frame-0.jpg").exists(), frames);
+        assert_eq!(directory.join("preview.mp4").exists(), proxy);
+    }
+    assert_eq!(before, fingerprint(&source));
+}
+
+#[test]
+#[ignore = "requires an explicitly supplied generated hour of UHD H.264 and AAC"]
+fn generated_hour_uhd_playback() {
+    let source = PathBuf::from(std::env::var_os("OPENPHOTO_GENERATED_HOUR").unwrap());
+    let before = crate::video_project::fingerprint(&source, || false).unwrap();
+    let original = crate::media_stream::validated_video(
+        source.parent().unwrap().to_str().unwrap(),
+        source.to_str().unwrap(),
+    )
+    .unwrap();
+    let info = video_probe::probe(&engine(), &original, || false).unwrap();
+    assert_eq!(
+        (info.width, info.height, info.frame_count),
+        (3840, 2160, Some(86400))
+    );
+    assert_eq!(info.audio.len(), 1);
+    assert!((info.duration_seconds - 3600.).abs() < 0.1);
+    let fixture = Fixture::new();
+    for proxy in [false, true] {
+        let dir = fixture.0.join(if proxy { "proxy" } else { "frames" });
+        fs::create_dir(&dir).unwrap();
+        let start = std::time::Instant::now();
+        let result =
+            crate::video_preview::build_assets(&engine(), &original, &dir, proxy, !proxy, || false)
+                .unwrap();
+        println!("hour proxy={proxy} elapsed {:?}", start.elapsed());
+        if proxy {
+            let copy = PathBuf::from(&result.source);
+            let output = video_probe::probe(&engine(), &copy, || false).unwrap();
+            let size = fs::metadata(&copy).unwrap().len();
+            println!(
+                "proxy {}x{}, {} bytes, {:?} frames, audio {:?}",
+                output.width,
+                output.height,
+                size,
+                output.frame_count,
+                output.audio[0].duration_seconds
+            );
+            assert_eq!(output.frame_count, info.frame_count);
+            assert!((output.audio[0].duration_seconds.unwrap() - 3600.).abs() < 0.15);
+            assert!(size < 512 * 1024 * 1024);
+            assert!(result.filmstrip.is_empty());
+            assert!(!result.warnings.is_empty());
+        } else {
+            assert_eq!(result.filmstrip.len(), 6);
+            assert_eq!(result.filmstrip[5].seconds, 3300.);
+            assert!(!dir.join("preview.mp4").exists());
+        }
+        for second in ["0", "1800", "3599"] {
+            let frame = dir.join(format!("seek-{second}.png"));
+            ffmpeg(
+                &[
+                    "-nostdin",
+                    "-v",
+                    "error",
+                    "-threads",
+                    "2",
+                    "-ss",
+                    second,
+                    "-i",
+                    &result.source,
+                    "-an",
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    "scale=320:180",
+                    "-update",
+                    "1",
+                ],
+                &frame,
+            );
+            assert_eq!(image::image_dimensions(frame).unwrap(), (320, 180));
+        }
+    }
+    assert_eq!(
+        before,
+        crate::video_project::fingerprint(&source, || false).unwrap()
+    );
 }

@@ -5,6 +5,7 @@ vi.hoisted(()=>{(window as unknown as Record<string,unknown>).__TAURI_INTERNALS_
 import {invoke} from "@tauri-apps/api/core";
 import {open} from "@tauri-apps/plugin-dialog";
 import App from "./App";
+import {LibraryThumbnail} from "./LibraryThumbnail";
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn(),convertFileSrc:(path:string)=>path}));
 vi.mock("@tauri-apps/api/app",()=>({getVersion:async()=>"0.56.2"}));
 vi.mock("@tauri-apps/plugin-dialog",()=>({open:vi.fn(),save:vi.fn()}));
@@ -72,8 +73,25 @@ it("loads video motion only after hovering a Library video tile",async()=>{
   });
   const {container}=render(<App/>);await screen.findByText("alpha-0.mp4");
   expect(vi.mocked(invoke).mock.calls.some(([command])=>command==="video_source")).toBe(false);
-  fireEvent.pointerEnter(container.querySelector(".library-hover-preview")!);
-  expect(await screen.findByLabelText("Preview alpha-0.mp4")).toBeTruthy();
+  const hover=container.querySelector(".library-hover-preview")!;
+  fireEvent.pointerEnter(hover);
+  fireEvent.pointerDown(hover);
+  expect(vi.mocked(invoke).mock.calls.some(([command])=>command==="video_source")).toBe(false);
+  fireEvent.pointerLeave(hover);
+  fireEvent.pointerEnter(hover);
+  const motion=await screen.findByLabelText("Preview alpha-0.mp4") as HTMLVideoElement;
+  const pause=vi.spyOn(motion,"pause").mockImplementation(()=>{});
+  const reset=vi.spyOn(motion,"load").mockImplementation(()=>{});
+  fireEvent.pointerDown(hover);
+  await waitFor(()=>expect(motion.hasAttribute("src")).toBe(false));
+  expect(pause).toHaveBeenCalledOnce();
+  expect(reset).toHaveBeenCalledOnce();
+  fireEvent.pointerEnter(hover);
+  const again=await screen.findByLabelText("Preview alpha-0.mp4") as HTMLVideoElement;
+  vi.spyOn(again,"pause").mockImplementation(()=>{});
+  vi.spyOn(again,"load").mockImplementation(()=>{});
+  fireEvent.blur(window);
+  await waitFor(()=>expect(again.hasAttribute("src")).toBe(false));
   expect(invoke).toHaveBeenCalledWith("video_source",{root:A,path:`${A}\\photo-0.mp4`});
 });
 it("keeps section labels consistent while navigating the main pages",async()=>{
@@ -133,7 +151,11 @@ it("uses the Library search for tags and favorites, shows match reasons and keep
     if(command==="read_managed_tags")return [{path:`${A}\\photo-1.jpg`,tags:["food/burger"]}];return fallback(command,args);
   });
   render(<App/>);await screen.findByText("alpha-0.jpg");fireEvent.change(screen.getByLabelText("Sort media"),{target:{value:"largest"}});const search=screen.getByRole("textbox",{name:"Search library"});fireEvent.change(search,{target:{value:"burger"}});
-  await waitFor(()=>expect(screen.queryByText("alpha-0.jpg")).toBeNull());expect(screen.queryByText("alpha-0.jpg")).toBeNull();expect(screen.getByText("alpha-1.jpg")).toBeTruthy();expect((screen.getByLabelText("Sort media") as HTMLSelectElement).value).toBe("relevance");
+  const matching=screen.getByRole("button",{name:"Select matching"}) as HTMLButtonElement;
+  expect(screen.getByText("alpha-0.jpg")).toBeTruthy();
+  expect(matching.disabled).toBe(true);
+  await waitFor(()=>expect(screen.queryByText("alpha-0.jpg")).toBeNull());
+  expect(matching.disabled).toBe(false);expect(screen.getByText("alpha-1.jpg")).toBeTruthy();expect((screen.getByLabelText("Sort media") as HTMLSelectElement).value).toBe("relevance");
   fireEvent.change(search,{target:{value:"is:favorite"}});await waitFor(()=>expect(screen.getByText("5 stars",{exact:false})).toBeTruthy());expect(screen.queryByText("alpha-0.jpg")).toBeNull();
   fireEvent.change(search,{target:{value:"rating:6"}});expect(screen.getByText(/Use type:photo/)).toBeTruthy();expect(vi.mocked(invoke).mock.calls.some(([command])=>command==="search_workspace_evidence")).toBe(false);
   expect(screen.queryByLabelText("Semantic photo search")).toBeNull();expect(screen.queryByLabelText("OCR photo search")).toBeNull();
@@ -219,4 +241,19 @@ it("remembers independent folder and collection views and retains their actions"
  fireEvent.click(screen.getByRole("button",{name:/Holiday/}));expect(await screen.findByText("alpha-0.jpg")).toBeTruthy();expect(screen.queryByText("beta-0.jpg")).toBeNull();
  app.unmount();render(<App/>);await screen.findByText("alpha-0.jpg");openFolders();expect(within(screen.getByRole("group",{name:"Folder view"})).getByRole("button",{name:"Tiles"}).getAttribute("aria-pressed")).toBe("true");
  expect(vi.mocked(invoke).mock.calls.some(([c])=>c==="scan_indexed_with_changes")).toBe(false);
+});
+
+it("preserves the grid poster and cancels pending hover work behind the viewer",async()=>{
+  vi.mocked(invoke).mockImplementation(async cmd=>cmd==="video_poster"?"data:image/png;base64,grid":"motion.mp4");
+  const photo={path:"clip.mp4",name:"clip.mp4",extension:"mp4",bytes:1024,modified_unix:42};
+  const tile=(covered:boolean)=><LibraryThumbnail grid root={A} photo={photo} hoverVideoPath={photo.path} maxEdge={360} hoverDisabled={covered}/>;
+  const {rerender}=render(tile(false));
+  const still=await screen.findByAltText(photo.name);
+  fireEvent.pointerEnter(still.parentElement!);
+  rerender(tile(true));
+  fireEvent.pointerEnter(still.parentElement!);
+  rerender(tile(false));
+  await act(async()=>{await new Promise(resolve=>setTimeout(resolve,220));});
+  expect(screen.getByAltText(photo.name)).toBe(still);
+  expect(vi.mocked(invoke).mock.calls.map(([cmd])=>cmd)).toEqual(["video_poster"]);
 });

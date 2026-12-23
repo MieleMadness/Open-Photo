@@ -1,0 +1,23 @@
+Open Photo - private Windows diagnostic for milestone 10
+
+Use an owner-controlled Windows x64 PC with the Visual C++ x64 runtime.
+This is a local diagnostic build. Keep it private. The source machine must
+retain a copy of the original kit for comparing the returned results.
+
+1. Extract the entire ZIP into a new folder on a writable local drive.
+2. Open 64-bit PowerShell 7 in the extracted folder. Use a PC where
+   local scripts are allowed. Leave the system policy unchanged. Run
+
+   .\Collect.ps1
+
+3. Keep the new OpenPhoto-results folder next to the extracted kit.
+   The console prints its location. Keep both logs even if the run fails.
+4. Bring only the results folder back to the development computer. Record
+   separately why this device is known to lack supported DirectML hardware.
+
+The collector uses included licensed samples, four bundled models and the
+standard CPU and Automatic preferences. It records Windows and graphics
+driver details, startup output, measurements and runtime traces locally.
+It needs no app installation, photo library, Node, Cargo or network access.
+Review the logs locally before sharing. Completion means data was collected.
+The development computer verifies execution and checks hardware eligibility.

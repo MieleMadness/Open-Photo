@@ -136,7 +136,7 @@ fn frame_once(
         .iter()
         .map(OsString::as_os_str)
         .collect::<Vec<&OsStr>>();
-    let bytes = video_engine::run_until(
+    let bytes = video_engine::run_index_frame(
         &video_engine::tool(engine, "ffmpeg")?,
         &refs,
         Duration::from_secs(30),
@@ -179,7 +179,9 @@ impl IndexWorker {
     ) -> Result<Self, String> {
         fence.check()?;
         video_engine::tool(&engine, "ffmpeg")?;
-        let session = ai_inference::semantic_image_session_checked(Some(device), || fence.check())?;
+        let session = ai_inference::semantic_image_session_checked(Some(device), || {
+            fence.inference_checkpoint()
+        })?;
         fence.check()?;
         Ok(Self {
             db: ai_embeddings::database()?,
@@ -229,6 +231,7 @@ impl IndexWorker {
                 && p.version == version
         }) {
             let source = crate::media_stream::validated_video(root, path)?;
+            fence.inference_checkpoint()?;
             let info = video_probe::probe(&self.engine, &source, cancel)?;
             fence.check()?;
             if info.hdr {
@@ -261,6 +264,8 @@ impl IndexWorker {
         }
         let seconds = plan.positions[next];
         let source = crate::media_stream::validated_video(root, path)?;
+        // A seek may have arrived after admission or while probing this source.
+        fence.inference_checkpoint()?;
         let (image, seconds) = frame(
             &self.engine,
             &source,
@@ -295,7 +300,7 @@ impl IndexWorker {
         } else {
             let result =
                 ai_inference::run_semantic_dynamic_checked(&mut self.session, image, |_| {
-                    fence.check()
+                    fence.inference_checkpoint()
                 })?;
             Some(
                 result

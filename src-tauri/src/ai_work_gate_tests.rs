@@ -272,6 +272,7 @@ fn direct_commands_validate_and_queue_without_premature_work() {
                 "unused".into(),
                 vec![],
                 Some("cuda".into()),
+                None,
                 None
             )
             .await
@@ -809,4 +810,82 @@ fn scoped_search_registers_global_priority_before_waiting_for_its_window() {
         assert!(scope.clone().try_lock_owned().is_err());
         drop(window);
     });
+}
+
+#[test]
+fn nested_media_work_defers_new_background_units_without_blocking_search() {
+    let gate = Arc::new(Gate::default());
+    let active = gate.background(|| false).unwrap();
+    let photo = gate.prioritize_media();
+    let video = gate.prioritize_media();
+    drop(active);
+    let search = runtime().block_on(gate.foreground(|| false)).unwrap();
+    drop(search);
+    let polls = AtomicUsize::new(0);
+    assert!(gate
+        .background(|| polls.fetch_add(1, Ordering::SeqCst) > 1)
+        .is_none());
+    drop(photo);
+    polls.store(0, Ordering::SeqCst);
+    assert!(gate
+        .batch_unit(|| polls.fetch_add(1, Ordering::SeqCst) > 1)
+        .is_none());
+    drop(video);
+    assert!(gate.background(|| false).is_some());
+}
+
+#[test]
+fn media_starting_during_background_admission_wins_the_recheck() {
+    let gate = Arc::new(Gate::default());
+    let polls = AtomicUsize::new(0);
+    let media = std::cell::OnceCell::new();
+    let permit = gate.background(|| {
+        let poll = polls.fetch_add(1, Ordering::SeqCst);
+        if poll == 1 {
+            media.get_or_init(|| gate.prioritize_media());
+        }
+        poll >= 2
+    });
+    assert!(permit.is_none());
+    assert!(gate.mutex.try_lock().is_ok());
+}
+
+#[test]
+fn playback_grace_expires_and_overlaps_renders_without_blocking_search() {
+    let gate = Arc::new(Gate::default());
+    let start = std::time::Instant::now();
+    gate.prioritize_playback(start);
+    assert!(!gate.can_start_background());
+    let search = runtime().block_on(gate.foreground(|| false)).unwrap();
+    drop(search);
+    let seek = start + Duration::from_millis(500);
+    gate.prioritize_playback(seek);
+    gate.prioritize_playback(start);
+    assert!(gate.media_active_at(start + PLAYBACK_GRACE));
+    assert!(!gate.media_active_at(seek + PLAYBACK_GRACE));
+    let render = gate.prioritize_media();
+    assert!(gate.media_active_at(seek + PLAYBACK_GRACE));
+    drop(render);
+    assert!(!gate.media_active_at(seek + PLAYBACK_GRACE));
+}
+
+#[test]
+fn in_flight_checkpoint_honors_playback_but_yields_to_cancellation_and_search() {
+    let gate = Gate::default();
+    gate.playback_checkpoint(|| panic!("idle checkpoint polled cancellation"));
+    gate.prioritize_playback(Instant::now());
+    let calls = AtomicUsize::new(0);
+    gate.playback_checkpoint(|| {
+        // A newer signal can be received without waiting for this check.
+        gate.prioritize_playback(Instant::now());
+        calls.fetch_add(1, Ordering::SeqCst) == 1
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    gate.waiting.store(1, Ordering::SeqCst);
+    gate.playback_checkpoint(|| panic!("held inference ahead of a search"));
+    gate.waiting.store(0, Ordering::SeqCst);
+    let until = Instant::now() + Duration::from_millis(15);
+    *gate.playback_until.lock().unwrap() = Some(until);
+    gate.playback_checkpoint(|| false);
+    assert!(Instant::now() >= until);
 }

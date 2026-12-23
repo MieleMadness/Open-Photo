@@ -1,3 +1,147 @@
+## Unreleased — Shared AI
+
+- Allow optional hosts to manage helper threads for four-thread CPU vision sessions in private library 0.1.23. Keep Open Photo's default CPU policy.
+
+- Reuse verified graph definitions and constant prefixes during streamed CPU model setup in private library 0.1.22. Avoid four duplicate file opens with both encoders enabled. Report captured byte counts in diagnostics.
+
+- Split diagnostic startup time in private library 0.1.21 into file checks, opening, host callbacks, tokenizer capture and closing, alongside existing read and hash measurements. Retain the original bundle checks.
+
+- Add per-file verification timings to diagnostic startup reports in private library 0.1.20. The counters distinguish read calls, hashing and other work, and identify the longest read by byte offset. Normal builds omit timing collection.
+
+- Reduce tokenizer startup work in private library 0.1.19. Use the verified input once, reserve the vocabulary and read the pinned merge pairs directly. The tokenizers library still builds the BPE model and the text pipeline.
+
+- Speed up streamed CPU vision initialization in private library 0.1.18. Load 65 small constants together and share one external range across 113 projections. Check each final graph before creating the session.
+
+- Reduce initialization work for hosts using streamed text weights in private library 0.1.17. Group the external projection data and read the small text constants together. Verify the resulting graph before creating the session.
+
+- Load the pinned Gemma tokenizer directly as BPE in private library 0.1.16 to reduce startup allocations. Compare the full vocabulary and generated multilingual encodings against the generic loader.
+
+- Add a vision scheduling comparison in private library 0.1.15. Hosts can opt into larger dynamic work blocks on a four-thread CPU vision pool while preserving the text and memory policies.
+
+- Limit growth of the per-image vision allocator in private library 0.1.14 with smaller, separately verified feed-forward groups.
+
+- Add per-image scratch memory reuse for the compact four-thread CPU vision path in private library 0.1.13. Keep the small output independent of temporary storage. Cancellation covers both vision and text.
+
+- Add opt-in concurrent CPU model setup in private library 0.1.12. Keep host admission and result checks on the calling thread. Use runtime-selected AVX2 for streamed Q8 weight decoding on supported x86-64 systems.
+
+- Reduce CPU vision scratch space in private library 0.1.11. Group feed-forward rows, combine rotary calculations and drop the unused mask channels on verified unpadded input. Open Photo defaults and the GPU graph are unchanged.
+
+- Extend on-demand weight decoding to CPU image recognition in private library 0.1.10. The GPU vision graph is unchanged.
+
+- Add optional CPU processing for the pinned Q8 model in private library 0.1.9. Decode one weight matrix at a time for queries and the final image calculation. Open Photo keeps its existing defaults.
+
+- Keep the vision activation on the graphics processor in the private Windows diagnostic 0.1.8. Verify provider placement and transfer sizes alongside reference results.
+
+- Reduce temporary GPU memory in the Windows image recognition diagnostic by processing attention queries in three groups. Check every group against the full image and verify the resulting graph in private library 0.1.7.
+
+- Add a Windows diagnostic for Gemma image recognition with DirectML in the private native library 0.1.6. Check GPU execution, results and CPU fallback while keeping both applications on CPU.
+
+- Let four-thread desktop search sessions use three threads for text calculations while retaining four for vision. The shared library leaves existing host defaults unchanged.
+
+- Add optional variable-length vision inputs to the private native library 0.1.4. Check for trailing padding before shortening the input and compare the resulting vectors against full-length inference.
+
+## Unreleased — Content editing
+
+- Use recent 4K playback timing to request one early recovery window when losses recur at regular intervals. Reset the estimate after seeks, playback-rate changes and interruptions. The editor keeps its existing frame rate and audio timing.
+
+- Keep project preview time updates local to the controls that use them. Reuse clip durations and source lookups when drawing the timeline.
+
+- Give video playback priority between background face and text recognition steps, before probing videos and before sampling frames. Lower Windows process priority for background frame extraction only.
+
+- Give the 4K decoder a short head start when its current buffered range runs low. Account for playback speed, gaps between ranges and the natural end of a clip. Keep recovery requests at least five seconds apart.
+
+- Speed up direct video edits in workspaces with many saved drafts. Match candidates by source hash, verify the saved project and file size, and skip reading completed migrations.
+
+- Load saved projects when the Project menu opens during a direct edit. Keep lookup failures and migration warnings separate from save errors and let users retry the list.
+- Skip unchanged volume writes and redundant playback control updates during startup. Native controls use the current video duration for keyboard seeking.
+- Reuse unchanged library rows behind the viewer and skip scanning photos for map years when there are no GPS points.
+
+- Keep missing posters queued while 4K footage plays. Resume after pausing or leaving the player. Give the active edit priority over rendering the recent-project menu.
+- Give the player a brief recovery window after a dropped 4K frame. Let background photo and video analysis yield at model checkpoints while preserving cancellation and explicit searches.
+- Speed up full-file verification of large originals and cached previews with Windows SHA-256. Keep the portable implementation for small files, other platforms and unavailable providers.
+
+- Reuse verified library posters when opening the same video in the editor. Keep queued library work on hold across Edit and avoid a second poster decode in the player, bin and timeline.
+- On Windows, verify disk-cached video images with one full read when the source can be held read-only. Retain the full recheck when a writer or uncertain file identity prevents that optimization.
+- Skip passive AI progress reports while the video editor is open and retrieve current totals on return. Explicit refreshes and AI indexing remain active.
+
+- Avoid a second full-file hash when the Windows editor holds the same verified video open read-only. Other cases retain full verification and exports still recheck their sources.
+- Share poster requests between the timeline and media bin, list saved projects once on direct open and keep AI progress updates from re-rendering an unchanged editor. New timeline samples wait for playback to stop.
+- Let video decoding take precedence over active background indexing on Windows by temporarily lowering the indexing thread's scheduling priority. Explicit searches keep their usual priority.
+
+- Stop hidden library thumbnails and hover videos competing with playback. Keep cached previews and visible filmstrip requests available. Let the viewer, source editor and continuous preview request a short pause before the next background AI item when the browser reports repeated frame drops.
+- Reuse owned RGB photo data during AI preparation and compare rotated, mirrored and transparent images against the Offline archive worker.
+
+- Reduce dropped frames at video startup by removing rounded clipping on the moving image and skipping backdrop blur and entrance motion in the video viewer.
+- Avoid rescanning unchanged AI queue counts on each active poll. Keep manual refreshes and failure searches current.
+- Add an opt-in Open Photo CPU comparison against the same synthetic 24 MP input used by the Offline worker.
+
+- Give video startup, seeking and buffering priority over new background tasks. Check the media path off the window thread. Reuse verified library posters and skip decoding video for brief pointer crossings.
+- Keep the grid visible during search and prevent bulk selection while results are pending or the query is invalid.
+
+- Fit long compatibility previews to the cache budget. Avoid seeking to the current frame on startup and skip redundant playback updates in the viewer and editor.
+- Reuse library dates, paths and selection totals. Skip empty search ranking and defer tag and memory summaries until needed.
+- Give previews and exports priority over new background AI work, reduce idle polling and count index status across folders in one pass.
+
+- Show temporary color feedback during photo adjustments and combine drag events into one native render on release. Process 8-bit RGB and RGBA tone changes in place and resize large previews in bounded rows.
+- Skip hidden filmstrips in the video editor and viewer. Reuse project metadata and let original playback start while inspection runs.
+
+- Place photo tools alongside the preview with undo, redo, per-setting reset, original comparison and an unsaved edit warning. Serialize preview work and wait for valid settings before saving a copy.
+- Correct video crop presets after quarter turns. Add drag controls alongside precise brightness, contrast and volume inputs, quick rotation, and a Titles tab for timed text and bottom captions.
+- Preview and remove pending XMP tags and support keyboard ratings. Original files and existing write confirmations stay protected.
+
+## Unreleased — AI diagnostics
+
+- Show which AI tools use the selected processor setting. Search stays on CPU. Automatic mode tries DirectML for People and text recognition when available.
+
+## Unreleased — Windows AI startup
+
+- Retry a People or OCR model once on CPU if Automatic mode fails to initialize it. Cancelling the job stops the retry.
+
+## Unreleased — preserve People names across AI devices
+
+- Keep named faces found by a rescan when a later detector refresh misses their locations on an unchanged photo. Conflicting detections and changes to the face embedding model prevent reuse.
+- Preserve reviewed names on unchanged group photos when a few components of an otherwise matching face vector differ between CPU and Automatic. Reject broad drift across the vector.
+- Keep reviewed names during reindexing when CPU and Automatic return slightly different numbers for the same face. Existing assignments and original photos stay unchanged.
+
+## Unreleased — OCR word spacing
+
+- Separate joined words on photographed signs when the recognizer repeatedly suggests a space. Existing OCR entries refresh through the indexing queue.
+
+## Unreleased — missing faces in group photos
+
+- **Rescan for faces** can now add missed faces to an indexed photo without replacing earlier detections or reviewed identities. The viewer reports how many new faces it found.
+
+## Unreleased — distant group faces
+
+- Improve **Rescan for faces** on photos previously indexed with zero faces. A second pass checks uncertain detections while preserving high-confidence results. Background indexing stays unchanged.
+
+## Unreleased — photo viewer
+
+- Keep AI similarity results and indexing feedback with the selected photo. Ignore late replies after navigation or closing the viewer.
+
+## Unreleased — Unicode matching and cancellable indexed search
+
+- Match People names and OCR evidence with the frontend Unicode normalization while preserving stored spelling in results.
+- Cancel and roll back folder exclusion setup when a search is canceled or replaced. Reuse normalized exclusions and the SQLite insert while preparing the scope.
+
+## Unreleased — rescan a photo for distant faces
+
+- Add a higher-resolution People rescan from the photo viewer for a current photo with a verified zero-face result. Preserve existing nonempty results and reviewed identities.
+
+## Unreleased — preserve long text lines during OCR
+
+- Use one bounded wider recognizer input for text lines that would be compressed at 320 pixels. Update the OCR cache and queue policy so affected results can be reindexed.
+
+## Unreleased — recover distant faces from weak detections
+
+- Run one 640-pixel confirmation and recovery pass for low-confidence 320-pixel results. Preserve retained face geometry and check cancellation before running the extra inference.
+- Version the People detector and queue policy so older People results are reindexed. The SFace model and reviewed identity key format remain compatible.
+
+## Unreleased — current People and AI report totals
+
+- Count People results only when their source ledger matches the current visible photo. Retain verified zero-face results.
+- Apply the same current-source predicate and SQLite snapshot to AI failure rows and their pagination total. Keep Sync errors for sources that still lack a version.
+
 ## 0.56.166 — improve wide OCR crops (unreleased)
 
 - Expand wide, thin text regions vertically with a bound based on neighboring lines. Reindex OCR produced by earlier crop policies. [Scope and verification](docs/AI_QUALITY_0_56_166.md)

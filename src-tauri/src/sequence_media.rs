@@ -157,6 +157,14 @@ pub fn flatten_photo(image: image::DynamicImage) -> image::RgbImage {
     })
 }
 pub fn source(root: &str, asset: &Asset, cancel: impl Fn() -> bool) -> Result<PathBuf, String> {
+    source_with_open_video(root, asset, cancel, None)
+}
+pub(crate) fn source_with_open_video(
+    root: &str,
+    asset: &Asset,
+    cancel: impl Fn() -> bool,
+    opening: Option<&video_project::OpeningVideo>,
+) -> Result<PathBuf, String> {
     let candidate = Path::new(root).join(&asset.relative_path);
     let path = if asset.is_photo() {
         crate::safe_media_path(root, candidate.to_str().ok_or("Invalid media path")?)?
@@ -165,6 +173,11 @@ pub fn source(root: &str, asset: &Asset, cancel: impl Fn() -> bool) -> Result<Pa
     };
     if asset.is_photo() && !photo_extension(&path) {
         return Err("Unsupported timeline photo format".into());
+    }
+    if !asset.is_photo()
+        && opening.is_some_and(|video| video.matches(&path, asset.bytes, &asset.sha256))
+    {
+        return Ok(path);
     }
     let (bytes, hash) = video_project::fingerprint(&path, cancel)?;
     if bytes != asset.bytes || hash != asset.sha256 {

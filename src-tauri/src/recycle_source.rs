@@ -44,6 +44,12 @@ impl Observation {
     }
 }
 
+/// Compare two live file handles without exposing a reusable file ID.
+#[cfg(windows)]
+pub(crate) fn same_open_file(left: &File, right: &File) -> bool {
+    matches!((identity(left),identity(right)),(Ok(a),Ok(b)) if a==b)
+}
+
 #[cfg(windows)]
 fn identity(file: &File) -> Result<Identity, String> {
     identity_kind(file, false)

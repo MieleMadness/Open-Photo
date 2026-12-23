@@ -224,6 +224,7 @@ fn export_pipeline(
         return Err("Choose a new .mp4 filename".into());
     }
     check_cancel(control.as_ref())?;
+    let _media = crate::ai_work_gate::media_priority();
     control.update(Stage::VerifyingSource, None, 0);
     let parent = fs::canonicalize(
         request

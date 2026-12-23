@@ -21,6 +21,7 @@ async function fallback(command:string,args:unknown){
   if(command==="scan_indexed_with_changes")return {scan:scan((args as {root:string}).root),changes:{added:1,updated:0,unchanged:0,removed:0,incomplete:false}};
   if(command==="start_library_recycle_review")return "review-app";
   if(command==="preview_image")return "data:image/png;base64,preview";
+  if(command==="preview_edited_photo")return {data_uri:"data:image/png;base64,preview",width:100,height:80,source_width:100,source_height:80};
   if(command==="ai_model_status")return models;
   if(command==="ai_runtime_status")return {directml_compiled:true,directml_available:false,cpu_fallback:true,automatic_policy:"CPU fallback"};
   return [];
@@ -33,6 +34,71 @@ beforeEach(()=>{vi.spyOn(HTMLMediaElement.prototype,"pause").mockImplementation(
 afterEach(async()=>{cleanup();await act(async()=>{});vi.resetAllMocks();vi.restoreAllMocks();vi.unstubAllGlobals();});
 function openFolders(){fireEvent.click(screen.getByRole("button",{name:"Folders"}));}
 function createWorkspaceFromFolders(name:string){openFolders();fireEvent.change(screen.getByRole("combobox",{name:"Active workspace"}),{target:{value:"__new__"}});fireEvent.change(screen.getByLabelText("Workspace name"),{target:{value:name}});fireEvent.click(screen.getByRole("button",{name:"Create"}));}
+
+it("keeps late similarity results and indexing errors out of the next photo", async () => {
+  localStorage.setItem("openphoto.ai.optin", "true");
+  let finish!: (matches: {path: string; score: number}[]) => void;
+  let fail!: (error: Error) => void;
+  const matches = new Promise<{path: string; score: number}[]>(resolve => { finish = resolve; });
+  const retry = new Promise<void>((_, reject) => { fail = reject; });
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "ai_find_similar_by_photo") return matches;
+    if (command === "retry_ai_index") return retry;
+    return fallback(command, args);
+  });
+  render(<App/>);
+  fireEvent.click(await screen.findByText("alpha-0.jpg"));
+  const dialog = within(await screen.findByRole("dialog", {name: "File details"}));
+  fireEvent.click(await dialog.findByRole("button", {name: "Find AI-similar photos"}));
+  fireEvent.click(dialog.getByRole("button", {name: "Retry AI indexing"}));
+  expect(invoke).toHaveBeenCalledWith("ai_find_similar_by_photo", {root: A, path: A+"\\photo-0.jpg", limit: 12});
+  expect(invoke).toHaveBeenCalledWith("retry_ai_index", {workspaceId: "library", path: A+"\\photo-0.jpg"});
+  const next = dialog.getByRole("button", {name: "Next item"}) as HTMLButtonElement;
+  fireEvent.click(next.disabled ? dialog.getByRole("button", {name: "Previous item"}) : next);
+  await dialog.findByText(B+"\\photo-0.jpg");
+  await act(async () => {
+    finish([{path: A+"\\old.jpg", score: 0.9}]);
+    fail(new Error("old retry error"));
+  });
+  expect(dialog.queryAllByText(/old.jpg|old retry error|indexed semantic matches/)).toHaveLength(0);
+});
+
+it("clears completed similarity results when reopening the same photo", async () => {
+  localStorage.setItem("openphoto.ai.optin", "true");
+  vi.mocked(invoke).mockImplementation(async (command, args) =>
+    command === "ai_find_similar_by_photo" ? [{path: A+"\\match.jpg", score: 0.8}] : fallback(command, args));
+  render(<App/>);
+  fireEvent.click(await screen.findByText("alpha-0.jpg"));
+  const dialog = within(await screen.findByRole("dialog", {name: "File details"}));
+  fireEvent.click(await dialog.findByRole("button", {name: "Find AI-similar photos"}));
+  await dialog.findByText(/80% .*match.jpg/);
+  fireEvent.click(dialog.getByRole("button", {name: "Close details"}));
+  fireEvent.click(await screen.findByText("alpha-0.jpg"));
+  await screen.findByRole("dialog", {name: "File details"});
+  expect(screen.queryByText(/match.jpg/)).toBeNull();
+});
+
+it("rescans the photo opened in the viewer using its own folder and source version", async () => {
+  localStorage.setItem("openphoto.ai.optin", "true");
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "saved_library") {
+      const root = (args as {root: string}).root;
+      const result = scan(root);
+      return {...result, photos: result.photos.map(photo => ({...photo, source_version: `source:${root}`}))};
+    }
+    if (command === "ai_index_faces_batch") return {indexed_images: 1, faces: 0, errors: []};
+    return fallback(command, args);
+  });
+  render(<App/>);
+  fireEvent.click(await screen.findByText("beta-0.jpg"));
+  const dialog = within(await screen.findByRole("dialog", {name: "File details"}));
+  fireEvent.click(await dialog.findByRole("button", {name: "Rescan for faces"}));
+  await dialog.findByText("No faces found in the higher-resolution scan.");
+  expect(invoke).toHaveBeenCalledWith("ai_index_faces_batch", {
+    root: B, paths: [B+"\\photo-0.jpg"], device: "auto",
+    rescan: {workspaceId: "library", sourceVersion: `source:${B}`, findAdditional: true},
+  });
+});
 
 it("cleanup review sends each selected file's own root and fingerprint, without Sync or XMP writes",async()=>{
  vi.mocked(invoke).mockImplementation(async(command,args)=>{

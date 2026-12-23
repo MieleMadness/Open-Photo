@@ -129,6 +129,33 @@ pub(crate) fn run_until(
     })
 }
 
+enum Scheduling {
+    Normal,
+    IndexFrame,
+}
+
+// Lower only the background sampler. The editor, exports and verification
+// tools continue to inherit normal scheduling.
+pub(crate) fn run_index_frame(
+    executable: &Path,
+    args: &[&std::ffi::OsStr],
+    timeout: Duration,
+    cancel: impl Fn() -> bool,
+) -> Result<Vec<u8>, String> {
+    if cancel() {
+        return Err("Video processing cancelled or superseded".into());
+    }
+    run_reader_in(
+        executable,
+        args,
+        timeout,
+        cancel,
+        |reader, overflow| collect(reader, 4 * 1024 * 1024, overflow),
+        None,
+        Scheduling::IndexFrame,
+    )
+}
+
 #[cfg(all(test, windows))]
 pub(crate) fn run_preview_in(
     executable: &Path,
@@ -143,6 +170,7 @@ pub(crate) fn run_preview_in(
         cancel,
         |reader, overflow| collect(reader, 4 * 1024 * 1024, overflow),
         Some(directory),
+        Scheduling::Normal,
     )
 }
 
@@ -248,6 +276,7 @@ pub(crate) fn run_progress_in(
         cancel,
         move |reader, overflow| progress_reader(reader, overflow, progress),
         working_directory,
+        Scheduling::Normal,
     )
     .map(|_| ())
 }
@@ -260,7 +289,15 @@ pub(crate) fn run_reader(
         + Send
         + 'static,
 ) -> Result<Vec<u8>, String> {
-    run_reader_in(executable, args, timeout, cancel, reader, None)
+    run_reader_in(
+        executable,
+        args,
+        timeout,
+        cancel,
+        reader,
+        None,
+        Scheduling::Normal,
+    )
 }
 fn run_reader_in(
     executable: &Path,
@@ -271,7 +308,10 @@ fn run_reader_in(
         + Send
         + 'static,
     working_directory: Option<&Path>,
+    scheduling: Scheduling,
 ) -> Result<Vec<u8>, String> {
+    #[cfg(not(windows))]
+    let _ = scheduling;
     let mut command = Command::new(executable);
     if let Some(directory) = working_directory {
         command.current_dir(directory);
@@ -284,7 +324,12 @@ fn run_reader_in(
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        use windows_sys::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW};
+        let flags = match scheduling {
+            Scheduling::Normal => CREATE_NO_WINDOW,
+            Scheduling::IndexFrame => CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS,
+        };
+        command.creation_flags(flags);
     }
     let mut child = command
         .spawn()
@@ -439,6 +484,48 @@ pub async fn video_engine_status(app: tauri::AppHandle) -> Result<EngineStatus, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "child process for index_frame_runs_below_normal_priority"]
+    fn report_child_priority() {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetPriorityClass};
+        // SAFETY: the pseudo-handle denotes this process and needs no cleanup.
+        let priority = unsafe { GetPriorityClass(GetCurrentProcess()) };
+        println!("child priority {priority}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn index_frame_runs_below_normal_priority() {
+        use windows_sys::Win32::System::Threading::BELOW_NORMAL_PRIORITY_CLASS;
+        let output = run_index_frame(
+            &std::env::current_exe().unwrap(),
+            &[
+                "--exact".as_ref(),
+                "video_engine::tests::report_child_priority".as_ref(),
+                "--ignored".as_ref(),
+                "--nocapture".as_ref(),
+            ],
+            Duration::from_secs(15),
+            || false,
+        )
+        .unwrap();
+        let expected = format!("child priority {BELOW_NORMAL_PRIORITY_CLASS}");
+        assert!(String::from_utf8_lossy(&output).contains(&expected));
+    }
+
+    #[test]
+    fn cancelled_index_sampling_does_not_spawn_a_process() {
+        let error = super::run_index_frame(
+            std::path::Path::new("absent-test-only-ffmpeg"),
+            &[],
+            std::time::Duration::from_secs(1),
+            || true,
+        )
+        .unwrap_err();
+        assert_eq!(error, "Video processing cancelled or superseded");
+    }
+
     #[test]
     fn codec_inventory_excludes_the_flags_legend() {
         assert_eq!(

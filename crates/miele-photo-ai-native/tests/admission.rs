@@ -60,6 +60,95 @@ fn invalid_bundle_never_initializes_the_host_runtime_or_changes_inputs() {
     fs::remove_dir(root).unwrap();
 }
 
+#[cfg(feature = "diagnostics")]
+#[test]
+#[ignore = "verified local CPU bundle, no inference or trace files"]
+fn verification_profile_covers_each_pinned_artifact() {
+    let root = std::path::PathBuf::from(std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").unwrap());
+    let options = SessionOptions::new(false, 1).unwrap();
+    // Stop immediately after the first bounded read, before runtime creation.
+    let mut checks = 0;
+    let cancelled = Session::load_checked(
+        &root,
+        options,
+        || panic!("cancelled load must not start the runtime"),
+        |point| {
+            if point == Checkpoint::ArtifactRead {
+                checks += 1;
+                if checks == 3 {
+                    return Err("stop after read".into());
+                }
+            }
+            Ok(())
+        },
+    );
+    assert!(matches!(cancelled, Err(error) if error == "stop after read"));
+    let mut delayed = false;
+    let session = Session::load_checked(
+        &root,
+        options,
+        || {
+            ort::init()
+                .with_name("Verification profile")
+                .with_telemetry(false)
+                .build()
+                .map_err(|e| e.to_string())
+        },
+        |point| {
+            if !delayed && point == Checkpoint::ArtifactRead {
+                let start = std::time::Instant::now();
+                let delay = std::time::Duration::from_millis(20);
+                while start.elapsed() < delay {
+                    std::thread::sleep(delay.saturating_sub(start.elapsed()));
+                }
+                delayed = true;
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    let profile = serde_json::to_value(session.load_profile()).unwrap();
+    let verification = &profile["verification"];
+    let artifacts = verification["artifacts"].as_array().unwrap();
+    assert!(delayed);
+    assert!(artifacts[0]["max_check_us"].as_u64().unwrap() >= 20_000);
+    let manifest = pinned_manifest();
+    assert_eq!(artifacts.len(), manifest.files.len());
+    let mut total = verification["other_us"].as_u64().unwrap();
+    for (artifact, file) in artifacts.iter().zip(&manifest.files) {
+        let counter = |name: &str| artifact[name].as_u64().unwrap();
+        assert_eq!(counter("bytes"), file.bytes);
+        assert_eq!(
+            counter("wall_us"),
+            counter("read_us") + counter("hash_us") + counter("other_us")
+        );
+        assert!(counter("max_read_us") <= counter("read_us"));
+        assert!(counter("max_check_us") <= counter("check_us"));
+        let timed = ["check_us", "path_us", "open_us", "capture_us", "close_us"]
+            .into_iter()
+            .map(counter)
+            .sum::<u64>();
+        assert!(timed <= counter("other_us"));
+        if file.path == "tokenizer.json" {
+            assert_eq!(counter("captured_bytes"), file.bytes);
+        } else {
+            assert_eq!(counter("captured_bytes"), 0);
+            assert_eq!(counter("capture_us"), 0);
+        }
+        // EOF is also a read and starts at the length of the file.
+        assert!(counter("max_read_offset") <= file.bytes);
+        assert!(artifact
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|value| value.is_u64()));
+        total += counter("wall_us");
+    }
+    assert_eq!(verification["wall_us"], total);
+    assert_eq!(profile["bundle_verification_ms"], total / 1000);
+    println!("startup profile {profile}");
+}
+
 #[test]
 fn host_can_cancel_before_any_model_or_runtime_access() {
     let calls = AtomicUsize::new(0);

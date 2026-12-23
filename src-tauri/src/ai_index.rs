@@ -58,6 +58,10 @@ impl GenerationFence {
             Ok(())
         }
     }
+    pub(crate) fn inference_checkpoint(&self) -> Result<(), String> {
+        crate::ai_work_gate::playback_checkpoint(|| self.cancelled());
+        self.check()
+    }
     /// Only the final commit belongs here, never inference or source hashing.
     /// Contention abandons this prepared publication instead of waiting after verification.
     pub(crate) fn commit<T>(
@@ -222,8 +226,8 @@ fn model(service: &str) -> String {
         "semantic" => crate::ai_gemma::key(),
         "ocr" => format!("{SUPPORTED_OCR_DETECTOR_SHA256}:{}", ocr_recognizer_key()),
         _ => format!(
-            "{}:{SUPPORTED_YUNET_SHA256}:{SUPPORTED_SFACE_SHA256}",
-            crate::image_decode::POLICY
+            "{}:{SUPPORTED_SFACE_SHA256}",
+            crate::ai_models::face_detector_key()
         ),
     }
 }
@@ -551,6 +555,7 @@ pub struct Failure {
 }
 #[derive(Serialize)]
 pub struct Report {
+    media_active: bool,
     counts: Counts,
     folders: Vec<Folder>,
     failures: Vec<Failure>,
@@ -591,64 +596,208 @@ fn states(db: &Connection, workspace: &str) -> Result<States, String> {
     }
     Ok(states)
 }
-fn counts(states: &States, files: &[Media], excluded: &[String]) -> Counts {
-    let mut result = Counts::default();
-    let mut seen = HashSet::new();
-    for (root, path, modified, bytes, version) in files {
-        if !seen.insert(normalized(path)) {
-            continue;
-        }
-        if !allowed(path, excluded) {
-            result.excluded += 1;
-            continue;
-        }
-        if !supported(path) {
-            result.unsupported += 1;
-            continue;
-        }
-        let (done, failed) = states
-            .get(&(
-                root.clone(),
-                path.clone(),
-                *modified,
-                *bytes,
-                version.clone(),
-            ))
-            .copied()
-            .unwrap_or_default();
-        if failed {
-            result.failed += 1;
-        } else if done
-            == if crate::video_semantic::is_video(path) {
-                1
-            } else {
-                3
+// Classify each source once. Nested roots may refer to the same file. Keep
+// first-match semantics globally and independently for each folder.
+fn report_counts<'a>(
+    states: &States,
+    files: &'a [Media],
+    excluded: &[String],
+) -> (Counts, HashMap<&'a str, Counts>) {
+    let mut total = Counts::default();
+    let mut folders = HashMap::<&str, Counts>::new();
+    let mut first = HashMap::<String, &str>::with_capacity(files.len());
+    let mut overlaps = HashSet::new();
+    let excluded: Vec<_> = excluded.iter().map(|p| normalized(p)).collect();
+    for file in files {
+        let root = file.0.as_str();
+        let path = normalized(&file.1);
+        let hidden = excluded.iter().any(|parent| {
+            path == *parent
+                || path
+                    .strip_prefix(parent)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        });
+        let count_total = match first.entry(path) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(root);
+                true
             }
-        {
-            result.indexed += 1;
-        } else {
-            result.pending += 1;
-        }
-        if done > 0
-            && done
-                < if crate::video_semantic::is_video(path) {
-                    1
-                } else {
-                    3
+            std::collections::hash_map::Entry::Occupied(entry) => {
+                if *entry.get() == root || !overlaps.insert((root, entry.key().clone())) {
+                    continue;
                 }
-        {
-            result.partial += 1;
+                false
+            }
+        };
+        let supported = supported(&file.1);
+        let required = if crate::video_semantic::is_video(&file.1) {
+            1
+        } else {
+            3
+        };
+        let (done, failed) = states.get(file).copied().unwrap_or_default();
+        let record = |counts: &mut Counts| {
+            if hidden {
+                counts.excluded += 1;
+                return;
+            }
+            if !supported {
+                counts.unsupported += 1;
+                return;
+            }
+            if failed {
+                counts.failed += 1;
+            } else if done == required {
+                counts.indexed += 1;
+            } else {
+                counts.pending += 1;
+            }
+            if done > 0 && done < required {
+                counts.partial += 1;
+            }
+        };
+        record(folders.entry(root).or_default());
+        if count_total {
+            record(&mut total);
         }
     }
-    result
+    (total, folders)
 }
+
+#[cfg(test)]
+fn counts(states: &States, files: &[Media], excluded: &[String]) -> Counts {
+    report_counts(states, files, excluded).0
+}
+
+#[test]
+fn report_groups_overlapping_roots_and_versions_without_double_counting() {
+    let media = |root: &str, path: &str| (root.to_owned(), path.to_owned(), 1, 2, "v1".to_owned());
+    let first = media("C:/", "C:/Albums/One.jpg");
+    let nested = media("C:/Albums", "C:/Albums/ONE.JPG");
+    let files = vec![
+        first.clone(),
+        nested.clone(),
+        nested.clone(),
+        first.clone(),
+        media("C:/Albums", "C:/Albums/Two.jpg"),
+        media("C:/Albums", "C:/Albums/Trip.mp4"),
+    ];
+    let states = HashMap::from([
+        (first, (3, false)),
+        (nested, (1, true)),
+        (files[5].clone(), (1, false)),
+    ]);
+    let (all, folders) = report_counts(&states, &files, &["c:/albums/two.jpg".into()]);
+    assert_eq!(
+        (all.indexed, all.excluded, all.partial, all.failed),
+        (2, 1, 0, 0)
+    );
+    let child = &folders["C:/Albums"];
+    assert_eq!(
+        (child.indexed, child.partial, child.failed, child.excluded),
+        (1, 1, 1, 1)
+    );
+    assert_eq!(folders["C:/"].indexed, 1);
+}
+
+#[test]
+#[ignore = "generated large-library report workload"]
+fn report_fifty_thousand_sources() {
+    let files: Vec<Media> = (0..50000)
+        .map(|i| {
+            let root = format!("C:/Album-{}", i % 100);
+            let path = format!("{root}/photo-{i}.jpg");
+            (root, path, 1, 1000, "v1".into())
+        })
+        .collect();
+    let states = files
+        .iter()
+        .take(25000)
+        .map(|item| (item.clone(), (3, false)))
+        .collect();
+    let now = std::time::Instant::now();
+    let (all, folders) = report_counts(&states, &files, &[]);
+    assert_eq!(
+        (all.indexed, all.pending, folders.len()),
+        (25000, 25000, 100)
+    );
+    assert!(folders
+        .values()
+        .all(|folder| folder.indexed == 250 && folder.pending == 250));
+    println!(
+        "50,000 saved items, 100 roots, counts only {:?}",
+        now.elapsed()
+    );
+}
+// A long encode can span several polls. Compare the live worker state before
+// enumerating saved media, aggregating rows or touching either database.
+#[derive(serde::Deserialize)]
+pub struct KnownReport {
+    generation: u64,
+    revision: u64,
+}
+
+impl KnownReport {
+    fn current(&self, control: &Control, workspace: &str) -> bool {
+        control.running
+            && control.generation == self.generation
+            && control.revision == self.revision
+            && control
+                .config
+                .as_ref()
+                .is_some_and(|c| c.enabled && c.workspace == workspace)
+    }
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum ReportUpdate {
+    Full(Box<Report>),
+    Unchanged { unchanged: bool, media_active: bool },
+}
+
+#[test]
+fn only_the_same_active_worker_can_skip_a_full_report() {
+    let mut c = Control {
+        config: Some(Config {
+            workspace: "one".into(),
+            enabled: true,
+            device: "cpu".into(),
+            engine: None,
+        }),
+        running: true,
+        generation: 2,
+        revision: 5,
+        ..Default::default()
+    };
+    let known = KnownReport {
+        generation: 2,
+        revision: 5,
+    };
+    assert!(known.current(&c, "one"));
+    assert!(!known.current(&c, "two"));
+    c.generation += 1;
+    assert!(!known.current(&c, "one"));
+    c.generation -= 1;
+    c.revision += 1;
+    assert!(!known.current(&c, "one"));
+    c.revision -= 1;
+    c.running = false;
+    assert!(!known.current(&c, "one"));
+    c.running = true;
+    c.config.as_mut().unwrap().enabled = false;
+    assert!(!known.current(&c, "one"));
+}
+
 #[tauri::command]
 pub async fn ai_index_report(
     state: tauri::State<'_, AiIndexState>,
     workspace_id: String,
     failure_query: Option<String>,
     failure_offset: Option<usize>,
-) -> Result<Report, String> {
+    known: Option<KnownReport>,
+) -> Result<ReportUpdate, String> {
+    let passive = failure_query.is_none() && failure_offset.is_none();
     let query = failure_query.unwrap_or_default();
     if query.chars().count() > 500 {
         return Err("Keep failure searches within 500 characters".into());
@@ -656,23 +805,74 @@ pub async fn ai_index_report(
     let offset = failure_offset.unwrap_or(0).min(1_000_000);
     let copy = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move||{
-    let (cached,generation)={let c=copy.0.lock().map_err(|e|e.to_string())?;(c.snapshot.as_ref().filter(|(w,_)|w==&workspace_id).map(|(_,f)|f.clone()),c.generation)};
+    let (cached,generation,revision)={
+        let c=copy.0.lock().map_err(|e|e.to_string())?;
+        if passive && known.is_some_and(|last|last.current(&c, &workspace_id)) {
+            return Ok(ReportUpdate::Unchanged{unchanged:true,media_active:crate::ai_work_gate::media_active()});
+        }
+        (c.snapshot.as_ref().filter(|(w,_)|w==&workspace_id).map(|(_,f)|f.clone()),c.generation,c.revision)
+    };
     let files=match cached {Some(files)=>files,None=>{let files=Arc::new(media(&workspace_id)?);let mut c=copy.0.lock().map_err(|e|e.to_string())?;if c.generation==generation{c.snapshot=Some((workspace_id.clone(),files.clone()));}files}};
     let excluded=exclusions(&workspace_id)?;let database=db()?;let states=states(&database,&workspace_id)?;let mut folders=vec![];
     let roots=crate::user_data::workspace_roots(&workspace_id)?;
-    for root in &roots {let root_files=files.iter().filter(|(r,_,_,_,_)|r==root).cloned().collect::<Vec<_>>();let note=database.query_row("SELECT error FROM jobs WHERE workspace=?1 AND root=?2 AND status='blocked' LIMIT 1",params![workspace_id,root],|r|r.get::<_,String>(0)).optional().map_err(|e|e.to_string())?;folders.push(Folder{note,excluded:!allowed(root,&excluded),inherited:!allowed(root,&excluded)&&!excluded.iter().any(|folder|normalized(folder)==normalized(root)),counts:counts(&states,&root_files,&excluded),path:root.clone()});}
+    let (counts, mut per_root)=report_counts(&states,&files,&excluded);
+    for root in &roots {let note=database.query_row("SELECT error FROM jobs WHERE workspace=?1 AND root=?2 AND status='blocked' LIMIT 1",params![workspace_id,root],|r|r.get::<_,String>(0)).optional().map_err(|e|e.to_string())?;folders.push(Folder{note,excluded:!allowed(root,&excluded),inherited:!allowed(root,&excluded)&&!excluded.iter().any(|folder|normalized(folder)==normalized(root)),counts:per_root.remove(root.as_str()).unwrap_or_default(),path:root.clone()});}
     crate::search_providers::attach_current(&database,&crate::index::database_path()?)?;
     crate::search_providers::prepare_scope(&database,&excluded)?;
-    let roots_json=serde_json::to_string(&roots).map_err(|e|e.to_string())?;
-
-    let predicate="FROM jobs j JOIN visible_media m ON m.root=j.root AND m.path=j.path AND m.modified_unix=j.modified AND m.bytes=j.bytes WHERE j.workspace=?1 AND j.status='failed' AND j.root IN (SELECT value FROM json_each(?2)) AND instr(lower(j.path||' '||j.service||' '||coalesce(j.error,'')),lower(?3))>0";
-    let mut statement=database.prepare(&format!("SELECT j.root,j.path,j.service,j.error,j.attempted {predicate} ORDER BY j.attempted DESC,j.path LIMIT 100 OFFSET ?4")).map_err(|e|e.to_string())?;
-    let failures=statement.query_map(params![workspace_id,roots_json,query,offset],|r|Ok(Failure{root:r.get(0)?,path:r.get(1)?,service:r.get(2)?,error:r.get(3)?,attempted:r.get(4)?})).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
-    let failure_total=database.query_row(&format!("SELECT COUNT(*) {predicate}"),params![workspace_id,roots_json,query],|r|r.get(0)).map_err(|e|e.to_string())?;
+    let (failures, failure_total) = failure_page(&database, &workspace_id, &roots, &query, offset)?;
     let control=copy.0.lock().map_err(|e|e.to_string())?;if control.generation!=generation{return Err("Index state changed; refresh status".into());}
     let current=control.config.as_ref().is_some_and(|c|c.workspace==workspace_id);
-    Ok(Report{counts:counts(&states,&files,&excluded),folders,failures,failure_total,running:current&&control.running,error:if current{control.error.clone()}else{None},revision:control.revision,generation})
+    // Never stamp a snapshot with a revision published after its read began.
+    // A racing completion must force the next poll to fetch fresh counts.
+    Ok(ReportUpdate::Full(Box::new(Report{counts,media_active:crate::ai_work_gate::media_active(),folders,failures,failure_total,running:current&&control.running,error:if current{control.error.clone()}else{None},revision,generation})))
  }).await.map_err(|e|e.to_string())?
+}
+
+fn failure_page(
+    db: &Connection,
+    workspace: &str,
+    roots: &[String],
+    query: &str,
+    offset: usize,
+) -> Result<(Vec<Failure>, usize), String> {
+    let roots_json = serde_json::to_string(roots).map_err(|e| e.to_string())?;
+    // The worker records a Sync failure with an empty version for an unverified source.
+    let predicate = "FROM jobs j JOIN visible_media m ON m.root=j.root AND m.path=j.path
+        AND m.modified_unix=j.modified AND m.bytes=j.bytes AND j.source_version=coalesce(m.source_version,'')
+        WHERE j.workspace=?1 AND j.status='failed' AND j.root IN (SELECT value FROM json_each(?2))
+        AND instr(lower(j.path||' '||j.service||' '||coalesce(j.error,'')),lower(?3))>0";
+    // Pin the same jobs and media snapshots for both pagination queries.
+    let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+    let failures = {
+        let mut statement = tx
+            .prepare(&format!(
+                "SELECT j.root,j.path,j.service,j.error,j.attempted {predicate}
+                ORDER BY j.attempted DESC,j.path,j.root,j.service LIMIT 100 OFFSET ?4"
+            ))
+            .map_err(|e| e.to_string())?;
+        let rows = statement
+            .query_map(params![workspace, roots_json, query, offset], |row| {
+                Ok(Failure {
+                    root: row.get(0)?,
+                    path: row.get(1)?,
+                    service: row.get(2)?,
+                    error: row.get(3)?,
+                    attempted: row.get(4)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
+    };
+    let total = tx
+        .query_row(
+            &format!("SELECT COUNT(*) {predicate}"),
+            params![workspace, roots_json, query],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok((failures, total))
 }
 #[tauri::command]
 pub fn ai_index_exclude(
@@ -757,6 +957,37 @@ mod tests {
         initialize(&db).unwrap();
         db
     }
+    #[test]
+    fn failure_page_matches_current_source_versions_and_keeps_total_on_empty_pages() {
+        let db = memory();
+        db.execute_batch(
+            "CREATE TEMP TABLE visible_media(root TEXT,path TEXT,modified_unix INTEGER,bytes INTEGER,source_version TEXT);
+             INSERT INTO visible_media VALUES
+                ('r','current',10,42,'v2'),('r','stale',10,42,'v2'),
+                ('r','legacy',10,42,'v2'),('r','unknown',10,42,NULL);
+             INSERT INTO jobs(workspace,root,path,modified,bytes,service,model,status,error,attempted,source_version)
+             VALUES
+                ('w','r','current',10,42,'ocr','m','failed','Decode error',1,'v2'),
+                ('w','r','stale',10,42,'ocr','m','failed','Decode error',4,'v1'),
+                ('w','r','legacy',10,42,'ocr','m','failed','Decode error',3,''),
+                ('w','r','unknown',10,42,'ocr','m','failed','Sync required',2,'');",
+        )
+        .unwrap();
+        let roots = ["r".to_string()];
+        let (page, total) = failure_page(&db, "w", &roots, "", 0).unwrap();
+        assert_eq!(total, 2);
+        assert_eq!(
+            page.iter().map(|row| row.path.as_str()).collect::<Vec<_>>(),
+            ["unknown", "current"]
+        );
+        let (page, total) = failure_page(&db, "w", &roots, "DECODE", 0).unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(page[0].path, "current");
+        let (page, total) = failure_page(&db, "w", &roots, "DECODE", 100).unwrap();
+        assert!(page.is_empty());
+        assert_eq!(total, 1);
+    }
+
     fn files() -> Vec<Media> {
         vec![
             (
@@ -799,7 +1030,7 @@ mod tests {
     }
 
     #[test]
-    fn updated_ocr_decoder_only_requeues_previous_ocr_jobs() {
+    fn updated_ocr_recognition_only_requeues_previous_ocr_jobs() {
         use crate::ai_models::{SUPPORTED_OCR_DETECTOR_SHA256, SUPPORTED_OCR_RECOGNIZER_SHA256};
         let mut db = memory();
         let items = files();
@@ -811,7 +1042,7 @@ mod tests {
                 "{}:{SUPPORTED_OCR_DETECTOR_SHA256}:{SUPPORTED_OCR_RECOGNIZER_SHA256}",
                 crate::image_decode::POLICY
             ), format!(
-                "{SUPPORTED_OCR_DETECTOR_SHA256}:ppocrv4-en-rec-mobile:{}:ctc-v2:{SUPPORTED_OCR_RECOGNIZER_SHA256}",
+                "{SUPPORTED_OCR_DETECTOR_SHA256}:ppocrv4-en-rec-mobile:{}:ctc-v2:crop-v2:width-v1:{SUPPORTED_OCR_RECOGNIZER_SHA256}",
                 crate::image_decode::POLICY
             )],
         )
@@ -823,6 +1054,34 @@ mod tests {
             |row| Ok((row.get(0)?, row.get(1)?)),
         ).unwrap();
         assert_eq!(pending, (2, 2));
+    }
+
+    #[test]
+    fn weak_box_recovery_requeues_the_old_people_model_only() {
+        let mut db = memory();
+        let items = files();
+        reconcile(&mut db, "a", &items, &[]).unwrap();
+        db.execute("UPDATE jobs SET status='indexed'", []).unwrap();
+        db.execute(
+            "UPDATE jobs SET model=?1 WHERE service='people' AND path LIKE '%one.jpg'",
+            [format!(
+                "{}:{}:{}",
+                crate::image_decode::POLICY,
+                crate::ai_models::SUPPORTED_YUNET_SHA256,
+                crate::ai_models::SUPPORTED_SFACE_SHA256
+            )],
+        )
+        .unwrap();
+        reconcile(&mut db, "a", &items, &[]).unwrap();
+        let mut statement = db
+            .prepare("SELECT service, path FROM jobs WHERE status='pending'")
+            .unwrap();
+        let pending = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<(String, String)>>>()
+            .unwrap();
+        assert_eq!(pending, [("people".into(), items[0].1.clone())]);
     }
 
     #[test]

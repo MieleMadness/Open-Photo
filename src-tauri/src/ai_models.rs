@@ -135,7 +135,9 @@ pub(crate) fn validate_semantic_bundle() -> Result<String, String> {
 }
 
 pub(crate) fn ocr_recognizer_key() -> String {
-    format!("ppocrv4-en-rec-mobile:{POLICY}:ctc-v2:crop-v2:{SUPPORTED_OCR_RECOGNIZER_SHA256}")
+    format!(
+        "ppocrv4-en-rec-mobile:{POLICY}:ctc-v3:crop-v2:width-v1:{SUPPORTED_OCR_RECOGNIZER_SHA256}"
+    )
 }
 
 pub(crate) fn validate_supported_ocr_bundle() -> Result<(String, String), String> {
@@ -153,6 +155,10 @@ pub(crate) fn validate_supported_ocr_bundle() -> Result<(String, String), String
     ))
 }
 
+pub(crate) fn face_detector_key() -> String {
+    format!("yunet-2026may:{POLICY}:weak-recovery-v1:{SUPPORTED_YUNET_SHA256}")
+}
+
 pub(crate) fn validate_supported_face_bundle() -> Result<(String, String), String> {
     let detector = installed_model_sha256("faces")?;
     let embedder = installed_model_sha256("face_embedder")?;
@@ -163,7 +169,7 @@ pub(crate) fn validate_supported_face_bundle() -> Result<(String, String), Strin
         );
     }
     Ok((
-        format!("yunet-2026may:{POLICY}:{detector}"),
+        face_detector_key(),
         format!("sface-2021dec:{POLICY}:{embedder}"),
     ))
 }

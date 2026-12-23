@@ -40,3 +40,23 @@ it("coalesces rapid typing into one semantic request",async()=>{
  const {result,rerender}=renderHook(props=>useUnifiedSearch(props),{initialProps:initial});rerender({...initial,query:"burge"});rerender({...initial,query:"burger meal"});
  await waitFor(()=>expect(result.current.busy).toBe(false));const requests=vi.mocked(invoke).mock.calls.filter(([c])=>c==="search_workspace_evidence");expect(requests).toHaveLength(1);expect(requests[0][1]).toMatchObject({request:{query:"burger meal",includeSemantic:true}});
 });
+
+it("does not enumerate a library for a blank search during index refresh",()=>{
+ let reads=0;
+ const photo={...photos[0],get path(){reads++;return "C:/A/one.jpg";}};
+ const idle={...initial,photos:[photo],query:""};
+ const {result,rerender}=renderHook(props=>useUnifiedSearch(props),{initialProps:idle});
+ rerender({...idle,refresh:10});
+ expect(result.current.results).toEqual([]);
+ expect(reads).toBe(0);
+});
+it("keeps the library visible until results arrive and clears stale matches on reset",async()=>{
+ const {result,rerender}=renderHook(props=>useUnifiedSearch(props),{initialProps:initial});
+ expect(result.current.busy).toBe(true);
+ expect(result.current.showingMatches).toBe(false);
+ await waitFor(()=>expect(result.current.showingMatches).toBe(true));
+ rerender({...initial,query:""});
+ rerender({...initial,query:"lunch"});
+ expect(result.current.showingMatches).toBe(false);
+ expect(result.current.busy).toBe(true);
+});

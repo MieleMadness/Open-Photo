@@ -193,11 +193,28 @@ fn signature(path: &Path) -> Result<(u64, SystemTime), String> {
     Ok((m.len(), m.modified().map_err(|e| e.to_string())?))
 }
 
+// Leave 20% for mux overhead and encoder rate variation. This is a target,
+// not the size guard. Keep both the FFmpeg cap and final file validation.
+fn proxy_profile(seconds: f64, audio: bool) -> (u32, u32, u32) {
+    let total_kbps = (MAX_PROXY_BYTES as f64 * 8.0 * 0.8 / seconds / 1000.) as u32;
+    let video_kbps = total_kbps
+        .saturating_sub(if audio { 128 } else { 0 })
+        .clamp(320, 2000);
+    let (width, height) = match video_kbps {
+        0..=499 => (512, 288),
+        500..=749 => (640, 360),
+        750..=1199 => (768, 432),
+        _ => (960, 540),
+    };
+    (width, height, video_kbps)
+}
+
 pub(crate) fn build_assets(
     engine: &Path,
     source: &Path,
     directory: &Path,
     proxy: bool,
+    filmstrip_requested: bool,
     cancel: impl Fn() -> bool,
 ) -> Result<PreviewAssets, String> {
     let before = signature(source)?;
@@ -226,14 +243,57 @@ pub(crate) fn build_assets(
         if let Some(audio) = info.audio.first() {
             args.extend(["-map".into(), format!("0:{}", audio.stream).into()]);
         }
-        args.extend(["-vf", "scale=w='min(960,iw*sar)':h='min(540,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1", "-fps_mode", "vfr", "-enc_time_base:v", info.time_base.as_deref().unwrap_or("1/1000000"), "-c:v", "libopenh264", "-force_key_frames:v", video_engine::H264_KEYFRAME_EXPRESSION, "-b:v", "2000k", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-map_metadata", "-1", "-movflags", "+faststart", "-movie_timescale", "90000", "-fs", "536870912"].into_iter().map(Into::into));
+        let (width, height, rate) = proxy_profile(info.duration_seconds, !info.audio.is_empty());
+        let scale=format!("scale=w='min({width},iw*sar)':h='min({height},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1");
+        let bitrate = format!("{rate}k");
+        let max_bytes = MAX_PROXY_BYTES.to_string();
+        if rate < 2000 {
+            warnings.push(
+                "Preview quality is reduced for this long video. Export quality is unchanged."
+                    .into(),
+            );
+        }
+        args.extend(
+            [
+                "-vf",
+                &scale,
+                "-fps_mode",
+                "vfr",
+                "-enc_time_base:v",
+                info.time_base.as_deref().unwrap_or("1/1000000"),
+                "-c:v",
+                "libopenh264",
+                "-force_key_frames:v",
+                video_engine::H264_KEYFRAME_EXPRESSION,
+                "-b:v",
+                &bitrate,
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-ac",
+                "2",
+                "-map_metadata",
+                "-1",
+                "-movflags",
+                "+faststart",
+                "-movie_timescale",
+                "90000",
+                "-fs",
+                &max_bytes,
+            ]
+            .into_iter()
+            .map(Into::into),
+        );
         args.push(destination.clone().into());
         call(engine, args, Duration::from_secs(1800), &cancel)?;
         let output = video_probe::probe(engine, &destination, &cancel)?;
         if (output.duration_seconds - info.duration_seconds).abs() > 0.15
             || output.rotation_degrees.abs() > 0.01
-            || output.width > 960
-            || output.height > 540
+            || output.width > width
+            || output.height > height
             || fs::metadata(&destination).map_err(|e| e.to_string())?.len() >= MAX_PROXY_BYTES
         {
             return Err("Compatible preview failed timing, orientation, or size validation. Try original playback.".into());
@@ -248,7 +308,8 @@ pub(crate) fn build_assets(
     let playback = if proxy { &destination } else { source };
     let mut filmstrip = vec![];
     // Small, bounded JPEGs cross IPC; video bytes always use streaming.
-    for index in 0..6 {
+    let samples = if filmstrip_requested { 6 } else { 0 };
+    for index in 0..samples {
         if cancel() {
             return Err("Video preview cancelled".into());
         }
@@ -333,10 +394,11 @@ pub fn start_video_preview(
     root: String,
     path: String,
     proxy: bool,
+    filmstrip: Option<bool>,
 ) -> Result<String, String> {
     let _admission = jobs.render_work.begin()?;
     let source = crate::media_stream::validated_video(&root, &path)?;
-    start_job(app, jobs, source, proxy, None)
+    start_job(app, jobs, source, proxy, filmstrip.unwrap_or(true), None)
 }
 
 #[tauri::command]
@@ -353,6 +415,7 @@ pub fn start_video_project_preview(
         jobs,
         PathBuf::new(),
         true,
+        false,
         Some(ProjectPreview::Single(root, Box::new(project))),
     )
 }
@@ -369,6 +432,7 @@ pub(crate) fn start_transition_preview(
         jobs,
         PathBuf::new(),
         true,
+        false,
         Some(ProjectPreview::Transition(request)),
     )
 }
@@ -389,6 +453,7 @@ pub(crate) fn start_sequence_preview(
         jobs,
         PathBuf::new(),
         true,
+        false,
         Some(ProjectPreview::Sequence(Box::new(snapshot))),
     )
 }
@@ -397,6 +462,7 @@ fn start_job(
     jobs: tauri::State<'_, PreviewJobs>,
     source: PathBuf,
     proxy: bool,
+    filmstrip: bool,
     project: Option<ProjectPreview>,
 ) -> Result<String, String> {
     let work = jobs.render_work.begin()?;
@@ -433,6 +499,7 @@ fn start_job(
             let owned = (job, work);
             let job = owned.0.clone();
             let _permit = permit;
+            let _media = crate::ai_work_gate::media_priority();
             let result = (|| {
                 fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
                 prune_abandoned(&cache);
@@ -470,7 +537,9 @@ fn start_job(
                             || cancelled(&job),
                         )?
                     }
-                    None => build_assets(&engine, &source, &directory, proxy, || cancelled(&job))?,
+                    None => build_assets(&engine, &source, &directory, proxy, filmstrip, || {
+                        cancelled(&job)
+                    })?,
                 };
                 if cancelled(&job) {
                     return Err("Video preview cancelled".into());
@@ -544,6 +613,21 @@ pub fn cancel_video_preview(jobs: tauri::State<'_, PreviewJobs>, id: String) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proxy_target_scales_with_duration_and_reserves_room_for_audio() {
+        assert_eq!(proxy_profile(600., true), (960, 540, 2000));
+        assert!(proxy_profile(3600., false).2 > proxy_profile(3600., true).2);
+        for seconds in [1800, 2700, 3600, 5400, 7200] {
+            for audio in [true, false] {
+                let (w, h, rate) = proxy_profile(seconds as f64, audio);
+                let total = rate + if audio { 128 } else { 0 };
+                assert!(u64::from(total) * 125 * seconds <= MAX_PROXY_BYTES * 8 / 10);
+                assert_eq!(w * 9, h * 16);
+            }
+        }
+    }
+
     fn job(work: &crate::render_work::Work) -> Arc<Job> {
         Arc::new(Job {
             disposal_work: work.clone(),

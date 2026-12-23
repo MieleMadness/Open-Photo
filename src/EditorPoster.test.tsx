@@ -1,7 +1,9 @@
 import {act,cleanup,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,expect,it,vi} from "vitest";
 import {invoke} from "@tauri-apps/api/core";
-import {EditorPoster} from "./EditorPoster";
+import {deferEditorImages} from "./editorImageQueue";
+import {cachedEditorPoster,EditorPoster} from "./EditorPoster";
+import {libraryPreviews} from "./previewService";
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
 afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.resetAllMocks();});
 it("limits native poster work, skips queued unmounted items and reuses verified identities",async()=>{
@@ -56,4 +58,68 @@ it("drops obsolete frame requests when a clip is removed before the scheduling d
   ui.unmount();
   await act(async()=>{await new Promise(resolve=>setTimeout(resolve,160));});
   expect(vi.mocked(invoke).mock.calls.some(([command])=>command==="video_timeline_frame")).toBe(false);
+});
+
+it("shares an in-flight poster until the last timeline or bin subscriber leaves",async()=>{
+  vi.stubGlobal("IntersectionObserver",undefined);
+  let done!:(image:string)=>void;
+  vi.mocked(invoke).mockImplementation(()=>new Promise<string>(resolve=>{done=resolve;}));
+  const props={root:"/media",path:"/media/once.mp4",identity:"same"};
+  const bin=render(<EditorPoster {...props}/>);
+  const clip=render(<EditorPoster {...props} filmstrip/>);
+  expect(invoke).toHaveBeenCalledTimes(1);
+  bin.unmount();
+  await act(async()=>{done("poster");});
+  expect(clip.container.querySelector("img")?.getAttribute("src")).toBe("poster");
+});
+
+it("delays new decoder jobs during startup and discards clips removed while waiting",async()=>{
+  vi.useFakeTimers();
+  try{
+    vi.stubGlobal("IntersectionObserver",undefined);
+    vi.mocked(invoke).mockResolvedValue("image");
+    deferEditorImages();
+    const props={root:"/media",path:"/media/first.mp4",identity:"first"};
+    const bin=render(<EditorPoster {...props}/>);
+    const clip=render(<EditorPoster {...props} filmstrip clipStart={1} clipEnd={6}/>);
+    await act(async()=>{await vi.advanceTimersByTimeAsync(1000);});
+    expect(invoke).not.toHaveBeenCalled();
+    deferEditorImages();
+    clip.unmount();
+    await act(async()=>{await vi.advanceTimersByTimeAsync(1499);});
+    expect(invoke).not.toHaveBeenCalled();
+    await act(async()=>{await vi.advanceTimersByTimeAsync(1);});
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(bin.container.querySelector("img")?.getAttribute("src")).toBe("image");
+  }finally{vi.useRealTimers();}
+});
+
+it("shares identical timeline samples and runs one frame extraction at a time",async()=>{
+  vi.stubGlobal("IntersectionObserver",undefined);
+  const finish:Array<(image:string)=>void>=[];
+  vi.mocked(invoke).mockImplementation(async cmd=>cmd==="video_poster"?"poster":new Promise<string>(resolve=>finish.push(resolve)));
+  const clip=<EditorPoster root="/media" path="/media/two.mp4" identity="two" filmstrip clipStart={1} clipEnd={9}/>;
+  const first=render(clip),second=render(clip);
+  await waitFor(()=>expect(finish.length).toBe(1));
+  await act(async()=>{await new Promise(resolve=>setTimeout(resolve,150));});
+  for(let i=0;i<4;i++){
+    expect(finish.length).toBe(i+1);
+    await act(async()=>{finish[i]("image"+i);});
+  }
+  for(const item of [first,second])expect([...item.container.querySelectorAll("img")].map(img=>img.getAttribute("src"))).toEqual(["image0","image1","image2","image3"]);
+  expect(invoke).toHaveBeenCalledTimes(5);
+});
+
+it("opens a verified library poster in the bin and timeline without launching a decoder",async()=>{
+  vi.stubGlobal("IntersectionObserver",undefined);
+  vi.mocked(invoke).mockResolvedValue("verified");
+  const root="/album",path="/album/sunset.mp4",identity="c".repeat(64);
+  libraryPreviews.subscribe({root,path,sourceVersion:"source-v1:42:23:1:"+identity,bytes:42,modified:23,kind:"video",maxEdge:480},vi.fn(),"grid");
+  await act(async()=>{});
+  expect(cachedEditorPoster(root,path,identity)).toBe("verified");
+  const props={root,path,identity};
+  const ui=render(<><EditorPoster {...props}/><EditorPoster {...props} filmstrip/></>);
+  expect(ui.container.querySelectorAll('img[src="verified"]')).toHaveLength(5);
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(cachedEditorPoster(root,path,"d".repeat(64))).toBeUndefined();
 });

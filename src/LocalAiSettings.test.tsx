@@ -9,3 +9,25 @@ it("offers one switch for a verified installed bundle and exposes repair instead
   expect(screen.getByText(/No download is needed/)).toBeTruthy();expect(screen.queryByText("Import ONNX")).toBeNull();
   view.rerender(<LocalAiSettings {...props} models={models.slice(1)}/>);expect((screen.getByRole("switch",{name:"Local AI"}) as HTMLInputElement).disabled).toBe(true);expect(screen.getByText(/Repair or reinstall/)).toBeTruthy();
 });
+
+it("describes the selected processing policy without claiming GPU execution", () => {
+  const props = {
+    enabled: true, onChange: vi.fn(), busy: false, message: "", onRefresh: vi.fn(),
+    onCheck: vi.fn(), checking: false, models: [], onDeviceChange: vi.fn(),
+  };
+  const available = {directml_available: true};
+  const view = render(<LocalAiSettings {...props} runtime={available} device="cpu" />);
+  fireEvent.click(screen.getByText("AI diagnostics"));
+  expect(screen.getByText(/CPU is selected for search, People and text recognition/)).toBeTruthy();
+  expect(screen.queryByText(/GPU|DirectML/)).toBeNull();
+
+  view.rerender(<LocalAiSettings {...props} runtime={available} device="auto" />);
+  expect(screen.getByText(/Search uses the CPU.*tries DirectML.*CPU fallback/)).toBeTruthy();
+  expect(screen.queryByText(/GPU acceleration is available/)).toBeNull();
+
+  view.rerender(<LocalAiSettings {...props} runtime={{directml_available: false}} device="auto" />);
+  expect(screen.getByText(/Search uses the CPU.*DirectML was not detected/)).toBeTruthy();
+
+  view.rerender(<LocalAiSettings {...props} runtime={null} device="auto" />);
+  expect(screen.getByText(/Search uses the CPU.*DirectML status is unknown/)).toBeTruthy();
+});

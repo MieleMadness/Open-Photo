@@ -17,3 +17,7 @@ it("keeps off-state retry disabled and explains inherited exclusions",()=>{
  expect((screen.getByRole("button",{name:"Excluded by parent"}) as HTMLButtonElement).disabled).toBe(true);
  expect((screen.getByRole("button",{name:"Retry failed / resume"}) as HTMLButtonElement).disabled).toBe(true);
 });
+it("explains when media work takes priority over background indexing",()=>{
+ render(<AiDashboard report={{...report,media_active:true}} error="" enabled onExclude={vi.fn()} onRetry={vi.fn()} onFailures={vi.fn()}/>);
+ expect(screen.getByText(/Indexing resumes automatically/)).toBeTruthy();
+});

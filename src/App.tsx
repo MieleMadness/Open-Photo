@@ -1,10 +1,14 @@
+import {libraryPreviews} from "./previewService";
+import {indexLibrary,summarizeSelection} from "./libraryIndex";
+import {TagEntry,Rating,uniqueTags} from "./MetadataControls";
+import {PhotoEditor} from "./PhotoEditor";
 import {readStructuredSetting,type Collection,type SmartRule} from "./settingsRepository";
 import {mapCaptureYears} from "./mapDiscovery";
 import {virtualRows} from "./virtualRows";
 import {LibraryThumbnail as PhotoThumb} from "./LibraryThumbnail";
 import {useScopedTask} from "./useScopedTask";
 import {libraryFolderChoices,matchesLibraryFolder,folderIdentity,folderLabel,type FolderSelection} from "./libraryFolderSelection";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type UIEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type UIEvent } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {PrivateVault} from "./PrivateVault";
@@ -26,6 +30,8 @@ import {readSetting,saveSetting,retrySettings} from "./userData";
 import {AiDashboard} from "./AiDashboard";
 import {useAiIndex,isAiExcluded} from "./useAiIndex";
 import {usePeopleWork} from "./usePeopleWork";
+import {PhotoAiActions} from "./PhotoAiActions";
+import {PeoplePhotoRescan} from "./PeoplePhotoRescan";
 import {useSmartRules} from "./useSmartRules";
 import {LibraryFilmstrip} from "./LibraryFilmstrip";
 import {ImageViewport} from "./ImageViewport";
@@ -79,13 +85,6 @@ const isDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in wind
 const TILE_CAPTION_HEIGHT=58,TILE_ROW_GAP=18;
 const EDITABLE_IMAGE_EXTENSIONS = new Set(["jpg","jpeg","png","webp","tif","tiff","bmp","avif"]);
 
-function parseEditResizeDimension(value:string):number|undefined|null {
-  const trimmed=value.trim();
-  if(!trimmed)return undefined;
-  if(!/^\d+$/.test(trimmed))return null;
-  const parsed=Number(trimmed);
-  return Number.isSafeInteger(parsed)&&parsed>=1&&parsed<=20_000?parsed:null;
-}
 
 function photoDate(photo:Photo):Date {
   if(photo.capture_local){
@@ -132,10 +131,8 @@ export default function App() {
   const [aiModelBusy,setAiModelBusy]=useState(false);
 
   const [aiValidationBusy,setAiValidationBusy]=useState(false);
-  const [aiIndexMessage,setAiIndexMessage]=useState("");
   const aiCancelRequested=useRef(false);
   const aiEpoch=useRef(0);
-  const [aiSimilar,setAiSimilar]=useState<{path:string;score:number}[]>([]);
   const [peopleGroups,setPeopleGroups]=useState<PersonGroup[]>([]);
   const [peopleStatus,setPeopleStatus]=useState<FaceIndexStatus|null>(null);
   const [peopleMessage,setPeopleMessage]=useState("");
@@ -154,7 +151,7 @@ export default function App() {
   };
   useEffect(()=>{if(isDesktop){void refreshModels();void refreshAiRuntime()}},[]);
   function setAiEnabled(enabled:boolean){
-    if(!enabled){aiCancelRequested.current=true;aiEpoch.current+=1;setAiSimilar([]);setPeopleGroups([]);}
+    if(!enabled){aiCancelRequested.current=true;aiEpoch.current+=1;setPeopleGroups([]);}
     setAiOptIn(enabled);
   }
   const [aiDevice,setAiDevice]=useState<"auto"|"cpu">(()=>readSetting("openphoto.ai.device")==="cpu"?"cpu":"auto");
@@ -256,51 +253,12 @@ export default function App() {
   const [videoStartAt,setVideoStartAt]=useState(0);
   useEffect(()=>{const time=selected?discovery.match(selected)?.reasons.find(reason=>reason.kind==="video_semantic")?.timestamp_seconds:undefined;setVideoStartAt(time||0);setLivePlaying(time!==undefined&&!!selected&&liveVideoByImage.has(selected.path));},[selected?.path]);
   useEffect(()=>{if(!selected){setFullScreenPreview(false);}},[selected?.path]);
-  const [editRotation,setEditRotation]=useState<0|90|180|270>(0);
-  const [editFlipH,setEditFlipH]=useState(false);
-  const [editFlipV,setEditFlipV]=useState(false);
-  const [editBrightness,setEditBrightness]=useState(0);
-  const [editContrast,setEditContrast]=useState(0);
-  const [editCropLeft,setEditCropLeft]=useState(0);
-  const [editCropTop,setEditCropTop]=useState(0);
-  const [editCropRight,setEditCropRight]=useState(0);
-  const [editCropBottom,setEditCropBottom]=useState(0);
-  const [editResizeWidth,setEditResizeWidth]=useState("");
-  const [editResizeHeight,setEditResizeHeight]=useState("");
-  const [editGrayscale,setEditGrayscale]=useState(false);
-  const [editHue,setEditHue]=useState(0);
-  const [editBlur,setEditBlur]=useState(0);
-  const [editSharpen,setEditSharpen]=useState(0);
-  const [editSharpenThreshold,setEditSharpenThreshold]=useState(0);
-  const [editJpegQuality,setEditJpegQuality]=useState(92);
-  const [editPreserveModifiedTime,setEditPreserveModifiedTime]=useState(true);
-  const [editShowOriginal,setEditShowOriginal]=useState(false);
-  const [editPreviewSrc,setEditPreviewSrc]=useState("");
-  const [editOutputDimensions,setEditOutputDimensions]=useState<{width:number;height:number}|null>(null);
-  const [editSourceDimensions,setEditSourceDimensions]=useState<{width:number;height:number}|null>(null);
-  const [editPreviewBusy,setEditPreviewBusy]=useState(false);
-  const [editPreviewError,setEditPreviewError]=useState("");
-  const [editExportBusy,setEditExportBusy]=useState(false);
-  const [editExportMessage,setEditExportMessage]=useState("");
-  useEffect(()=>{setEditRotation(0);setEditFlipH(false);setEditFlipV(false);setEditBrightness(0);setEditContrast(0);setEditCropLeft(0);setEditCropTop(0);setEditCropRight(0);setEditCropBottom(0);setEditResizeWidth("");setEditResizeHeight("");setEditGrayscale(false);setEditHue(0);setEditBlur(0);setEditSharpen(0);setEditSharpenThreshold(0);setEditJpegQuality(92);setEditPreserveModifiedTime(true);setEditShowOriginal(false);setEditPreviewSrc("");setEditOutputDimensions(null);setEditSourceDimensions(null);setEditPreviewError("");setEditExportMessage("")},[selected?.path]);
-  useEffect(()=>{
-    if(!selected||!isDesktop||!EDITABLE_IMAGE_EXTENSIONS.has(selected.extension.toLowerCase())){setEditPreviewSrc("");setEditOutputDimensions(null);setEditSourceDimensions(null);setEditPreviewBusy(false);return;}
-    let active=true;
-    const timer=window.setTimeout(()=>{
-      setEditPreviewBusy(true);setEditPreviewError("");
-      const width=parseEditResizeDimension(editResizeWidth);
-      const height=parseEditResizeDimension(editResizeHeight);
-      if(width===null||height===null){
-        setEditPreviewError("Resize width and height must be whole numbers from 1 to 20,000 pixels.");
-        setEditPreviewSrc("");setEditOutputDimensions(null);setEditPreviewBusy(false);return;
-      }
-      void invoke<{data_uri:string;width:number;height:number;source_width:number;source_height:number}>("preview_edited_photo",{root:selected.libraryRoot||root,path:selected.path,maxEdge:1400,options:{rotation:editRotation,flipHorizontal:editFlipH,flipVertical:editFlipV,brightness:editBrightness,contrast:editContrast,cropLeft:editCropLeft,cropTop:editCropTop,cropRight:editCropRight,cropBottom:editCropBottom,resizeWidth:width,resizeHeight:height,grayscale:editGrayscale,hueRotate:editHue,blurSigma:editBlur/10,sharpenSigma:editSharpen/10,sharpenThreshold:editSharpenThreshold}})
-        .then(preview=>{if(active){setEditPreviewSrc(preview.data_uri);setEditOutputDimensions({width:preview.width,height:preview.height});setEditSourceDimensions({width:preview.source_width,height:preview.source_height})}})
-        .catch(e=>{if(active){setEditPreviewError(String(e));setEditPreviewSrc("");setEditOutputDimensions(null);setEditSourceDimensions(null)}})
-        .finally(()=>{if(active)setEditPreviewBusy(false)});
-    },220);
-    return()=>{active=false;window.clearTimeout(timer)};
-  },[selected?.path,selected?.libraryRoot,selected?.extension,root,editRotation,editFlipH,editFlipV,editBrightness,editContrast,editCropLeft,editCropTop,editCropRight,editCropBottom,editResizeWidth,editResizeHeight,editGrayscale,editHue,editBlur,editSharpen,editSharpenThreshold]);
+  const photoGuard=useRef<null|(()=>boolean)>(null);
+  const browsePhoto=(photo:Photo|null)=>{
+    if(photoGuard.current&&!photoGuard.current())return;
+    if(!photo)setFullScreenPreview(false);
+    setSelected(photo);
+  };
   useEffect(()=>{
     saveSetting("openphoto.accent",accent);
     document.documentElement.dataset.accent=accent;
@@ -315,48 +273,6 @@ export default function App() {
     return () => media.removeEventListener("change", update);
   }, [theme]);
 
-  const applyCropPreset=(ratio?:number)=>{
-    if(!editSourceDimensions){
-      setEditPreviewError("Source dimensions are still loading. Try the crop preset again in a moment.");
-      return;
-    }
-    if(!ratio){
-      setEditCropLeft(0);setEditCropTop(0);setEditCropRight(0);setEditCropBottom(0);
-      return;
-    }
-    const rotated=editRotation===90||editRotation===270;
-    const width=rotated?editSourceDimensions.height:editSourceDimensions.width;
-    const height=rotated?editSourceDimensions.width:editSourceDimensions.height;
-    const currentRatio=width/height;
-    if(currentRatio>ratio){
-      const desiredWidth=height*ratio;
-      const edge=Math.max(0,Math.min(45,((width-desiredWidth)/(2*width))*100));
-      setEditCropLeft(edge);setEditCropRight(edge);setEditCropTop(0);setEditCropBottom(0);
-    }else{
-      const desiredHeight=width/ratio;
-      const edge=Math.max(0,Math.min(45,((height-desiredHeight)/(2*height))*100));
-      setEditCropTop(edge);setEditCropBottom(edge);setEditCropLeft(0);setEditCropRight(0);
-    }
-  };
-
-  const exportEditedPhoto=async()=>{
-    if(!selected)return;
-    const resizeWidth=parseEditResizeDimension(editResizeWidth);
-    const resizeHeight=parseEditResizeDimension(editResizeHeight);
-    if(resizeWidth===null||resizeHeight===null){
-      setEditExportMessage("Resize width and height must be whole numbers from 1 to 20,000 pixels.");
-      return;
-    }
-    const stem=selected.name.replace(/\.[^.]+$/,"");
-    const destination=await save({defaultPath:`${stem}-edited.jpg`,filters:[{name:"Edited photo",extensions:["jpg","jpeg","png","webp","bmp","tif","tiff"]}]});
-    if(typeof destination!=="string")return;
-    setEditExportBusy(true);setEditExportMessage("");
-    try{
-      const result=await invoke<{path:string;width:number;height:number;bytes:number;preserved_modified_time:boolean}>("export_edited_copy",{root:selected.libraryRoot||root,path:selected.path,destination,options:{rotation:editRotation,flipHorizontal:editFlipH,flipVertical:editFlipV,brightness:editBrightness,contrast:editContrast,cropLeft:editCropLeft,cropTop:editCropTop,cropRight:editCropRight,cropBottom:editCropBottom,resizeWidth,resizeHeight,grayscale:editGrayscale,hueRotate:editHue,blurSigma:editBlur/10,sharpenSigma:editSharpen/10,sharpenThreshold:editSharpenThreshold,jpegQuality:editJpegQuality,preserveModifiedTime:editPreserveModifiedTime}});
-      setEditExportMessage(`Saved new edited copy: ${result.width}×${result.height} · ${Math.round(result.bytes/1024)} KB${result.preserved_modified_time?" · source date preserved":""} · ${result.path}`);
-    }catch(e){setEditExportMessage(String(e))}
-    finally{setEditExportBusy(false)}
-  };
   const exportWorkspace=()=>{
     const workspace=workspaces.find(w=>w.id===activeWorkspace);
     if(!workspace)return;
@@ -376,7 +292,8 @@ export default function App() {
   };
   editorWorkspace.current=activeWorkspace;
   const workspace = workspaces.find(w=>w.id===activeWorkspace);
-  const roots = workspaceFolders(workspace);
+  const roots = useMemo(()=>workspaceFolders(workspace),[workspace]);
+  const backToLibrary=useCallback(()=>setView("library"),[]);
   const [searchRevision,setSearchRevision]=useState(0);
 
   function updateSearch(value:string){if(!query.trim()&&value.trim()){browsingSort.current=sortBy==="relevance"?"newest":sortBy;setSortBy("relevance");}else if(query.trim()&&!value.trim()&&sortBy==="relevance")setSortBy(browsingSort.current);setQuery(value);}
@@ -387,7 +304,7 @@ export default function App() {
     onNames:setPeopleNames,onNamed:(id,name)=>setPeopleGroups(previous=>previous.map(group=>group.id===id?{...group,name}:group)),onError:setPeopleMessage
   });
   const refreshPeople=peopleWork.refresh;
-  const aiIndex=useAiIndex({workspace:activeWorkspace,enabled:aiOptIn,device:aiDevice,snapshot:result,desktop:isDesktop,onProgress:()=>{setSearchRevision(value=>value+1);if(view==="people")void refreshPeople();}});
+  const aiIndex=useAiIndex({workspace:activeWorkspace,enabled:aiOptIn,device:aiDevice,snapshot:result,desktop:isDesktop,deferReports:view==="editor"&&!selected,onProgress:()=>{setSearchRevision(value=>value+1);if(view==="people")void refreshPeople();}});
   const indexPeopleWorkspace=()=>peopleWork.refreshAfter(()=>aiIndex.retry());
   useEffect(()=>{if(view==="people"&&aiOptIn&&roots.length)void refreshPeople()},[view,activeWorkspace,aiOptIn]);
   const syncFolders = async (paths: string[],restore=false) => {
@@ -437,7 +354,7 @@ export default function App() {
     healthTask.reset();
     aiCancelRequested.current=true;aiEpoch.current+=1;
     setEditorInitial(null);setEditorError("");setView("library");setActiveWorkspace(item.id);setRoot(item.root);setSelection([]);setSelected(null);setResult(null);setFolderFilter(null);setSelectedTag("");setPeopleGroups([]);setCollectionFilter("");setSelectedSmartRule("");setPeopleStatus(null);
-    setAiSimilar([]);duplicateTask.reset();similarTask.reset();setLastSync("");setSyncChanges(null);setError("");
+    duplicateTask.reset();similarTask.reset();setLastSync("");setSyncChanges(null);setError("");
     const folders=workspaceFolders(item);
     if(folders.length)await syncFolders(folders,true);else setBusy(false);
   };
@@ -462,11 +379,11 @@ export default function App() {
     aiCancelRequested.current=true;aiEpoch.current+=1;
     setLastSync("");setSyncChanges(null);
     setWorkspaces(old=>old.map(item=>item.id===activeWorkspace?{...item,root:remaining[0]||"",roots:remaining}:item));
-    setRoot(remaining[0]||"");setResult(null);setSelection([]);setSelected(null);setFolderFilter(null);setSelectedTag("");setCollectionFilter("");setSelectedSmartRule("");setPeopleGroups([]);setPeopleStatus(null);setAiSimilar([]);duplicateTask.reset();similarTask.reset();similarTask.reset();
+    setRoot(remaining[0]||"");setResult(null);setSelection([]);setSelected(null);setFolderFilter(null);setSelectedTag("");setCollectionFilter("");setSelectedSmartRule("");setPeopleGroups([]);setPeopleStatus(null);duplicateTask.reset();similarTask.reset();
     if(remaining.length)void syncFolders(remaining,true);else setBusy(false);
   }
   useEffect(()=>{
-    if(view!=="map"||!result){setGeoPoints([]);return;}
+    if(view!=="map"||!result){setGeoPoints(current=>current.length?[]:current);return;}
     let active=true;
     setGeoBusy(true);
     void readMetadataBatches((result.photos).filter(photo=>["jpg","jpeg","tif","tiff","heic","heif","mov","mp4"].includes(photo.extension)),root,1000,
@@ -478,9 +395,10 @@ export default function App() {
       }).finally(()=>{if(active)setGeoBusy(false)});
     return ()=>{active=false};
   },[root,result,view]);
+  const library=useMemo(()=>indexLibrary(result?.photos??[],photoTime),[result]);
+  const {byPath,bytes}=library;
+  const {paths:selectedPathsSet,bytes:selectedBytes}=useMemo(()=>summarizeSelection(byPath,selection),[byPath,selection]);
   const mapMedia=useMemo(()=>{
-    const photos=result?.photos||[];
-    const byPath=new Map(photos.map(photo=>[photo.path,photo]));
     const videos=new Set(["mov","mp4","m4v"]);
     return geoPoints.filter(point=>{
       const photo=byPath.get(point.path);
@@ -490,7 +408,7 @@ export default function App() {
       if(mapMediaFilter==="video"&&!isVideo)return false;
       return mapYearFilter==="all"||String(photoDate(photo).getFullYear())===mapYearFilter;
     });
-  },[geoPoints,result,mapMediaFilter,mapYearFilter]);
+  },[geoPoints,byPath,mapMediaFilter,mapYearFilter]);
   const mapYears=useMemo(()=>mapCaptureYears(result?.photos||[],geoPoints,photo=>photoDate(photo).getFullYear()),[result,geoPoints]);
   const folders=useMemo(()=>libraryFolderChoices(result?.photos||[],root),[result,root]);
   // Prefer Apple's shared Live Photo content identifier when available.
@@ -521,6 +439,7 @@ export default function App() {
       metadataPairs+=1;
     }
 
+    if(!photos.some(photo=>photo.extension.toLowerCase()==="mov"&&!usedVideos.has(photo.path)))return {matches,metadataPairs,fallbackPairs:0};
     const byStem=new Map<string,{images:Photo[];videos:Photo[]}>();
     for(const photo of photos){
       if(matches.has(photo.path)||usedVideos.has(photo.path))continue;
@@ -548,6 +467,7 @@ export default function App() {
   const hiddenLiveVideos=useMemo(()=>new Set([...liveVideoByImage.values()].map(video=>video.path)),[liveVideoByImage]);
   const livePhotoPairs=liveVideoByImage.size;
   const onThisDayMemories=useMemo(()=>{
+    if(view!=="memories")return [];
     const today=new Date();
     const groups=new Map<number,Photo[]>();
     for(const photo of result?.photos||[]){
@@ -561,8 +481,9 @@ export default function App() {
     return [...groups.entries()]
       .sort((a,b)=>b[0]-a[0])
       .map(([year,photos])=>({year,photos:photos.sort((a,b)=>photoTime(b)-photoTime(a))}));
-  },[result]);
+  },[result,view]);
   const memoryYears=useMemo(()=>{
+    if(view!=="memories")return [];
     const counts=new Map<number,{count:number;exif:number;quicktime:number;fallback:number}>();
     for(const photo of result?.photos||[]){
       const year=photoDate(photo).getFullYear();
@@ -577,8 +498,9 @@ export default function App() {
     return [...counts.entries()]
       .sort((a,b)=>b[0]-a[0])
       .map(([year,summary])=>({year,...summary}));
-  },[result]);
+  },[result,view]);
   const tagBranches=useMemo(()=>{
+    if(view!=="tags")return [];
     const pathsByBranch=new Map<string,Set<string>>();
     for(const [path,tags] of Object.entries(managedTags)){
       for(const rawTag of tags){
@@ -594,44 +516,49 @@ export default function App() {
     return [...pathsByBranch.entries()]
       .map(([tag,paths])=>({tag,count:paths.size,depth:tag.split("/").length}))
       .sort((a,b)=>a.tag.localeCompare(b.tag));
-  },[managedTags]);
+  },[managedTags,view]);
   const currentCollection=collections.find(c=>c.id===collectionFilter&&c.workspaceId===activeWorkspace);
+  const collectionPaths=useMemo(()=>currentCollection?new Set(currentCollection.paths):null,[currentCollection]);
+  const timelineMonths=useMemo(()=>view==="timeline"?
+    [...new Set((result?.photos??[]).map(photoMonthKey))].sort().reverse():[],[view,result]);
   const visible = useMemo(() => {
+    const today=new Date();
+    const rule=smartRules.find(item=>item.id===selectedSmartRule && item.workspaceId===activeWorkspace);
+    const checkDate=smartFilter==="recent"||smartFilter==="thisDay"||smartFilter==="thisMonth"||memoryYear!==null;
+    const {time}=library;
     const photos = result?.photos.filter(p => {
-      const mediaDate = photoDate(p);
-      const mediaTime = mediaDate.getTime();
-      const today = new Date();
+      const mediaDate = checkDate ? new Date(time(p)) : today;
       const smartMatch = smartFilter === "" ||
-        (smartFilter === "recent" && mediaTime >= today.getTime() - 30 * 86400000) ||
+        (smartFilter === "recent" && time(p) >= today.getTime() - 30 * 86400000) ||
         (smartFilter === "thisDay" && mediaDate.getMonth() === today.getMonth() && mediaDate.getDate() === today.getDate() && mediaDate.getFullYear() < today.getFullYear()) ||
         (smartFilter === "large" && p.bytes >= 50 * 1024 * 1024) ||
         (smartFilter === "unrated" && !(photoRatings[p.path] > 0)) ||
         (smartFilter === "thisMonth" && mediaDate.getMonth() === today.getMonth() && mediaDate.getFullYear() < today.getFullYear());
       const video = ["mov","mp4","m4v","avi","mkv","webm"].includes(p.extension);
-      const rule=smartRules.find(item=>item.id===selectedSmartRule && item.workspaceId===activeWorkspace);
       const ruleMatch=!rule || ((rule.type==="all" || (rule.type==="video" ? video : !video)) && (photoRatings[p.path]||0)>=rule.minRating && p.bytes>=rule.minMB*1024*1024);
       const timelineMatch=!timelineMonth || photoMonthKey(p)===timelineMonth;
       const memoryYearMatch=memoryYear===null || mediaDate.getFullYear()===memoryYear;
       const tagMatch=!selectedTag || (managedTags[p.path]||[]).some(tag=>tag===selectedTag||tag.startsWith(selectedTag+"/"));
       return smartMatch && ruleMatch && timelineMatch && memoryYearMatch && tagMatch &&
         (mediaType === "video" || !hiddenLiveVideos.has(p.path)) &&
-        (!discovery.active||!!discovery.match(p)) &&
+        (!discovery.showingMatches||!!discovery.match(p)) &&
         (organizeFilter === "all" || (organizeFilter === "favorites" ? photoRatings[p.path] === 5 : (photoRatings[p.path] || 0) > 0)) &&
         matchesLibraryFolder(p,root,folderFilter) &&
-        (!currentCollection || currentCollection.paths.includes(p.path)) &&
+        (!collectionPaths || collectionPaths.has(p.path)) &&
         (mediaType === "all" || (mediaType === "video" ? video : !video));
     }) || [];
     return photos.sort((a,b) => {
       switch (sortBy) {
-        case "relevance": return discovery.active?(discovery.match(b)?.score||0)-(discovery.match(a)?.score||0)||a.path.localeCompare(b.path):photoTime(b)-photoTime(a)||a.path.localeCompare(b.path);
+        case "relevance": return discovery.showingMatches?(discovery.match(b)?.score||0)-(discovery.match(a)?.score||0)||a.path.localeCompare(b.path):time(b)-time(a)||a.path.localeCompare(b.path);
         case "name": return a.name.localeCompare(b.name) || a.path.localeCompare(b.path);
-        case "newest": return photoTime(b) - photoTime(a) || a.path.localeCompare(b.path);
-        case "oldest": return photoTime(a) - photoTime(b) || a.path.localeCompare(b.path);
+        case "newest": return time(b) - time(a) || a.path.localeCompare(b.path);
+        case "oldest": return time(a) - time(b) || a.path.localeCompare(b.path);
         case "largest": return b.bytes - a.bytes || a.path.localeCompare(b.path);
         case "smallest": return a.bytes - b.bytes || a.path.localeCompare(b.path);
       }
     });
-  }, [result, root, query, discovery.results, sortBy, folderFilter, mediaType, smartFilter, smartRules, selectedSmartRule, activeWorkspace, organizeFilter, photoRatings, currentCollection, hiddenLiveVideos, timelineMonth, memoryYear, selectedTag, managedTags]);
+  }, [result, library, root, discovery.showingMatches, discovery.results, sortBy, folderFilter, mediaType, smartFilter, smartRules, selectedSmartRule, activeWorkspace, organizeFilter, photoRatings, collectionPaths, hiddenLiveVideos, timelineMonth, memoryYear, selectedTag, managedTags]);
+  const selectedIndex=useMemo(()=>selected?visible.findIndex(photo=>photo.path===selected.path):-1,[selected,visible]);
   const scrollFrame=useRef<number|null>(null);
   useLayoutEffect(() => {if(scrollFrame.current!==null){cancelAnimationFrame(scrollFrame.current);scrollFrame.current=null;}if(gridHost)gridHost.scrollTop=0;setScrollTop(0);}, [gridHost,query,sortBy,photoView,tileSize,root,folderFilter,mediaType,organizeFilter,smartFilter,timelineMonth,memoryYear,selectedTag]);
   const handleLibraryScroll=(event:UIEvent<HTMLDivElement>)=>{
@@ -645,36 +572,32 @@ export default function App() {
   const rowHeight = Math.max(tileSize, (gridWidth - 48) / columns - gridGap) + TILE_CAPTION_HEIGHT + TILE_ROW_GAP;
   const rowCount = Math.ceil(visible.length / columns);
   const {start:windowStart,end:windowEnd}=virtualRows(rowCount,rowHeight,scrollTop,gridHeight,2,6);
-  const windowPhotos = visible.slice(windowStart * columns, windowEnd * columns);
   const listRowHeight = 64;
   const {start:listStart,end:listEnd}=virtualRows(visible.length,listRowHeight,scrollTop,gridHeight,3,8);
-  const listPhotos = visible.slice(listStart,listEnd);
   useEffect(()=>{
     if(!selected)return;
     const handle=(event:KeyboardEvent)=>{
       if(event.defaultPrevented)return;
-      if(event.key==="Escape"){setFullScreenPreview(false);setSelected(null);return;}
+      if(event.key==="Escape"){browsePhoto(null);return;}
       if(event.key!=="ArrowLeft"&&event.key!=="ArrowRight")return;
       if((event.target as HTMLElement)?.closest("input,select,textarea,.video-player,.video-workspace"))return;
-      const index=visible.findIndex(photo=>photo.path===selected.path);
+      const index=selectedIndex;
       const next=index+(event.key==="ArrowRight"?1:-1);
-      if(next>=0&&next<visible.length){event.preventDefault();setSelected(visible[next]);}
+      if(next>=0&&next<visible.length){event.preventDefault();browsePhoto(visible[next]);}
     };
     window.addEventListener("keydown",handle);
     return ()=>window.removeEventListener("keydown",handle);
-  },[selected,visible]);
-  const toggleSelection = (path: string) => setSelection(old => old.includes(path) ? old.filter(p => p !== path) : [...old, path]);
+  },[selected,visible,selectedIndex]);
   const applyTags = async () => {
     if (tagWriting.current || !root || !selection.length || !tagText.trim()) return;
-    const tags = [...new Set(tagText.split(",").map(x=>x.trim()).filter(Boolean))];
+    const tags = uniqueTags(tagText);
     if (!tags.length) return;
     if (!window.confirm(`Add ${tags.join(", ")} to ${selection.length} selected items? Open-Photo creates new sidecars and saves proposed merges for review without replacing existing sidecars. Foreign/unknown XMP files will be skipped, and originals are never modified.`)) return;
     tagWriting.current=true;setApplying(true); setTagMessage("");
     const generation=syncGeneration.current;
     try {
       await trackProjectWork(async()=>{
-        const photosByPath=new Map(result?.photos.map(photo=>[photo.path,photo]));
-        const selectedPaths=selection.map(path=>({path,libraryRoot:photosByPath.get(path)?.libraryRoot||root}));
+        const selectedPaths=selection.map(path=>({path,libraryRoot:byPath.get(path)?.libraryRoot||root}));
         const {values:outcomes,errors:batchErrors}=await readMetadataBatches(selectedPaths,root,1000,async(parent,paths)=>[
           await invoke<{created:number;updated:number;skipped:number;review:number;errors:string[]}>("bulk_create_tags",{workspace:activeWorkspace,root:parent,paths,tags})
         ]);
@@ -686,9 +609,7 @@ export default function App() {
         });
     } catch(e) { if(generation===syncGeneration.current)setTagMessage(String(e)); } finally {tagWriting.current=false;setApplying(false);}
   };
-  const bytes = result?.photos.reduce((n, p) => n + p.bytes, 0) || 0;
-  const cleanupSelection=useMemo(()=>{const byPath=new Map(result?.photos.map(photo=>[photo.path,photo]));return selection.length<=20?selection.map(path=>{const photo=byPath.get(path);return {root:photo?.libraryRoot||root,path,expected_source_version:photo?.source_version||""};}):[];},[result,selection,root]);
-  const selectedBytes=result?.photos.filter(photo=>selection.includes(photo.path)).reduce((n,photo)=>n+photo.bytes,0)||0;
+  const cleanupSelection=useMemo(()=>{return selection.length<=20?selection.map(path=>{const photo=byPath.get(path);return {root:photo?.libraryRoot||root,path,expected_source_version:photo?.source_version||""};}):[];},[byPath,selection,root]);
   function clearLibraryFilters(){updateSearch("");setFolderFilter(null);setCollectionFilter("");setMediaType("all");setOrganizeFilter("all");setSmartFilter("");setSelectedSmartRule("");setTimelineMonth("");setMemoryYear(null);setSelectedTag("");}
   async function openSelectedVideoEditor(){
     if(!selected)return;const workspaceAtStart=activeWorkspace;setEditorError("");setEditorBusy(true);
@@ -699,13 +620,50 @@ export default function App() {
   async function openSequenceEditor(){
     setEditorError("");
     if(!selection.length){setEditorInitial(null);setView("editor");return;}
-    const media=(result?.photos||[]).filter(p=>selection.includes(p.path));
+    const media=(result?.photos||[]).filter(p=>selectedPathsSet.has(p.path));
     if(media.some(p=>!["mp4","mov","m4v","mkv","webm","avi","jpg","jpeg","png","bmp","tif","tiff"].includes(p.extension.toLowerCase()))){setEditorError("Timeline imports support videos plus JPEG, PNG, BMP and TIFF photos. Other image formats remain available in the photo library.");return;}
     const workspaceAtStart=activeWorkspace;setEditorBusy(true);
     try{const value=await workspaceProject(activeWorkspace,{type:"create",paths:media.map(p=>p.path)});if(editorWorkspace.current===workspaceAtStart){setEditorInitial(value);setView("editor");}}
     catch(cause){if(editorWorkspace.current===workspaceAtStart)setEditorError(String(cause));}
     finally{setEditorBusy(false);}
   }
+  const selectedExtension = selected?.extension.toLowerCase() ?? "";
+  const videoViewerOpen=!!selected&&(livePlaying||["mov","mp4","m4v","avi","mkv","webm"].includes(selectedExtension));
+  // A viewer action (including opening Edit) should not rebuild unchanged
+  // thumbnail rows behind the dialog. A changed range or hover policy still does.
+  const {match,showingMatches}=discovery;
+  const libraryRows=useMemo(()=>{
+    if(view!=="library"||!result)return null;
+    const toggleSelection = (path: string) => setSelection(old => old.includes(path) ? old.filter(p => p !== path) : [...old, path]);
+    const windowPhotos = visible.slice(windowStart * columns, windowEnd * columns);
+    const listPhotos = visible.slice(listStart,listEnd);
+    return photoView === "grid" ? <div style={{height:rowCount*rowHeight,position:"relative"}}><div className="virtual-rows" style={{position:"absolute",top:windowStart*rowHeight,left:24,right:24,display:"grid",gridTemplateColumns:`repeat(${columns},minmax(0,1fr))`,gridAutoRows:rowHeight,gap:0}}>
+                {windowPhotos.map(p=><div className="tile-cell" key={p.path}><button className={selectedPathsSet.has(p.path) ? "photo-tile is-selected" : "photo-tile"} onClick={e=>e.ctrlKey||e.metaKey ? toggleSelection(p.path):setSelected(p)}><PhotoThumb grid root={p.libraryRoot||root} photo={p} maxEdge={Math.max(360,tileSize*2)} hoverDisabled={videoViewerOpen} hoverVideoPath={["mov","mp4","m4v","avi","mkv","webm"].includes(p.extension.toLowerCase())?p.path:liveVideoByImage.get(p.path)?.path}/><span className="tile-caption"><span className="tile-name" title={p.name}>{p.name}</span><span className="tile-meta" title={showingMatches?match(p)?.reasons.map(reason=>reason.label).join(" · "):undefined}>{["mov","mp4","m4v","avi","mkv","webm"].includes(p.extension.toLowerCase())?"Video":liveVideoByImage.has(p.path)?"Live image":"Image"}{photoRatings[p.path]?` · ${photoRatings[p.path]} stars`:""}</span></span></button><input type="checkbox" aria-label={`Select ${p.name}`} checked={selectedPathsSet.has(p.path)} onChange={()=>toggleSelection(p.path)}/></div>)}
+              </div></div> : <div className="virtual-list-spacer" style={{height:visible.length*listRowHeight,position:"relative"}}><div style={{position:"absolute",top:listStart*listRowHeight,left:0,right:0}}>{listPhotos.map(p=><div key={p.path} className="selectable-row"><input type="checkbox" aria-label={`Select ${p.name}`} checked={selectedPathsSet.has(p.path)} onChange={()=>toggleSelection(p.path)}/><button className="file-row" onClick={()=>setSelected(p)}><div className="file-avatar"><PhotoThumb grid root={p.libraryRoot||root} photo={p} maxEdge={96}/></div><div className="file-name"><strong>{p.name}</strong><small>{p.extension.toUpperCase()} · {formatBytes(p.bytes)}{` · ${["mov","mp4","m4v","avi","mkv","webm"].includes(p.extension.toLowerCase())?"Video":liveVideoByImage.has(p.path)?"Live image":"Image"}`}{showingMatches?` · ${match(p)?.reasons[0]?.label||"Matches filters"}`:""}</small></div><ChevronRight size={16}/></button></div>)}</div></div>;
+  },[view,result,visible,windowStart,windowEnd,listStart,listEnd,columns,rowHeight,rowCount,listRowHeight,
+     photoView,selectedPathsSet,root,tileSize,videoViewerOpen,liveVideoByImage,photoRatings,match,showingMatches]);
+  // Keep the same hold across the direct viewer-to-editor handoff, until the
+  // grid has unsubscribed. Otherwise up to three hidden jobs start on Edit.
+  const gridCovered=videoViewerOpen||view==="editor";
+  useLayoutEffect(()=>{
+    if(gridCovered)return libraryPreviews.holdGrid();
+  },[gridCovered]);
+  // AI progress reports update the shell. Keep the editor subtree stable
+  // unless its workspace, project or registered folders actually changed.
+  const videoEditor=useMemo(()=><VideoSequences roots={roots} workspaceId={activeWorkspace} initial={editorInitial} onBack={backToLibrary}/>,[roots,activeWorkspace,editorInitial,backToLibrary]);
+  const faceRescan = selected && selected.source_version && isDesktop && aiOptIn && peopleReady
+    && (EDITABLE_IMAGE_EXTENSIONS.has(selectedExtension) || selectedExtension === "gif")
+    && !isAiExcluded(selected.path, aiIndex.report?.folders)
+    ? <PeoplePhotoRescan
+        key={JSON.stringify([libraryTaskScope, selected.libraryRoot || root, selected.path, selected.source_version])}
+        root={selected.libraryRoot || root}
+        path={selected.path}
+        workspaceId={activeWorkspace}
+        sourceVersion={selected.source_version}
+        device={aiDevice}
+        onRecovered={refreshPeople}
+      />
+    : null;
   return <NoticeHostSetter.Provider value={setNoticeHost}><NoticeTarget.Provider value={noticeHost}><div className="app-frame"><div className="app-notices"><ProjectSaveGuard/><VideoExportPanel/><UpdateToast updater={appUpdater} onOpenSettings={()=>setView("settings")}/>
     {storageError&&<NoticeSurface><ErrorNotice title="Your latest changes could not be saved" error={storageError}><button className="secondary-button" onClick={()=>void retrySettings().then(()=>setStorageError("")).catch(e=>setStorageError(String(e)))}>Retry saving</button></ErrorNotice></NoticeSurface>}
     </div><div className="app-shell">
@@ -727,11 +685,11 @@ export default function App() {
                 <button className={photoView === "list" ? "active" : ""} title="List view" aria-label="List view" aria-pressed={photoView === "list"} onClick={()=>setPhotoView("list")}><List size={18}/></button>
               </div>
               <LibraryFilters><label className="sort-control">Rating <select aria-label="Organization filter" value={organizeFilter} onChange={e=>setOrganizeFilter(e.target.value as "all"|"favorites"|"rated")}><option value="all">All ratings</option><option value="favorites">Favorites</option><option value="rated">Rated</option></select></label><label className="sort-control">Media <select aria-label="Media type" value={mediaType} onChange={e=>setMediaType(e.target.value as "all"|"photo"|"video")}><option value="all">All media</option><option value="photo">Photos</option><option value="video">Videos</option></select></label>
-              <label className="sort-control"><ArrowUpDown size={16}/><span>Sort:</span><select value={sortBy} aria-label="Sort media" onChange={e=>setSortBy(e.target.value as SortBy)}><option value="relevance" disabled={!query.trim()}>Relevance</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="name">Name A–Z</option><option value="largest">Largest first</option><option value="smallest">Smallest first</option></select></label></LibraryFilters><button className="secondary-button" disabled={!result||!visible.length} onClick={()=>setSelection(visible.map(p=>p.path))}>Select matching</button>
+              <label className="sort-control"><ArrowUpDown size={16}/><span>Sort:</span><select value={sortBy} aria-label="Sort media" onChange={e=>setSortBy(e.target.value as SortBy)}><option value="relevance" disabled={!query.trim()}>Relevance</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="name">Name A–Z</option><option value="largest">Largest first</option><option value="smallest">Smallest first</option></select></label></LibraryFilters><button className="secondary-button" disabled={!result||!visible.length||discovery.busy||!!discovery.parsed.error} onClick={()=>setSelection(visible.map(p=>p.path))}>Select matching</button>
 <form className="search-box library-search" role="search" aria-label="Workspace media search" onSubmit={event=>{event.preventDefault();discovery.submit();}}><Search size={17}/><input aria-label="Search library" placeholder="Names, tags, people or content…" maxLength={500} value={query} onChange={e=>updateSearch(e.target.value)} disabled={!result}/>{query&&<button className="icon-button" type="button" aria-label="Clear search" title="Clear search" onClick={()=>updateSearch("")}><X size={16}/></button>}<button className="secondary-button" disabled={!result||!query.trim()||!!discovery.parsed.error} type="submit">Search</button></form>
               <button className="secondary-button" disabled={!roots.length||busy} onClick={()=>void syncFolders(roots)}>{busy?"Syncing…":"Sync"}</button>
             </div>
-            {result && selection.length>0 && <div className="selection-toolbar"><span>{selection.length} selected · {formatBytes(selectedBytes)}</span><button className="secondary-button" disabled={editorBusy} onClick={()=>void openSequenceEditor()}>Create video from selection…</button><LibraryCleanupReview workspaceId={activeWorkspace} scope={JSON.stringify([libraryTaskScope,cleanupSelection,selection.length])} snapshot={result} disabled={busy||applying||editorBusy} selection={cleanupSelection} selectionCount={selection.length}/><button className="secondary-button" onClick={()=>setSelection([])}>Clear selection</button><input aria-label="New XMP tags (comma separated)" placeholder="Tags separated by commas" value={tagText} onChange={e=>updateTagText(e.target.value)}/>{tagText.length>0&&<button type="button" className="secondary-button" title="Tag input is kept for reuse. Clear it before checking cleanup." onClick={()=>updateTagText("")}>Clear tag input</button>}<button className="primary-button" disabled={!selection.length || !tagText.trim() || applying} onClick={applyTags}>{applying?"Writing…":"Add / merge XMP tags"}</button></div>}
+            {result && selection.length>0 && <div className="selection-toolbar"><span>{selection.length} selected · {formatBytes(selectedBytes)}</span><button className="secondary-button" disabled={editorBusy} onClick={()=>void openSequenceEditor()}>Create video from selection…</button><LibraryCleanupReview workspaceId={activeWorkspace} scope={JSON.stringify([libraryTaskScope,cleanupSelection,selection.length])} snapshot={result} disabled={busy||applying||editorBusy} selection={cleanupSelection} selectionCount={selection.length}/><button className="secondary-button" onClick={()=>setSelection([])}>Clear selection</button><TagEntry value={tagText} update={updateTagText} apply={applyTags} busy={applying}/></div>}
             {result && livePhotoPairs>0 && <p className="results-note">{livePhotoPairs} iPhone Live Photo pair{livePhotoPairs===1?"":"s"} found · {livePhotoPairing.metadataPairs} matched by Apple asset ID · {livePhotoPairing.fallbackPairs} matched by filename fallback. Original image and video files remain separate.</p>}
             {tagMessage&&<div><p role="status" className="results-note">{tagMessage}</p><button className="secondary-button" onClick={()=>setView("tags")}>Review saved XMP changes</button></div>}
             {error && <ErrorNotice title="The library could not finish this action" error={error}/>}
@@ -745,22 +703,20 @@ export default function App() {
 
             {discovery.active&&<SearchStatus busy={discovery.busy} readingTags={tagIndexBusy} tagError={tagIndexError} error={discovery.parsed.error} warnings={discovery.warnings} count={visible.length}/>}
             {!busy && result && <><div className="library-grid-bar"><span>{visible.length.toLocaleString()} items{discovery.busy?" · Updating…":""}</span>              {photoView === "grid" && <div className="zoom-control"><ZoomOut size={17}/><input aria-label="Thumbnail size" type="range" min="110" max="300" step="10" value={tileSize} onChange={e=>setTileSize(Number(e.target.value))}/><ZoomIn size={17}/><span>{tileSize}px</span></div>}</div><div className={photoView === "grid" ? "photo-grid virtual-photo-grid" : "file-list"} onScroll={handleLibraryScroll} ref={setGridHost} style={photoView === "grid" ? { display:"block", padding:0, "--tile-caption-height":`${TILE_CAPTION_HEIGHT}px`, "--tile-gap-y":`${TILE_ROW_GAP}px` } as CSSProperties : undefined}>
-              {photoView === "grid" ? <div style={{height:rowCount*rowHeight,position:"relative"}}><div className="virtual-rows" style={{position:"absolute",top:windowStart*rowHeight,left:24,right:24,display:"grid",gridTemplateColumns:`repeat(${columns},minmax(0,1fr))`,gridAutoRows:rowHeight,gap:0}}>
-                {windowPhotos.map(p=><div className="tile-cell" key={p.path}><button className={selection.includes(p.path) ? "photo-tile is-selected" : "photo-tile"} onClick={e=>e.ctrlKey||e.metaKey ? toggleSelection(p.path):setSelected(p)}><PhotoThumb root={p.libraryRoot||root} photo={p} maxEdge={Math.max(360,tileSize*2)} hoverVideoPath={["mov","mp4","m4v","avi","mkv","webm"].includes(p.extension.toLowerCase())?p.path:liveVideoByImage.get(p.path)?.path}/><span className="tile-caption"><span className="tile-name" title={p.name}>{p.name}</span><span className="tile-meta" title={discovery.active?discovery.match(p)?.reasons.map(reason=>reason.label).join(" · "):undefined}>{["mov","mp4","m4v","avi","mkv","webm"].includes(p.extension.toLowerCase())?"Video":liveVideoByImage.has(p.path)?"Live image":"Image"}{photoRatings[p.path]?` · ${photoRatings[p.path]} stars`:""}</span></span></button><input type="checkbox" aria-label={`Select ${p.name}`} checked={selection.includes(p.path)} onChange={()=>toggleSelection(p.path)}/></div>)}
-              </div></div> : <div className="virtual-list-spacer" style={{height:visible.length*listRowHeight,position:"relative"}}><div style={{position:"absolute",top:listStart*listRowHeight,left:0,right:0}}>{listPhotos.map(p=><div key={p.path} className="selectable-row"><input type="checkbox" aria-label={`Select ${p.name}`} checked={selection.includes(p.path)} onChange={()=>toggleSelection(p.path)}/><button className="file-row" onClick={()=>setSelected(p)}><div className="file-avatar"><PhotoThumb root={p.libraryRoot||root} photo={p} maxEdge={96}/></div><div className="file-name"><strong>{p.name}</strong><small>{p.extension.toUpperCase()} · {formatBytes(p.bytes)}{` · ${["mov","mp4","m4v","avi","mkv","webm"].includes(p.extension.toLowerCase())?"Video":liveVideoByImage.has(p.path)?"Live image":"Image"}`}{discovery.active?` · ${discovery.match(p)?.reasons[0]?.label||"Matches filters"}`:""}</small></div><ChevronRight size={16}/></button></div>)}</div></div>}
+              {libraryRows}
             </div>{visible.length === 0 && !discovery.busy && <div className="empty"><h3>{result.photos.length?"No matching media":"No saved media yet"}</h3><p>{result.photos.length?"Try another search or clear the active filters.":"Use Sync to read files in your folders."}</p>{result.photos.length>0&&<button className="secondary-button" onClick={clearLibraryFilters}>Clear filters</button>}</div>}</>}
           </section>
         </>}
-        {view === "editor" && <><VideoSequences roots={roots} workspaceId={activeWorkspace} initial={editorInitial} onBack={()=>setView("library")}/></>}
-        {view === "folders" && <><PageHeading eyebrow="LIBRARY ORGANIZATION" title="Folders & Workspaces" description={<>Choose a workspace, manage its source folders, and review indexing status in one place.</>}/><section className="folder-management-card"><div className="sync-toolbar"><strong>{roots.length} source folder{roots.length===1?"":"s"}</strong><button className="primary-button" onClick={chooseFolder} disabled={busy}>{busy?"Scanning…":"+ Add folder"}</button><button className="secondary-button" disabled={!roots.length||busy} onClick={()=>syncFolders(roots)}>{busy?"Scanning…":"Sync now"}</button>{lastSync&&<small>Last synced: {lastSync}</small>}{syncChanges&&<small>{`Changes: +${syncChanges.added} added, ${syncChanges.updated} updated, ${syncChanges.unchanged} unchanged, ${syncChanges.removed} removed${syncChanges.incomplete?" (partial scan)":""}`}</small>}</div><LibraryFolders roots={roots} onRemove={removeLibraryFolder}/></section>{(error||analysisError)&&<ErrorNotice title="The folder action could not finish" error={error||analysisError}/>}<h2>Library cleanup</h2>{result && <div className="duplicate-bar"><button className="secondary-button" disabled={duplicateBusy||!result||!roots.length} onClick={inspectDuplicates}>Find Exact Duplicates</button><button className="secondary-button" disabled={duplicateBusy||!result||!roots.length} onClick={inspectSimilar}>Find Similar Photos</button>{duplicateBusy&&<span>Analyzing local files…</span>}{duplicates.length>0&&<span>{duplicates.length} identical-file groups</span>}{similarGroups.length>0&&<span>{similarGroups.length} visually similar groups</span>}{[...duplicates.map(group=>({paths:group.paths,label:"Identical files"})),...similarGroups.map(group=>({paths:group.paths,label:"Visually similar photos"}))].map((group,i)=><div className="duplicate-group" key={i}><strong>{group.label} · {group.paths.length} files</strong><p>Inspect each candidate and optionally mark one to keep. This review never deletes or moves a file.</p>{group.paths.map(path=><div key={path} className="collection-row"><small className="break-anywhere">{duplicateReview[group.paths.join("|")]===path?"✓ Preferred copy · ":""}{path}</small><button className="secondary-button" onClick={()=>{const candidate=result?.photos.find(photo=>photo.path===path);if(candidate)setSelected(candidate);else setError("This file is not in the current library view.")}}>Preview</button><button className="secondary-button" aria-pressed={duplicateReview[group.paths.join("|")]===path} onClick={()=>setDuplicateReview(previous=>({...previous,[group.paths.join("|")]:path}))}>Mark to keep</button></div>)}</div>)}</div>}<div className="browse-heading"><h2>Browse folders</h2><BrowseView label="Folder view" value={folderView} onChange={setFolderView}/></div><p>Choose a folder to show its files directly. Nested folders are listed separately; no files are moved.</p><div className={`folder-list browse-items ${folderView}`}>{folders.map(folder=><button key={folderIdentity(folder)} className="folder-item" title={folder.root+(folder.directory?"/"+folder.directory:"")} onClick={()=>{setFolderFilter(folder);setView("library")}}><FolderOpen size={20}/>{folderLabel(folder,roots.length>1)}<ChevronRight size={16}/></button>)}{folders.length===0&&<p>Open a workspace folder to browse its subfolders.</p>}</div></>}
-        {view === "map" && <><PageHeading eyebrow="PHOTO LOCATIONS" title="Map" description={<>Zoom and explore GPS-tagged photos and videos from your current workspace. Select a marker to preview the media.</>}/>{error&&<div role="alert" className="error">{error}</div>}{geoBusy?<div className="results-note" role="status">Reading embedded GPS locations…</div>:<div className="results-note">{geoPoints.length} media location{geoPoints.length===1?"":"s"} found · JPEG/TIFF/HEIC and MOV/MP4 GPS metadata is supported where present.</div>}{root&&result&&!geoBusy&&geoPoints.length>0&&<div className="map-filter-bar" aria-label="Map filters" style={{display:"flex",gap:12,flexWrap:"wrap",marginBottom:12}}><label>Media <select aria-label="Map media type" value={mapMediaFilter} onChange={event=>setMapMediaFilter(event.target.value as "all"|"photo"|"video")}><option value="all">All media</option><option value="photo">Photos</option><option value="video">Videos</option></select></label><label>Capture year <select aria-label="Map capture year" value={mapYearFilter} onChange={event=>setMapYearFilter(event.target.value)}><option value="all">All years</option>{mapYears.map(year=><option key={year} value={year}>{year}</option>)}</select></label><span role="status">{mapMedia.length} matching location{mapMedia.length===1?"":"s"}</span></div>}{root&&result&&!geoBusy&&mapMedia.length>0?<PhotoMap points={mapMedia} onChoose={path=>{const photo=result.photos.find(p=>p.path===path);if(photo)setSelected(photo)}}/>:<div className="placeholder-panel"><div className="empty-symbol"><MapPin size={30}/></div><h2>{root&&result?(geoBusy?"Finding media locations…":geoPoints.length?"No locations match your filters":"No GPS locations found"):"No map data yet"}</h2><p>{root&&result?"Only media with embedded GPS coordinates appears on the map. Some files may not contain location metadata.":"Open a workspace and scan a media folder to discover GPS-tagged photos and videos."}</p></div>}</>}
+        {view === "editor" && videoEditor}
+        {view === "folders" && <><PageHeading eyebrow="LIBRARY ORGANIZATION" title="Folders & Workspaces" description={<>Choose a workspace, manage its source folders, and review indexing status in one place.</>}/><section className="folder-management-card"><div className="sync-toolbar"><strong>{roots.length} source folder{roots.length===1?"":"s"}</strong><button className="primary-button" onClick={chooseFolder} disabled={busy}>{busy?"Scanning…":"+ Add folder"}</button><button className="secondary-button" disabled={!roots.length||busy} onClick={()=>syncFolders(roots)}>{busy?"Scanning…":"Sync now"}</button>{lastSync&&<small>Last synced: {lastSync}</small>}{syncChanges&&<small>{`Changes: +${syncChanges.added} added, ${syncChanges.updated} updated, ${syncChanges.unchanged} unchanged, ${syncChanges.removed} removed${syncChanges.incomplete?" (partial scan)":""}`}</small>}</div><LibraryFolders roots={roots} onRemove={removeLibraryFolder}/></section>{(error||analysisError)&&<ErrorNotice title="The folder action could not finish" error={error||analysisError}/>}<h2>Library cleanup</h2>{result && <div className="duplicate-bar"><button className="secondary-button" disabled={duplicateBusy||!result||!roots.length} onClick={inspectDuplicates}>Find Exact Duplicates</button><button className="secondary-button" disabled={duplicateBusy||!result||!roots.length} onClick={inspectSimilar}>Find Similar Photos</button>{duplicateBusy&&<span>Analyzing local files…</span>}{duplicates.length>0&&<span>{duplicates.length} identical-file groups</span>}{similarGroups.length>0&&<span>{similarGroups.length} visually similar groups</span>}{[...duplicates.map(group=>({paths:group.paths,label:"Identical files"})),...similarGroups.map(group=>({paths:group.paths,label:"Visually similar photos"}))].map((group,i)=><div className="duplicate-group" key={i}><strong>{group.label} · {group.paths.length} files</strong><p>Inspect each candidate and optionally mark one to keep. This review never deletes or moves a file.</p>{group.paths.map(path=><div key={path} className="collection-row"><small className="break-anywhere">{duplicateReview[group.paths.join("|")]===path?"✓ Preferred copy · ":""}{path}</small><button className="secondary-button" onClick={()=>{const candidate=byPath.get(path);if(candidate)setSelected(candidate);else setError("This file is not in the current library view.")}}>Preview</button><button className="secondary-button" aria-pressed={duplicateReview[group.paths.join("|")]===path} onClick={()=>setDuplicateReview(previous=>({...previous,[group.paths.join("|")]:path}))}>Mark to keep</button></div>)}</div>)}</div>}<div className="browse-heading"><h2>Browse folders</h2><BrowseView label="Folder view" value={folderView} onChange={setFolderView}/></div><p>Choose a folder to show its files directly. Nested folders are listed separately; no files are moved.</p><div className={`folder-list browse-items ${folderView}`}>{folders.map(folder=><button key={folderIdentity(folder)} className="folder-item" title={folder.root+(folder.directory?"/"+folder.directory:"")} onClick={()=>{setFolderFilter(folder);setView("library")}}><FolderOpen size={20}/>{folderLabel(folder,roots.length>1)}<ChevronRight size={16}/></button>)}{folders.length===0&&<p>Open a workspace folder to browse its subfolders.</p>}</div></>}
+        {view === "map" && <><PageHeading eyebrow="PHOTO LOCATIONS" title="Map" description={<>Zoom and explore GPS-tagged photos and videos from your current workspace. Select a marker to preview the media.</>}/>{error&&<div role="alert" className="error">{error}</div>}{geoBusy?<div className="results-note" role="status">Reading embedded GPS locations…</div>:<div className="results-note">{geoPoints.length} media location{geoPoints.length===1?"":"s"} found · JPEG/TIFF/HEIC and MOV/MP4 GPS metadata is supported where present.</div>}{root&&result&&!geoBusy&&geoPoints.length>0&&<div className="map-filter-bar" aria-label="Map filters" style={{display:"flex",gap:12,flexWrap:"wrap",marginBottom:12}}><label>Media <select aria-label="Map media type" value={mapMediaFilter} onChange={event=>setMapMediaFilter(event.target.value as "all"|"photo"|"video")}><option value="all">All media</option><option value="photo">Photos</option><option value="video">Videos</option></select></label><label>Capture year <select aria-label="Map capture year" value={mapYearFilter} onChange={event=>setMapYearFilter(event.target.value)}><option value="all">All years</option>{mapYears.map(year=><option key={year} value={year}>{year}</option>)}</select></label><span role="status">{mapMedia.length} matching location{mapMedia.length===1?"":"s"}</span></div>}{root&&result&&!geoBusy&&mapMedia.length>0?<PhotoMap points={mapMedia} onChoose={path=>{const photo=byPath.get(path);if(photo)setSelected(photo)}}/>:<div className="placeholder-panel"><div className="empty-symbol"><MapPin size={30}/></div><h2>{root&&result?(geoBusy?"Finding media locations…":geoPoints.length?"No locations match your filters":"No GPS locations found"):"No map data yet"}</h2><p>{root&&result?"Only media with embedded GPS coordinates appears on the map. Some files may not contain location metadata.":"Open a workspace and scan a media folder to discover GPS-tagged photos and videos."}</p></div>}</>}
         {view === "collections" && <PageHeading eyebrow="VIRTUAL ORGANIZATION" title="Collections" description={<>Group and filter media without moving or duplicating the original files.</>} actions={<BrowseView label="Collection view" value={collectionView} onChange={setCollectionView}/>}/>}
         {view === "collections" && <><h2>Smart collections</h2><p>Dynamic, read-only views prefer embedded capture dates when available and fall back to file modified dates. Nothing is moved or duplicated.</p><div className={`folder-list browse-items ${collectionView}`}>{([{id:"recent",name:"Captured in the last 30 days"},{id:"thisDay",name:"On this day in previous years"},{id:"large",name:"Large media (50 MB or more)"},{id:"unrated",name:"Media not yet rated"},{id:"thisMonth",name:"This month in previous years"}] as const).map(item=><button className="folder-item" key={item.id} onClick={()=>{setSelectedTag("");setMemoryYear(null);setTimelineMonth("");setSmartFilter(item.id);setSelectedSmartRule("");setCollectionFilter("");setQuery("");setView("library")}}><Images size={18}/>{item.name}<ChevronRight size={16}/></button>)}</div></>}
         {view === "collections" && <><h2>Your rules</h2><p>Create a reusable, read-only filter. Each rule belongs to this workspace.</p><button className="secondary-button" disabled={!activeWorkspace} onClick={()=>setForm("smart")}>Create smart collection</button><div className={`folder-list browse-items ${collectionView}`}>{smartRules.filter(rule=>rule.workspaceId===activeWorkspace).map(rule=><div key={rule.id} className="collection-row"><button className="folder-item" onClick={()=>{setSelectedTag("");setMemoryYear(null);setTimelineMonth("");setSmartFilter("");setSelectedSmartRule(rule.id);setCollectionFilter("");setView("library")}}><Images size={18}/>{rule.name} · {rule.type} · {rule.minRating}+ stars · {rule.minMB}+ MB</button><button className="destructive-button" title="Remove this smart collection rule" onClick={()=>{setSmartRules(old=>old.filter(item=>item.id!==rule.id));if(selectedSmartRule===rule.id)setSelectedSmartRule("")}}>Remove</button></div>)}</div></>}
         {view === "collections" && <><h2>Manual collections</h2><p>Save a reusable group from the media you select in Media library.</p><button className="primary-button" disabled={!activeWorkspace} onClick={()=>setForm("collection")}>Create collection {selection.length? `with ${selection.length} selected` : ""}</button><div className={`folder-list browse-items ${collectionView}`}>{collections.filter(c=>c.workspaceId===activeWorkspace).map(c=><div key={c.id} className="collection-row"><button className="folder-item" onClick={()=>{setSelectedTag("");setMemoryYear(null);setTimelineMonth("");setCollectionFilter(c.id);setView("library")}}><Images size={18}/>{c.name} · {c.paths.length} items</button><button className="destructive-button" title="Remove this collection without deleting media" onClick={()=>setCollections(old=>old.filter(x=>x.id!==c.id))}>Remove</button></div>)}</div></>}
-        {view === "timeline" && <><PageHeading eyebrow="BY CAPTURE DATE" title="By date" description={<>Select a month to open only media from that capture month. EXIF still-image dates and QuickTime MOV/MP4/M4V dates are preferred; file modified time is the fallback.</>}/><div className="folder-list">{[...new Set([...(result?.photos||[])].sort((a,b)=>photoTime(b)-photoTime(a)).map(photoMonthKey))].map(monthKey=>{const [year,month]=monthKey.split("-").map(Number);const label=new Date(year,month-1,1).toLocaleDateString(undefined,{year:"numeric",month:"long"});return <button className="folder-item" key={monthKey} onClick={()=>{setSelectedTag("");setMemoryYear(null);setTimelineMonth(monthKey);setSmartFilter("");setSelectedSmartRule("");setCollectionFilter("");setQuery("");setSortBy("newest");setView("library")}}>{label}</button>})}</div></>}
+        {view === "timeline" && <><PageHeading eyebrow="BY CAPTURE DATE" title="By date" description={<>Select a month to open only media from that capture month. EXIF still-image dates and QuickTime MOV/MP4/M4V dates are preferred; file modified time is the fallback.</>}/><div className="folder-list">{timelineMonths.map(monthKey=>{const [year,month]=monthKey.split("-").map(Number);const label=new Date(year,month-1,1).toLocaleDateString(undefined,{year:"numeric",month:"long"});return <button className="folder-item" key={monthKey} onClick={()=>{setSelectedTag("");setMemoryYear(null);setTimelineMonth(monthKey);setSmartFilter("");setSelectedSmartRule("");setCollectionFilter("");setQuery("");setSortBy("newest");setView("library")}}>{label}</button>})}</div></>}
         {view === "memories" && <><PageHeading eyebrow="ON THIS DAY" title="Memories" description={<>Revisit photos and videos captured on {new Date().toLocaleDateString(undefined,{month:"long",day:"numeric"})} in previous years. Embedded EXIF and QuickTime dates are preferred, with file modified time used only as a fallback.</>}/><div className="selection-toolbar"><strong>{onThisDayMemories.reduce((count,group)=>count+group.photos.length,0)} memories across {onThisDayMemories.length} past years</strong><button className="primary-button" disabled={!onThisDayMemories.length} onClick={()=>{setSelectedTag("");setMemoryYear(null);setTimelineMonth("");setSmartFilter("thisDay");setSelectedSmartRule("");setCollectionFilter("");setQuery("");setSortBy("newest");setView("library")}}>Open all On This Day</button><button className="secondary-button" onClick={()=>{setSelectedTag("");setMemoryYear(null);setTimelineMonth("");setSmartFilter("thisMonth");setSelectedSmartRule("");setCollectionFilter("");setQuery("");setSortBy("newest");setView("library")}}>This month in past years</button></div>{onThisDayMemories.length===0?<div className="placeholder-panel"><div className="empty-symbol"><Images size={30}/></div><h2>No memories for today yet</h2><p>Open-Photo will show past-year matches here when your indexed library contains media captured on today’s month and day.</p></div>:<div className="folder-list">{onThisDayMemories.map(group=><div className="settings-card" key={group.year}><div><h2>{new Date().getFullYear()-group.year} years ago · {group.year}</h2><p>{group.photos.length} item{group.photos.length===1?"":"s"} from this day.</p><button className="secondary-button" onClick={()=>{setMemoryYear(group.year);setTimelineMonth("");setSmartFilter("");setSelectedSmartRule("");setCollectionFilter("");setQuery("");setSortBy("newest");setView("library")}}>Browse all media from {group.year}</button></div><div className="folder-list">{group.photos.slice(0,12).map(photo=><button className="folder-item" key={photo.path} onClick={()=>setSelected(photo)}><Images size={18}/>{photo.name} · {photoDate(photo).toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"})}</button>)}</div>{group.photos.length>12&&<small>Showing the first 12 of {group.photos.length} memories from {group.year}.</small>}</div>)}</div>}<h2>All years</h2><p>Jump into any capture year in the current workspace, even when there are no On This Day matches.</p><div className="folder-list">{memoryYears.map(item=><button className="folder-item" key={item.year} onClick={()=>{setMemoryYear(item.year);setTimelineMonth("");setSmartFilter("");setSelectedSmartRule("");setCollectionFilter("");setQuery("");setSortBy("newest");setView("library")}}><Images size={18}/><span>{item.year} · {item.count.toLocaleString()} item{item.count===1?"":"s"}<small>{item.exif.toLocaleString()} EXIF · {item.quicktime.toLocaleString()} QuickTime · {item.fallback.toLocaleString()} modified fallback</small></span><ChevronRight size={16}/></button>)}{memoryYears.length===0&&<p>Open a workspace and scan media to browse memories by year.</p>}</div></>}
-        {view === "people" && <PeopleView aiOptIn={aiOptIn} ready={peopleReady} status={peopleStatus} busy={!!aiIndex.report?.running} hasLibrary={!!result} message={peopleMessage} groups={peopleGroups.map(group=>({...group,members:group.members.filter(member=>!isAiExcluded(member.path,aiIndex.report?.folders))})).filter(group=>group.members.length>0)} names={peopleNames} onOpenSettings={()=>setView("settings")} onIndex={()=>void indexPeopleWorkspace()} onRefresh={()=>void refreshPeople()} onName={peopleWork.name} onOpenPhoto={path=>{const candidate=result?.photos.find(photo=>photo.path===path);if(candidate)setSelected(candidate)}}/>}
+        {view === "people" && <PeopleView aiOptIn={aiOptIn} ready={peopleReady} status={peopleStatus} busy={!!aiIndex.report?.running} hasLibrary={!!result} message={peopleMessage} groups={peopleGroups.map(group=>({...group,members:group.members.filter(member=>!isAiExcluded(member.path,aiIndex.report?.folders))})).filter(group=>group.members.length>0)} names={peopleNames} onOpenSettings={()=>setView("settings")} onIndex={()=>void indexPeopleWorkspace()} onRefresh={()=>void refreshPeople()} onName={peopleWork.name} onOpenPhoto={path=>{const candidate=byPath.get(path);if(candidate)setSelected(candidate)}}/>}
         {view === "tags" && <><PageHeading eyebrow="PORTABLE METADATA" title="Tags" description={<>Browse keywords stored in Open-Photo-managed XMP sidecars. Use / to build hierarchy, for example People/Family/Marc or Places/Florida/Tampa.</>}/><XmpRecovery key={activeWorkspace} workspace={activeWorkspace} refresh={tagRefreshKey} onChanged={()=>setTagRefreshKey(value=>value+1)}/>{tagIndexBusy&&<div className="results-note" role="status">Reading managed XMP sidecars…</div>}{tagIndexError&&<div role="alert" className="error">{tagIndexError}</div>}<div className="selection-toolbar"><strong>{tagBranches.length} tag branch{tagBranches.length===1?"":"es"}</strong><button className="secondary-button" disabled={!result||tagIndexBusy} onClick={()=>setTagRefreshKey(value=>value+1)}>Refresh tags</button></div><div className="folder-list">{tagBranches.map(item=><button className="folder-item" key={item.tag} style={{paddingLeft:Math.min(48,12+(item.depth-1)*18)}} onClick={()=>{setSelectedTag(item.tag);setMemoryYear(null);setTimelineMonth("");setSmartFilter("");setSelectedSmartRule("");setCollectionFilter("");setQuery("");setView("library")}}><Tags size={18}/><span>{item.tag.split("/").at(-1)}<small>{item.tag} · {item.count} item{item.count===1?"":"s"}</small></span><ChevronRight size={16}/></button>)}{!tagIndexBusy&&tagBranches.length===0&&<div className="placeholder-panel"><div className="empty-symbol"><Tags size={30}/></div><h2>No Open-Photo tags yet</h2><p>Select media in the Library and use Add / merge XMP tags. Hierarchical tags use / between levels.</p></div>}</div></>}
         {view === "settings" && <div className="settings-view"><PageHeading eyebrow="PREFERENCES" title="Settings" description={<>Manage appearance, local AI, backups, updates, and library health.</>}/><div className="settings-card"><div><h2>Accent color</h2><p>Choose the app accent used for selected items, buttons, focus states, and highlights.</p></div><div className="accent-picker" role="group" aria-label="Accent color">{ACCENTS.map(item=><button key={item.id} className={accent===item.id?"accent-swatch selected":"accent-swatch"} aria-label={item.label+" accent"} aria-pressed={accent===item.id} title={item.label} onClick={()=>setAccent(item.id)}><span style={{background:item.color}}/><small>{item.label}</small></button>)}</div></div><UpdateSettingsCard updater={appUpdater}/><div className="settings-card"><div><h2>Library metadata backup</h2><p>Save ratings, collections, workspace settings, and saved person names to a separate JSON backup.</p></div><div><button className="secondary-button" onClick={()=>void exportMetadataBackup()}>Export metadata backup</button>{backupMessage&&<p className="results-note" role="status">{backupMessage}</p>}</div></div><LocalAiSettings enabled={aiOptIn} onChange={setAiEnabled} models={aiModels} busy={aiModelBusy} message={aiModelMessage} onRefresh={()=>void refreshModels()} onCheck={()=>void runAiSelfCheck()} checking={aiValidationBusy} runtime={aiRuntime} device={aiDevice} onDeviceChange={setAiDevice}/><AiDashboard key={activeWorkspace} report={aiIndex.report} error={aiIndex.error} enabled={aiOptIn} onExclude={aiIndex.exclude} onRetry={aiIndex.retry} onFailures={aiIndex.failures}/><div className="settings-card"><div><h2>Workspace backup</h2><p>Export selected workspace settings, folder references and virtual collections to JSON. Photo and video files are not copied.</p></div><button className="secondary-button" disabled={!activeWorkspace} onClick={exportWorkspace}>Export Workspace JSON</button></div><div className="settings-card"><div><h2>Library health check</h2><p>Inspect indexed files for missing, inaccessible, or modified items. This is read-only and never removes your media or index records.</p>{healthReport&&<p>Checked folder: {root}<br/>{healthReport.indexed} indexed · {healthReport.available} available · {healthReport.missing} missing · {healthReport.inaccessible} inaccessible · {healthReport.modified} changed since indexing</p>}{healthError&&<p role="alert" className="error">{healthError}</p>}</div><button className="secondary-button" disabled={healthBusy||!root} onClick={()=>void healthTask.run(()=>invoke("library_health",{root}))}>{healthBusy?"Checking…":"Check library health"}</button></div><div className="settings-card"><div><h2>File safety</h2><p>Original media stays read-only. Adding tags creates new sidecars or saves proposed changes for review. Existing sidecars are never replaced automatically. Foreign sidecars are skipped. Edits and exports save separate copies; original photos and videos are never deleted or overwritten.</p></div><span className="safety-pill">Protected</span></div></div>}
       </main>
@@ -772,7 +728,35 @@ export default function App() {
       else if(form==="collection")setCollections(old=>[...old,{id:crypto.randomUUID(),workspaceId:activeWorkspace,name:values.name,paths:[...selection]}]);
       else {const minRating=Number(values.rating),minMB=Number(values.size);if(!Number.isInteger(minRating)||minRating<0||minRating>5||!Number.isFinite(minMB)||minMB<0)throw Error("Choose a rating from 0 to 5 and a file size of zero or greater.");setSmartRules(old=>[...old,{id:crypto.randomUUID(),workspaceId:activeWorkspace,name:values.name,type:values.type as "all"|"photo"|"video",minRating,minMB}]);}
     }}/>}
-    {selected && <Modal label="File details" onClose={()=>{setSelected(null);setFullScreenPreview(false);}} className={fullScreenPreview?"details details-fullscreen":"details"}>{editorError&&<ErrorNotice title="The editor could not open" error={editorError}/>}<MediaDetailsHeader filmstripVisible={fullScreenPreview?showViewerFilmstrip:undefined} onToggleFilmstrip={()=>setShowViewerFilmstrip(value=>!value)} video={["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension.toLowerCase())} editing={editorBusy} fullscreen={fullScreenPreview} canPrevious={visible.findIndex(p=>p.path===selected.path)>0} canNext={visible.findIndex(p=>p.path===selected.path)>=0&&visible.findIndex(p=>p.path===selected.path)<visible.length-1} onEdit={()=>void openSelectedVideoEditor()} onFullscreen={()=>setFullScreenPreview(value=>!value)} onPrevious={()=>{const index=visible.findIndex(p=>p.path===selected.path);if(index>0)setSelected(visible[index-1]);}} onNext={()=>{const index=visible.findIndex(p=>p.path===selected.path);if(index>=0&&index<visible.length-1)setSelected(visible[index+1]);}} onClose={()=>setSelected(null)}/>{discovery.active&&discovery.match(selected)&&<div className="search-match-details"><strong>Why this matched</strong><ul>{discovery.match(selected)!.reasons.map(reason=><li key={reason.kind}>{reason.label}{reason.timestamp_seconds!==undefined&&<button className="secondary-button" onClick={()=>{setVideoStartAt(reason.timestamp_seconds!);if(liveVideoByImage.has(selected.path))setLivePlaying(true);}}>Play near {Math.floor(reason.timestamp_seconds/60)}:{String(Math.floor(reason.timestamp_seconds%60)).padStart(2,"0")}</button>}</li>)}</ul></div>}<div className="file-summary"><strong>{selected.name}</strong><span>{selected.extension.toUpperCase()} · {formatBytes(selected.bytes)}</span><span>{photoDate(selected).toLocaleString()} · {photoDateSource(selected)}</span></div><div className={`detail-preview edit-preview-shell${["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension)||livePlaying?" detail-preview-video":""}`}>{["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode root={selected.libraryRoot||root} path={selected.path} onOpenExternal={()=>void invoke("open_video",{root:selected.libraryRoot||root,path:selected.path}).catch(e=>setError(String(e)))}/>:livePlaying&&liveVideoByImage.has(selected.path)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode root={selected.libraryRoot||root} path={liveVideoByImage.get(selected.path)!.path} onOpenExternal={()=>void invoke("open_video",{root:selected.libraryRoot||root,path:liveVideoByImage.get(selected.path)!.path}).catch(e=>setError(String(e)))}/>:<ImageViewport identity={selected.path}>{editShowOriginal?<PhotoThumb root={selected.libraryRoot||root} photo={selected} maxEdge={1600}/>:editPreviewSrc?<img className="photo-image edit-preview-image" src={editPreviewSrc} alt={`Edited preview of ${selected.name}`}/>:<PhotoThumb root={selected.libraryRoot||root} photo={selected} maxEdge={1600}/>}</ImageViewport>}{editPreviewBusy&&!editShowOriginal&&<span className="edit-preview-status">Updating preview…</span>}{liveVideoByImage.has(selected.path)&&<button className="secondary-button live-image-play" onClick={()=>setLivePlaying(value=>!value)}><Play size={16}/>{livePlaying?"Show still image":"Play Live image"}</button>}{!["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension)&&!livePlaying&&<button className="edit-compare-button" onClick={()=>setEditShowOriginal(value=>!value)}>{editShowOriginal?"Show edits":"Show original"}</button>}</div>{["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension)&&<button className="primary-button" onClick={()=>invoke("open_video",{root:selected.libraryRoot||root,path:selected.path}).catch(e=>setError(String(e)))}>Open in Windows player</button>}{EDITABLE_IMAGE_EXTENSIONS.has(selected.extension.toLowerCase())&&<div className="settings-card edit-card"><div><h2>Edit & Export</h2><p>Preview adjustments live, then save a new copy. The original file is never overwritten.</p><div className="selection-toolbar"><button className="secondary-button" onClick={()=>setEditRotation(value=>(value===270?0:(value+90) as 0|90|180|270))}>Rotate 90° · {editRotation}°</button><button className="secondary-button" aria-pressed={editFlipH} onClick={()=>setEditFlipH(value=>!value)}>Flip horizontal</button><button className="secondary-button" aria-pressed={editFlipV} onClick={()=>setEditFlipV(value=>!value)}>Flip vertical</button><button className="secondary-button" onClick={()=>{setEditRotation(0);setEditFlipH(false);setEditFlipV(false);setEditBrightness(0);setEditContrast(0);setEditCropLeft(0);setEditCropTop(0);setEditCropRight(0);setEditCropBottom(0);setEditResizeWidth("");setEditResizeHeight("");setEditGrayscale(false);setEditHue(0);setEditBlur(0);setEditSharpen(0);setEditSharpenThreshold(0);setEditJpegQuality(92);setEditPreserveModifiedTime(true);setEditShowOriginal(false)}}>Reset edits</button></div><div className="edit-crop-presets"><strong>Crop preset</strong><div className="selection-toolbar"><button className="secondary-button" onClick={()=>applyCropPreset()}>Original / Free</button><button className="secondary-button" onClick={()=>applyCropPreset(1)}>1:1</button><button className="secondary-button" onClick={()=>applyCropPreset(4/3)}>4:3</button><button className="secondary-button" onClick={()=>applyCropPreset(16/9)}>16:9</button></div></div><div className="edit-controls-grid"><label>Brightness <strong>{editBrightness}</strong><input type="range" min="-100" max="100" value={editBrightness} onChange={e=>setEditBrightness(Number(e.target.value))}/></label><label>Contrast <strong>{editContrast}</strong><input type="range" min="-100" max="100" value={editContrast} onChange={e=>setEditContrast(Number(e.target.value))}/></label><label>Hue <strong>{editHue}°</strong><input type="range" min="-180" max="180" value={editHue} onChange={e=>setEditHue(Number(e.target.value))}/></label><label>Blur <strong>{(editBlur/10).toFixed(1)}</strong><input type="range" min="0" max="100" value={editBlur} onChange={e=>setEditBlur(Number(e.target.value))}/></label><label>Sharpen <strong>{(editSharpen/10).toFixed(1)}</strong><input type="range" min="0" max="100" value={editSharpen} onChange={e=>setEditSharpen(Number(e.target.value))}/></label><label>Sharpen threshold <strong>{editSharpenThreshold}</strong><input type="range" min="0" max="100" value={editSharpenThreshold} onChange={e=>setEditSharpenThreshold(Number(e.target.value))}/></label><label>Grayscale <strong>{editGrayscale?"On":"Off"}</strong><input type="checkbox" checked={editGrayscale} onChange={e=>setEditGrayscale(e.target.checked)}/></label><label>Crop left <strong>{editCropLeft}%</strong><input type="range" min="0" max="45" step="0.1" value={editCropLeft} onChange={e=>setEditCropLeft(Number(e.target.value))}/></label><label>Crop right <strong>{editCropRight}%</strong><input type="range" min="0" max="45" step="0.1" value={editCropRight} onChange={e=>setEditCropRight(Number(e.target.value))}/></label><label>Crop top <strong>{editCropTop}%</strong><input type="range" min="0" max="45" step="0.1" value={editCropTop} onChange={e=>setEditCropTop(Number(e.target.value))}/></label><label>Crop bottom <strong>{editCropBottom}%</strong><input type="range" min="0" max="45" step="0.1" value={editCropBottom} onChange={e=>setEditCropBottom(Number(e.target.value))}/></label></div><div className="edit-resize-row"><label>Resize width (px)<input type="number" min="1" max="20000" placeholder="Keep original" value={editResizeWidth} onChange={e=>setEditResizeWidth(e.target.value)}/></label><label>Resize height (px)<input type="number" min="1" max="20000" placeholder="Auto / original" value={editResizeHeight} onChange={e=>setEditResizeHeight(e.target.value)}/></label></div><label className="edit-quality-control">JPEG export quality <strong>{editJpegQuality}</strong><input type="range" min="40" max="100" value={editJpegQuality} onChange={e=>setEditJpegQuality(Number(e.target.value))}/></label><label className="edit-toggle-control"><input type="checkbox" checked={editPreserveModifiedTime} onChange={e=>setEditPreserveModifiedTime(e.target.checked)}/><span><strong>Preserve source modified date</strong><small>Keeps the source file date on the new edited copy. Turn this off to use the export time instead.</small></span></label>{editOutputDimensions&&<div className="edit-output-size"><strong>Output size</strong><span>{editOutputDimensions.width.toLocaleString()} × {editOutputDimensions.height.toLocaleString()} px · {((editOutputDimensions.width*editOutputDimensions.height)/1_000_000).toFixed(1)} MP</span></div>}<small>Resize values must be whole numbers from 1–20,000. Enter only width or height to preserve aspect ratio. JPEG quality applies only when the exported filename ends in .jpg or .jpeg. Edited output is limited to 100 megapixels.</small>{editPreviewError&&<p className="error" role="alert">{editPreviewError}</p>}{editExportMessage&&<p className="results-note" role="status">{editExportMessage}</p>}</div><button className="primary-button" disabled={editExportBusy||!!editPreviewError} onClick={()=>void exportEditedPhoto()}>{editExportBusy?"Exporting…":"Save edited copy"}</button></div>}{aiOptIn&&<div className="rating-control"><strong>Local AI</strong><button className="secondary-button" disabled={!semanticReady||isAiExcluded(selected.path,aiIndex.report?.folders)} onClick={()=>{setAiIndexMessage("Queued locally…");void aiIndex.retry(selected.path).then(()=>setAiIndexMessage("AI indexing will resume for this file when local AI is on.")).catch(e=>setAiIndexMessage(String(e)))}}>Retry AI indexing</button><button className="secondary-button" disabled={!semanticReady||isAiExcluded(selected.path,aiIndex.report?.folders)} onClick={()=>{setAiIndexMessage("Searching indexed photos locally…");setAiSimilar([]);void invoke<{path:string;score:number}[]>("ai_find_similar_by_photo",{root:selected.libraryRoot||root,path:selected.path,limit:12}).then(matches=>{setAiSimilar(matches);setAiIndexMessage(`Found ${matches.length} indexed semantic matches.`)}).catch(e=>setAiIndexMessage(String(e)))}}>Find AI-similar photos</button>{aiIndexMessage&&<span>{aiIndexMessage}</span>}{aiSimilar.length>0&&<div className="folder-list">{aiSimilar.map(match=><button className="folder-item" key={match.path} onClick={()=>{const candidate=result?.photos.find(photo=>photo.path===match.path);if(candidate)setSelected(candidate)}}>{Math.round(match.score*100)}% · {match.path}</button>)}</div>}</div>}<div className="rating-control" aria-label="Photo rating"><strong>Rating</strong> {[1,2,3,4,5].map(star=><button key={star} className="secondary-button" aria-label={`Rate ${star} stars`} aria-pressed={photoRatings[selected.path]===star} onClick={()=>ratePhoto(selected.path,star)}>{(photoRatings[selected.path]||0)>=star?"★":"☆"}</button>)}<button className="secondary-button" onClick={()=>ratePhoto(selected.path,0)}>Clear rating</button></div><dl><dt>Name</dt><dd>{selected.name}</dd><dt>Location</dt><dd className="break-anywhere">{selected.path}</dd><dt>File size</dt><dd>{formatBytes(selected.bytes)}</dd><dt>File format</dt><dd>{selected.extension.toUpperCase()}</dd><dt>Date used</dt><dd>{photoDate(selected).toLocaleString()}</dd><dt>Date source</dt><dd>{photoDateSource(selected)}</dd>{selected.capture_local&&<><dt>Embedded capture</dt><dd>{new Date(selected.capture_local).toLocaleString()}</dd></>}<dt>File modified</dt><dd>{selected.modified_unix ? new Date(selected.modified_unix*1000).toLocaleString() : "Unknown"}</dd></dl><FileLocation root={selected.libraryRoot||root} path={selected.path} extension={selected.extension} modified={selected.modified_unix} desktop={isDesktop}/>{fullScreenPreview&&showViewerFilmstrip&&<LibraryFilmstrip items={visible} current={selected.path} onSelect={setSelected} thumbnail={photo=><PhotoThumb root={photo.libraryRoot||root} photo={photo} maxEdge={160}/>}/>}<div className="details-foot"><ShieldCheck size={16}/> File opened read-only</div></Modal>}
+    {selected && <Modal label="File details" onClose={()=>{browsePhoto(null);}} className={fullScreenPreview?"details details-fullscreen":"details"}>{editorError&&<ErrorNotice title="The editor could not open" error={editorError}/>}<MediaDetailsHeader filmstripVisible={fullScreenPreview?showViewerFilmstrip:undefined} onToggleFilmstrip={()=>setShowViewerFilmstrip(value=>!value)} video={["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension.toLowerCase())} editing={editorBusy} fullscreen={fullScreenPreview} canPrevious={selectedIndex>0} canNext={selectedIndex>=0&&selectedIndex<visible.length-1} onEdit={()=>void openSelectedVideoEditor()} onFullscreen={()=>setFullScreenPreview(value=>!value)} onPrevious={()=>{const index=selectedIndex;if(index>0)browsePhoto(visible[index-1]);}} onNext={()=>{const index=selectedIndex;if(index>=0&&index<visible.length-1)browsePhoto(visible[index+1]);}} onClose={()=>browsePhoto(null)}/>{discovery.showingMatches&&discovery.match(selected)&&<div className="search-match-details"><strong>Why this matched</strong><ul>{discovery.match(selected)!.reasons.map(reason=><li key={reason.kind}>{reason.label}{reason.timestamp_seconds!==undefined&&<button className="secondary-button" onClick={()=>{setVideoStartAt(reason.timestamp_seconds!);if(liveVideoByImage.has(selected.path))setLivePlaying(true);}}>Play near {Math.floor(reason.timestamp_seconds/60)}:{String(Math.floor(reason.timestamp_seconds%60)).padStart(2,"0")}</button>}</li>)}</ul></div>}<div className="file-summary"><strong>{selected.name}</strong><span>{selected.extension.toUpperCase()} · {formatBytes(selected.bytes)}</span><span>{photoDate(selected).toLocaleString()} · {photoDateSource(selected)}</span></div>
+      {isDesktop&&EDITABLE_IMAGE_EXTENSIONS.has(selectedExtension)?
+        <PhotoEditor key={JSON.stringify([activeWorkspace,selected.libraryRoot||root,selected.path,selected.source_version,selected.modified_unix])}
+          root={selected.libraryRoot||root} path={selected.path} name={selected.name} guard={photoGuard}
+          motion={livePlaying&&liveVideoByImage.has(selected.path)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode root={selected.libraryRoot||root} path={liveVideoByImage.get(selected.path)!.path} onOpenExternal={()=>void invoke("open_video",{root:selected.libraryRoot||root,path:liveVideoByImage.get(selected.path)!.path}).catch(e=>setError(String(e)))}/>:null}
+          liveButton={liveVideoByImage.has(selected.path)&&<button className="secondary-button live-image-play" onClick={()=>setLivePlaying(value=>!value)}><Play size={16}/>{livePlaying?"Show still image":"Play Live image"}</button>}>
+          <PhotoThumb root={selected.libraryRoot||root} photo={selected} maxEdge={1600}/>
+        </PhotoEditor>:
+        <div className={`detail-preview edit-preview-shell${["mov","mp4","m4v","avi","mkv","webm"].includes(selectedExtension)||livePlaying?" detail-preview-video":""}`}>
+          {["mov","mp4","m4v","avi","mkv","webm"].includes(selectedExtension)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode
+            cachedPoster={libraryPreviews.peek({root:selected.libraryRoot||root,path:selected.path,sourceVersion:selected.source_version,bytes:selected.bytes,modified:selected.modified_unix,maxEdge:photoView==="grid"?Math.max(360,tileSize*2):96,kind:"video"})}
+            root={selected.libraryRoot||root} path={selected.path} onOpenExternal={()=>void invoke("open_video",{root:selected.libraryRoot||root,path:selected.path}).catch(e=>setError(String(e)))}/>:
+            livePlaying&&liveVideoByImage.has(selected.path)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode root={selected.libraryRoot||root} path={liveVideoByImage.get(selected.path)!.path} onOpenExternal={()=>void invoke("open_video",{root:selected.libraryRoot||root,path:liveVideoByImage.get(selected.path)!.path}).catch(e=>setError(String(e)))}/>:
+            <ImageViewport identity={selected.path}><PhotoThumb root={selected.libraryRoot||root} photo={selected} maxEdge={1600}/></ImageViewport>}
+          {liveVideoByImage.has(selected.path)&&<button className="secondary-button live-image-play" onClick={()=>setLivePlaying(value=>!value)}><Play size={16}/>{livePlaying?"Show still image":"Play Live image"}</button>}
+        </div>}
+      {["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension)&&<button className="primary-button" onClick={()=>invoke("open_video",{root:selected.libraryRoot||root,path:selected.path}).catch(e=>setError(String(e)))}>Open in Windows player</button>}{aiOptIn&&<div className="rating-control"><strong>Local AI</strong>
+      <PhotoAiActions
+        key={JSON.stringify([libraryTaskScope, selected.libraryRoot || root, selected.path, selected.source_version, semanticReady, aiIndex.report?.folders.filter(folder => folder.excluded).map(folder => folder.path)])}
+        root={selected.libraryRoot || root}
+        path={selected.path}
+        disabled={!semanticReady || isAiExcluded(selected.path, aiIndex.report?.folders)}
+        retry={aiIndex.retry}
+        onSelect={path => {
+          const candidate = byPath.get(path);
+          if (candidate) setSelected(candidate);
+        }}
+      />
+      {faceRescan}</div>}<Rating value={photoRatings[selected.path]||0} rate={value=>ratePhoto(selected.path,value)}/><dl><dt>Name</dt><dd>{selected.name}</dd><dt>Location</dt><dd className="break-anywhere">{selected.path}</dd><dt>File size</dt><dd>{formatBytes(selected.bytes)}</dd><dt>File format</dt><dd>{selected.extension.toUpperCase()}</dd><dt>Date used</dt><dd>{photoDate(selected).toLocaleString()}</dd><dt>Date source</dt><dd>{photoDateSource(selected)}</dd>{selected.capture_local&&<><dt>Embedded capture</dt><dd>{new Date(selected.capture_local).toLocaleString()}</dd></>}<dt>File modified</dt><dd>{selected.modified_unix ? new Date(selected.modified_unix*1000).toLocaleString() : "Unknown"}</dd></dl><FileLocation root={selected.libraryRoot||root} path={selected.path} extension={selected.extension} modified={selected.modified_unix} desktop={isDesktop}/>{fullScreenPreview&&showViewerFilmstrip&&<LibraryFilmstrip items={visible} current={selected.path} onSelect={photo=>{if(photo.path!==selected.path)browsePhoto(photo);}} thumbnail={photo=><PhotoThumb root={photo.libraryRoot||root} photo={photo} maxEdge={160}/>}/>}<div className="details-foot"><ShieldCheck size={16}/> File opened read-only</div></Modal>}
   </div></div></NoticeTarget.Provider></NoticeHostSetter.Provider>;
 }
 

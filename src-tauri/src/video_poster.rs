@@ -32,6 +32,58 @@ fn signature(source: &Path) -> Result<(u64, u128), String> {
             .as_nanos(),
     ))
 }
+/// One full hash per request when we can exclude writes and replacement.
+/// Never keep a file handle or an authorization in the disk cache.
+struct FrameSource {
+    source: crate::preview_source::PreviewSource,
+    #[cfg(windows)]
+    held: Option<fs::File>,
+}
+
+impl FrameSource {
+    fn capture(path: &Path, expected: Option<&str>) -> Result<Self, String> {
+        #[cfg(windows)]
+        if let Ok(mut held) = media_stream::pin_read_only(path) {
+            let version = crate::source_version::read_file_limited_cancellable(
+                path,
+                &mut held,
+                u64::MAX,
+                || Ok(()),
+            )?;
+            if expected.is_some_and(|value| value != version) {
+                return Err("Source changed; Sync the library before previewing this file".into());
+            }
+            return Ok(Self {
+                source: crate::preview_source::PreviewSource {
+                    path: path.to_owned(),
+                    version,
+                },
+                held: Some(held),
+            });
+        }
+        Ok(Self {
+            source: crate::preview_source::PreviewSource::capture(path, expected)?,
+            #[cfg(windows)]
+            held: None,
+        })
+    }
+
+    fn verify(&self, before: (u64, u128)) -> Result<(), String> {
+        if signature(&self.source.path)? != before {
+            return Err("Video changed while its poster was generated".into());
+        }
+        #[cfg(windows)]
+        if let Some(held) = &self.held {
+            let path = &self.source.path;
+            let current = fs::File::open(path).map_err(|e| e.to_string())?;
+            if crate::recycle_source::same_open_file(held, &current) {
+                return Ok(());
+            }
+        }
+        self.source.verify()
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn poster(
     engine: &Path,
@@ -52,7 +104,7 @@ fn frame_at(
 ) -> Result<String, String> {
     let source = media_stream::validated_video(root, path)?;
     let before = signature(&source)?;
-    let identity = crate::preview_source::PreviewSource::capture(&source, expected_source_version)?;
+    let identity = FrameSource::capture(&source, expected_source_version)?;
     let edge = max_edge.clamp(64, 640);
     if requested.is_some_and(|s| !s.is_finite() || s < 0.0 || s > 7200.0) {
         return Err("Invalid filmstrip timestamp".into());
@@ -64,7 +116,7 @@ fn frame_at(
         "video-frame-v3:{}:{}:{}:{edge}:{time_key}",
         video_engine::VERSION,
         source.display(),
-        identity.version
+        identity.source.version
     );
     let (bytes, generated) = if let Some(bytes) = cache_disk::read(&key) {
         (bytes, false)
@@ -133,12 +185,9 @@ fn frame_at(
         if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.len() > 2 * 1024 * 1024 {
             return Err("Video poster did not produce a bounded PNG".into());
         }
-        if signature(&source)? != before {
-            return Err("Video changed while its poster was generated".into());
-        }
         (bytes, true)
     };
-    identity.verify()?;
+    identity.verify(before)?;
     if generated {
         cache_disk::write(&key, &bytes);
     }
@@ -209,4 +258,71 @@ pub async fn video_timeline_frame(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned_video_rejects_stale_versions_and_releases_writers() {
+        let path = std::env::temp_dir().join(format!("poster-{}.mp4", crate::video_project::id()));
+        fs::write(&path, b"generated first").unwrap();
+        let before = signature(&path).unwrap();
+        let identity = FrameSource::capture(&path, None).unwrap();
+        assert!(identity.held.is_some());
+        assert!(fs::OpenOptions::new().write(true).open(&path).is_err());
+        identity.verify(before).unwrap();
+        assert!(identity.verify((before.0 + 1, before.1)).is_err());
+        let version = identity.source.version.clone();
+        drop(identity);
+        let mut writer = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        let fallback = FrameSource::capture(&path, Some(&version)).unwrap();
+        assert!(fallback.held.is_none());
+        let time = writer.metadata().unwrap().modified().unwrap();
+        std::io::Write::write_all(&mut writer, b"generated other").unwrap();
+        writer.set_modified(time).unwrap();
+        drop(writer);
+        assert!(fallback.verify(before).is_err());
+        assert!(FrameSource::capture(&path, Some(&version)).is_err());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires the generated probe.mp4 in OPENPHOTO_TEST_VIDEO_DIR"]
+    fn cached_poster_profile() {
+        let input = std::path::PathBuf::from(std::env::var_os("OPENPHOTO_TEST_VIDEO_DIR").unwrap())
+            .join("probe.mp4");
+        let dir =
+            std::env::temp_dir().join(format!("cached-poster-{}", crate::video_project::id()));
+        fs::create_dir(&dir).unwrap();
+        let _cache = cache_disk::test_directory(dir.join("previews"));
+        let file = dir.join("copy.mp4");
+        fs::copy(input, &file).unwrap();
+        let root = dir.to_str().unwrap();
+        let path = file.to_str().unwrap();
+        let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/video-engine");
+        let version = crate::source_version::read(&file).unwrap();
+        let expected = frame_at(&engine, root, path, 320, None, Some(&version)).unwrap();
+        // Without an engine a cache miss must fail. Request write sharing only
+        // on this disposable copy to exercise the fallback with identical data.
+        for pinned in [false, true, true, false] {
+            let writer = (!pinned).then(|| fs::OpenOptions::new().write(true).open(&file).unwrap());
+            let started = std::time::Instant::now();
+            let result = frame_at(
+                &dir.join("no-engine"),
+                root,
+                path,
+                320,
+                None,
+                Some(&version),
+            )
+            .unwrap();
+            assert_eq!(expected, result);
+            println!("pinned={pinned} elapsed={:?}", started.elapsed());
+            drop(writer);
+        }
+        assert_eq!(version, crate::source_version::read(&file).unwrap());
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

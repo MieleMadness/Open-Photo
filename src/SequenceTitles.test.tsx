@@ -83,3 +83,17 @@ it("preserves an invalid draft with accessible feedback until corrected or cance
   expect(input.hasAttribute("aria-invalid")).toBe(false);
   expect(commit).not.toHaveBeenCalled();
 });
+
+it("places a caption at the bottom and selects its text for immediate typing",()=>{
+  const commit=vi.fn();
+  const view=(present:SequenceProject)=><SequenceTitles session={{history:{present},commit} as unknown as SequenceSession} disabled={false} playhead={4}/>;
+  const {rerender}=render(view(project()));
+  fireEvent.click(screen.getByRole("button",{name:"Add caption"}));
+  const edited=commit.mock.calls[0][0];
+  expect(edited.titles[1]).toMatchObject({start_seconds:4,end_seconds:5,y_percent:90,text:"Your caption"});
+  rerender(view(edited));
+  const field=screen.getAllByRole("textbox",{name:"Title text"})[1] as HTMLInputElement;
+  expect(document.activeElement).toBe(field);
+  expect(field.selectionEnd).toBe(field.value.length);
+  expect(field.selectionStart).toBe(0);
+});

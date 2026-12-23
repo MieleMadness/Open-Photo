@@ -38,3 +38,81 @@ it("does not classify passive report polling as a mutation",async()=>{
   const before=projectSaveState().version;await act(async()=>{await result.current.refresh();});
   expect(projectSaveState().version).toBe(before);expect(projectSaveState().pending).toBe(false);
 });
+it("fetches once on configuration, backs off when idle and resumes active polling",async()=>{
+ vi.useFakeTimers();
+ try{
+  let reads=0;
+  vi.mocked(invoke).mockImplementation(async cmd=>cmd==="ai_index_report"?{...report,running:++reads>=3}:undefined);
+  const hook=renderHook(()=>useAiIndex(initial));
+  await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
+  expect(reads).toBe(1);
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1500);});
+  expect(reads).toBe(2);
+  await act(async()=>{await vi.advanceTimersByTimeAsync(7999);});
+  expect(reads).toBe(2);
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1501);});
+  expect(reads).toBe(4);
+  hook.unmount();
+  await vi.advanceTimersByTimeAsync(8000);
+  expect(reads).toBe(4);
+ }finally{vi.useRealTimers();}
+});
+it("reuses counts during long encodes, updates playback status and bounds the reuse window",async()=>{
+ vi.useFakeTimers();
+ try{
+  const progress=vi.fn(),full=vi.fn(),cheap=vi.fn();
+  let now=0;
+  vi.spyOn(performance,"now").mockImplementation(()=>now);
+  vi.mocked(invoke).mockImplementation(async(cmd,args)=>{
+   if(cmd!=="ai_index_report")return;
+   if(args&&"known" in args){cheap(args.known);return {unchanged:true,media_active:true};}
+   full();return {...report,running:true,media_active:false};
+  });
+  const hook=renderHook(()=>useAiIndex({...initial,onProgress:progress}));
+  await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
+  const counts=hook.result.current.report?.counts;
+  expect(full).toHaveBeenCalledOnce();
+  now=1500;
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1500);});
+  expect(cheap).toHaveBeenCalledWith({generation:1,revision:1});
+  expect(hook.result.current.report?.media_active).toBe(true);
+  expect(hook.result.current.report?.counts).toBe(counts);
+  expect(progress).toHaveBeenCalledOnce();
+  now=12000;
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1500);});
+  expect(full).toHaveBeenCalledTimes(2);
+  await act(async()=>{await hook.result.current.refresh();});
+  expect(full).toHaveBeenCalledTimes(3);
+  hook.unmount();
+ }finally{vi.restoreAllMocks();vi.useRealTimers();}
+});
+
+it("skips hidden editor polls without pausing AI and catches up immediately on return",async()=>{
+  vi.useFakeTimers();
+  try{
+    let revision=1;
+    const progress=vi.fn();
+    vi.mocked(invoke).mockImplementation(async cmd=>cmd==="ai_index_report"?{...report,running:true,revision}:undefined);
+    const calls=(name:string)=>vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd===name);
+    const hook=renderHook((deferReports:boolean)=>useAiIndex({...initial,onProgress:progress,deferReports}),{initialProps:false});
+    await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
+    expect(calls("ai_index_report")).toHaveLength(1);
+    hook.rerender(true);
+    revision=2;
+    await act(async()=>{await vi.advanceTimersByTimeAsync(180000);});
+    expect(calls("ai_index_report")).toHaveLength(1);
+    await act(async()=>{await hook.result.current.refresh();});
+    expect(hook.result.current.report?.revision).toBe(2);
+    revision=3;
+    hook.rerender(false);
+    await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
+    expect(calls("ai_index_report")).toHaveLength(3);
+    expect(calls("ai_index_report")[2][1]).toEqual({workspaceId:"one"});
+    expect(hook.result.current.report?.revision).toBe(3);
+    await act(async()=>{await vi.advanceTimersByTimeAsync(1500);});
+    expect(calls("ai_index_report")).toHaveLength(4);
+    expect(calls("configure_ai_index")).toHaveLength(1);
+    expect(calls("pause_ai_index")).toHaveLength(1);
+    hook.unmount();
+  }finally{vi.useRealTimers();}
+});

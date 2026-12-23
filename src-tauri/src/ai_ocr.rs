@@ -13,6 +13,7 @@ const MIN_COMPONENT_PIXELS: usize = 18;
 const MAX_REGIONS: usize = 64;
 const RECOGNIZER_HEIGHT: usize = 48;
 const RECOGNIZER_WIDTH: usize = 320;
+const RECOGNIZER_WIDTH_BUCKETS: [usize; 4] = [RECOGNIZER_WIDTH, 480, 640, 960];
 const MAX_BATCH: usize = 256;
 // The pinned model has a space in its embedded dictionary and a second
 // space class appended by RapidOCR, in addition to the leading CTC blank.
@@ -110,22 +111,26 @@ fn sessions_checked(
 
     check(WorkCheckpoint::Detector)?;
     let detector_path = crate::ai_models::installed_model_path("ocr")?;
-    let detector_builder = Session::builder(&environment).map_err(|e| e.to_string())?;
-    let mut detector_builder = crate::ai_runtime::configure_session(detector_builder, device)?;
-    let detector = detector_builder
-        .commit_from_file(detector_path)
-        .map_err(|e| format!("Cannot load PP-OCR detector: {e}"))?;
+    let detector = crate::ai_runtime::load_session(
+        &environment,
+        device,
+        &detector_path,
+        "PP-OCR detector",
+        || check(WorkCheckpoint::Detector),
+    )?;
     if detector.inputs().len() != 1 || detector.outputs().len() != 1 {
         return Err("Supported OCR detector must expose one input and one output".into());
     }
 
     check(WorkCheckpoint::Secondary)?;
     let recognizer_path = crate::ai_models::installed_model_path("ocr_recognizer")?;
-    let recognizer_builder = Session::builder(&environment).map_err(|e| e.to_string())?;
-    let mut recognizer_builder = crate::ai_runtime::configure_session(recognizer_builder, device)?;
-    let recognizer = recognizer_builder
-        .commit_from_file(recognizer_path)
-        .map_err(|e| format!("Cannot load PP-OCR recognizer: {e}"))?;
+    let recognizer = crate::ai_runtime::load_session(
+        &environment,
+        device,
+        &recognizer_path,
+        "PP-OCR recognizer",
+        || check(WorkCheckpoint::Secondary),
+    )?;
     if recognizer.inputs().len() != 1 || recognizer.outputs().len() != 1 {
         return Err("Supported OCR recognizer must expose one input and one output".into());
     }
@@ -306,35 +311,43 @@ fn detect_regions(
         .collect())
 }
 
-fn recognizer_tensor(crop: &RgbImage) -> Vec<f32> {
-    let width = crop.width().max(1);
-    let height = crop.height().max(1);
-    let scale = RECOGNIZER_HEIGHT as f32 / height as f32;
-    let resized_width = ((width as f32 * scale).round() as usize).clamp(1, RECOGNIZER_WIDTH);
+fn recognition_width(crop: &RgbImage) -> (usize, usize) {
+    let scale = RECOGNIZER_HEIGHT as f32 / crop.height().max(1) as f32;
+    let scaled = (crop.width().max(1) as f32 * scale).round() as usize;
+    // Bound allocations and the number of shapes used by the runtime.
+    let tensor_width = RECOGNIZER_WIDTH_BUCKETS
+        .into_iter()
+        .find(|width| *width >= scaled)
+        .unwrap_or(RECOGNIZER_WIDTH_BUCKETS[RECOGNIZER_WIDTH_BUCKETS.len() - 1]);
+    (scaled.clamp(1, tensor_width), tensor_width)
+}
+
+fn recognizer_tensor(crop: &RgbImage) -> (usize, Vec<f32>) {
+    let (resized_width, tensor_width) = recognition_width(crop);
     let resized = image::imageops::resize(
         crop,
         resized_width as u32,
         RECOGNIZER_HEIGHT as u32,
         FilterType::Triangle,
     );
-    let plane = RECOGNIZER_HEIGHT * RECOGNIZER_WIDTH;
+    let plane = RECOGNIZER_HEIGHT * tensor_width;
     let mut values = vec![0.0_f32; plane * 3];
     for y in 0..RECOGNIZER_HEIGHT {
         for x in 0..resized_width {
             let pixel = resized.get_pixel(x as u32, y as u32);
-            let index = y * RECOGNIZER_WIDTH + x;
+            let index = y * tensor_width + x;
             for channel in 0..3 {
                 values[index + plane * channel] = f32::from(pixel[channel]) / 127.5 - 1.0;
             }
         }
     }
-    values
+    (tensor_width, values)
 }
 
 fn recognize_region(session: &mut Session, crop: &RgbImage) -> Result<(String, f32), String> {
-    let values = recognizer_tensor(crop);
+    let (tensor_width, values) = recognizer_tensor(crop);
     let tensor = ort::value::Tensor::from_array((
-        [1usize, 3, RECOGNIZER_HEIGHT, RECOGNIZER_WIDTH],
+        [1usize, 3, RECOGNIZER_HEIGHT, tensor_width],
         values.into_boxed_slice(),
     ))
     .map_err(|e| e.to_string())?;
@@ -369,6 +382,12 @@ fn decode_recognizer_output(data: &[f32], shape: &[i64]) -> Result<(String, f32)
     let mut text = String::new();
     let mut confidence_sum = 0.0_f32;
     let mut confidence_count = 0usize;
+    // Both trailing classes represent a space. Across a run of CTC blanks,
+    // combine their probability of appearing at least once. Require support
+    // at multiple steps so a single ambiguous blank cannot split a word.
+    let mut blank_steps = 0;
+    let mut space_votes = 0;
+    let mut no_space = 1.0_f32;
     for row in data.chunks_exact(expected_classes) {
         let (class, score) = row
             .iter()
@@ -376,8 +395,30 @@ fn decode_recognizer_output(data: &[f32], shape: &[i64]) -> Result<(String, f32)
             .enumerate()
             .max_by(|left, right| left.1.total_cmp(&right.1))
             .ok_or("OCR recognizer returned an empty timestep")?;
-        if class != 0 && class != previous {
-            text.push(char::from(characters[class - 1]));
+        if class == 0 {
+            let space = row[expected_classes - 2] + row[expected_classes - 1];
+            blank_steps += 1;
+            space_votes += usize::from(space >= 0.10);
+            no_space *= 1.0 - space;
+        } else if class != previous {
+            let next = characters[class - 1];
+            let space_confidence = 1.0 - no_space;
+            if blank_steps >= 3
+                && space_votes >= 2
+                && space_confidence >= 0.35
+                && next.is_ascii_alphabetic()
+                && text.as_bytes().last().is_some_and(|last| {
+                    last.is_ascii_alphabetic() && !last.eq_ignore_ascii_case(&next)
+                })
+            {
+                text.push(' ');
+                confidence_sum += space_confidence;
+                confidence_count += 1;
+            }
+            blank_steps = 0;
+            space_votes = 0;
+            no_space = 1.0;
+            text.push(char::from(next));
             confidence_sum += score;
             confidence_count += 1;
         }
@@ -732,11 +773,48 @@ pub(crate) fn bundled_inference_acceptance() -> Result<(), String> {
 }
 
 #[cfg(test)]
+#[path = "ai_ocr_tile_probe.rs"]
+mod tile_probe;
+#[cfg(test)]
+pub(crate) use tile_probe::tile_quality_report;
+
+#[cfg(test)]
+pub(crate) fn compare_providers(
+    cpu: &mut (Session, Session),
+    auto: &mut (Session, Session),
+    (root, path): (&str, &str),
+    check_cancel: bool,
+) -> serde_json::Value {
+    let run = |(detector, secondary): &mut (Session, Session)| {
+        if check_cancel {
+            let cancelled = process_photo_checked(detector, secondary, root, path, |point| {
+                if point == WorkCheckpoint::DetectionFinished {
+                    Err("cancelled".into())
+                } else {
+                    Ok(())
+                }
+            });
+            assert_eq!(cancelled.err().as_deref(), Some("cancelled"));
+        }
+        let start = std::time::Instant::now();
+        let (_, records) =
+            process_photo_checked(detector, secondary, root, path, |_| Ok(())).unwrap();
+        (start.elapsed().as_micros(), records)
+    };
+    let (cpu_micros, a) = run(cpu);
+    let (auto_micros, b) = run(auto);
+    let same_text = a.iter().map(|r| &r.text).eq(b.iter().map(|r| &r.text));
+    serde_json::json!({"cpuMicros":cpu_micros,"autoMicros":auto_micros,
+        "cpuCount":a.len(),"autoCount":b.len(),"sameText":same_text,"cancelChecked":check_cancel})
+}
+
+#[cfg(test)]
 pub(crate) fn quality_report(
     root: &Path,
     fixtures: &[&crate::ai_quality_tests::QualityFixture],
+    device: &str,
 ) -> Result<serde_json::Value, String> {
-    let (mut detector, mut recognizer, detector_key, recognizer_key) = sessions(Some("cpu"))?;
+    let (mut detector, mut recognizer, detector_key, recognizer_key) = sessions(Some(device))?;
     let mut observations = Vec::new();
     for fixture in fixtures {
         let expected = fixture
@@ -764,7 +842,8 @@ pub(crate) fn quality_report(
             .filter(|word| !words.contains(*word))
             .collect();
         observations.push(serde_json::json!({
-            "id": fixture.id, "expected": expected, "recognized": recognized, "missing": missing
+            "id": fixture.id, "expected": expected, "recognized": recognized, "missing": missing,
+            "regions": regions
         }));
     }
     Ok(serde_json::json!({
@@ -852,7 +931,7 @@ impl IndexWorker {
         fence: &crate::ai_index::GenerationFence,
     ) -> Result<Self, String> {
         let (first, second, first_key, second_key) =
-            sessions_checked(Some(device), |_| fence.check())?;
+            sessions_checked(Some(device), |_| fence.inference_checkpoint())?;
         fence.check()?;
         Ok(Self {
             db: database()?,
@@ -888,7 +967,7 @@ impl IndexWorker {
         }
         let (processed, records) =
             process_photo_checked(&mut self.first, &mut self.second, root, path, |_| {
-                fence.check()
+                fence.inference_checkpoint()
             })?;
         if fence.cancelled() {
             return Ok(false);
@@ -1136,12 +1215,45 @@ mod tests {
     }
 
     #[test]
-    fn recognizer_tensor_has_fixed_shape() {
+    fn decoder_combines_space_evidence_only_across_supported_letter_gaps() {
+        let classes = OCR_CHARS.len() + 1;
+        let decode = |before: char, after: char, gaps: &[f32]| {
+            let mut data = vec![0.; (gaps.len() + 2) * classes];
+            data[OCR_CHARS.find(before).unwrap() + 1] = 1.0;
+            for (i, &p) in gaps.iter().enumerate() {
+                let start = (i + 1) * classes;
+                data[start] = 1.0 - p;
+                data[start + classes - 2] = p / 2.0;
+                data[start + classes - 1] = p / 2.0;
+            }
+            data[(gaps.len() + 1) * classes + OCR_CHARS.find(after).unwrap() + 1] = 1.0;
+            decode_recognizer_output(&data, &[1, gaps.len() as i64 + 2, classes as i64]).unwrap()
+        };
+        let supported = &[0.2, 0.1, 0.2];
+        let (text, confidence) = decode('X', 'Y', supported);
+        assert_eq!(text, "X Y");
+        assert!((confidence - (2.0 + 0.424) / 3.0).abs() < 1e-6);
+        assert_eq!(decode('X', 'Y', &[0.0, 0.45, 0.0]).0, "XY");
+        assert_eq!(decode('X', 'Y', &[0.1, 0.1, 0.1]).0, "XY");
+        assert_eq!(decode('X', 'Y', &[0.3, 0.3]).0, "XY");
+        assert_eq!(decode('O', 'O', supported).0, "OO");
+        assert_eq!(decode('A', '3', supported).0, "A3");
+        assert_eq!(decode('.', 'Z', supported).0, ".Z");
+        assert_eq!(decode('A', ' ', supported).0, "A");
+    }
+
+    #[test]
+    fn recognizer_tensor_uses_bounded_widths_and_preserves_wide_glyph_geometry() {
         let image = RgbImage::from_pixel(100, 40, image::Rgb([255, 255, 255]));
-        assert_eq!(
-            recognizer_tensor(&image).len(),
-            3 * RECOGNIZER_HEIGHT * RECOGNIZER_WIDTH
-        );
+        let (width, tensor) = recognizer_tensor(&image);
+        assert_eq!(width, RECOGNIZER_WIDTH);
+        assert_eq!(tensor.len(), 3 * RECOGNIZER_HEIGHT * width);
+        let wide = RgbImage::from_pixel(900, 90, image::Rgb([255, 255, 255]));
+        assert_eq!(recognition_width(&wide), (480, 480));
+        let (width, tensor) = recognizer_tensor(&wide);
+        assert_eq!(width, 480);
+        assert_eq!(tensor.len(), 3 * RECOGNIZER_HEIGHT * width);
+        assert_eq!(recognition_width(&RgbImage::new(2_000, 10)), (960, 960));
     }
 
     #[test]
