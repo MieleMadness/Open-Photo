@@ -41,3 +41,22 @@ A portable restore requires a standalone SQLite snapshot. Refuse a write-ahead l
 A second native test process published a newer snapshot, created a journal at a different pending destination and changed workspaces away and back. The older requests stopped. The newer snapshot kept its bytes and person ID, the journal remained in place and a fresh restore succeeded. These checks cover cooperating app processes. They cannot reserve arbitrary filesystem paths against unrelated writers.
 
 All 16 focused native tests passed on Windows, including the helper used by the two-process test. Rust formatting and all-target Clippy with warnings denied passed. The module remains test-only. Ordinary genealogy snapshots are plaintext. No medical fields, AI identifiers, source media or personal library data were used. Production storage ownership, command delivery, installed multi-instance and crash recovery checks, and any portable remapping or encryption decision remain open.
+
+## December 23, 2026 — live storage ownership and request fencing
+
+Branch `claude/138-family-tree-storage` merges `feature/family-tree-snapshot` at `2bb505d68` into the shared baseline at `d4ddebc`. The new `store.rs` owns the live databases. The module is still compiled for tests only.
+
+- **Location.** Each saved workspace has one database under `%LOCALAPPDATA%\Open-Photo\family-tree-v1`. The filename is the SHA-256 of the workspace ID, so an ID can never select another path. Linked folders and linked database files are refused.
+- **Creation.** Looking for a tree creates nothing. Starting one builds the complete database first and publishes it without overwrite, so an interrupted start cannot leave a partial tree. If two app windows start a tree together, both use the one that was published.
+- **Requests.** Every operation names the workspace it was issued for. A request queued before a workspace switch is refused instead of writing to the newly active tree. Reads are checked again before their answer is returned, and each answer carries its workspace ID so a view can drop a late reply. Reads cannot modify the database.
+- **Recovery.** SQLite rolls back an interrupted write when the tree is next opened. If recovery files remain without their database, the app stops and keeps them. Newer, unreadable and unrelated files are also kept.
+- **Restore.** A verified snapshot can fill a workspace that has no tree. It never replaces an existing tree.
+
+The tests use disposable folders and separate processes. One process is aborted after its uncommitted changes reach the database file, and the next open restores the earlier records. Two other processes create the same tree and add ten records each without losing any. Removing the workspace check, the reply check or the orphaned-file check makes the matching test fail.
+
+Before activation:
+
+- Add Tauri commands that pass the workspace ID from the view, and drop replies for another workspace in the frontend.
+- Add `family-tree-v1` to the uninstaller's explicit data removal. The current hook lists known databases by name.
+- Decide what happens to a tree when its workspace is deleted. The file is currently kept.
+- Test two installed app windows and an interrupted write in the packaged app.

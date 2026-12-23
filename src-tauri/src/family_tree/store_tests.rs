@@ -1,0 +1,348 @@
+use super::{
+    store::{default_root, Store},
+    tests::{seed_settings, switch},
+    *,
+};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Child, Command},
+};
+
+/// Disposable settings and store folders. Nothing touches real app data.
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        let directory = std::env::temp_dir().join(format!(
+            "open-photo-family-store-{}",
+            crate::video_project::id()
+        ));
+        fs::create_dir(&directory).unwrap();
+        let fixture = Self(directory);
+        seed_settings(&fixture.settings());
+        fixture
+    }
+    fn settings(&self) -> Connection {
+        let settings = Connection::open(self.0.join("settings.sqlite")).unwrap();
+        settings.busy_timeout(Duration::from_secs(5)).unwrap();
+        settings
+    }
+    fn root(&self) -> PathBuf {
+        self.0.join("family-tree-v1")
+    }
+    fn spawn(&self, step: &str) -> Child {
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "family_tree::store_tests::separate_app_instance"])
+            .env("OPENPHOTO_FAMILY_STORE_FIXTURE", &self.0)
+            .env("OPENPHOTO_FAMILY_STORE_STEP", step)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn names(store: &Store<'_>, table: &str) -> Vec<String> {
+    let column = if table == "persons" {
+        "display_name"
+    } else {
+        "name"
+    };
+    store
+        .read(|db| {
+            db.prepare(&format!("SELECT {column} FROM {table} ORDER BY 1"))?
+                .query_map([], |row| row.get(0))?
+                .collect()
+        })
+        .unwrap()
+        .unwrap()
+        .value
+}
+
+fn files(directory: &Path) -> usize {
+    fs::read_dir(directory).unwrap().count()
+}
+
+fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
+#[test]
+fn looking_for_a_tree_creates_nothing_and_creating_twice_keeps_records() {
+    assert!(default_root()
+        .unwrap()
+        .ends_with(Path::new("Open-Photo").join("family-tree-v1")));
+    let fixture = Fixture::new();
+    let (settings, root) = (fixture.settings(), fixture.root());
+    let store = Store::new(&root, &settings, "one");
+    assert_eq!(store.read(|_| Ok(())).unwrap(), None);
+    assert!(store.add_dataset("Too early").is_err());
+    assert!(store.backup(&fixture.0.join("none.sqlite")).is_err());
+    assert!(!root.exists());
+
+    assert_eq!(store.create().unwrap().workspace, "one");
+    let dataset = store.add_dataset("Fictional").unwrap().value;
+    store.add_person(&dataset, "Avery").unwrap();
+    store.create().unwrap();
+    assert_eq!(names(&store, "persons"), ["Avery"]);
+    assert_eq!(files(&root), 1);
+    // A read can never modify the tree.
+    assert!(store
+        .read(|db| db.execute("DELETE FROM persons", []))
+        .is_err());
+    assert_eq!(names(&store, "persons"), ["Avery"]);
+}
+
+#[test]
+fn requests_reach_only_the_workspace_they_were_issued_for() {
+    let fixture = Fixture::new();
+    let (settings, root) = (fixture.settings(), fixture.root());
+    let one = Store::new(&root, &settings, "one");
+    let two = Store::new(&root, &settings, "two");
+    assert!(two.create().is_err());
+    one.create().unwrap();
+    let dataset = one.add_dataset("First family").unwrap().value;
+
+    switch(&settings, "two");
+    two.create().unwrap();
+    // These were queued for "one" before the switch.
+    assert!(one.add_dataset("Late").is_err());
+    assert!(one.add_person(&dataset, "Late").is_err());
+    assert!(one.read(|_| Ok(())).is_err());
+    assert!(one.create().is_err());
+    assert!(names(&two, "datasets").is_empty());
+    // A record ID from another workspace has no meaning here.
+    assert!(two.add_person(&dataset, "Avery").is_err());
+
+    switch(&settings, "one");
+    assert_eq!(names(&one, "datasets"), ["First family"]);
+    // A copied file still belongs to its original workspace.
+    fs::copy(one.path(), two.path()).unwrap();
+    switch(&settings, "two");
+    assert!(two.read(|_| Ok(())).is_err());
+    assert!(two.add_dataset("Wrong owner").is_err());
+}
+
+#[test]
+fn answers_are_withheld_when_the_workspace_changes_while_reading() {
+    let fixture = Fixture::new();
+    let (settings, other, root) = (fixture.settings(), fixture.settings(), fixture.root());
+    let store = Store::new(&root, &settings, "one");
+    store.create().unwrap();
+    let late = store.read(|_| {
+        switch(&other, "two");
+        switch(&other, "one");
+        Ok(())
+    });
+    assert!(late.is_err());
+    assert!(store.read(|_| Ok(())).unwrap().is_some());
+}
+
+#[test]
+fn workspace_ids_cannot_choose_a_path_or_share_a_tree() {
+    let fixture = Fixture::new();
+    let (settings, root) = (fixture.settings(), fixture.root());
+    let ids = ["../../escape", "C:\\escape", "CON", "a", "A", "été", "a:b"];
+    let saved: Vec<_> = ids
+        .iter()
+        .map(|id| serde_json::json!({ "id": id }))
+        .collect();
+    settings
+        .execute(
+            "UPDATE user_data SET value=?1 WHERE key='openphoto.workspaces'",
+            [serde_json::to_string(&saved).unwrap()],
+        )
+        .unwrap();
+    for id in ids {
+        switch(&settings, id);
+        let store = Store::new(&root, &settings, id);
+        assert_eq!(store.path().parent(), Some(root.as_path()));
+        store.create().unwrap();
+        store.add_dataset(id).unwrap();
+        assert_eq!(names(&store, "datasets"), [id]);
+    }
+    assert_eq!(files(&root), ids.len());
+}
+
+#[test]
+fn unreadable_newer_and_foreign_files_are_kept() {
+    let fixture = Fixture::new();
+    let (settings, root) = (fixture.settings(), fixture.root());
+    let store = Store::new(&root, &settings, "one");
+    store.create().unwrap();
+    let path = store.path();
+    let refuse = |message: &str| {
+        let before = fs::read(&path).unwrap();
+        for error in [
+            store.read(|_| Ok(())).unwrap_err(),
+            store.create().unwrap_err(),
+            store.add_dataset("Refused").unwrap_err(),
+        ] {
+            assert!(error.contains(message), "{error}");
+        }
+        assert_eq!(fs::read(&path).unwrap(), before);
+    };
+    let db = Connection::open(&path).unwrap();
+    db.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+        .unwrap();
+    refuse("newer version");
+    db.pragma_update(None, "application_id", 7).unwrap();
+    refuse("not a Family Tree");
+    drop(db);
+    fs::write(&path, b"").unwrap();
+    refuse("not a Family Tree");
+    fs::write(&path, vec![b'x'; 8192]).unwrap();
+    refuse("could not be read");
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(store.create().unwrap_err().contains("regular file"));
+}
+
+#[test]
+fn orphaned_recovery_files_block_a_replacement_tree() {
+    let fixture = Fixture::new();
+    let (settings, root) = (fixture.settings(), fixture.root());
+    let store = Store::new(&root, &settings, "one");
+    store.create().unwrap();
+    let backup = fixture.0.join("backup.sqlite");
+    store.backup(&backup).unwrap();
+    fs::remove_file(store.path()).unwrap();
+    for suffix in ["-journal", "-wal", "-shm"] {
+        let pending = sidecar(&store.path(), suffix);
+        fs::write(&pending, b"pending recovery").unwrap();
+        assert!(store.create().is_err());
+        assert!(store.restore(&backup).is_err());
+        assert!(store.read(|_| Ok(())).is_err());
+        assert_eq!(fs::read(&pending).unwrap(), b"pending recovery");
+        assert_eq!(files(&root), 1);
+        fs::remove_file(pending).unwrap();
+    }
+    store.restore(&backup).unwrap();
+}
+
+#[test]
+fn an_older_store_migrates_when_opened() {
+    let fixture = Fixture::new();
+    let (settings, root) = (fixture.settings(), fixture.root());
+    let store = Store::new(&root, &settings, "one");
+    fs::create_dir(&root).unwrap();
+    let old = Connection::open(store.path()).unwrap();
+    old.execute_batch(include_str!("schema.sql")).unwrap();
+    old.pragma_update(None, "application_id", APPLICATION_ID)
+        .unwrap();
+    old.pragma_update(None, "user_version", 1).unwrap();
+    old.execute_batch(
+        "INSERT INTO family_owner VALUES(1,'one');
+         INSERT INTO datasets VALUES('original','Original');",
+    )
+    .unwrap();
+    drop(old);
+    assert_eq!(names(&store, "datasets"), ["Original"]);
+    store.add_person("original", "Avery").unwrap();
+    assert_eq!(names(&store, "persons"), ["Avery"]);
+}
+
+#[test]
+fn restore_fills_an_empty_workspace_and_never_replaces_a_tree() {
+    let fixture = Fixture::new();
+    let (settings, root) = (fixture.settings(), fixture.root());
+    let store = Store::new(&root, &settings, "one");
+    store.create().unwrap();
+    let dataset = store.add_dataset("Fictional").unwrap().value;
+    store.add_person(&dataset, "Avery").unwrap();
+    let backup = fixture.0.join("backup.sqlite");
+    store.backup(&backup).unwrap();
+    store.add_person(&dataset, "Casey").unwrap();
+    assert!(store.restore(&backup).unwrap_err().contains("already has"));
+    assert_eq!(names(&store, "persons"), ["Avery", "Casey"]);
+
+    fs::remove_file(store.path()).unwrap();
+    store.restore(&backup).unwrap();
+    // The restored tree keeps its identities and accepts new records.
+    store.add_person(&dataset, "Blake").unwrap();
+    assert_eq!(names(&store, "persons"), ["Avery", "Blake"]);
+}
+
+/// Child process body for the tests below. A normal test run returns at once.
+#[test]
+fn separate_app_instance() {
+    let Some(folder) = std::env::var_os("OPENPHOTO_FAMILY_STORE_FIXTURE") else {
+        return;
+    };
+    let directory = PathBuf::from(folder);
+    assert_eq!(directory.parent(), Some(std::env::temp_dir().as_path()));
+    assert!(directory
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("open-photo-family-store-")));
+    // The parent removes the fixture, so never run this child's destructor.
+    let fixture = std::mem::ManuallyDrop::new(Fixture(directory));
+    let (settings, root) = (fixture.settings(), fixture.root());
+    let store = Store::new(&root, &settings, "one");
+    match std::env::var("OPENPHOTO_FAMILY_STORE_STEP")
+        .unwrap()
+        .as_str()
+    {
+        "crash" => {
+            let db = Connection::open(store.path()).unwrap();
+            // A tiny cache spills uncommitted pages into the database file, so
+            // only the rollback journal can recover the earlier records.
+            db.execute_batch(
+                "PRAGMA synchronous=FULL; PRAGMA cache_size=1; BEGIN IMMEDIATE;
+                 UPDATE persons SET display_name='Interrupted';
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5000)
+                 INSERT INTO datasets(name) SELECT 'Interrupted ' || i FROM n;",
+            )
+            .unwrap();
+            std::process::abort();
+        }
+        name => {
+            store.create().unwrap();
+            for i in 0..10 {
+                store.add_dataset(&format!("{name} {i}")).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn an_interrupted_write_rolls_back_when_the_tree_is_next_opened() {
+    let fixture = Fixture::new();
+    let (settings, root) = (fixture.settings(), fixture.root());
+    let store = Store::new(&root, &settings, "one");
+    store.create().unwrap();
+    let dataset = store.add_dataset("Fictional").unwrap().value;
+    store.add_person(&dataset, "Avery").unwrap();
+    let before = fs::read(store.path()).unwrap();
+
+    assert!(!fixture.spawn("crash").wait().unwrap().success());
+    assert!(sidecar(&store.path(), "-journal").exists());
+    assert_ne!(fs::read(store.path()).unwrap(), before);
+
+    assert_eq!(names(&store, "persons"), ["Avery"]);
+    assert_eq!(names(&store, "datasets"), ["Fictional"]);
+    assert!(!sidecar(&store.path(), "-journal").exists());
+    store.add_person(&dataset, "Casey").unwrap();
+}
+
+#[test]
+fn two_app_instances_create_one_tree_and_keep_every_record() {
+    let fixture = Fixture::new();
+    let mut instances = [fixture.spawn("left"), fixture.spawn("right")];
+    for instance in &mut instances {
+        assert!(instance.wait().unwrap().success());
+    }
+    let (settings, root) = (fixture.settings(), fixture.root());
+    let store = Store::new(&root, &settings, "one");
+    assert_eq!(names(&store, "datasets").len(), 20);
+    assert_eq!(files(&root), 1);
+}

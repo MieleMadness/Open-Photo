@@ -6,7 +6,7 @@ fn settings() -> Connection {
     db
 }
 
-fn seed_settings(db: &Connection) {
+pub(super) fn seed_settings(db: &Connection) {
     db.execute_batch(
         r#"CREATE TABLE user_data(key TEXT PRIMARY KEY,value TEXT NOT NULL);
          INSERT INTO user_data VALUES
@@ -16,7 +16,12 @@ fn seed_settings(db: &Connection) {
     .unwrap();
 }
 
-fn switch(settings: &Connection, workspace: &str) {
+// Most fixtures issue requests for the workspace that is active at that moment.
+pub(super) fn admit(settings: &Connection) -> WorkspaceScope<'_> {
+    WorkspaceScope::admit(settings, &WorkspaceScope::active(settings).unwrap()).unwrap()
+}
+
+pub(super) fn switch(settings: &Connection, workspace: &str) {
     settings
         .execute(
             "UPDATE user_data SET value=?1 WHERE key='openphoto.activeWorkspace'",
@@ -47,13 +52,13 @@ fn migrates_version_one_and_preserves_records_across_reopen() {
          INSERT INTO persons VALUES('original-tree','original-person','Avery');",
     )
     .unwrap();
-    migrate(&mut db, &settings).unwrap();
-    let dataset = create_dataset(&mut db, &settings, "Second Tree").unwrap();
-    let person = create_person(&mut db, &settings, &dataset, "Casey").unwrap();
-    assert!(create_person(&mut db, &settings, "another-dataset", "Casey").is_err());
+    migrate(&mut db, &admit(&settings)).unwrap();
+    let dataset = create_dataset(&mut db, &admit(&settings), "Second Tree").unwrap();
+    let person = create_person(&mut db, &admit(&settings), &dataset, "Casey").unwrap();
+    assert!(create_person(&mut db, &admit(&settings), "another-dataset", "Casey").is_err());
     drop(db);
     let mut db = Connection::open(&path).unwrap();
-    migrate(&mut db, &settings).unwrap();
+    migrate(&mut db, &admit(&settings)).unwrap();
     let names: Vec<(String, i64)> = db
         .prepare(
             "SELECT display_name, archived FROM persons
@@ -76,16 +81,16 @@ fn rejects_foreign_and_future_databases_without_reset() {
     let mut db = Connection::open_in_memory().unwrap();
     db.execute_batch("CREATE TABLE unrelated(value TEXT); INSERT INTO unrelated VALUES('keep');")
         .unwrap();
-    assert!(migrate(&mut db, &settings).is_err());
+    assert!(migrate(&mut db, &admit(&settings)).is_err());
     let retained: String = db
         .query_row("SELECT value FROM unrelated", [], |row| row.get(0))
         .unwrap();
     assert_eq!(retained, "keep");
     let mut db = Connection::open_in_memory().unwrap();
-    migrate(&mut db, &settings).unwrap();
+    migrate(&mut db, &admit(&settings)).unwrap();
     db.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
         .unwrap();
-    assert!(migrate(&mut db, &settings).is_err());
+    assert!(migrate(&mut db, &admit(&settings)).is_err());
     let version: i64 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
@@ -96,21 +101,21 @@ fn rejects_foreign_and_future_databases_without_reset() {
 fn rejects_other_workspaces_and_discards_pending_writes_after_switch() {
     let settings = settings();
     let mut db = Connection::open_in_memory().unwrap();
-    migrate(&mut db, &settings).unwrap();
-    let scope = WorkspaceScope::admit(&settings).unwrap();
+    migrate(&mut db, &admit(&settings)).unwrap();
+    let scope = admit(&settings);
     let tx = db.transaction().unwrap();
     tx.execute("INSERT INTO datasets(name) VALUES('Fictional')", [])
         .unwrap();
     switch(&settings, "two");
     assert!(scope.publish(tx, ()).is_err());
-    assert!(migrate(&mut db, &settings).is_err());
-    assert!(create_dataset(&mut db, &settings, "Wrong workspace").is_err());
+    assert!(migrate(&mut db, &admit(&settings)).is_err());
+    assert!(create_dataset(&mut db, &admit(&settings), "Wrong workspace").is_err());
     let count: i64 = db
         .query_row("SELECT COUNT(*) FROM datasets", [], |row| row.get(0))
         .unwrap();
     assert_eq!(count, 0);
     switch(&settings, "invented");
-    assert!(WorkspaceScope::admit(&settings).is_err());
+    assert!(WorkspaceScope::admit(&settings, "invented").is_err());
 }
 
 #[test]
@@ -124,9 +129,9 @@ fn independent_settings_writer_cannot_bypass_workspace_fence() {
     seed_settings(&settings);
     let writer = Connection::open(&path).unwrap();
     let mut family = Connection::open_in_memory().unwrap();
-    migrate(&mut family, &settings).unwrap();
+    migrate(&mut family, &admit(&settings)).unwrap();
 
-    let scope = WorkspaceScope::admit(&settings).unwrap();
+    let scope = admit(&settings);
     let pending = family.transaction().unwrap();
     pending
         .execute("INSERT INTO datasets(name) VALUES('Wrong generation')", [])
@@ -135,7 +140,7 @@ fn independent_settings_writer_cannot_bypass_workspace_fence() {
     switch(&writer, "one");
     assert!(scope.publish(pending, ()).is_err());
 
-    let scope = WorkspaceScope::admit(&settings).unwrap();
+    let scope = admit(&settings);
     let pending = family.transaction().unwrap();
     pending
         .execute("INSERT INTO datasets(name) VALUES('No writer slot')", [])
@@ -149,7 +154,7 @@ fn independent_settings_writer_cannot_bypass_workspace_fence() {
         .query_row("SELECT COUNT(*) FROM datasets", [], |row| row.get(0))
         .unwrap();
     assert_eq!(remaining, 0);
-    assert!(create_dataset(&mut family, &settings, "Fresh operation").is_ok());
+    assert!(create_dataset(&mut family, &admit(&settings), "Fresh operation").is_ok());
     drop(writer);
     drop(settings);
     std::fs::remove_file(path).unwrap();
@@ -159,15 +164,15 @@ fn independent_settings_writer_cannot_bypass_workspace_fence() {
 fn writes_require_current_schema_and_foreign_key_enforcement() {
     let settings = settings();
     let mut db = Connection::open_in_memory().unwrap();
-    migrate(&mut db, &settings).unwrap();
-    let dataset = create_dataset(&mut db, &settings, "Fictional").unwrap();
+    migrate(&mut db, &admit(&settings)).unwrap();
+    let dataset = create_dataset(&mut db, &admit(&settings), "Fictional").unwrap();
     db.pragma_update(None, "foreign_keys", false).unwrap();
-    assert!(create_person(&mut db, &settings, &dataset, "No constraints").is_err());
+    assert!(create_person(&mut db, &admit(&settings), &dataset, "No constraints").is_err());
     db.pragma_update(None, "foreign_keys", true).unwrap();
     db.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
         .unwrap();
-    assert!(create_dataset(&mut db, &settings, "Future schema").is_err());
-    assert!(create_person(&mut db, &settings, &dataset, "Future schema").is_err());
+    assert!(create_dataset(&mut db, &admit(&settings), "Future schema").is_err());
+    assert!(create_person(&mut db, &admit(&settings), &dataset, "Future schema").is_err());
 }
 
 #[test]
@@ -184,7 +189,7 @@ fn failed_migration_rolls_back_schema_changes() {
          INSERT INTO persons(dataset_id, display_name) VALUES('missing','Fictional');",
     )
     .unwrap();
-    assert!(migrate(&mut db, &settings).is_err());
+    assert!(migrate(&mut db, &admit(&settings)).is_err());
     let version: i64 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
@@ -205,7 +210,7 @@ fn unexpected_schema_objects_block_migration_and_writes() {
          CREATE VIEW unexpected AS SELECT display_name FROM persons;",
     )
     .unwrap();
-    assert!(migrate(&mut old, &settings).is_err());
+    assert!(migrate(&mut old, &admit(&settings)).is_err());
     let version: i64 = old
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
@@ -214,16 +219,16 @@ fn unexpected_schema_objects_block_migration_and_writes() {
     assert!(old.prepare("SELECT * FROM unexpected").is_ok());
 
     let mut current = Connection::open_in_memory().unwrap();
-    migrate(&mut current, &settings).unwrap();
-    let dataset = create_dataset(&mut current, &settings, "Fictional").unwrap();
+    migrate(&mut current, &admit(&settings)).unwrap();
+    let dataset = create_dataset(&mut current, &admit(&settings), "Fictional").unwrap();
     current
         .execute_batch(
             "CREATE TRIGGER rewrite_person AFTER INSERT ON persons
              BEGIN UPDATE persons SET display_name = 'Unexpected'; END;",
         )
         .unwrap();
-    assert!(migrate(&mut current, &settings).is_err());
-    assert!(create_person(&mut current, &settings, &dataset, "Avery").is_err());
+    assert!(migrate(&mut current, &admit(&settings)).is_err());
+    assert!(create_person(&mut current, &admit(&settings), &dataset, "Avery").is_err());
     let people: i64 = current
         .query_row("SELECT COUNT(*) FROM persons", [], |row| row.get(0))
         .unwrap();
@@ -234,9 +239,9 @@ fn unexpected_schema_objects_block_migration_and_writes() {
 fn snapshots_restore_earlier_ids_and_data_without_overwrite() {
     let settings = settings();
     let mut db = Connection::open_in_memory().unwrap();
-    migrate(&mut db, &settings).unwrap();
-    let dataset = create_dataset(&mut db, &settings, "Fictional Tree").unwrap();
-    let person = create_person(&mut db, &settings, &dataset, "Avery").unwrap();
+    migrate(&mut db, &admit(&settings)).unwrap();
+    let dataset = create_dataset(&mut db, &admit(&settings), "Fictional Tree").unwrap();
+    let person = create_person(&mut db, &admit(&settings), &dataset, "Avery").unwrap();
     let directory = std::env::temp_dir().join(format!(
         "open-photo-family-snapshot-{}",
         crate::video_project::id()
@@ -245,13 +250,13 @@ fn snapshots_restore_earlier_ids_and_data_without_overwrite() {
     let backup = directory.join("Family's été.sqlite");
     let restored = directory.join("restored.sqlite");
 
-    snapshot::backup(&db, &settings, &backup).unwrap();
+    snapshot::backup(&db, &admit(&settings), &backup).unwrap();
     let backup_bytes = std::fs::read(&backup).unwrap();
     db.execute("UPDATE persons SET display_name='Changed'", [])
         .unwrap();
-    assert!(snapshot::backup(&db, &settings, &backup).is_err());
+    assert!(snapshot::backup(&db, &admit(&settings), &backup).is_err());
     assert_eq!(std::fs::read(&backup).unwrap(), backup_bytes);
-    snapshot::restore(&backup, &settings, &restored).unwrap();
+    snapshot::restore(&backup, &admit(&settings), &restored).unwrap();
     let restored_bytes = std::fs::read(&restored).unwrap();
     let copy = Connection::open(&restored).unwrap();
     let row: (String, String, String) = copy
@@ -262,12 +267,12 @@ fn snapshots_restore_earlier_ids_and_data_without_overwrite() {
         )
         .unwrap();
     assert_eq!(row, (dataset, person, "Avery".into()));
-    assert!(snapshot::restore(&backup, &settings, &restored).is_err());
+    assert!(snapshot::restore(&backup, &admit(&settings), &restored).is_err());
     assert_eq!(std::fs::read(&restored).unwrap(), restored_bytes);
     drop(copy);
     let denied = directory.join("denied.sqlite");
     switch(&settings, "two");
-    assert!(snapshot::restore(&backup, &settings, &denied).is_err());
+    assert!(snapshot::restore(&backup, &admit(&settings), &denied).is_err());
     assert!(!denied.exists());
     assert_eq!(std::fs::read(&backup).unwrap(), backup_bytes);
     std::fs::remove_file(backup).unwrap();
@@ -287,14 +292,14 @@ fn corrupt_or_modified_snapshots_leave_sources_and_destinations_intact() {
     let restored = directory.join("restore.sqlite");
     let corrupt = directory.join("corrupt.sqlite");
     let mut db = Connection::open(&backup).unwrap();
-    migrate(&mut db, &settings).unwrap();
+    migrate(&mut db, &admit(&settings)).unwrap();
     db.execute_batch("CREATE TABLE extra(value TEXT); INSERT INTO extra VALUES('unexpected');")
         .unwrap();
     drop(db);
     let modified_bytes = std::fs::read(&backup).unwrap();
     std::fs::write(&corrupt, b"Invalid SQLite file").unwrap();
-    assert!(snapshot::restore(&backup, &settings, &restored).is_err());
-    assert!(snapshot::restore(&corrupt, &settings, &restored).is_err());
+    assert!(snapshot::restore(&backup, &admit(&settings), &restored).is_err());
+    assert!(snapshot::restore(&corrupt, &admit(&settings), &restored).is_err());
     assert!(!restored.exists());
     assert_eq!(std::fs::read(&backup).unwrap(), modified_bytes);
     assert_eq!(std::fs::read(&corrupt).unwrap(), b"Invalid SQLite file");
@@ -315,14 +320,14 @@ fn file_backed_snapshot_includes_committed_wal_rows_only() {
     let live = directory.join("live.sqlite");
     let destination = directory.join("backup.sqlite");
     let mut writer = Connection::open(&live).unwrap();
-    migrate(&mut writer, &settings).unwrap();
+    migrate(&mut writer, &admit(&settings)).unwrap();
     writer.pragma_update(None, "journal_mode", "WAL").unwrap();
     let reader = Connection::open(&live).unwrap();
-    create_dataset(&mut writer, &settings, "Committed").unwrap();
+    create_dataset(&mut writer, &admit(&settings), "Committed").unwrap();
     let tx = writer.transaction().unwrap();
     tx.execute("INSERT INTO datasets(name) VALUES('Pending')", [])
         .unwrap();
-    snapshot::backup(&reader, &settings, &destination).unwrap();
+    snapshot::backup(&reader, &admit(&settings), &destination).unwrap();
     let backup = Connection::open(&destination).unwrap();
     let names: String = backup
         .query_row("SELECT group_concat(name) FROM datasets", [], |row| {
@@ -356,9 +361,9 @@ fn migration_accepts_the_same_schema_with_windows_or_unix_line_endings() {
             INSERT INTO datasets VALUES('original','Original');",
         )
         .unwrap();
-        migrate(&mut db, &settings).unwrap();
-        create_person(&mut db, &settings, "original", "Avery").unwrap();
-        migrate(&mut db, &settings).unwrap();
+        migrate(&mut db, &admit(&settings)).unwrap();
+        create_person(&mut db, &admit(&settings), "original", "Avery").unwrap();
+        migrate(&mut db, &admit(&settings)).unwrap();
     }
 }
 
@@ -366,28 +371,28 @@ fn migration_accepts_the_same_schema_with_windows_or_unix_line_endings() {
 fn snapshot_destinations_must_not_reuse_sqlite_recovery_files() {
     let settings = settings();
     let mut db = Connection::open_in_memory().unwrap();
-    migrate(&mut db, &settings).unwrap();
+    migrate(&mut db, &admit(&settings)).unwrap();
     let directory = std::env::temp_dir().join(format!(
         "open-photo-family-recovery-{}",
         crate::video_project::id()
     ));
     std::fs::create_dir(&directory).unwrap();
     let backup = directory.join("source.sqlite");
-    snapshot::backup(&db, &settings, &backup).unwrap();
+    snapshot::backup(&db, &admit(&settings), &backup).unwrap();
     let output = directory.join("new.sqlite");
     for suffix in ["-wal", "-shm", "-journal"] {
         let sidecar = directory.join(format!("new.sqlite{suffix}"));
         std::fs::write(&sidecar, b"pending recovery").unwrap();
-        assert!(snapshot::backup(&db, &settings, &output).is_err());
-        assert!(snapshot::restore(&backup, &settings, &output).is_err());
+        assert!(snapshot::backup(&db, &admit(&settings), &output).is_err());
+        assert!(snapshot::restore(&backup, &admit(&settings), &output).is_err());
         assert!(!output.exists());
         assert_eq!(std::fs::read(&sidecar).unwrap(), b"pending recovery");
         std::fs::remove_file(sidecar).unwrap();
     }
     for name in ["db.sqlite-WAL", "db.sqlite-shm", "db.sqlite-journal"] {
         let sidecar = directory.join(name);
-        assert!(snapshot::backup(&db, &settings, &sidecar).is_err());
-        assert!(snapshot::restore(&backup, &settings, &sidecar).is_err());
+        assert!(snapshot::backup(&db, &admit(&settings), &sidecar).is_err());
+        assert!(snapshot::restore(&backup, &admit(&settings), &sidecar).is_err());
         assert!(!sidecar.exists());
     }
     std::fs::remove_file(backup).unwrap();
@@ -398,26 +403,26 @@ fn snapshot_destinations_must_not_reuse_sqlite_recovery_files() {
 fn restore_requires_a_standalone_snapshot() {
     let settings = settings();
     let mut db = Connection::open_in_memory().unwrap();
-    migrate(&mut db, &settings).unwrap();
+    migrate(&mut db, &admit(&settings)).unwrap();
     let directory = std::env::temp_dir().join(format!(
         "open-photo-family-standalone-{}",
         crate::video_project::id()
     ));
     std::fs::create_dir(&directory).unwrap();
     let backup = directory.join("backup.sqlite");
-    snapshot::backup(&db, &settings, &backup).unwrap();
+    snapshot::backup(&db, &admit(&settings), &backup).unwrap();
     let bytes = std::fs::read(&backup).unwrap();
     let output = directory.join("restore.sqlite");
     for suffix in ["-shm", "-wal", "-journal"] {
         let sidecar = directory.join(format!("backup.sqlite{suffix}"));
         std::fs::write(&sidecar, b"pending recovery").unwrap();
-        assert!(snapshot::restore(&backup, &settings, &output).is_err());
+        assert!(snapshot::restore(&backup, &admit(&settings), &output).is_err());
         assert!(!output.exists());
         assert_eq!(std::fs::read(&sidecar).unwrap(), b"pending recovery");
         assert_eq!(std::fs::read(&backup).unwrap(), bytes);
         std::fs::remove_file(sidecar).unwrap();
     }
-    snapshot::restore(&backup, &settings, &output).unwrap();
+    snapshot::restore(&backup, &admit(&settings), &output).unwrap();
     std::fs::remove_file(output).unwrap();
     std::fs::remove_file(backup).unwrap();
     std::fs::remove_dir(directory).unwrap();
@@ -434,12 +439,12 @@ fn restore_does_not_open_a_wal_database_as_a_portable_snapshot() {
     let live = directory.join("live.sqlite");
     let output = directory.join("restored.sqlite");
     let mut db = Connection::open(&live).unwrap();
-    migrate(&mut db, &settings).unwrap();
+    migrate(&mut db, &admit(&settings)).unwrap();
     db.pragma_update(None, "journal_mode", "WAL").unwrap();
-    create_dataset(&mut db, &settings, "Live data").unwrap();
+    create_dataset(&mut db, &admit(&settings), "Live data").unwrap();
     drop(db);
     let bytes = std::fs::read(&live).unwrap();
-    assert!(snapshot::restore(&live, &settings, &output).is_err());
+    assert!(snapshot::restore(&live, &admit(&settings), &output).is_err());
     assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
     assert_eq!(std::fs::read(&live).unwrap(), bytes);
     std::fs::remove_file(live).unwrap();
@@ -473,7 +478,7 @@ fn competing_restore_process() {
         "publish" => {
             snapshot::restore(
                 &directory.join("new.sqlite"),
-                &settings,
+                &admit(&settings),
                 &directory.join("winner.sqlite"),
             )
             .unwrap();
@@ -508,16 +513,17 @@ fn restore_rechecks_workspace_and_destination_after_another_process_commits() {
     let old = directory.join("old.sqlite");
     let new = directory.join("new.sqlite");
     let mut db = Connection::open_in_memory().unwrap();
-    migrate(&mut db, &settings).unwrap();
-    let dataset = create_dataset(&mut db, &settings, "Before").unwrap();
-    snapshot::backup(&db, &settings, &old).unwrap();
-    let person = create_person(&mut db, &settings, &dataset, "Avery").unwrap();
-    snapshot::backup(&db, &settings, &new).unwrap();
+    migrate(&mut db, &admit(&settings)).unwrap();
+    let dataset = create_dataset(&mut db, &admit(&settings), "Before").unwrap();
+    snapshot::backup(&db, &admit(&settings), &old).unwrap();
+    let person = create_person(&mut db, &admit(&settings), &dataset, "Avery").unwrap();
+    snapshot::backup(&db, &admit(&settings), &new).unwrap();
 
     let winner = directory.join("winner.sqlite");
     let pending = directory.join("pending.sqlite");
-    let stale = snapshot::stage_restore(&old, &settings, &winner).unwrap();
-    let interrupted = snapshot::stage_restore(&old, &settings, &pending).unwrap();
+    let scope = admit(&settings);
+    let stale = snapshot::stage_restore(&old, &scope, &winner).unwrap();
+    let interrupted = snapshot::stage_restore(&old, &scope, &pending).unwrap();
     run("publish");
     let winner_bytes = std::fs::read(&winner).unwrap();
     assert!(stale.publish().is_err());
@@ -539,11 +545,12 @@ fn restore_rechecks_workspace_and_destination_after_another_process_commits() {
     drop(restored);
 
     let other = directory.join("stale.sqlite");
-    let stale = snapshot::stage_restore(&old, &settings, &other).unwrap();
+    let scope = admit(&settings);
+    let stale = snapshot::stage_restore(&old, &scope, &other).unwrap();
     run("switch");
     assert!(stale.publish().is_err());
     assert!(!other.exists());
-    snapshot::restore(&old, &settings, &other).unwrap();
+    snapshot::restore(&old, &admit(&settings), &other).unwrap();
     drop(settings);
     for path in [
         old,

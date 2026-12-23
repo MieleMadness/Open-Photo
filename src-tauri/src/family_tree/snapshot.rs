@@ -12,33 +12,32 @@ use std::{
 
 pub(super) fn backup(
     db: &Connection,
-    settings: &Connection,
+    scope: &WorkspaceScope,
     output: &Path,
 ) -> Result<PathBuf, String> {
-    stage_snapshot(db, WorkspaceScope::admit(settings)?, output)?.publish()
+    stage_snapshot(db, scope, output)?.publish()
 }
 
 pub(super) fn restore(
     snapshot: &Path,
-    settings: &Connection,
+    scope: &WorkspaceScope,
     output: &Path,
 ) -> Result<PathBuf, String> {
-    stage_restore(snapshot, settings, output)?.publish()
+    stage_restore(snapshot, scope, output)?.publish()
 }
 
 pub(super) fn stage_restore<'a>(
     snapshot: &Path,
-    settings: &'a Connection,
+    scope: &'a WorkspaceScope<'a>,
     output: &Path,
 ) -> Result<PendingSnapshot<'a>, String> {
-    let scope = WorkspaceScope::admit(settings)?;
     let source = open_read_only(snapshot)?;
     stage_snapshot(&source, scope, output)
 }
 
 // A snapshot is one complete database. Never interpret a recovery file as a
 // snapshot, or publish a new database alongside another store's pending state.
-fn check_snapshot_path(path: &Path) -> Result<(), String> {
+pub(super) fn check_snapshot_path(path: &Path) -> Result<(), String> {
     let name = path
         .file_name()
         .and_then(|s| s.to_str())
@@ -78,7 +77,7 @@ fn open_read_only(path: &Path) -> Result<Connection, String> {
 }
 
 pub(super) struct PendingSnapshot<'a> {
-    scope: WorkspaceScope<'a>,
+    scope: &'a WorkspaceScope<'a>,
     staged: StagedOutput,
     destination: PathBuf,
 }
@@ -94,10 +93,10 @@ impl PendingSnapshot<'_> {
 
 fn stage_snapshot<'a>(
     source: &Connection,
-    scope: WorkspaceScope<'a>,
+    scope: &'a WorkspaceScope<'a>,
     output: &Path,
 ) -> Result<PendingSnapshot<'a>, String> {
-    validate(source, &scope).map_err(|error| error.to_string())?;
+    validate(source, scope).map_err(|error| error.to_string())?;
     check_snapshot_path(output)?;
     let mut staged = StagedOutput::new(output)?;
     let destination = staged
@@ -112,7 +111,7 @@ fn stage_snapshot<'a>(
         .execute("VACUUM INTO ?1", [temporary])
         .map_err(|error| error.to_string())?;
     staged.verify_closed(|path| {
-        validate(&open_read_only(path)?, &scope).map_err(|error| error.to_string())
+        validate(&open_read_only(path)?, scope).map_err(|error| error.to_string())
     })?;
     Ok(PendingSnapshot {
         scope,

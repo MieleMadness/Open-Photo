@@ -25,7 +25,9 @@ impl<'a> WorkspaceScope<'a> {
         Ok(id)
     }
 
-    fn admit(settings: &'a Connection) -> Result<Self, String> {
+    /// `expected` is the workspace the request was issued for. The caller's view
+    /// may be older than the saved settings.
+    fn admit(settings: &'a Connection, expected: &str) -> Result<Self, String> {
         let policy = crate::ai_index::manual_policy_guard()?;
         let version = settings_version(settings)?;
         let scope = Self {
@@ -37,17 +39,20 @@ impl<'a> WorkspaceScope<'a> {
         if settings_version(settings)? != version {
             return Err("The saved workspace changed. Reopen Family Tree.".into());
         }
+        if scope.id != expected {
+            return Err("This request belongs to another workspace. Reopen Family Tree.".into());
+        }
         Ok(scope)
     }
 
-    fn publish<T>(self, tx: Transaction<'_>, value: T) -> Result<T, String> {
+    fn publish<T>(&self, tx: Transaction<'_>, value: T) -> Result<T, String> {
         self.publish_checked(|| {
             tx.commit().map_err(|error| error.to_string())?;
             Ok(value)
         })
     }
 
-    fn publish_checked<T>(self, publish: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    fn publish_checked<T>(&self, publish: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         let policy = crate::ai_index::manual_policy_guard()?;
         if *policy != self.generation {
             return Err("The active workspace changed. Reopen Family Tree.".into());
@@ -73,16 +78,17 @@ fn settings_version(settings: &Connection) -> Result<i64, String> {
         .map_err(|error| error.to_string())
 }
 
-fn migrate(db: &mut Connection, settings: &Connection) -> Result<(), String> {
-    let scope = WorkspaceScope::admit(settings)?;
-    db.busy_timeout(Duration::from_secs(5))
-        .map_err(|error| error.to_string())?;
+fn configure(db: &Connection) -> rusqlite::Result<()> {
+    db.busy_timeout(Duration::from_secs(5))?;
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;")
-        .map_err(|error| error.to_string())?;
+}
+
+fn migrate(db: &mut Connection, scope: &WorkspaceScope) -> Result<(), String> {
+    configure(db).map_err(|error| error.to_string())?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|error| error.to_string())?;
-    migrate_schema(&tx, &scope).map_err(|error| error.to_string())?;
+    migrate_schema(&tx, scope).map_err(|error| error.to_string())?;
     scope.publish(tx, ())
 }
 
@@ -166,7 +172,7 @@ fn check_owner(db: &Connection, scope: &WorkspaceScope) -> rusqlite::Result<()> 
     Ok(())
 }
 
-fn check_writable_store(db: &Connection, scope: &WorkspaceScope) -> Result<(), String> {
+fn check_store(db: &Connection, scope: &WorkspaceScope) -> Result<(), String> {
     let (application, version, foreign_keys) = db
         .query_row(
             "SELECT (SELECT application_id FROM pragma_application_id),
@@ -183,9 +189,7 @@ fn check_writable_store(db: &Connection, scope: &WorkspaceScope) -> Result<(), S
         )
         .map_err(|error| error.to_string())?;
     if (application, version, foreign_keys) != (APPLICATION_ID, SCHEMA_VERSION, 1) {
-        return Err(
-            "Open a current Family Tree store with foreign keys enabled before writing.".into(),
-        );
+        return Err("Open a current Family Tree store with foreign keys enabled.".into());
     }
     check_schema(db, version)
         .and_then(|()| check_owner(db, scope))
@@ -194,14 +198,13 @@ fn check_writable_store(db: &Connection, scope: &WorkspaceScope) -> Result<(), S
 
 fn create_dataset(
     db: &mut Connection,
-    settings: &Connection,
+    scope: &WorkspaceScope,
     name: &str,
 ) -> Result<String, String> {
-    let scope = WorkspaceScope::admit(settings)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|error| error.to_string())?;
-    check_writable_store(&tx, &scope)?;
+    check_store(&tx, scope)?;
     let id = tx
         .query_row(
             "INSERT INTO main.datasets(name) VALUES(?1) RETURNING id",
@@ -214,15 +217,14 @@ fn create_dataset(
 
 fn create_person(
     db: &mut Connection,
-    settings: &Connection,
+    scope: &WorkspaceScope,
     dataset_id: &str,
     name: &str,
 ) -> Result<String, String> {
-    let scope = WorkspaceScope::admit(settings)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|error| error.to_string())?;
-    check_writable_store(&tx, &scope)?;
+    check_store(&tx, scope)?;
     let id = tx
         .query_row(
             "INSERT INTO main.persons(dataset_id,display_name) VALUES(?1,?2) RETURNING id",
@@ -234,6 +236,9 @@ fn create_person(
 }
 
 mod snapshot;
+mod store;
 
+#[cfg(test)]
+mod store_tests;
 #[cfg(test)]
 mod tests;
