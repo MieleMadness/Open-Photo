@@ -15,7 +15,7 @@ These instructions apply to all work in this repository.
 
 ## Parallel development and verification
 
-11. For independent roadmap features, create focused branches from `feature/desktop-v0.1.0`, and open separate draft PRs. Do not wait for each PR's remote CI run to finish before implementing a different, nonconflicting feature. Keep roughly three independent in-flight feature PRs maximum.
+11. Start independent work from the latest verified integration commit recorded in #158 and the local handoff. Check the exact SHA before branching. Use separate worktrees and agree on file ownership. Keep changes local until publication is authorized. Limit independent draft PRs to roughly three.
 12. Prefer nonoverlapping file ownership. Stack a PR on another only when it requires that parent's unmerged API or schema; document the dependency. Recreate/test a clean integration branch on the **latest** development baseline before merging related changes.
 13. Distinguish local tests, fast GitHub CI (frontend + native), full installer validation (`full-windows-ci`), and installed-Windows hands-on QA. Never describe fast-only green as proof of installer or UI acceptance.
 14. Track failures by PR, exact head SHA and first failing step. A red CI run blocks merging **that PR**, not starting a separate independent task. Fix CI failures on the owning branch at the next engineering checkpoint; canceled/superseded runs are not failures. No unverified feature may be shipped.
@@ -55,3 +55,9 @@ These instructions apply to all work in this repository.
     - Auto-add takes issues from this repository only.
 
     A merged PR does not show that a feature passed final acceptance. Move cards by hand from verified evidence. Do not add a separate Priority field; card order is priority.
+
+## Local builds and agent coordination
+
+- The December 23 source checkpoint is Open-Photo 0.56.166 at `96f5b28` on `codex/content-editing-1213`, paired with Offline `a48606b` for #128. Confirm newer handoffs before branching. A published snapshot can have a different commit ID. Compare tree IDs when reconciling it.
+- Codex integrates and packages. Claude uses a dedicated worktree, commits only assigned paths and returns the commit, test evidence and remaining risks. Coordinate any changes to version files, shared entry points, lockfiles and benchmark timing. Use disposable test data. Routine development requires no server or backup access.
+- For the managed Windows workspace, follow [the build procedure](docs/PARALLEL_AI_DEVELOPMENT.md#shared-windows-builds). Use one shared Cargo target, disable incremental compilation and serialize native work. Stop at 20 GiB. Keep the newest successful installer and one rollback. Preserve evidence, original media and databases.
