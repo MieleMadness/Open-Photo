@@ -1,0 +1,43 @@
+# Family Tree native storage checkpoint
+
+December 5, 2026. Branch `feature/family-tree-native-foundation` starts from the 0.56.166 handoff at `baa952c089147b011c489213bbe79355d10a1ec6`. The documented native patch, F1–F8 reference files and UI images were absent from the supplied attachments, searched local download and development folders, and connected Drive results. The implementation here is independently authored from the [Family Tree product roadmap](https://docs.google.com/document/d/1VYE-pQoulMvb89KPK-XAskW6IZyxeJrk-Y3VrNNfFZE/edit) and the existing Rust/SQLite patterns. The cited patch checksum, 304 prototype checks, and 23 prior browser checks could not be reproduced.
+
+- A dedicated SQLite schema stores workspace ownership, datasets, and people. Random IDs are independent of files and AI face groups. A composite person key is scoped to its dataset.
+- Setup accepts an empty database and rejects unrecognized or future versions. A transactional migration adds the archive state and checks integrity and foreign keys before committing. Fixture migration preserves existing IDs and records across a cold reopen.
+- Authorization resolves the active workspace from native saved settings and checks that the workspace still exists. The database is bound to that workspace. The existing process policy generation and a final workspace read fence publication while settings writes are serialized in the same process.
+- The test-only module keeps storage off normal application entry points. Production storage-path ownership, backup and restore, cross-process authorization, and command delivery fencing remain F1 gates. F2 relationship history and F3 UI are queued behind them.
+- The ordinary schema has no structured medical data or health existence indicators. F8 keeps its own review and installed-Windows acceptance gates before activation. A production encryption or portable recovery format remains undecided.
+
+The focused Windows run passed four native tests. It covers cold reopen with preserved genealogy identities, rollback when integrity validation finds an orphan, refusal of foreign and future databases, and a pending write discarded across a workspace switch. Rust formatting and all-target Clippy with warnings denied passed. These are synthetic native checks against the complete Open-Photo crate.
+
+## December 5, 2026 — independent settings connections
+
+The active workspace and the SQLite settings data version are observed through one native connection. At publication, the code reserves the settings writer slot, rechecks the active workspace and version, and holds the reservation through the genealogy commit. A separate settings connection that changes away from the workspace and then back still invalidates the old operation. Unrelated external settings commits also conservatively require a fresh attempt. A busy settings writer prevents a pending genealogy write from being published.
+
+The six native tests include a two-connection fixture for the round-trip workspace switch and a competing writer, plus refusal of future schemas and writes with foreign keys disabled. Formatting and all-target Clippy with warnings denied passed. Production path ownership, recovery and backup, command delivery, and installed multi-instance acceptance remain open. The module is still test-gated.
+
+## December 5, 2026 — verified snapshots and restore to a new file
+
+The test-gated snapshot path admits the current saved workspace and verifies the SQLite application ID, schema version, exact genealogy schema, owner, integrity, and foreign keys. It writes a consistent SQLite copy into an owned staging file, syncs and closes it, then reopens it read-only for verification. Publication uses the existing no-overwrite output writer inside the native workspace fence. Restore accepts a snapshot belonging to that saved workspace and publishes to a fresh path. [SQLite snapshot behavior](https://sqlite.org/lang_vacuum.html)
+
+The snapshot uses plaintext SQLite for ordinary genealogy records. F8 medical records require a separate authenticated encrypted format. Production path ownership, portable workspace remapping, command delivery, and installed crash recovery remain separate gates.
+
+Nine native Family Tree tests and two shared output safety tests passed. The snapshot tests cover Unicode filenames, stable restored IDs, preservation of existing destinations, malformed files, wrong workspaces, extra schema objects, and committed WAL rows with a competing uncommitted write. Formatting and all-target Clippy with warnings denied passed.
+
+## December 5, 2026 — schema verification across storage entry points
+
+On `feature/family-tree-snapshot` at base `080193340`, migration and record writes now use the same exact schema check as snapshots. The SQLite application ID and version identify the expected schema. The check compares the stored DDL and rejects unknown views, triggers, tables, and indexes. Migration disables SQLite trusted schema and checks version 1 before changing it. The new regression covers refusal of an older store with an unexpected view and refusal of writes to a current store after an unexpected trigger was added. All ten focused native Family Tree tests passed on Windows.
+
+Formatting, all-target Clippy with warnings denied, and `git diff --check` passed. The broader native run in the sandbox had 880 passed, 49 failed, and 21 ignored. All 49 Windows filesystem cases passed in a targeted rerun with normal process permissions and disposable fixtures. The preview disk-cache identity case stayed filtered to avoid using the shared application cache. This is native synthetic verification. Production path ownership, command delivery fencing, and installed crash recovery remain open.
+
+## December 12, 2026 — migration and competing restores
+
+[Issue #138](https://github.com/MieleMadness/Open-Photo/issues/138) remains in progress. The active branch is `feature/family-tree-snapshot`. It contains the foundation at `a4a93ee9f`, the settings check at `f78c3d96a`, snapshots at `080193340` and schema verification at `57fa27fe3`. All four descend from `baa952c08`. No historical patch was reapplied. The separate milestone 9 checkout remains independent.
+
+Three additional tests failed on the previous code while all ten earlier tests passed. SQLite retains line endings in stored table definitions. The comparison now normalizes CRLF to LF and still requires the expected definitions, owner, keys and schema version. Tests migrate version 1 stores from both formats, write a person and revalidate the schema.
+
+A portable restore requires a standalone SQLite snapshot. Refuse a write-ahead log database as restore input, filenames reserved for SQLite recovery and paths beside an existing `-wal`, `-shm` or `-journal` file. Preserve those files. Live databases can still be backed up through their existing connection, including committed WAL rows. The staged database is verified before publication. The destination is checked again while the settings writer reservation is held, and the final file operation refuses replacement.
+
+A second native test process published a newer snapshot, created a journal at a different pending destination and changed workspaces away and back. The older requests stopped. The newer snapshot kept its bytes and person ID, the journal remained in place and a fresh restore succeeded. These checks cover cooperating app processes. They cannot reserve arbitrary filesystem paths against unrelated writers.
+
+All 16 focused native tests passed on Windows, including the helper used by the two-process test. Rust formatting and all-target Clippy with warnings denied passed. The module remains test-only. Ordinary genealogy snapshots are plaintext. No medical fields, AI identifiers, source media or personal library data were used. Production storage ownership, command delivery, installed multi-instance and crash recovery checks, and any portable remapping or encryption decision remain open.
