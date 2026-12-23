@@ -1,5 +1,116 @@
 # Open Photo and Offline shared AI
 
+## December 23, 2026 · Per-image recognition under CPU contention
+
+Offline `722852fccf41420d4504eaea20274eef700fc147` continues to use shared library 0.1.22 at `d037c73129a327f41a9ae8535ef97a340753c7a4`. This Open Photo revision adds an opt-in synthetic operator profile under `tests/vision.rs`. Reproduce the desktop checks from Offline using `docs/NATIVE_PHOTO_ADAPTER.md`.
+
+The optional Windows CPU worker now gives its dedicated thread a short priority increase for the final calculation of an uncached photo in a desktop search. Vision keeps its previous scheduling. In two starts per setting the final calculation averaged 124 ms less per photo with eight competing tasks and 166 ms less with ten. First searches averaged 75.83 versus 75.68 s and 88.64 versus 83.65 s respectively. A 14.02 s individual recognition still occurred. The desktop report can check each photo without exposing names.
+
+### Where the time went
+
+With ten competing tasks, the starting 0.1.22 worker took 75.39 s for a first search on eight distinct generated images. Vision accounted for 62.61 s and the final image-text calculation took 8.27 s. Reading the archive, decoding and checking cache keys took 0.68 s in total, preprocessing took 0.30 s, and loading took 3.20 s. Individual recognition times ranged from 7.90 to 9.91 s. The 25 MP input spent 367 ms in archive and decode and had the shortest recognition time. File size alone did not explain the variation.
+
+A separate ONNX Runtime trace used an unpadded, streamed, four-thread CPU session with a synthetic 60 × 80 RGB image and no additional background tasks. The model processed 2,394 patches. Across 4.18 s of recorded vision operator time, feed-forward matrix products took 1.99 s, the 65 square projections took 0.61 s and attention took 1.12 s. Those operations accounted for 89% of vision operator time. The trace identifies expensive operations on this PC. It cannot isolate time spent waiting for the scheduler under load.
+
+With ten competing tasks, a second trace of the same input recorded 11.06 s of vision operator time. Feed-forward matrix products took 5.58 s, square projections 1.87 s and attention 2.80 s, together about 93% of the total. These operations accounted for 6.53 s of the 6.88 s increase. Both traces used the same diagnostic binary, separately from the search timing comparisons. The loaded trace started after ten external tasks each hashed a 1 MiB buffer.
+
+To reproduce the diagnostic from Open Photo, set `OPENPHOTO_GEMMA_BUNDLE` to the verified local bundle and `OPENPHOTO_VISION_TRACE` to a new directory outside the model tree with an existing parent. Run the following from the configured workspace with the native library manifest path in `$native`. The test writes one text trace and one vision trace, only for a generated input.
+
+```powershell
+cargo test --release --offline --locked --manifest-path $native --features diagnostics --test vision profile_streamed_vision -- --ignored --test-threads=1
+```
+
+### Testing the scheduling tradeoff
+
+We ran fresh, serialized release processes on a Windows PC with 12 logical processors, on mains power. The same generated archive and verified bundle were used throughout. Each competing task hashed a 1 MiB buffer before the worker launched. The worker used four vision threads and three text threads. Each search encoded eight photos once and ran seven repeat queries. All times include scheduling delays. CPU time sums all threads in the worker process. CPU utilization is the mean of the individual percentages over 12 logical processors. Other applications and file caches remained uncontrolled.
+
+A used inherited priority. For the first experiment B raised only the dedicated worker from normal to above normal during the entire uncached image calculation. The caller, process and ONNX Runtime pools retained their priorities. We ran ABBA at eight competing tasks and BAAB at ten. Each column averages two runs.
+
+| Mean across starts | 8 tasks A | 8 tasks B | 10 tasks A | 10 tasks B |
+| --- | ---: | ---: | ---: | ---: |
+| Archive and decode (s) | 0.64 | 0.55 | 0.67 | 0.55 |
+| Preprocessing (s) | 0.29 | 0.24 | 0.31 | 0.24 |
+| Model loading (s) | 1.12 | 1.52 | 1.90 | 3.61 |
+| Vision (s) | 59.71 | 53.02 | 63.79 | 59.78 |
+| Vision CPU (s) | 141.27 | 146.70 | 138.08 | 151.94 |
+| Final image calculation (s) | 6.76 | 5.72 | 7.91 | 6.77 |
+| Final calculation CPU (s) | 11.59 | 12.29 | 13.48 | 13.20 |
+| Mean recognition per image (s) | 8.31 | 7.34 | 8.96 | 8.32 |
+| Slowest image within each run (s) | 9.30 | 7.98 | 9.81 | 9.50 |
+| Total recognition (s) | 66.47 | 58.75 | 71.70 | 66.55 |
+| Recognition CPU (s) | 152.86 | 158.98 | 151.56 | 165.13 |
+| First search (s) | 68.81 | 61.42 | 74.93 | 71.32 |
+| First search CPU (s) | 155.38 | 161.48 | 154.10 | 167.68 |
+| First search CPU utilization (%) | 18.83 | 21.97 | 17.18 | 19.64 |
+| Peak working set (MiB) | 589.29 | 589.67 | 590.88 | 588.79 |
+| Sampled peak private commit (MiB) | 331.46 | 335.18 | 336.04 | 334.96 |
+| Private commit five seconds after release (MiB) | 22.12 | 21.57 | 21.04 | 21.41 |
+
+The wider change cut mean recognition time at both loads, but it added 5.43 and 13.86 CPU-seconds to vision. We rejected that policy. The final calculation alone improved by about a second per batch, with a smaller change in CPU time.
+
+### Limiting the change to the final image calculation
+
+The new B policy requests Windows above-normal priority on the dedicated worker only after the uncached desktop photo reaches `ImageText`. The worker first checks cancellation and ownership. The guard restores normal priority at `ImageFinished` and also drops on an early return, including an interruption. It leaves a pre-existing non-normal priority alone. The request is best effort and uses the same power and processor eligibility as automatic four-thread operation, rechecked per photo. This requires mains power, energy saver off and at least 12 available logical processors.
+
+Archive access, cache hits, preprocessing, the vision graph, typed queries, model setup and runtime pools retain their previous scheduling. Speculative work continues to yield. The change applies to the optional Windows CPU desktop worker. There is no new parallel work, model or cache. The GPU diagnostic stays on its previous policy.
+
+For this second comparison we ran BAAB at eight competing tasks and ABBA at ten. A and B used the same binary in each comparison. A requested the previous behavior through the test override. Each column averages two independent starts. Compare within each workload and experiment. The machine ran at different speeds across the two experiments. The guard was subsequently factored into a separate helper for lifecycle testing, then checked again below.
+
+| Mean across starts | 8 tasks A | 8 tasks B | 10 tasks A | 10 tasks B |
+| --- | ---: | ---: | ---: | ---: |
+| Archive and decode (s) | 0.64 | 0.58 | 0.98 | 0.77 |
+| Preprocessing (s) | 0.31 | 0.32 | 0.40 | 0.33 |
+| Model loading (s) | 1.77 | 2.44 | 3.06 | 2.39 |
+| Vision (s) | 64.50 | 64.78 | 74.40 | 71.62 |
+| Vision CPU (s) | 137.33 | 136.91 | 139.38 | 136.27 |
+| Final image calculation (s) | 8.22 | 7.23 | 9.41 | 8.09 |
+| Final calculation CPU (s) | 13.30 | 13.44 | 13.16 | 13.30 |
+| Mean recognition per image (s) | 9.09 | 9.00 | 10.48 | 9.96 |
+| Slowest image within each run (s) | 10.45 | 10.04 | 12.10 | 11.97 |
+| Total recognition (s) | 72.72 | 72.00 | 83.81 | 79.70 |
+| Recognition CPU (s) | 150.63 | 150.35 | 152.53 | 149.56 |
+| First search (s) | 75.83 | 75.68 | 88.64 | 83.65 |
+| First search CPU (s) | 153.03 | 152.92 | 155.05 | 152.17 |
+| First search CPU utilization (%) | 16.84 | 16.87 | 14.58 | 15.35 |
+| Peak working set (MiB) | 589.83 | 590.94 | 590.03 | 591.52 |
+| Sampled peak private commit (MiB) | 335.62 | 335.92 | 337.01 | 337.52 |
+| Private commit five seconds after release (MiB) | 21.24 | 21.26 | 21.42 | 21.60 |
+
+At eight competing tasks the final calculation averaged 1,027 ms per photo with A and 903 ms with B. At ten it averaged 1,177 ms and 1,011 ms. These are 12% and 14% improvements. Across 16 observations per cell the respective medians fell from 1,014 to 882 ms and from 1,174 to 957 ms. CPU time for this stage rose by about 0.14 CPU-seconds per batch at either load.
+
+Mean first search time barely changed at eight tasks. At ten it fell by 4.99 s, with about 1.33 s of that difference in the changed stage. Most elapsed time was still in vision, where we kept the original settings. The slowest individual recognition with ten tasks actually took 14.02 s with B versus 12.38 s with A. With only two starts per setting this does not establish a consistent reduction in worst-case delays. Peak working set was 1–2 MiB higher on average and CPU utilization during the first search rose up to 0.77 percentage points. Total first-search CPU time remained similar or lower.
+
+### Repeating the desktop checks
+
+Use the synthetic desktop setup documented in Offline, with the verified bundle and the generated eight-photo reference. The normal priority override applies only to the test executable. The first command is A, the second is B. Repeat at eight competing tasks. The third command also checks cancellation, restart, release and archive switching.
+
+```powershell
+.\scripts\measure-native-vision-memory.ps1 -CpuOnly -TestBinary $worker -BackgroundWorkers 10 -NormalImagePriority
+.\scripts\measure-native-vision-memory.ps1 -CpuOnly -TestBinary $worker -BackgroundWorkers 10
+.\scripts\test-native-desktop.ps1 -TestBinary $worker -BackgroundWorkers 10
+```
+
+The desktop report contains eight entries in `search.images`, identified by zero-based worker order. It checks stage order and clocks independently of when the caller polls a result. Each item has `archiveDecodeMs`, `preprocessMs`, `visionMs`, `visionCpuMs`, `imageTextMs`, `imageTextCpuMs`, `recognitionMs` and `recognitionCpuMs`. Recognition combines vision and the final image-text calculation. The optional `recognitionMs` ceiling in `-Limits` applies to the slowest combined recognition for a single photo. Reports omit filenames, paths, pixels and vectors. No new default limits apply.
+
+### Final checks
+
+After isolating the priority guard for cancellation tests, we reran the updated desktop suite and the normal-priority control on the final executable with ten competing tasks. These are separate checks outside the averages. B ran first. Its final calculation took 8.21 s across the batch versus 12.50 s for A. Complete first searches took 84.97 versus 86.82 s. CPU time was 157.02 versus 148.20 s and the slowest recognition took 12.55 versus 11.27 s. The control switch confirmed normal priority for all eight images. The change can increase CPU use and does not guarantee faster results for every photo.
+
+The complete run passed four interrupted ZIP scans, an active inference stop, source switching and seven consecutive restarts. The slowest stop took 120.1 ms and replacement vision started within 635.9 ms. Interrupting the final image-text stage took 28.7 ms. Status polling peaked at 1.20 ms. These are worker measurements. Replacement vision is earlier than a ranked result. The worker retained 20.5 MiB of private commit five seconds after release. The three verifications took at most 679.1 ms and passed the local diagnostic thresholds of 30 s in total and 29 s outside reads and hashing.
+
+All 16 comparison processes and both final search runs passed vector checks. A separate desktop dispatcher test under ten competing tasks checked the complete ordering and displayed scores for each of eight queries. The maximum difference was below 1.2 × 10⁻⁷. The following SHA-256 values identify the local inputs.
+
+| Input | SHA-256 |
+| --- | --- |
+| Synthetic reference | `B832CE3BBFEA2E36A2F5C2B8F297EDA4B6BABCAF711FE70DDA796D54538B33C1` |
+| Wide scheduling experiment, rejected | `41815A22FB10CF66D6CC437DC65CCE202827377FFDA3C64C07D6CD7A75B02EDC` |
+| Final-stage comparison | `8ADFA916B9DB5D4E096F15D9A2A125D486D7067BB2D42BBD2D687FB2BA2EC83D` |
+| Final test worker | `C65D85AF67FD08C89093C81D0D125D4B0FC8DB17C2B7D36632C2D1B5B090153D` |
+
+All 23 Offline adapter tests and 13 desktop report tests passed. Coverage includes restoration on completion and interruption, cancelled admission, preservation of non-normal priority, invalid timings, interleaved polling and optional limits. The shared vision profile test, formatting, warnings-denied Clippy for the adapter and vision test, and the locked release launcher build passed. Offline still pins the existing 0.1.22 shared engine at `d037c73129a327f41a9ae8535ef97a340753c7a4`. Model inputs, indexes, defaults and release gates are unchanged.
+
+The remaining delay is concentrated in vision matrix multiplication and attention under contention. The work above does not establish installed responsiveness, a resource budget or results on other hardware.
+
 ## December 22, 2026 · Reusing verified graph inputs during CPU startup
 
 Offline `665adc4eba0f2fc1c73fca94a6c9c12de8fc6360` uses shared library 0.1.22 at `d037c73129a327f41a9ae8535ef97a340753c7a4`. Run the commands below from Offline with the setup in its `docs/NATIVE_PHOTO_ADAPTER.md`.

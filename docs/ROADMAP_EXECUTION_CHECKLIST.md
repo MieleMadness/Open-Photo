@@ -1,5 +1,11 @@
 # Open Photo numbered development checklist
 
+## December 23, 2026 · Per-image recognition under CPU contention
+
+Offline `722852fccf41420d4504eaea20274eef700fc147` continues to use shared library 0.1.22 at `d037c73129a327f41a9ae8535ef97a340753c7a4`. This Open Photo revision adds an opt-in synthetic operator profile under `tests/vision.rs`. Reproduce the desktop checks from Offline using `docs/NATIVE_PHOTO_ADAPTER.md`.
+
+The optional Windows CPU worker now gives its dedicated thread a short priority increase for the final calculation of an uncached photo in a desktop search. Vision keeps its previous scheduling. In two starts per setting the final calculation averaged 124 ms less per photo with eight competing tasks and 166 ms less with ten. First searches averaged 75.83 versus 75.68 s and 88.64 versus 83.65 s respectively. A 14.02 s individual recognition still occurred. The desktop report can check each photo without exposing names.
+
 ## December 22, 2026 · Reusing verified graph inputs during CPU startup
 
 Offline `665adc4eba0f2fc1c73fca94a6c9c12de8fc6360` uses shared library 0.1.22 at `d037c73129a327f41a9ae8535ef97a340753c7a4`. Reproduction commands are in Offline `docs/NATIVE_PHOTO_ADAPTER.md`.
