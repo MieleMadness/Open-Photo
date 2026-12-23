@@ -1,5 +1,15 @@
 # Open Photo numbered development checklist
 
+## December 23, 2026 · CPU use during active image recognition
+
+Offline `9825e1191f0374548b1600f0805b8a085a34a391` uses shared engine 0.1.23 at `73e7568c46cba50aaa857bbd4430a036d2b05915`.
+
+The Windows worker keeps its existing four vision threads and three text threads. Tests of a smaller pool and fewer preferred helpers lowered the CPU percentage by slowing recognition. Disabling Windows dynamic priority boosts did not reduce CPU use. Model, memory policy, cache keys and search behavior are unchanged. See [measurements and limits](SHARED_AI_WITH_OFFLINE.md).
+
+The rebuilt release test worker (`7732D0C8D0295B84CF57F17E0CE45CFE0A139CF712E73E15AC54281EF241A59B`) passed the ten-task desktop suite. All eight searches matched the generated reference within 1.2 × 10⁻⁷. The first search took 50.56 s, including 48.16 s of recognition at 25.20% CPU. Peak working set reached 591.31 MiB. Sampled private commit peaked at 336.09 MiB and measured 21.21 MiB five seconds after unload. The competing tasks processed 15,943 MiB/s across the search test. This separate run is a functional check under different conditions.
+
+Four interrupted archive reads, an active graph interruption, a switch and seven consecutive restarts passed. The slowest graph stop took 68.27 ms and replacement vision started within 525.29 ms of cancellation. A switched archive produced ranked results in 7.07 s. Verification took at most 708 ms. All 19 shared library, 24 adapter and 17 report tests selected for this checkpoint passed. Cross-device checks, resource budgets and installed acceptance remain open.
+
 ## December 23, 2026 · Less waiting in CPU matrix multiplication and attention
 
 Offline `8152f4384dd4c81239bab3eac5098c7f6055251e` pins private library 0.1.23 at `73e7568c46cba50aaa857bbd4430a036d2b05915`. Run the desktop checks from Offline using `docs/NATIVE_PHOTO_ADAPTER.md`.

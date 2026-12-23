@@ -1,5 +1,69 @@
 # Open Photo and Offline shared AI
 
+## December 23, 2026 · CPU use during active image recognition
+
+Offline `9825e1191f0374548b1600f0805b8a085a34a391` uses shared engine 0.1.23 at `73e7568c46cba50aaa857bbd4430a036d2b05915`.
+
+The Windows worker keeps its existing four vision threads and three text threads. Tests of a smaller pool and fewer preferred helpers lowered the CPU percentage by slowing recognition. Disabling Windows dynamic priority boosts did not reduce CPU use. Model, memory policy, cache keys and search behavior are unchanged.
+
+### What the measurements cover
+
+Run `scripts/test-native-desktop.ps1 -TestBinary $worker -BackgroundWorkers 10` in Offline using the release test executable, verified bundle and generated eight-photo reference described below. The report separates the cost of processing an image from the first search, which includes model loading, query work, archive access and preprocessing.
+
+| Optional ceiling | Measurement |
+| --- | --- |
+| `batchVisionCpuPercent` | Worker CPU time divided by elapsed vision time and available logical processors, as a percentage |
+| `batchRecognitionMs` | Total time in vision and final image calculations across eight photos |
+| `batchRecognitionCpuMs` | Worker CPU time during those same calculations |
+| `batchRecognitionCpuPercent` | Worker share of available CPU over those calculations |
+| `recognitionMs` | Slowest individual photo across both calculations |
+| `cpuPercent` | Worker share of available CPU across the first search |
+
+The report sums microsecond counters before dividing. Startup delays and the idle release period cannot artificially lower active utilization. Review elapsed time and CPU time alongside utilization. A lower percentage alone may mean a slower search.
+
+With competing tasks, `background.Search` reports completed MiB, elapsed milliseconds and aggregate MiB/s for the whole test process, including setup, seven repeat queries and release. Other entries cover the archive, interruption and restart tests separately. Each task repeatedly hashes a 1 MiB buffer outside the worker. A block counts only if it starts and finishes within the measurement window. Initial readiness hashes are excluded. The sampler collects task-local counts after stopping the clock. There are no per-block locks or shared writes. Reports with no competitors or older logs omit these counters. Throughput is specific to this synthetic workload.
+
+### Scheduling experiments
+
+All comparisons used the same 12-logical-processor Windows PC, the pinned model and generated inputs. They were exploratory. None of the experimental scheduling settings is in the worker.
+
+- In two initial ten-task runs with unrelated builds active, putting the vision coordinator below normal priority produced vision times of 19.14 and 13.16 s. We excluded this setting from further testing.
+- In three eight-task searches we rotated the settings across photos so every setting processed each photo once. Giving two of three helpers preference reduced recognition CPU from 21.97% to 20.83%, but recognition took 58.87 versus 54.82 s and consumed 147.13 versus 144.56 CPU-seconds. Other builds overlapped this screen. These are sums of matched image timings across runs.
+- A separate test used a generated 60 × 80 RGB input. Each setting ran three times per load with a fresh model session. The current setup uses three preferred helpers and a normal coordinator. The other settings also gave the coordinator preference. All vectors matched the control within 0.00001. These are mean vision times and the ratio of summed CPU and wall clocks, excluding startup and the final image calculation.
+
+| Competing tasks | Vision threads with coordinator | Time (s) | CPU (s) | CPU use |
+| --- | --- | ---: | ---: | ---: |
+| 8 | 4, current | 5.95 | 17.30 | 24.21% |
+| 8 | 3, all preferred | 6.34 | 16.88 | 22.17% |
+| 8 | 4, all preferred | 5.29 | 17.79 | 28.05% |
+| 10 | 4, current | 6.29 | 17.41 | 23.07% |
+| 10 | 3, all preferred | 6.50 | 17.20 | 22.06% |
+| 10 | 4, all preferred | 5.39 | 18.11 | 28.02% |
+
+### First search with ten competing tasks
+
+Four fresh test processes ran in the order A, B, B, A. A kept automatic Windows priority boosts. B temporarily disabled them on all three helpers during vision. Both retained the explicit foreground priority adjustment. No Cargo builds were observed at the start or end of these runs. Each column averages two starts with the same test executable. CPU percentages are means of the two run percentages.
+
+| Measurement | A | B |
+| --- | ---: | ---: |
+| First search (s) | 57.81 | 57.10 |
+| Recognition (s) | 54.96 | 54.69 |
+| Recognition CPU (s) | 146.66 | 146.98 |
+| Recognition CPU use | 22.29% | 22.43% |
+| First search CPU use | 21.52% | 21.83% |
+| Peak working set (MiB) | 590.23 | 590.41 |
+| Sampled peak private commit (MiB) | 335.31 | 334.59 |
+| Private commit five seconds after release (MiB) | 20.82 | 21.37 |
+| Background throughput (MiB/s) | 14,139 | 14,338 |
+
+The two controls differed by 4.53 s in first search time, well above the 0.71 s difference in means. Background throughput varied from 13,622 to 14,712 MiB/s across starts. Neither difference establishes a speed gain. All 32 passes matched the reference within 1.2 × 10⁻⁷. The temporary scheduling test executable had SHA-256 `30AD46BFD3E2C6B9CE0A3AEC6136956B4F08D6F7CF97B309822ADBBB47AF4B4B`.
+
+### Verification after removing the experiments
+
+The rebuilt release test worker (`7732D0C8D0295B84CF57F17E0CE45CFE0A139CF712E73E15AC54281EF241A59B`) passed the ten-task desktop suite. All eight searches matched the generated reference within 1.2 × 10⁻⁷. The first search took 50.56 s, including 48.16 s of recognition at 25.20% CPU. Peak working set reached 591.31 MiB. Sampled private commit peaked at 336.09 MiB and measured 21.21 MiB five seconds after unload. The competing tasks processed 15,943 MiB/s across the search test. This separate run is a functional check under different conditions.
+
+Four interrupted archive reads, an active graph interruption, a switch and seven consecutive restarts passed. The slowest graph stop took 68.27 ms and replacement vision started within 525.29 ms of cancellation. A switched archive produced ranked results in 7.07 s. Verification took at most 708 ms. All 19 shared library, 24 adapter and 17 report tests selected for this checkpoint passed. Cross-device checks, resource budgets and installed acceptance remain open.
+
 ## December 23, 2026 · Less waiting in CPU matrix multiplication and attention
 
 Offline `8152f4384dd4c81239bab3eac5098c7f6055251e` pins private library 0.1.23 at `73e7568c46cba50aaa857bbd4430a036d2b05915`. Run the desktop checks from Offline using `docs/NATIVE_PHOTO_ADAPTER.md`.
