@@ -1,5 +1,7 @@
 ## Unreleased — Shared AI
 
+- Allow optional hosts to manage helper threads for four-thread CPU vision sessions in private library 0.1.23. Keep Open Photo's default CPU policy.
+
 - Reuse verified graph definitions and constant prefixes during streamed CPU model setup in private library 0.1.22. Avoid four duplicate file opens with both encoders enabled. Report captured byte counts in diagnostics.
 
 - Split diagnostic startup time in private library 0.1.21 into file checks, opening, host callbacks, tokenizer capture and closing, alongside existing read and hash measurements. Retain the original bundle checks.

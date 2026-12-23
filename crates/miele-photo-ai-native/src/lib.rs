@@ -1,5 +1,6 @@
 //! Shared Windows-native Gemma CPU backend. Hosts own decoding, runtime lifetime and publication.
 use miele_photo_ai_core::{normalize_embedding as normalized, MAX_PATCHES};
+use ort::session::builder::SessionBuilder;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -232,6 +233,15 @@ impl SessionOptions {
         self
     }
 
+    fn managed_vision(self) -> bool {
+        self.parallel_setup()
+            && self.balance_cpu
+            && self.unpadded_vision
+            && self.stream_vision_weights
+            && !self.per_image_arena
+            && !self.larger_vision_blocks
+    }
+
     fn use_per_image_arena(self) -> bool {
         #[cfg(all(windows, feature = "diagnostics"))]
         if self.vision_adapter.is_some() {
@@ -244,6 +254,30 @@ impl SessionOptions {
             && self.stream_vision_weights
     }
 }
+#[cfg(test)]
+#[test]
+fn host_threads_only_apply_to_the_balanced_streamed_vision_pool() {
+    for vision in [false, true] {
+        for threads in [1, 2, 4] {
+            let options = SessionOptions::new(vision, threads).unwrap();
+            let active = options
+                .with_balanced_cpu_scheduling()
+                .with_parallel_cpu_load()
+                .with_streamed_vision_weights()
+                .with_unpadded_vision();
+            assert_eq!(active.managed_vision(), vision && threads == 4);
+            assert!(!active.with_per_image_cpu_arena().managed_vision());
+            assert!(!active.with_larger_vision_blocks().managed_vision());
+            assert!(!options
+                .with_balanced_cpu_scheduling()
+                .with_parallel_cpu_load()
+                .managed_vision());
+            #[cfg(all(windows, feature = "diagnostics"))]
+            assert!(!active.with_directml_vision_probe(0).managed_vision());
+        }
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn scheduling_only_reduces_the_four_thread_multimodal_text_pool() {
@@ -438,6 +472,32 @@ impl Session {
             options,
             environment,
             check,
+            Ok,
+            #[cfg(feature = "diagnostics")]
+            None,
+        )
+    }
+
+    /// Give the host ownership of thread creation for an eligible CPU vision
+    /// session. The runtime still determines work assignments and thread count.
+    /// The text pool, smaller configurations and diagnostic providers stay native.
+    pub fn load_with_vision_threads(
+        root: &Path,
+        options: SessionOptions,
+        environment: impl FnOnce() -> Result<ort::environment::Environment, String>,
+        check: impl FnMut(Checkpoint) -> Result<(), String>,
+        manager: impl ort::environment::ThreadManager + Clone + 'static,
+    ) -> Result<Self, String> {
+        Self::load_graphs(
+            root,
+            options,
+            environment,
+            check,
+            |builder| {
+                builder
+                    .with_thread_manager(manager.clone())
+                    .map_err(|e| e.to_string())
+            },
             #[cfg(feature = "diagnostics")]
             None,
         )
@@ -461,7 +521,7 @@ impl Session {
             return Err("Keep Gemma traces outside the model bundle".into());
         }
         fs::create_dir(directory).map_err(|e| e.to_string())?;
-        Self::load_graphs(root, options, environment, |_| Ok(()), Some(directory))
+        Self::load_graphs(root, options, environment, |_| Ok(()), Ok, Some(directory))
     }
 
     #[cfg(feature = "diagnostics")]
@@ -482,6 +542,7 @@ impl Session {
         options: SessionOptions,
         environment: impl FnOnce() -> Result<ort::environment::Environment, String>,
         mut check: impl FnMut(Checkpoint) -> Result<(), String>,
+        manage: impl Fn(SessionBuilder) -> Result<SessionBuilder, String> + Sync,
         #[cfg(feature = "diagnostics")] directory: Option<&Path>,
     ) -> Result<Self, String> {
         #[cfg(feature = "diagnostics")]
@@ -514,6 +575,9 @@ impl Session {
         };
         let load = |name: &str, threads: usize| -> Result<ort::session::Session, String> {
             let mut builder = make_builder(threads, name == "vision_encoder_quantized.onnx")?;
+            if name == "vision_encoder_quantized.onnx" && options.managed_vision() {
+                builder = manage(builder)?;
+            }
             if options.disable_cpu_arena {
                 let scratch =
                     options.use_per_image_arena() && name == "vision_encoder_quantized.onnx";

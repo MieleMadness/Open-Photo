@@ -1,4 +1,6 @@
-# Miele Photo AI Native — 0.1.22 (private/local)
+# Miele Photo AI Native — 0.1.23 (private/local)
+
+`Session::load_with_vision_threads` lets an opt-in host supply an ORT thread manager for the four-thread, balanced CPU vision session with parallel loading, streamed weights and unpadded inputs. The per-image arena and larger-block diagnostics retain the standard pool. The manager controls worker creation and joining. The runtime still owns operator scheduling and the thread limit. The ordinary loader and Open Photo defaults are unchanged.
 
 Shared Windows-native pinned EmbeddingGemma 2 CPU inference, consumed by Open Photo. Offline uses a separate, pinned opt-in adapter. Rust 1.92 is declared; local verification uses installed Rust 1.99.1, not an exact minimum-version compiler.
 
