@@ -1,5 +1,116 @@
 # Open Photo and Offline shared AI
 
+## December 22, 2026 · Reusing verified graph inputs during CPU startup
+
+Offline `665adc4eba0f2fc1c73fca94a6c9c12de8fc6360` uses shared library 0.1.22 at `d037c73129a327f41a9ae8535ef97a340753c7a4`. Run the commands below from Offline with the setup in its `docs/NATIVE_PHOTO_ADAPTER.md`.
+
+The streamed CPU loader now reuses the verified graphs and constants. Each load avoids four file opens and 1,324,284 bytes of repeat reads. Across 32 fresh starts, mean text setup fell by 54 ms at eight competing tasks and 130 ms at ten. Total loading time was mixed and peak working set rose about 1.5 MiB. All 21 updated desktop restarts and 24 search passes succeeded. Under ten competing tasks both complete first searches were slower than the control. No 30-second verification delay recurred. The test report can now flag a stall during any model load, including restarts.
+
+### What changed
+
+The shared loader already reads and checks all 541,792,313 bytes in ten files. Previously, the CPU graph transformations reopened four files to read two graphs and the constants at the start of each external weight file. With both graphs streamed, the loader now keeps the following bytes from verification for setup.
+
+| Input | Graph bytes | Constant bytes |
+| --- | ---: | ---: |
+| Text | 495,165 | 466,944 |
+| Vision | 162,495 | 199,680 |
+
+This avoids four application opens and 1,324,284 bytes of repeat reads per load. Physical disk traffic depends on the OS cache. The buffers live only through setup. Verification alone keeps none of them and each session requests only the streamed graphs it uses. The runtime still accesses embeddings and projection weights externally. The tokenizer continues to use its 32,170,510 verified bytes.
+
+The change preserves file membership, regular path checks, sizes, SHA-256 verification, cancellation and source revocation. Both the original and transformed graphs have pinned digests. The desktop report checks the per-file `captured_bytes` counters and accepts older profiles without the counters. Mixed or incomplete data fails validation. Byte counts describe copies made during verification, not memory held by a ready session.
+
+### Isolated starts
+
+A is the 0.1.21 release test worker and B is 0.1.22. Each start used a fresh process and fresh background tasks on one Windows system with 12 logical processors. We used the same bundle and automatic CPU settings. After four preliminary A runs, the comparison used `ABBABAABBAABABBA` at eight tasks and `BAABABBAABBABAAB` at ten. Each column includes eight observations. Setup stages can overlap. CPU utilization is the mean of each process's CPU time divided by elapsed load time and processor count. File caches, scheduling and unrelated activity were uncontrolled.
+
+| Startup comparison | 8 tasks A | 8 tasks B | 10 tasks A | 10 tasks B |
+| --- | ---: | ---: | ---: | ---: |
+| Mean verification (ms) | 988.7 | 883.7 | 1007.1 | 1120.6 |
+| Mean capture (ms) | 8.0 | 10.7 | 9.9 | 10.3 |
+| Mean open and size checks during verification (ms) | 157.7 | 119.9 | 143.4 | 171.1 |
+| Mean text graph (ms) | 506.1 | 451.8 | 631.9 | 501.6 |
+| Median text graph (ms) | 527.5 | 439.5 | 647.5 | 520.5 |
+| Mean vision graph (ms) | 409.8 | 395.8 | 457.4 | 452.6 |
+| Median vision graph (ms) | 393.5 | 411.5 | 434.5 | 442.5 |
+| Mean tokenizer (ms) | 980.8 | 1026.3 | 1190.9 | 1235.6 |
+| Mean setup after verification (ms) | 1360.3 | 1395.4 | 1783.3 | 1721.8 |
+| Median setup after verification (ms) | 1344.9 | 1387.0 | 1744.7 | 1563.7 |
+| Mean total load (ms) | 2349.0 | 2279.1 | 2790.5 | 2842.4 |
+| Median total load (ms) | 2368.7 | 2389.0 | 2818.1 | 2784.7 |
+| Slowest total load (ms) | 3111.8 | 3120.7 | 3741.9 | 3833.0 |
+| Mean startup CPU time (ms) | 1482.4 | 1476.6 | 1478.5 | 1531.3 |
+| Mean startup CPU utilization (%) | 5.4 | 5.7 | 4.7 | 4.6 |
+| Mean peak working set (MiB) | 149.0 | 150.5 | 148.7 | 150.3 |
+| Mean peak commit (MiB) | 139.2 | 139.8 | 138.7 | 139.9 |
+| Mean private commit after release (MiB) | 18.8 | 18.8 | 18.8 | 19.0 |
+| Longest sampler interval (ms) | 216 | 378 | 218 | 235 |
+
+Text setup improved in both groups. The vision medians rose slightly and the tokenizer was slower on average. Mean load time fell 70 ms at eight tasks and rose 52 ms at ten. Peak working set rose about 1.5 MiB. The change removes duplicate work but gives no consistent overall latency or CPU reduction. Verification took at most 1.35 s across the 32 starts. The historical 30-second delay occurred during verification, before the eliminated reads. Its cause remains open.
+
+### CPU search and cancellation under load
+
+The first two complete runs used B. Each exercised archive cancellation, source switching, seven consecutive restarts and a full search with seven repeats. All six loads reported exactly the expected capture sizes.
+
+| CPU desktop worker | 8 tasks | 10 tasks |
+| --- | ---: | ---: |
+| Verification for inference / restart / search (ms) | 888.0 / 1102.5 / 1112.9 | 3062.0 / 1159.7 / 1451.0 |
+| Longest single verification callback (ms) | 0.137 | 0.114 |
+| Most verification time outside reads and hashing (ms) | 247.7 | 987.9 |
+| Slowest replacement ZIP ticket (ms) | 122.5 | 424.7 |
+| Single stop (ms) | 3.99 | 33.34 |
+| Slowest of seven consecutive stops (ms) | 141.13 | 302.50 |
+| Longest wait from stop to replacement vision (ms) | 1398.7 | 1416.3 |
+| Longest worker poll (ms) | 13.49 | 6.55 |
+| First full search (s) | 81.43 | 115.52 |
+| Seven repeat searches (ms) | 139–218 | 193–234 |
+| First search CPU time (s) | 147.34 | 175.05 |
+| Mean first search CPU utilization (%) | 15.1 | 12.6 |
+| Peak search working set (MiB) | 589.0 | 591.4 |
+| Sampled peak private commit (MiB) | 330.5 | 336.9 |
+| Private commit five seconds after release (MiB) | 21.8 | 20.6 |
+| Longest sampler interval (ms) | 337 | 204 |
+
+The slowest verification took 3.062 s. Reads took 1.627 s, opening files and checking sizes took 931 ms, hashing took 447 ms and all host callbacks together took 1.9 ms. No callback exceeded 0.14 ms across these two runs. The largest sampler gap and the slowest file operation need not coincide.
+
+Because the ten-task search took 115.52 s, we repeated the complete suite first with A and then with B at ten tasks. These extra trials used `-Limits @{ verifyMs = 30000; verifyOtherMs = 29000 }` to flag another stall of the historical size. Both passed. Those values are diagnostic thresholds only.
+
+| Ten competing tasks, in run order | B first | A control | B repeat |
+| --- | ---: | ---: | ---: |
+| First search (s) | 115.52 | 77.96 | 85.01 |
+| Model load during search (s) | 3.58 | 1.81 | 2.52 |
+| First search CPU time (s) | 175.05 | 161.63 | 155.94 |
+| Mean first search CPU utilization (%) | 12.6 | 17.3 | 15.3 |
+| Longest verification across the three loads (ms) | 3062 | 984 | 1067 |
+| Slowest stop (ms) | 302.50 | 196.12 | 86.76 |
+| Slowest replacement vision (ms) | 1416 | 863 | 611 |
+| Peak search working set (MiB) | 591.4 | 590.0 | 588.8 |
+| Sampled peak private commit (MiB) | 336.9 | 336.2 | 334.9 |
+| Private commit five seconds after release (MiB) | 20.6 | 22.1 | 20.9 |
+
+Both B searches took longer than A. Model load accounts for less than two seconds of either difference. The small sample and wide spread leave the effect on complete search speed unresolved. Measure time by image and inference stage under matched contention before attributing the difference to loading or changing the CPU policy.
+
+Across all four desktop suites, 28 consecutive restarts recovered and all 32 search passes matched the reference within 1.2 × 10⁻⁷. The original stall did not recur in 32 comparative startup trials or 12 desktop loads.
+
+### Validation and reproduction
+
+All CPU desktop trials used the verified local model, four automatic inference threads and eight distinct generated images. Each full search compared all image and query vectors with the Open Photo reference and checked rankings. The reference SHA-256 was `B832CE3BBFEA2E36A2F5C2B8F297EDA4B6BABCAF711FE70DDA796D54538B33C1`. No original photos or user indexes were involved.
+
+Use Offline's documented synthetic desktop setup with `OFFLINE_TEST_GEMMA`, `OP_VARIETY_DIR` and a locally built release test binary. For each binary run the first command in the orders above, then run the second for end-to-end coverage. Replace 8 with 10 for the heavier workload.
+
+```powershell
+.\scripts\measure-native-vision-memory.ps1 -CpuOnly -StartupOnly -TestBinary $worker -BackgroundWorkers 8
+.\scripts\test-native-desktop.ps1 -TestBinary $worker -BackgroundWorkers 8
+```
+
+| Release test worker | SHA-256 |
+| --- | --- |
+| A | `6F15377327B70829D3589A65F8D66456057CA452A7B04D70CACC83AE0FC11EA3` |
+| B | `A7B813EADFFC6BBF1A7F2CFC0DC84EA838F0C5393F3D69C8E650817880A1B407` |
+
+The shared library passed 18 ordinary and 21 diagnostic unit tests and three admission tests in each mode. Four additional verified-model tests covered the capture bounds, graph integrity, tokenizer parity and verification timing with cancellation. The DirectML diagnostic matched the CPU reference across seven shapes within 4.93 × 10⁻⁶. An unavailable adapter fell back to CPU. All 12 interruptions across four configurations returned within 38 ms and the sessions remained usable. These isolated interruption tests measure a different workload from desktop cancellation under contention.
+
+Offline passed 21 adapter tests and 11 report tests. Both shared library modes and the adapter passed formatting and warnings-denied Clippy. The locked release launcher built from the local pinned sources. This is one Windows system. Installed responsiveness, hardware coverage and resource acceptance remain open. CPU defaults, existing indexes and release gates are unchanged.
+
 ## December 21, 2026 · Model verification without repeated registry locks
 
 Offline `f54c19b29ae77c23a1b3fec4b80907d7b3740044` uses shared library 0.1.21 at `2970e7d390bafce4f973a5cbb74538a8fbea7982`. Reproduction commands are in Offline `docs/NATIVE_PHOTO_ADAPTER.md`.
