@@ -12,7 +12,7 @@ use windows_sys::{
         Foundation::OBJECT_ATTRIBUTES,
         Storage::FileSystem::{
             NtCreateFile, FILE_CREATE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT,
-            FILE_SYNCHRONOUS_IO_NONALERT,
+            FILE_SYNCHRONOUS_IO_NONALERT, FILE_WRITE_THROUGH,
         },
     },
     Win32::{
@@ -73,6 +73,13 @@ pub(super) fn open(parent: &File, units: &[u16], mode: Mode) -> Result<File, Str
             FILE_OPEN,
         ),
     };
+    // These two handles are later renamed. CreateFileW documents that a
+    // write-through request makes NTFS flush a resulting rename; this is the
+    // native form of FILE_FLAG_WRITE_THROUGH. Storage hardware may still cache.
+    let durability = match mode {
+        Mode::RecoveryRestore | Mode::StageReopen => FILE_WRITE_THROUGH,
+        _ => 0,
+    };
     let length: u16 = std::mem::size_of_val(units)
         .try_into()
         .map_err(|_| "XMP filename is too long")?;
@@ -104,7 +111,10 @@ pub(super) fn open(parent: &File, units: &[u16], mode: Mode) -> Result<File, Str
             0,
             share,
             disposition,
-            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+            FILE_NON_DIRECTORY_FILE
+                | FILE_OPEN_REPARSE_POINT
+                | FILE_SYNCHRONOUS_IO_NONALERT
+                | durability,
             std::ptr::null(),
             0,
         )

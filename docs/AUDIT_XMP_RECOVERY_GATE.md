@@ -78,9 +78,9 @@ The native `replace_managed_sidecar_with_publish` helper keeps the production co
 
 **Verification handoff:** The helper injection is a test seam, not an external-editor lock. Successful native fault-injection tests must be paired with deterministic real Windows compare-to-publish interleavings before any claim of no lost updates.
 
-## Deterministic compare-to-publish race red gate (ignored native fixture)
+## Deterministic compare-to-publish race gate (active native fixture)
 
-The synthetic `src-tauri/src/xmp_publish_race_tests.rs` test injects an independent sidecar edit *inside* the publish callback after the writer's final pre-publish comparison, then invokes the real platform-specific `atomic_replace`. It asserts the desired invariant: **Open-Photo must refuse the operation and keep the external editor's new bytes**. The test is deliberately marked `#[ignore]` because the current implementation does not meet that invariant; passing ordinary CI means the ignored gate has **not** passed. To reproduce on a disposable environment, run `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib xmp_publish_race_tests::external_edit_between_compare_and_successful_publish_must_not_be_lost -- --ignored --exact`. It is expected to fail until Issue #90 is fixed.
+The `src-tauri/src/xmp_publish_race_tests.rs` test is active on Windows and targets the runtime reviewed-Apply path in `xmp_transactions`. It creates an external sidecar after the original has moved and before the candidate is published. Apply must refuse, keep the external bytes, and retain the exact original under its recorded recovery name. The earlier ignored fixture targeted the retired `atomic_replace` writer.
 
 This is a deterministic injected interleaving, **not** an installed Windows ExifTool or NTFS sharing-semantics acceptance trial. Do not close Issue #90 or interpret test registration as data-race remediation. No original user media is used.
 
