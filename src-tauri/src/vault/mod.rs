@@ -25,6 +25,11 @@ const IDLE: Duration = Duration::from_secs(300);
 /// The longest wait after wrong PINs, also after the Windows clock is moved back.
 const MAX_WAIT: u64 = 300;
 const DAMAGED: &str = "The main vault list is damaged. Nothing was changed. Check the recovery options before continuing.";
+/// Ignores the coarse resolution of the two system timers that measure sleep.
+const SLEPT: u64 = 1000;
+/// The watchdog runs twice a second. A gap this long means the app was suspended, which also
+/// covers standby modes that Windows does not count as sleep.
+const SUSPENDED: Duration = Duration::from_secs(10);
 const LOCKED: &str = "The vault is locked. Unlock it to continue.";
 fn poisoned<T>(_: std::sync::PoisonError<T>) -> String {
     "The vault stopped unexpectedly. Restart Open-Photo before continuing.".into()
@@ -78,6 +83,8 @@ struct Session {
     master: Zeroizing<Vec<u8>>,
     workspace: String,
     last_activity: Instant,
+    /// Total time asleep when access was granted. Any further sleep ends the session.
+    asleep: u64,
     epoch: u64,
 }
 struct Lease {
@@ -85,6 +92,7 @@ struct Lease {
     workspace: String,
     epoch: u64,
     work_epoch: u64,
+    asleep: u64,
 }
 pub struct VaultState {
     root: PathBuf,
@@ -96,6 +104,9 @@ pub struct VaultState {
     authority: Box<dyn Fn() -> Result<String, String> + Send + Sync>,
     screen: Box<dyn Fn() -> bool + Send + Sync>,
     clock: Box<dyn Fn() -> u64 + Send + Sync>,
+    sleep: Box<dyn Fn() -> u64 + Send + Sync>,
+    /// When the watchdog last ran, and the total time asleep that it saw.
+    checked: Mutex<Option<(Instant, u64)>>,
     /// Set when a correct PIN shows damage that reading the file alone cannot show.
     damaged: AtomicBool,
     pub(crate) stream_gate: Arc<tokio::sync::Semaphore>,
@@ -218,9 +229,14 @@ impl VaultState {
             authority,
             screen: Box::new(screen),
             clock: Box::new(now),
+            sleep: Box::new(crypto::time_asleep),
+            checked: Mutex::new(None),
             damaged: AtomicBool::new(false),
             stream_gate: Arc::new(tokio::sync::Semaphore::new(2)),
         }
+    }
+    fn slept_since(&self, asleep: u64) -> bool {
+        (self.sleep)() >= asleep.saturating_add(SLEPT)
     }
     fn time(&self) -> u64 {
         (self.clock)()
@@ -398,6 +414,7 @@ impl VaultState {
             return Err(LOCKED.into());
         };
         if session.last_activity.elapsed() >= IDLE
+            || self.slept_since(session.asleep)
             || session.workspace != workspace
             || session.epoch != self.epoch.load(Ordering::SeqCst)
         {
@@ -421,6 +438,7 @@ impl VaultState {
             master: Zeroizing::new(session.master.to_vec()),
             workspace: session.workspace.clone(),
             epoch: session.epoch,
+            asleep: session.asleep,
             work_epoch: self.work_epoch.load(Ordering::SeqCst),
         })
     }
@@ -437,9 +455,11 @@ impl VaultState {
         let Ok(slot) = self.session.lock() else {
             return false;
         };
-        let current = slot
-            .as_ref()
-            .is_some_and(|s| s.epoch == lease.epoch && s.last_activity.elapsed() < IDLE);
+        let current = slot.as_ref().is_some_and(|s| {
+            s.epoch == lease.epoch
+                && s.last_activity.elapsed() < IDLE
+                && !self.slept_since(s.asleep)
+        });
         drop(slot);
         if !current {
             self.revoke_if(lease.epoch);
@@ -485,6 +505,7 @@ impl VaultState {
             master,
             workspace,
             last_activity: Instant::now(),
+            asleep: (self.sleep)(),
             epoch: expected_epoch + 1,
         });
         Ok(Grant {
@@ -680,6 +701,7 @@ impl VaultState {
             master,
             workspace: lease.workspace.clone(),
             last_activity: Instant::now(),
+            asleep: lease.asleep,
             epoch: lease.epoch + 1,
         });
         Ok(Grant {
@@ -816,12 +838,26 @@ impl VaultState {
     fn watchdog(&self) -> bool {
         self.watchdog_notice().is_some()
     }
+    /// True when the computer slept or the app was suspended since the last check.
+    fn resumed(&self) -> bool {
+        let asleep = (self.sleep)();
+        let mut checked = self.checked.lock().unwrap_or_else(|p| p.into_inner());
+        checked
+            .replace((Instant::now(), asleep))
+            .is_some_and(|(at, before)| {
+                at.elapsed() >= SUSPENDED || asleep >= before.saturating_add(SLEPT)
+            })
+    }
     pub(crate) fn watchdog_notice(&self) -> Option<LockNotice> {
+        // Also cancels an unlock that was still running when the computer went to sleep.
+        if self.resumed() {
+            return Some(self.lock_notice());
+        }
         let expired = match self.session.lock() {
             Ok(slot) => slot.as_ref().map(|s| {
                 (
                     s.epoch,
-                    s.last_activity.elapsed() >= IDLE,
+                    s.last_activity.elapsed() >= IDLE || self.slept_since(s.asleep),
                     s.workspace.clone(),
                 )
             }),

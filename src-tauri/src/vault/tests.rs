@@ -234,6 +234,67 @@ fn native_idle_and_workspace_changes_revoke_direct_requests() {
     fs::remove_dir_all(parent).unwrap();
 }
 #[test]
+fn sleep_ends_access_before_the_watchdog_runs_and_cancels_a_running_unlock() {
+    let (parent, mut state, _) = fixture();
+    let asleep = Arc::new(AtomicU64::new(5000));
+    let source = asleep.clone();
+    Arc::get_mut(&mut state).unwrap().sleep = Box::new(move || source.load(Ordering::SeqCst));
+    let first = state.setup(PIN, PIN).unwrap();
+    assert!(!state.watchdog());
+    // Timer resolution alone never locks.
+    asleep.fetch_add(SLEPT - 1, Ordering::SeqCst);
+    assert!(state.list(&first.token).is_ok());
+    assert!(!state.watchdog());
+    asleep.fetch_add(SLEPT, Ordering::SeqCst);
+    assert!(state.list(&first.token).is_err());
+    assert!(state.watchdog());
+    assert!(!state.watchdog());
+
+    let next = state.unlock(PIN).unwrap();
+    let lease = state.lease(&next.token, true).unwrap();
+    asleep.fetch_add(SLEPT, Ordering::SeqCst);
+    assert!(!state.current(&lease, true));
+    assert!(state.watchdog());
+
+    // An unlock that was admitted before the computer slept cannot finish afterwards.
+    let epoch = state.epoch.load(Ordering::SeqCst);
+    asleep.fetch_add(SLEPT, Ordering::SeqCst);
+    assert!(state.watchdog());
+    assert!(state.unlock_at(PIN, epoch).is_err());
+    assert!(state.unlock(PIN).is_ok());
+    drop(state);
+    fs::remove_dir_all(parent).unwrap();
+}
+#[test]
+fn a_changed_pin_keeps_the_sleep_baseline_and_a_suspended_app_locks() {
+    let (parent, mut state, _) = fixture();
+    let asleep = Arc::new(AtomicU64::new(0));
+    let source = asleep.clone();
+    Arc::get_mut(&mut state).unwrap().sleep = Box::new(move || source.load(Ordering::SeqCst));
+    let first = state.setup(PIN, PIN).unwrap();
+    asleep.fetch_add(SLEPT / 2, Ordering::SeqCst);
+    let changed = state
+        .change_pin(&first.token, PIN, "654321", "654321")
+        .unwrap();
+    asleep.fetch_add(SLEPT / 2, Ordering::SeqCst);
+    assert!(state.list(&changed.token).is_err());
+
+    let next = state.unlock("654321").unwrap();
+    assert!(!state.watchdog());
+    let now = asleep.load(Ordering::SeqCst);
+    *state.checked.lock().unwrap() = Some((Instant::now() - SUSPENDED, now));
+    assert!(state.watchdog());
+    assert!(state.list(&next.token).is_err());
+    drop(state);
+    fs::remove_dir_all(parent).unwrap();
+}
+#[test]
+fn time_asleep_does_not_move_while_the_computer_is_awake() {
+    let before = crypto::time_asleep();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(crypto::time_asleep().abs_diff(before) < SLEPT);
+}
+#[test]
 fn lock_interrupts_import_before_publication_and_source_writer_and_hardlinks_are_rejected() {
     let (parent, state, _) = fixture();
     let grant = state.setup(PIN, PIN).unwrap();

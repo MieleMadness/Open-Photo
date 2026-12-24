@@ -1535,6 +1535,15 @@ pub fn run() {
             watch::set_watched_folders,
             similar::find_similar_photos
         ])
+        .on_page_load(|webview, payload| {
+            // A reloaded page has lost its vault screen, so its access must end too.
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                use tauri::Manager;
+                webview
+                    .state::<std::sync::Arc<vault::VaultState>>()
+                    .lock_notice();
+            }
+        })
         .on_window_event(|window, event| {
             if matches!(
                 event,

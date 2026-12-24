@@ -184,7 +184,7 @@ The copy can be one change behind after a crash, and the interface says what may
 - The version control offers the vault only when the build enables it. This check does not open vault storage.
 - The interface says that earlier backups keep their PIN and that previews and indexes made from an original stay in the normal library.
 
-Locking at once on page reload or resume from sleep is not included.
+- The vault locks when the page reloads and when the computer wakes from sleep. Sleep is measured with system timers, not the Windows clock. If Windows suspends the app for ten seconds or more without reporting sleep, the vault locks too. The installed suspend and resume check has not been run.
 
 ## Remaining release gates and queue
 

@@ -260,6 +260,19 @@ pub(super) fn dpapi(input: &[u8], protect: bool) -> Result<Zeroizing<Vec<u8>>, S
     };
     Ok(result)
 }
+/// Milliseconds this computer has spent asleep or hibernating since it started. The wall
+/// clock is not used, so changing the Windows time has no effect.
+pub(super) fn time_asleep() -> u64 {
+    use windows_sys::Win32::System::{
+        SystemInformation::GetTickCount64, WindowsProgramming::QueryUnbiasedInterruptTime,
+    };
+    let mut awake = 0;
+    // SAFETY: awake is a live output value, and neither call keeps a pointer.
+    unsafe {
+        QueryUnbiasedInterruptTime(&mut awake);
+        GetTickCount64().saturating_sub(awake / 10_000)
+    }
+}
 pub(super) fn session_unlocked() -> bool {
     use windows_sys::Win32::System::RemoteDesktop::*;
     let mut buffer = ptr::null_mut();
