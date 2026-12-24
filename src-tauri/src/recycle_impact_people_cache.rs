@@ -19,7 +19,7 @@ fn bounded_sql(table: &str, columns: &[&str], order: &str) -> String {
         .map(|c| format!("CASE WHEN {size}<=?1 THEN {c} END"))
         .collect::<Vec<_>>()
         .join(",");
-    format!("SELECT {size},{fields} FROM {table} ORDER BY {order} LIMIT 1001")
+    format!("SELECT {size},{fields} FROM {table} ORDER BY {order}")
 }
 fn person_label(id: &str) -> Result<(), String> {
     label(id, 120)
@@ -29,12 +29,12 @@ fn digest_key(value: &str) -> bool {
 }
 impl Scan<'_> {
     fn people_row(&mut self, row: &rusqlite::Row<'_>) -> Result<(), String> {
-        self.entry()?;
         let size: usize = row.get(0).map_err(|_| "Invalid People cache row size")?;
-        if size > MAX_PEOPLE_ROW || size > self.remaining {
-            return Err("People cache exceeds the review byte budget".into());
-        }
-        Ok(())
+        self.library_row(
+            size,
+            MAX_PEOPLE_ROW,
+            "People cache exceeds the review byte budget",
+        )
     }
     pub(super) fn people_cache_references(&mut self, db: &Connection) -> Result<(), String> {
         self.record(b"available")?;
@@ -59,7 +59,7 @@ impl Scan<'_> {
             self.saved_face_state(db)?;
         }
         let (keys, selected) = if self.table_present(db, "face_embeddings")? {
-            self.saved_face_embeddings(db)?
+            self.saved_face_embeddings(db, &assignments)?
         } else {
             (HashSet::new(), vec![])
         };
@@ -124,7 +124,7 @@ impl Scan<'_> {
             if name.len() > 200 || !people.insert(id.clone()) {
                 return Err("Saved person metadata is invalid or duplicated".into());
             }
-            self.record(&serde_json::to_vec(&(&id, &name)).map_err(|e| e.to_string())?)?;
+            self.stream(&serde_json::to_vec(&(&id, &name)).map_err(|e| e.to_string())?)?;
         }
         Ok(people)
     }
@@ -155,7 +155,7 @@ impl Scan<'_> {
             if !digest_key(&key) || assignments.insert(key.clone(), person.clone()).is_some() {
                 return Err("Saved person assignment is invalid or duplicated".into());
             }
-            self.record(&serde_json::to_vec(&(&key, &person)).map_err(|e| e.to_string())?)?;
+            self.stream(&serde_json::to_vec(&(&key, &person)).map_err(|e| e.to_string())?)?;
         }
         Ok(assignments)
     }
@@ -174,7 +174,7 @@ impl Scan<'_> {
         let mut rows = statement
             .query([MAX_PEOPLE_ROW])
             .map_err(|_| "Saved face index snapshot is unavailable")?;
-        let mut seen = HashSet::new();
+        let mut previous = None;
         while let Some(row) = rows
             .next()
             .map_err(|_| "Saved face index row is unavailable")?
@@ -190,11 +190,11 @@ impl Scan<'_> {
             label(&embedder, 1024)?;
             if modified < 0
                 || !(0..=100).contains(&faces)
-                || !seen.insert((root.clone(), path.clone()))
+                || repeated(&mut previous, (root.clone(), path.clone()))
             {
                 return Err("Saved face index metadata is invalid or duplicated".into());
             }
-            self.record(
+            self.stream(
                 &serde_json::to_vec(&(&root, &path, modified, &detector, &embedder, faces))
                     .map_err(|e| e.to_string())?,
             )?;
@@ -208,9 +208,11 @@ impl Scan<'_> {
         }
         Ok(())
     }
+    /// Returns the assigned face keys that were found, and the faces of the selected files.
     fn saved_face_embeddings(
         &mut self,
         db: &Connection,
+        assignments: &BTreeMap<String, String>,
     ) -> Result<(HashSet<String>, Vec<SavedFaceLink>), String> {
         let columns = [
             "root",
@@ -238,7 +240,7 @@ impl Scan<'_> {
         let mut rows = statement
             .query([MAX_PEOPLE_ROW])
             .map_err(|_| "Saved face embedding snapshot is unavailable")?;
-        let mut seen = HashSet::new();
+        let mut previous = None;
         let mut keys = HashSet::new();
         let mut selected = vec![];
         while let Some(row) = rows
@@ -279,22 +281,24 @@ impl Scan<'_> {
                     .0
                     .iter()
                     .all(|b| f32::from_le_bytes(*b).is_finite())
-                || !seen.insert((root.clone(), path.clone(), index))
+                || repeated(&mut previous, (root.clone(), path.clone(), index))
             {
                 return Err(
                     "Saved face embedding metadata is invalid, duplicated or unsupported".into(),
                 );
             }
-            self.record(
+            self.stream(
                 &serde_json::to_vec(&(
                     &root, &path, index, modified, &detector, &embedder, &geometry, dimensions,
                 ))
                 .map_err(|e| e.to_string())?,
             )?;
-            self.record(&landmarks)?;
-            self.record(&vector)?;
+            self.stream(&landmarks)?;
+            self.stream(&vector)?;
             let key = crate::ai_faces::face_key(&embedder, &vector);
-            keys.insert(key.clone());
+            if assignments.contains_key(&key) {
+                keys.insert(key.clone());
+            }
             let before = self.references;
             self.search_cache_candidate(
                 &root,
@@ -777,7 +781,7 @@ mod tests {
         }
     }
     #[test]
-    fn people_records_and_payloads_share_global_scan_budgets() {
+    fn people_rows_for_other_files_stream_but_candidates_share_one_limit() {
         let settings = saved_settings();
         let db = cache();
         for i in 0..1000 {
@@ -785,9 +789,7 @@ mod tests {
                 .unwrap();
         }
         state(&db, &selection()[0].path);
-        assert!(review(&settings, Some(&db))
-            .unwrap_err()
-            .contains("1000 saved records"));
+        assert!(review(&settings, Some(&db)).is_ok());
         let db = cache();
         let root = format!("C:/{}", "r".repeat(3990));
         for i in 0..1000 {
@@ -797,7 +799,7 @@ mod tests {
             )
             .unwrap();
         }
-        assert!(review(&settings, Some(&db)).unwrap_err().contains("budget"));
+        assert!(review(&settings, Some(&db)).is_ok());
         let db = cache();
         person(&db);
         for i in 0..100 {

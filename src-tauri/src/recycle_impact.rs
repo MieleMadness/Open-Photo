@@ -9,6 +9,11 @@ const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ROW: usize = 2 * 1024 * 1024;
 const MAX_DOCUMENTS: usize = 1000;
 const MAX_REFERENCES: usize = 256;
+/// Tables with a row for every library file or tag save grow with the library. Every row is
+/// still read, validated and fingerprinted, one at a time, but it does not use up the limits
+/// above, which protect what a review keeps in memory and returns.
+const MAX_LIBRARY_ROWS: usize = 5_000_000;
+const MAX_LIBRARY_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 #[path = "recycle_impact_ai_work.rs"]
 mod ai_work;
 #[path = "recycle_impact_annotations.rs"]
@@ -102,6 +107,8 @@ struct Scan<'a> {
     remaining: usize,
     references: usize,
     documents: usize,
+    library_rows: usize,
+    library_bytes: u64,
     roots: usize,
     paths: usize,
     workspaces: usize,
@@ -209,6 +216,12 @@ fn label(value: &str, max: usize) -> Result<(), String> {
     }
     Ok(())
 }
+/// Duplicate check for rows in key order, without keeping every key in memory.
+fn repeated<T: PartialEq>(previous: &mut Option<T>, next: T) -> bool {
+    let same = previous.as_ref() == Some(&next);
+    *previous = Some(next);
+    same
+}
 impl Scan<'_> {
     fn table_present(&mut self, db: &Connection, name: &str) -> Result<bool, String> {
         (self.check)()?;
@@ -250,7 +263,28 @@ impl Scan<'_> {
         }
         Ok(())
     }
-
+    /// Admit one row of a table that grows with the library.
+    fn library_row(&mut self, size: usize, max: usize, too_large: &str) -> Result<(), String> {
+        (self.check)()?;
+        self.library_rows += 1;
+        if self.library_rows > MAX_LIBRARY_ROWS {
+            return Err("Saved library records exceed the 5,000,000 row review limit".into());
+        }
+        if size > max {
+            return Err(too_large.into());
+        }
+        Ok(())
+    }
+    /// Fingerprint part of a library row without retaining it.
+    fn stream(&mut self, value: &[u8]) -> Result<(), String> {
+        self.library_bytes += value.len() as u64;
+        if self.library_bytes > MAX_LIBRARY_BYTES {
+            return Err("Saved library records exceed the 16 GiB review byte budget".into());
+        }
+        self.stamp.update((value.len() as u64).to_le_bytes());
+        self.stamp.update(value);
+        Ok(())
+    }
     fn record(&mut self, value: &[u8]) -> Result<(), String> {
         (self.check)()?;
         self.remaining = self
@@ -680,7 +714,7 @@ pub(crate) fn scan_with_stores(
     if selection.is_empty() || selection.len() > 20 {
         return Err("Review 1–20 selected library files".into());
     }
-    let mut scan=Scan{remaining:MAX_BYTES,references:0,documents:0,roots:0,paths:0,workspaces:0,names:BTreeMap::new(),stamp:Sha256::new(),content:content.to_vec(),xmp_paths:BTreeMap::new(),keys:selection.iter().map(|s|key(&s.path)).collect::<Result<_,_>>()?,check,report:Impact{complete:false,items:selection.iter().map(|s|Item{root:s.root.clone(),path:s.path.clone(),references:vec![]}).collect(),limitations:vec![
+    let mut scan=Scan{remaining:MAX_BYTES,references:0,documents:0,library_rows:0,library_bytes:0,roots:0,paths:0,workspaces:0,names:BTreeMap::new(),stamp:Sha256::new(),content:content.to_vec(),xmp_paths:BTreeMap::new(),keys:selection.iter().map(|s|key(&s.path)).collect::<Result<_,_>>()?,check,report:Impact{complete:false,items:selection.iter().map(|s|Item{root:s.root.clone(),path:s.path.clone(),references:vec![]}).collect(),limitations:vec![
         "Saved paths are lexical candidates; hard-link, symlink, short-name and non-ASCII case aliases are not resolved".into(),
         "Unsaved editor/organizational changes and unindexed companions are not inventoried".into(),
         "These references do not prove a complete impact inventory or permission to remove originals".into(),

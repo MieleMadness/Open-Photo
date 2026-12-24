@@ -68,7 +68,7 @@ impl Scan<'_> {
             .join(",");
         let mut statement = db
             .prepare(&format!(
-                "SELECT {size},{fields} FROM {} ORDER BY {} LIMIT 1001",
+                "SELECT {size},{fields} FROM {} ORDER BY {}",
                 format.table(),
                 format.order()
             ))
@@ -76,16 +76,17 @@ impl Scan<'_> {
         let mut rows = statement
             .query([MAX_VIDEO_ROW])
             .map_err(|_| "Video search cache snapshot is unavailable")?;
-        let mut seen = HashSet::new();
+        let mut previous = None;
         while let Some(row) = rows
             .next()
             .map_err(|_| "Video search cache row is unavailable")?
         {
-            self.entry()?;
             let size: usize = row.get(0).map_err(|_| "Invalid video cache row size")?;
-            if size > MAX_VIDEO_ROW || size > self.remaining {
-                return Err("Video search cache exceeds the review byte budget".into());
-            }
+            self.library_row(
+                size,
+                MAX_VIDEO_ROW,
+                "Video search cache exceeds the review byte budget",
+            )?;
             let root: String = row.get(1).map_err(|_| "Invalid video cache root")?;
             let path: String = row.get(2).map_err(|_| "Invalid video cache path")?;
             let modified: i64 = row.get(3).map_err(|_| "Invalid video cache timestamp")?;
@@ -97,7 +98,7 @@ impl Scan<'_> {
             if modified < 0 || bytes < 0 {
                 return Err("Invalid saved video cache source metadata".into());
             }
-            self.record(
+            self.stream(
                 &serde_json::to_vec(&(&root, &path, modified, bytes, &model))
                     .map_err(|e| e.to_string())?,
             )?;
@@ -109,8 +110,8 @@ impl Scan<'_> {
                         .get(7)
                         .map_err(|_| "Invalid saved video frame embedding")?;
                     video_vector(&vector)?;
-                    self.record(&seconds.to_bits().to_le_bytes())?;
-                    self.record(&vector)?;
+                    self.stream(&seconds.to_bits().to_le_bytes())?;
+                    self.stream(&vector)?;
                     (
                         Some(video_time_key(seconds)),
                         format!("Saved video search frame — {seconds:.3} s"),
@@ -138,17 +139,17 @@ impl Scan<'_> {
                     {
                         return Err("Invalid saved video sample metadata".into());
                     }
-                    self.record(
+                    self.stream(
                         &serde_json::to_vec(&(index, seconds.to_bits(), hash, red, green, blue))
                             .map_err(|e| e.to_string())?,
                     )?;
                     let detail = if let Some(vector) = vector {
                         video_vector(&vector)?;
-                        self.record(b"embedding present")?;
-                        self.record(&vector)?;
+                        self.stream(b"embedding present")?;
+                        self.stream(&vector)?;
                         "embedding recorded"
                     } else {
-                        self.record(b"embedding absent")?;
+                        self.stream(b"embedding absent")?;
                         "no embedding recorded"
                     };
                     (
@@ -160,7 +161,10 @@ impl Scan<'_> {
                     )
                 }
             };
-            if !seen.insert((root.clone(), path.clone(), record_key.clone())) {
+            if repeated(
+                &mut previous,
+                (root.clone(), path.clone(), record_key.clone()),
+            ) {
                 return Err("Duplicate saved video cache record".into());
             }
             self.search_cache_candidate(
@@ -478,7 +482,7 @@ mod tests {
         assert!(review(&settings, &db).unwrap_err().contains("Duplicate"));
     }
     #[test]
-    fn video_rows_share_record_candidate_and_byte_budgets_with_other_formats() {
+    fn video_rows_for_other_files_stream_but_candidates_share_one_limit() {
         let settings = settings();
         let db = cache();
         for i in 0..1000 {
@@ -494,9 +498,7 @@ mod tests {
             params![ROOT, selected()[0].path],
         )
         .unwrap();
-        assert!(review(&settings, &db)
-            .unwrap_err()
-            .contains("1000 saved records"));
+        assert!(review(&settings, &db).is_ok());
         let db = cache();
         // Every saved frame adds a candidate; there is no per-format budget bypass.
         for i in 0..257 {
@@ -519,7 +521,7 @@ mod tests {
             )
             .unwrap();
         }
-        assert!(review(&settings, &db).unwrap_err().contains("budget"));
+        assert!(review(&settings, &db).is_ok());
     }
     #[test]
     fn cancellation_checks_cover_rows_payloads_and_candidates() {

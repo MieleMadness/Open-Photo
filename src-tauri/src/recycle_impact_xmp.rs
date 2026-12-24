@@ -57,7 +57,7 @@ impl Scan<'_> {
             .collect::<Vec<_>>()
             .join(",");
         let sql = format!(
-            "SELECT id,{size},{},{},{},{},{},{},{},{},{extras} FROM xmp_operations ORDER BY id LIMIT 1001",
+            "SELECT id,{size},{},{},{},{},{},{},{},{},{extras} FROM xmp_operations ORDER BY id",
             bounded("workspace"),
             bounded("root"),
             bounded("path"),
@@ -73,19 +73,18 @@ impl Scan<'_> {
         let mut rows = statement
             .query([MAX_ROW])
             .map_err(|_| "XMP journal metadata is unavailable")?;
-        let mut ids = HashSet::new();
+        let mut previous = None;
         while let Some(row) = rows.next().map_err(|_| "XMP journal row is unavailable")? {
-            self.entry()?;
             let id: i64 = row.get(0).map_err(|_| "Invalid XMP journal identity")?;
             let size: usize = row
                 .get(1)
                 .map_err(|_| "Invalid XMP journal metadata size")?;
-            if !ids.insert(id)
-                || id <= 0
-                || id > 9_007_199_254_740_991
-                || size > MAX_ROW
-                || size > self.remaining
-            {
+            self.library_row(
+                size,
+                MAX_ROW,
+                "XMP journal identity or metadata exceeds review limits",
+            )?;
+            if repeated(&mut previous, id) || id <= 0 || id > 9_007_199_254_740_991 {
                 return Err("XMP journal identity or metadata exceeds review limits".into());
             }
             let workspace: String = row.get(2).map_err(|_| "Invalid XMP journal workspace")?;
@@ -161,7 +160,7 @@ impl Scan<'_> {
                 "cancelled" | "kept_external" => "Retained XMP decision",
                 _ => return Err("Unsupported XMP journal state".into()),
             };
-            self.record(
+            self.stream(
                 &serde_json::to_vec(&(
                     id,
                     &workspace,
@@ -174,8 +173,8 @@ impl Scan<'_> {
                 ))
                 .map_err(|e| e.to_string())?,
             )?;
-            self.record(original.as_deref().unwrap_or("").as_bytes())?;
-            self.record(candidate.as_bytes())?;
+            self.stream(original.as_deref().unwrap_or("").as_bytes())?;
+            self.stream(candidate.as_bytes())?;
             self.xmp_paths.insert(
                 id,
                 XmpJournalPath {
@@ -352,7 +351,7 @@ mod tests {
         }
     }
     #[test]
-    fn oversized_rows_and_record_counts_are_bounded() {
+    fn oversized_rows_are_refused_and_other_files_do_not_use_up_the_limits() {
         let db = fixture();
         insert(&db, 1, &selection()[0].path, "prepared");
         db.execute(
@@ -370,6 +369,13 @@ mod tests {
                 "prepared",
             );
         }
+        assert!(scan(&db, None, &selection(), &|| Ok(())).is_ok());
+        // Every saved snapshot is still checked, not only the first thousand.
+        db.execute(
+            "UPDATE xmp_operations SET candidate='changed' WHERE id=1001",
+            [],
+        )
+        .unwrap();
         assert!(scan(&db, None, &selection(), &|| Ok(())).is_err());
     }
     #[test]
@@ -454,7 +460,7 @@ mod tests {
         assert_ne!(before, after);
     }
     #[test]
-    fn payloads_share_row_and_total_scan_budgets() {
+    fn one_oversized_payload_is_refused_but_other_files_do_not_share_a_total() {
         let db = fixture();
         insert(&db, 1, &selection()[0].path, "prepared");
         db.execute("UPDATE xmp_operations SET candidate=zeroblob(2100000)", [])
@@ -476,7 +482,18 @@ mod tests {
             rusqlite::params![payload, hash],
         )
         .unwrap();
+        // 9 MiB of history for another file used to stop the review.
+        let (_, before) = scan(&db, None, &selection(), &|| Ok(())).unwrap();
+        // The last payload is still read and compared with its recorded hash.
+        db.execute(
+            "UPDATE xmp_operations SET candidate=candidate||'y' WHERE id=9",
+            [],
+        )
+        .unwrap();
         assert!(scan(&db, None, &selection(), &|| Ok(())).is_err());
+        db.execute("DELETE FROM xmp_operations WHERE id=9", [])
+            .unwrap();
+        assert_ne!(before, scan(&db, None, &selection(), &|| Ok(())).unwrap().1);
     }
     #[test]
     fn absent_and_empty_originals_have_distinct_valid_snapshots() {

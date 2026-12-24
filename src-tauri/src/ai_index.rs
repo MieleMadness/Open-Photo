@@ -97,6 +97,30 @@ impl Control {
 }
 #[derive(Clone, Default)]
 pub struct AiIndexState(Arc<Mutex<Control>>);
+/// What cleanup review saw of the indexing queue while no worker was running.
+#[derive(Debug, PartialEq)]
+pub(crate) struct IdleStamp(u64, u64);
+impl AiIndexState {
+    /// The worker reads originals and writes saved results, so a review waits for it.
+    pub(crate) fn idle_stamp(&self) -> Result<IdleStamp, String> {
+        let control = self
+            .0
+            .lock()
+            .map_err(|_| "AI indexing state is unavailable; restart Open-Photo")?;
+        if control.running {
+            return Err(
+                "AI indexing is running. Pause it in Settings, then review cleanup again.".into(),
+            );
+        }
+        Ok(IdleStamp(control.generation, control.revision))
+    }
+    pub(crate) fn recheck_idle(&self, stamp: &IdleStamp) -> Result<(), String> {
+        if &self.idle_stamp()? != stamp {
+            return Err("AI indexing changed during cleanup review; check again".into());
+        }
+        Ok(())
+    }
+}
 #[derive(Clone)]
 pub(crate) struct GenerationFence {
     state: AiIndexState,
@@ -1409,6 +1433,21 @@ mod tests {
                 "v1".into(),
             ),
         ]
+    }
+    #[test]
+    fn cleanup_waits_for_the_worker_and_notices_work_that_came_and_went() {
+        let state = configured("one");
+        state.0.lock().unwrap().running = false;
+        let stamp = state.idle_stamp().unwrap();
+        state.recheck_idle(&stamp).unwrap();
+        state.0.lock().unwrap().running = true;
+        assert!(state.idle_stamp().unwrap_err().contains("Pause it"));
+        {
+            let mut control = state.0.lock().unwrap();
+            control.running = false;
+            control.revision += 1;
+        }
+        assert!(state.recheck_idle(&stamp).unwrap_err().contains("changed"));
     }
     fn configured(workspace: &str) -> AiIndexState {
         AiIndexState(Arc::new(Mutex::new(Control {

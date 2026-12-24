@@ -95,24 +95,25 @@ impl Scan<'_> {
             .join(",");
         let mut statement = db
             .prepare(&format!(
-                "SELECT {size},{fields} FROM ocr_index ORDER BY root,path LIMIT 1001"
+                "SELECT {size},{fields} FROM ocr_index ORDER BY root,path"
             ))
             .map_err(|_| "Text-recognition cache schema is unsupported")?;
         let mut rows = statement
             .query([MAX_OCR_ROW])
             .map_err(|_| "Text-recognition cache snapshot is unavailable")?;
-        let mut seen = HashSet::new();
+        let mut previous = None;
         while let Some(row) = rows
             .next()
             .map_err(|_| "Text-recognition cache row is unavailable")?
         {
-            self.entry()?;
             let size: usize = row
                 .get(0)
                 .map_err(|_| "Invalid text-recognition row size")?;
-            if size > MAX_OCR_ROW || size > self.remaining {
-                return Err("Text-recognition cache exceeds the review byte budget".into());
-            }
+            self.library_row(
+                size,
+                MAX_OCR_ROW,
+                "Text-recognition cache exceeds the review byte budget",
+            )?;
             let root: String = row.get(1).map_err(|_| "Invalid text-recognition root")?;
             let path: String = row.get(2).map_err(|_| "Invalid text-recognition path")?;
             let modified: i64 = row
@@ -128,16 +129,16 @@ impl Scan<'_> {
             let regions: String = row.get(7).map_err(|_| "Invalid text-recognition regions")?;
             label(&detector, 1024)?;
             label(&recognizer, 1024)?;
-            if modified < 0 || !seen.insert((root.clone(), path.clone())) {
+            if modified < 0 || repeated(&mut previous, (root.clone(), path.clone())) {
                 return Err("Text-recognition metadata is invalid or duplicated".into());
             }
             validate_ocr_payload(&text, &regions)?;
-            self.record(
+            self.stream(
                 &serde_json::to_vec(&(&root, &path, modified, &detector, &recognizer))
                     .map_err(|e| e.to_string())?,
             )?;
-            self.record(text.as_bytes())?;
-            self.record(regions.as_bytes())?;
+            self.stream(text.as_bytes())?;
+            self.stream(regions.as_bytes())?;
             self.search_cache_candidate(
                 &root,
                 &path,
@@ -461,7 +462,7 @@ mod tests {
         }
     }
     #[test]
-    fn ocr_rows_and_payloads_share_record_byte_and_candidate_budgets() {
+    fn ocr_rows_for_other_files_stream_but_candidates_share_one_limit() {
         let settings = settings();
         let db = cache();
         insert(&db, &selection()[0].path);
@@ -472,9 +473,7 @@ mod tests {
             )
             .unwrap();
         }
-        assert!(review(&settings, Some(&db))
-            .unwrap_err()
-            .contains("1000 saved records"));
+        assert!(review(&settings, Some(&db)).is_ok());
         let db = cache();
         let raw = format!("{}[]", " ".repeat(MAX_OCR_REGIONS - 2));
         for i in 0..70 {
@@ -484,7 +483,7 @@ mod tests {
             )
             .unwrap();
         }
-        assert!(review(&settings, Some(&db)).unwrap_err().contains("budget"));
+        assert!(review(&settings, Some(&db)).is_ok());
         let image = Connection::open_in_memory().unwrap();
         crate::video_semantic::initialize(&image).unwrap();
         for i in 0..256 {

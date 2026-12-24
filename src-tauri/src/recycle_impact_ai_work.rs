@@ -43,17 +43,18 @@ impl Scan<'_> {
         } else {
             "NULL".into()
         };
-        let mut statement=db.prepare(&format!("SELECT {size},{fields},{version} FROM jobs ORDER BY workspace,root,path,service LIMIT 1001")).map_err(|_|"AI job schema is unsupported")?;
+        let mut statement = db
+            .prepare(&format!(
+                "SELECT {size},{fields},{version} FROM jobs ORDER BY workspace,root,path,service"
+            ))
+            .map_err(|_| "AI job schema is unsupported")?;
         let mut rows = statement
             .query([MAX_AI_ROW])
             .map_err(|_| "AI job snapshot is unavailable")?;
-        let mut seen = HashSet::new();
+        let mut previous = None;
         while let Some(row) = rows.next().map_err(|_| "AI job row is unavailable")? {
-            self.entry()?;
             let size: usize = row.get(0).map_err(|_| "Invalid AI job size")?;
-            if size > MAX_AI_ROW || size > self.remaining {
-                return Err("AI jobs exceed the review byte budget".into());
-            }
+            self.library_row(size, MAX_AI_ROW, "AI jobs exceed the review byte budget")?;
             let workspace: String = row.get(1).map_err(|_| "Invalid AI job owner")?;
             let root: String = row.get(2).map_err(|_| "Invalid AI job root")?;
             let path: String = row.get(3).map_err(|_| "Invalid AI job path")?;
@@ -90,12 +91,15 @@ impl Scan<'_> {
                 || bytes < 0
                 || attempted.is_some_and(|at| at < 0)
                 || error.as_ref().is_some_and(|e| e.len() > 4096)
-                || !seen.insert((
-                    workspace.clone(),
-                    root.clone(),
-                    path.clone(),
-                    service.clone(),
-                ))
+                || repeated(
+                    &mut previous,
+                    (
+                        workspace.clone(),
+                        root.clone(),
+                        path.clone(),
+                        service.clone(),
+                    ),
+                )
             {
                 return Err(
                     "AI job metadata is invalid, duplicated or outside its saved folder".into(),
@@ -106,7 +110,7 @@ impl Scan<'_> {
             } else {
                 self.note("Some saved AI jobs lack a source version; source-content relationships are not verified");
             }
-            self.record(
+            self.stream(
                 &serde_json::to_vec(&(
                     &workspace, &root, &path, modified, bytes, &service, &model, &status, &error,
                     attempted, &version,
@@ -380,7 +384,7 @@ mod tests {
         assert!(review(&settings, Some(&db)).is_err());
     }
     #[test]
-    fn job_row_record_candidate_and_byte_budgets_are_shared() {
+    fn jobs_for_other_files_do_not_use_up_the_review_limits() {
         let settings = settings();
         let db = work(true);
         job(&db, "one", &selection()[0].path, "semantic", "pending");
@@ -399,7 +403,18 @@ mod tests {
                 "pending",
             );
         }
-        assert!(review(&settings, Some(&db)).unwrap_err().contains("1000"));
+        let (impact, stamp) = review(&settings, Some(&db)).unwrap();
+        assert!(impact.items[0]
+            .references
+            .iter()
+            .all(|r| r.kind != "ai_job"));
+        // Rows past the old limit are still fingerprinted and validated.
+        db.execute("UPDATE jobs SET status='failed' WHERE workspace='w999'", [])
+            .unwrap();
+        assert_ne!(stamp, review(&settings, Some(&db)).unwrap().1);
+        db.execute("UPDATE jobs SET status='later' WHERE workspace='w999'", [])
+            .unwrap();
+        assert!(review(&settings, Some(&db)).is_err());
         let db = work(true);
         for id in 0..257 {
             job(
@@ -426,7 +441,8 @@ mod tests {
             params!["\\".repeat(4000), "m".repeat(1000)],
         )
         .unwrap();
-        assert!(review(&settings, Some(&db)).unwrap_err().contains("budget"));
+        // More than 8 MiB of unrelated diagnostics is read without being kept.
+        assert!(review(&settings, Some(&db)).is_ok());
     }
     #[test]
     fn private_diagnostics_are_fingerprinted_without_being_returned() {
@@ -517,5 +533,37 @@ mod tests {
         );
         assert_eq!(db.total_changes(), before);
         assert_eq!(stamp, review(&settings, Some(&db)).unwrap().1);
+    }
+    /// Prints the time of one complete scan. Everything stays in memory.
+    #[test]
+    #[ignore = "explicit large-library timing: 1,000,000 jobs and 100,000 embeddings in memory"]
+    fn large_library_scan_timing() {
+        let settings = settings();
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(r"CREATE TABLE jobs(workspace TEXT,root TEXT,path TEXT,modified INTEGER,bytes INTEGER,service TEXT,model TEXT,status TEXT NOT NULL DEFAULT 'pending',error TEXT,attempted INTEGER,source_version TEXT,PRIMARY KEY(workspace,root,path,service));
+            WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<249999), s(v) AS (VALUES('semantic'),('ocr'),('people'),('video'))
+            INSERT INTO jobs SELECT 'one','C:\Media',printf('C:\Media\%04d\photo-%06d.jpg',i/500,i),10,1000,v,'model','indexed',NULL,20,'source-v1:1000:10:0:'||printf('%064d',i) FROM n,s;").unwrap();
+        let cache = Connection::open_in_memory().unwrap();
+        cache.execute_batch(r"CREATE TABLE semantic_embeddings(root TEXT,path TEXT,modified_unix INTEGER,model_sha256 TEXT,dimensions INTEGER,vector BLOB,PRIMARY KEY(root,path));
+            WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<99999)
+            INSERT INTO semantic_embeddings SELECT 'C:\Media',printf('C:\Media\photo-%06d.jpg',i),10,'model',512,zeroblob(2048) FROM n;").unwrap();
+        let started = std::time::Instant::now();
+        let (impact, _) = scan_with_stores(
+            &settings,
+            Stores {
+                ai_work: Some(&db),
+                image_cache: Some(&cache),
+                ..Stores::default()
+            },
+            &selection(),
+            &[None],
+            &|| Ok(()),
+        )
+        .unwrap();
+        println!("1,100,000 saved rows scanned in {:?}", started.elapsed());
+        assert!(impact.items[0]
+            .references
+            .iter()
+            .all(|r| r.kind != "ai_job"));
     }
 }

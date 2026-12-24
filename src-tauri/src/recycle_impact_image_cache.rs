@@ -86,22 +86,23 @@ impl Scan<'_> {
             .join(",");
         let mut statement = db
             .prepare(&format!(
-                "SELECT {size},{fields} FROM semantic_embeddings ORDER BY root,path LIMIT 1001"
+                "SELECT {size},{fields} FROM semantic_embeddings ORDER BY root,path"
             ))
             .map_err(|_| "Image embedding schema is unsupported")?;
         let mut rows = statement
             .query([MAX_CACHE_ROW])
             .map_err(|_| "Image embedding snapshot is unavailable")?;
-        let mut seen = HashSet::new();
+        let mut previous = None;
         while let Some(row) = rows
             .next()
             .map_err(|_| "Image embedding row is unavailable")?
         {
-            self.entry()?;
             let size: usize = row.get(0).map_err(|_| "Invalid image embedding size")?;
-            if size > MAX_CACHE_ROW || size > self.remaining {
-                return Err("Image embeddings exceed the review byte budget".into());
-            }
+            self.library_row(
+                size,
+                MAX_CACHE_ROW,
+                "Image embeddings exceed the review byte budget",
+            )?;
             let root: String = row.get(1).map_err(|_| "Invalid image embedding root")?;
             let path: String = row.get(2).map_err(|_| "Invalid image embedding path")?;
             let modified: i64 = row
@@ -116,17 +117,17 @@ impl Scan<'_> {
             if modified < 0
                 || dimensions != 512
                 || vector.len() != 2048
-                || !seen.insert((root.clone(), path.clone()))
+                || repeated(&mut previous, (root.clone(), path.clone()))
             {
                 return Err(
                     "Image embedding metadata is invalid, duplicated or unsupported".into(),
                 );
             }
-            self.record(
+            self.stream(
                 &serde_json::to_vec(&(&root, &path, modified, &model, dimensions))
                     .map_err(|e| e.to_string())?,
             )?;
-            self.record(&vector)?;
+            self.stream(&vector)?;
             self.search_cache_candidate(
                 &root,
                 &path,
@@ -149,22 +150,23 @@ impl Scan<'_> {
         }
         let size =
             "length(CAST(root AS BLOB))+length(CAST(path AS BLOB))+length(CAST(version AS BLOB))";
-        let mut statement = db.prepare(&format!("SELECT {size},CASE WHEN {size}<=?1 THEN root END,CASE WHEN {size}<=?1 THEN path END,CASE WHEN {size}<=?1 THEN version END FROM {table} ORDER BY root,path LIMIT 1001")).map_err(|_| "AI cache source-version schema is unsupported")?;
+        let mut statement = db.prepare(&format!("SELECT {size},CASE WHEN {size}<=?1 THEN root END,CASE WHEN {size}<=?1 THEN path END,CASE WHEN {size}<=?1 THEN version END FROM {table} ORDER BY root,path")).map_err(|_| "AI cache source-version schema is unsupported")?;
         let mut rows = statement
             .query([MAX_CACHE_ROW])
             .map_err(|_| "AI cache source-version snapshot is unavailable")?;
-        let mut seen = HashSet::new();
+        let mut previous = None;
         while let Some(row) = rows
             .next()
             .map_err(|_| "AI cache source-version row is unavailable")?
         {
-            self.entry()?;
             let size: usize = row
                 .get(0)
                 .map_err(|_| "Invalid AI cache source-version size")?;
-            if size > MAX_CACHE_ROW || size > self.remaining {
-                return Err("AI cache source versions exceed the review byte budget".into());
-            }
+            self.library_row(
+                size,
+                MAX_CACHE_ROW,
+                "AI cache source versions exceed the review byte budget",
+            )?;
             let root: String = row
                 .get(1)
                 .map_err(|_| "Invalid AI cache source-version root")?;
@@ -173,10 +175,10 @@ impl Scan<'_> {
                 .map_err(|_| "Invalid AI cache source-version path")?;
             let version: String = row.get(3).map_err(|_| "Invalid AI cache source version")?;
             label(&version, 256)?;
-            if !seen.insert((root.clone(), path.clone())) {
+            if repeated(&mut previous, (root.clone(), path.clone())) {
                 return Err("Duplicate AI cache source-version binding".into());
             }
-            self.record(
+            self.stream(
                 &serde_json::to_vec(&(&root, &path, &version)).map_err(|e| e.to_string())?,
             )?;
             self.search_cache_candidate(&root, &path, candidate_table, None, name)?;
@@ -396,21 +398,29 @@ mod tests {
         }
     }
     #[test]
-    fn shared_record_reference_and_byte_budgets_apply_to_cache_rows() {
+    fn cache_rows_for_other_files_stream_within_their_own_limits() {
         let settings = settings();
         let db = cache();
         for i in 0..1001 {
             embedding(&db, ROOT, &format!("{ROOT}/other-{i}.jpg"));
         }
+        assert!(review(&settings, Some(&db)).is_ok());
+        db.execute(
+            "INSERT INTO semantic_embeddings SELECT * FROM semantic_embeddings WHERE path LIKE '%other-999.jpg'",
+            [],
+        )
+        .unwrap();
         assert!(review(&settings, Some(&db))
             .unwrap_err()
-            .contains("1000 saved records"));
+            .contains("duplicated"));
         let db = cache();
         embedding(&db, ROOT, &selection()[0].path);
         let mut scan = Scan {
-            remaining: 100,
+            remaining: MAX_BYTES,
             references: 0,
             documents: 0,
+            library_rows: 0,
+            library_bytes: MAX_LIBRARY_BYTES,
             roots: 0,
             paths: 0,
             workspaces: 0,
@@ -434,7 +444,7 @@ mod tests {
             .image_cache_references(&db)
             .unwrap_err()
             .contains("budget"));
-        scan.remaining = MAX_BYTES;
+        scan.library_bytes = 0;
         scan.references = MAX_REFERENCES;
         assert!(scan
             .image_cache_references(&db)
@@ -442,10 +452,12 @@ mod tests {
             .contains("256 candidates"));
         scan.references = 0;
         scan.documents = MAX_DOCUMENTS;
+        assert!(scan.image_cache_references(&db).is_ok());
+        scan.library_rows = MAX_LIBRARY_ROWS;
         assert!(scan
             .image_cache_references(&db)
             .unwrap_err()
-            .contains("1000 saved records"));
+            .contains("row review limit"));
     }
     #[test]
     fn cancellation_is_checked_while_scanning_cache_rows_and_candidates() {

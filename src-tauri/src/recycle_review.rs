@@ -13,7 +13,8 @@ mod companions;
 mod stores;
 
 const MAX_SELECTION: usize = 20;
-const HASH_BUDGET: u64 = 256 * 1024 * 1024;
+/// Originals are read once, in cancellable steps. Large enough for a selection of long videos.
+const HASH_BUDGET: u64 = 64 * 1024 * 1024 * 1024;
 const MAX_COMPANIONS: usize = 100;
 
 #[derive(Clone, Deserialize)]
@@ -244,8 +245,10 @@ fn inspect_observed_checked(
         item.notes
             .push("Original size changed; Sync before reviewing cleanup".into());
     } else if bytes > *budget {
-        item.notes
-            .push("Content verification deferred: this review has a 256 MiB read budget".into());
+        item.notes.push(
+            "Content verification deferred: this review reads at most 64 GiB; select fewer files"
+                .into(),
+        );
     } else {
         let allowance = *budget;
         *budget -= bytes;
@@ -1001,7 +1004,7 @@ fn review_observed_checked(
             "Selected Windows parent paths have bounded metadata observations; names and contents are not locked and may change after a check",
             "Parent observation limits are 20 selected paths, 64 parent directories per path and 128 retained directory handles including selected roots",
             "Windows Recycle Bin execution and undo are not enabled",
-            "Preview/export worker idleness is checked at native review endpoints; later work and other processes are not locked",
+            "Previews, exports, vault imports and AI indexing must be idle when a review starts and ends; later work and other processes are not locked",
         ],
     }};
     observed.report.block(blockers);
@@ -1091,6 +1094,7 @@ fn review_stores(
 pub async fn review_library_recycle(
     jobs: tauri::State<'_, crate::recycle_review_jobs::ReviewJobs>,
     previews: tauri::State<'_, crate::video_preview::PreviewJobs>,
+    indexing: tauri::State<'_, crate::ai_index::AiIndexState>,
     job_id: String,
     workspace_id: String,
     selection: Vec<Selection>,
@@ -1099,14 +1103,17 @@ pub async fn review_library_recycle(
     // until the blocking closure exits, including across slow OS reads.
     let lease = jobs.claim(&job_id)?;
     let render_work = previews.render_work.clone();
+    let indexing = indexing.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         lease.check()?;
         let render_stamp = render_work.idle_stamp()?;
+        let indexing_stamp = indexing.idle_stamp()?;
         let directory = dirs::data_local_dir()
             .ok_or("Local data directory unavailable")?
             .join("Open-Photo");
         let report = review_stores(&directory, &workspace_id, &selection, &|| lease.check())?;
         render_work.recheck(render_stamp)?;
+        indexing.recheck_idle(&indexing_stamp)?;
         lease.check()?;
         Ok(report)
     })

@@ -493,11 +493,14 @@ pub async fn preview_edited_photo(
 #[tauri::command]
 pub async fn export_edited_copy(
     jobs: tauri::State<'_, crate::media_jobs::ImageJobs>,
+    previews: tauri::State<'_, crate::video_preview::PreviewJobs>,
     root: String,
     path: String,
     destination: String,
     options: EditOptions,
 ) -> Result<EditedExportResult, String> {
+    // Cleanup review waits for exports, including one still queued here.
+    let work = previews.render_work.begin()?;
     let permit = jobs
         .gate
         .clone()
@@ -505,6 +508,7 @@ pub async fn export_edited_copy(
         .await
         .map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         let _permit = permit;
         let _media = crate::ai_work_gate::media_priority();
         export_edited_copy_blocking(root, path, destination, options)

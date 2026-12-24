@@ -1000,6 +1000,12 @@ pub async fn vault_command(
                     }
                     Action::List { token } => reply.items = Some(state.list(&token)?),
                     Action::Import { token, path } => {
+                        // Cleanup review waits while an original is being read.
+                        use tauri::Manager;
+                        let _work = app
+                            .state::<crate::video_preview::PreviewJobs>()
+                            .render_work
+                            .begin()?;
                         reply.items = Some(state.import(&token, Path::new(&path))?)
                     }
                     Action::Cancel { token } => {

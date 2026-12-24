@@ -73,23 +73,24 @@ impl Scan<'_> {
             })
             .collect::<Vec<_>>()
             .join(",");
-        let sql = format!("SELECT {size},{bounded},{extras} FROM xmp_stage_creations ORDER BY workspace,operation,name LIMIT 1001");
+        let sql = format!("SELECT {size},{bounded},{extras} FROM xmp_stage_creations ORDER BY workspace,operation,name");
         let mut statement = db
             .prepare(&sql)
             .map_err(|_| "XMP creation-record schema is unsupported")?;
         let mut rows = statement
             .query([MAX_STAGE_ROW])
             .map_err(|_| "XMP creation-record snapshot is unavailable")?;
-        let mut seen = HashSet::new();
+        let mut previous = None;
         while let Some(row) = rows
             .next()
             .map_err(|_| "XMP creation-record row is unavailable")?
         {
-            self.entry()?;
             let size: usize = row.get(0).map_err(|_| "Invalid XMP creation-record size")?;
-            if size > MAX_STAGE_ROW || size > self.remaining {
-                return Err("XMP creation records exceed the review byte budget".into());
-            }
+            self.library_row(
+                size,
+                MAX_STAGE_ROW,
+                "XMP creation records exceed the review byte budget",
+            )?;
             let workspace: String = row.get(1).map_err(|_| "Invalid XMP creation workspace")?;
             let operation: i64 = row.get(2).map_err(|_| "Invalid XMP creation operation")?;
             let name: String = row.get(3).map_err(|_| "Invalid XMP creation name")?;
@@ -118,7 +119,7 @@ impl Scan<'_> {
                 || !digest(&intent)
                 || bytes < 0
                 || bytes as u64 > crate::MAX_XMP_SIDECAR_BYTES
-                || !seen.insert((workspace.clone(), operation, name.clone()))
+                || repeated(&mut previous, (workspace.clone(), operation, name.clone()))
             {
                 return Err("XMP creation record is malformed, duplicated or unsupported".into());
             }
@@ -135,7 +136,7 @@ impl Scan<'_> {
             if history.is_none() {
                 self.note("Some creation records predate saved intent fields; their historical intent consistency cannot be checked");
             }
-            self.record(
+            self.stream(
                 &serde_json::to_vec(&(
                     &workspace, operation, &name, version, &creator, &parent, &candidate, bytes,
                     &intent, &history,
@@ -410,14 +411,12 @@ mod tests {
         assert_eq!(before, db.total_changes());
     }
     #[test]
-    fn shared_record_and_candidate_budgets_include_creation_attempts() {
+    fn creation_attempts_share_the_candidate_limit_but_not_the_record_limit() {
         let db = fixture();
         for id in 1..=1001 {
             creation(&db, "removed", id, 1);
         }
-        assert!(scan(&db, None, &selection(), &|| Ok(()))
-            .unwrap_err()
-            .contains("1000"));
+        assert!(scan(&db, None, &selection(), &|| Ok(())).is_ok());
         let db = fixture();
         operation(&db, 7, "one", &selection()[0].path, "applied");
         for stamp in 1..=256 {
@@ -437,9 +436,7 @@ mod tests {
             );
         }
         creation(&db, "removed", 1, 1);
-        assert!(scan(&db, None, &selection(), &|| Ok(()))
-            .unwrap_err()
-            .contains("1000"));
+        assert!(scan(&db, None, &selection(), &|| Ok(())).is_ok());
     }
     #[test]
     fn cancellation_during_metadata_scan_preserves_records_and_later_results() {
@@ -471,7 +468,7 @@ mod tests {
         assert_eq!(changes, db.total_changes());
     }
     #[test]
-    fn creation_rows_share_the_byte_budget_with_saved_snapshot_contents() {
+    fn long_histories_of_other_files_are_fingerprinted_without_a_shared_byte_limit() {
         let db = fixture();
         let candidate = "x".repeat(MAX_ROW - 2048);
         for id in 1..=4 {
@@ -491,17 +488,12 @@ mod tests {
             ],
         )
         .unwrap();
-        // The snapshot contents alone fit; valid creation metadata pushes the
-        // combined inventory over the shared limit rather than a row limit.
-        stamp(&db);
+        // Together these exceed 8 MiB, which used to stop the review.
+        let before = stamp(&db);
         for id in 1..=50 {
             creation(&db, "removed", id, 1);
         }
-        let error = scan(&db, None, &selection(), &|| Ok(())).unwrap_err();
-        assert!(
-            error.contains("byte budget") || error.contains("8 MiB"),
-            "{error}"
-        );
+        assert_ne!(before, stamp(&db));
     }
     #[test]
     fn version_two_fields_and_schema_presence_participate_in_freshness() {

@@ -43,7 +43,7 @@ impl Work {
             .map_err(|_| "Render worker observation is unavailable")?;
         if state.invalid || state.active != 0 {
             return Err(
-                "Preview/export work is pending; wait for workers to exit before cleanup review"
+                "A preview, export or vault import is running. Wait for it to finish, then review cleanup again."
                     .into(),
             );
         }

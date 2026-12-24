@@ -37,6 +37,8 @@ fn bounded_scan<'a>(
     Scan {
         remaining,
         documents,
+        library_rows: 0,
+        library_bytes: 0,
         references: 0,
         roots: 0,
         paths: 0,
