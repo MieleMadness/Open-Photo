@@ -36,8 +36,8 @@ impl Fixture {
             .args(["--exact", "family_tree::store_tests::separate_app_instance"])
             .env("OPENPHOTO_FAMILY_STORE_FIXTURE", &self.0)
             .env("OPENPHOTO_FAMILY_STORE_STEP", step)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap()
     }
@@ -130,6 +130,31 @@ fn requests_reach_only_the_workspace_they_were_issued_for() {
     switch(&settings, "two");
     assert!(two.read(|_| Ok(())).is_err());
     assert!(two.add_dataset("Wrong owner").is_err());
+}
+
+#[test]
+fn a_reader_releases_the_tree_before_waiting_for_a_writer_to_publish() {
+    let fixture = Fixture::new();
+    let (settings, root) = (fixture.settings(), fixture.root());
+    let store = Store::new(&root, &settings, "one");
+    store.create().unwrap();
+    let mut writer = None;
+    let answer = store.read(|_| {
+        // Reproduce a second app about to commit while the reader has a snapshot.
+        let tree = Connection::open(store.path())?;
+        tree.busy_timeout(Duration::from_secs(2))?;
+        tree.execute_batch("BEGIN IMMEDIATE; INSERT INTO datasets(name) VALUES('Other app')")?;
+        let other = fixture.settings();
+        other.execute_batch("BEGIN IMMEDIATE")?;
+        writer = Some(std::thread::spawn(move || {
+            tree.execute_batch("COMMIT")?;
+            other.execute_batch("ROLLBACK")
+        }));
+        Ok(())
+    });
+    writer.unwrap().join().unwrap().unwrap();
+    assert!(answer.unwrap().is_some());
+    assert_eq!(names(&store, "datasets"), ["Other app"]);
 }
 
 #[test]
@@ -341,9 +366,10 @@ fn an_interrupted_write_rolls_back_when_the_tree_is_next_opened() {
 #[test]
 fn two_app_instances_create_one_tree_and_keep_every_record() {
     let fixture = Fixture::new();
-    let mut instances = [fixture.spawn("left"), fixture.spawn("right")];
-    for instance in &mut instances {
-        assert!(instance.wait().unwrap().success());
+    let instances = [fixture.spawn("left"), fixture.spawn("right")];
+    let outputs = instances.map(|child| child.wait_with_output().unwrap());
+    for output in outputs {
+        assert!(output.status.success(), "{output:?}");
     }
     let (settings, root) = (fixture.settings(), fixture.root());
     let store = Store::new(&root, &settings, "one");

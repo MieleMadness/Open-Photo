@@ -190,9 +190,12 @@ impl<'a> Store<'a> {
         let tx = db.transaction()?;
         check_store(&tx, &scope)?;
         let value = query(&tx)?;
-        // Withhold the answer if the workspace changed while it was prepared.
+        // A writer may hold the settings lock while waiting for tree readers
+        // to leave. Release our read-only snapshot before acquiring that lock.
+        // The answer still passes the workspace check before delivery.
+        tx.commit()?;
         scope
-            .publish(tx, value)
+            .publish_checked(|| Ok(value))
             .map(|value| Some(self.deliver(value)))
     }
 
