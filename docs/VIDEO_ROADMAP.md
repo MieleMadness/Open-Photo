@@ -1,3 +1,7 @@
+> **Status correction (December 24, 2026):** The dated entries below are history. Crossfade proposals are now saved in the workspace and have an editor, and preview and export can render them in debug builds and in builds with the `phase-j-preview` feature. Ordinary release builds keep rendering off. Imported audio tracks also have a waveform view. Installed-Windows and real-footage acceptance remain open.
+
+---
+
 ## November 6, 2026 — Phase J gated real preview-input decoding
 
 Local source **0.56.85** runs the bundled decoder on verified/pinned sources,

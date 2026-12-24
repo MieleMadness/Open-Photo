@@ -175,10 +175,17 @@ impl Guard {
                         | if for_apply { 0x10000 } else { 0 },
                 )
                 .share_mode(FILE_SHARE_READ | if directory { FILE_SHARE_WRITE } else { 0 })
+                // The for_apply handle is the one renamed. Microsoft documents
+                // that write-through makes NTFS flush a resulting rename.
                 .custom_flags(
                     FILE_FLAG_OPEN_REPARSE_POINT
                         | if directory {
                             FILE_FLAG_BACKUP_SEMANTICS
+                        } else {
+                            0
+                        }
+                        | if for_apply {
+                            FILE_FLAG_WRITE_THROUGH
                         } else {
                             0
                         },
@@ -615,6 +622,11 @@ fn snapshot(guard: &mut Guard) -> Result<Snapshot, String> {
         staging: None,
     })
 }
+/// A first save (no earlier sidecar, so no recovery original) whose Apply
+/// stopped after its intent was journaled.
+fn interrupted_first_save(row: &Review) -> bool {
+    row.state == "applying" && row.original.is_none() && row.backup_name.is_none()
+}
 fn bound_snapshot(workspace: &str, row: &Review, guard: &mut Guard) -> Result<Snapshot, String> {
     let mut out = snapshot(guard)?;
     let source_hash = guard.source_hash()?;
@@ -651,6 +663,10 @@ fn bound_snapshot(workspace: &str, row: &Review, guard: &mut Guard) -> Result<Sn
     .into();
     out.backup_name = row.backup_name.clone();
     out.candidate_hash = Some(row.candidate_hash.clone());
+    // With no sidecar present, an interrupted first save is an ordinary
+    // unpublished proposal: a new explicit Apply still never overwrites.
+    let reviewable = matches!(row.state.as_str(), "prepared" | "review_required")
+        || (interrupted_first_save(row) && out.current.is_none());
     out.reason = if row.integrity_error.is_some() {
         row.integrity_error.clone()
     } else if row.source_identity.as_deref() != Some(&guard.source_identity)
@@ -658,12 +674,12 @@ fn bound_snapshot(workspace: &str, row: &Review, guard: &mut Guard) -> Result<Sn
     {
         Some("The source photo or folder identity changed, or this older proposal lacks identity bindings. Cancel and create a fresh proposal.".into())
     } else if row.source_hash.as_deref() != Some(&source_hash) {
-        Some(if matches!(row.state.as_str(), "prepared" | "review_required") {
+        Some(if reviewable {
             "The original media contents changed, or this older proposal lacks a source checksum. Cancel and create a fresh proposal."
         } else {
             "The original media contents changed, or this older record lacks a source checksum. Restoration is blocked; preserve the saved versions for manual inspection."
         }.into())
-    } else if !matches!(row.state.as_str(), "prepared" | "review_required") {
+    } else if !reviewable {
         Some("This record is history or an interrupted Apply. Inspect the saved versions; no automatic restore is performed.".into())
     } else if row.original_hash != current_hash || row.identity != guard.identity {
         Some("The sidecar changed after this proposal was created. Keep its current version or cancel and create a fresh proposal.".into())
@@ -675,8 +691,12 @@ fn bound_snapshot(workspace: &str, row: &Review, guard: &mut Guard) -> Result<Sn
         out.reason=Some("Older temporary or backup files require manual review. They have been preserved; applying is blocked.".into());
         out.can_apply = false;
     }
-    out.can_restore = matches!(row.state.as_str(), "applying" | "backed_up" | "restoring")
-        && out.current.is_none()
+    // An acknowledged Apply can lose its final rename to a power failure. The
+    // sidecar may equally have been deleted on purpose, so this is only offered.
+    out.can_restore = matches!(
+        row.state.as_str(),
+        "applying" | "backed_up" | "restoring" | "applied"
+    ) && out.current.is_none()
         && row.integrity_error.is_none()
         && row.source_identity.as_deref() == Some(&guard.source_identity)
         && row.source_hash.as_deref() == Some(&source_hash)
@@ -686,8 +706,25 @@ fn bound_snapshot(workspace: &str, row: &Review, guard: &mut Guard) -> Result<Sn
             .as_ref()
             .is_some_and(|r| r.status == "verified")
         && !legacy_pending(&guard.path)?;
+    if out.can_restore && row.state == "applied" {
+        out.reason = Some("The saved sidecar is missing and the previous version is intact. If you did not remove the sidecar, you can restore the previous version. Nothing is restored automatically.".into());
+    }
     Ok(out)
 }
+/// Completed history may share its file with a newer proposal. Restoring would
+/// then create a second pending operation, so the newer one is decided first.
+fn newer_pending(
+    db: &Connection,
+    workspace: &str,
+    row: &Review,
+    guard: &Guard,
+) -> Result<bool, String> {
+    if row.state != "applied" {
+        return Ok(false);
+    }
+    db.query_row("SELECT EXISTS(SELECT 1 FROM xmp_operations WHERE workspace=?1 AND id<>?2 AND (path=?3 COLLATE NOCASE OR source_identity=?4) AND state IN ('prepared','review_required','applying','backed_up','restoring'))",params![workspace,row.id,row.path,guard.source_identity],|r|r.get(0)).map_err(|e|e.to_string())
+}
+const NEWER_PENDING: &str = "Another XMP change for this file is pending. Decide that change before restoring this earlier version.";
 fn legacy_pending(path: &Path) -> Result<bool, String> {
     let name = path
         .file_name()
@@ -718,6 +755,10 @@ fn review_snapshot_on(db: &mut Connection, workspace: &str, id: i64) -> Result<S
         Ok(mut guard) => {
             bind_root(&tx, workspace, &root, &guard)?;
             let mut observed = bound_snapshot(workspace, &row, &mut guard)?;
+            if observed.can_restore && newer_pending(&tx, workspace, &row, &guard)? {
+                observed.can_restore = false;
+                observed.reason = Some(NEWER_PENDING.into());
+            }
             // Advisory only: not part of approval fingerprints or write checks.
             #[cfg(windows)]
             {
@@ -769,11 +810,11 @@ fn decide(
     if !matches!(decision, "kept_external" | "cancelled") {
         return Err("Invalid recovery decision".into());
     }
-    let (state, old): (String, Option<String>) = db
+    let (state, old, first_save): (String, Option<String>, bool) = db
         .query_row(
-            "SELECT state,decision_hash FROM xmp_operations WHERE workspace=?1 AND id=?2",
+            "SELECT state,decision_hash,original IS NULL AND backup_name IS NULL FROM xmp_operations WHERE workspace=?1 AND id=?2",
             params![workspace, id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .map_err(|e| e.to_string())?;
     if state == decision && old.as_deref() == Some(fingerprint) {
@@ -782,6 +823,7 @@ fn decide(
     if !matches!(state.as_str(), "prepared" | "review_required")
         && !(decision == "kept_external"
             && matches!(state.as_str(), "applying" | "backed_up" | "restoring"))
+        && !(decision == "cancelled" && state == "applying" && first_save)
     {
         return Err("This operation is completed or interrupted. Use saved history; recovery files have not been changed.".into());
     }
@@ -820,6 +862,17 @@ fn review_decide_on(
         if fingerprint != row.candidate_hash {
             return Err("The proposal changed; refresh before cancelling".into());
         }
+        if interrupted_first_save(&row) {
+            // The interruption may have followed publication. Never record a
+            // published sidecar as cancelled; this only looks for the name.
+            let (root, path) = location(&tx, workspace, id)?;
+            authorize(&tx, workspace, &root)?;
+            match fs::symlink_metadata(format!("{path}.xmp")) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Ok(_) => return Err("A sidecar now exists for this file. Review it and keep the current version instead of cancelling.".into()),
+                Err(e) => return Err(format!("Cannot check for a saved sidecar: {e}")),
+            }
+        }
         decide(&tx, workspace, id, decision, fingerprint)?;
     } else {
         let (root, path) = location(&tx, workspace, id)?;
@@ -830,6 +883,9 @@ fn review_decide_on(
         if matches!(row.state.as_str(), "applying" | "backed_up" | "restoring")
             && current.current.is_none()
         {
+            if interrupted_first_save(&row) {
+                return Err("No sidecar exists and there was no earlier version. Apply the proposal again or cancel it.".into());
+            }
             return Err("The sidecar is missing. Inspect the recorded recovery original; no version has been restored automatically.".into());
         }
         if current.fingerprint != fingerprint {
@@ -1671,86 +1727,109 @@ fn apply_on(
     intended.decision_hash = Some(fingerprint.into());
     checkpoint("before_apply_intent_commit", &guard.path)?;
     tx.commit().map_err(|e| e.to_string())?;
-    checkpoint("after_apply_intent_commit", &guard.path)?;
-    let tx = db
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(|e| e.to_string())?;
-    authorize(&tx, workspace, &root)?;
-    bind_root(&tx, workspace, &root, &guard)?;
-    let authoritative = load_review(&tx, workspace, id)?;
-    if authoritative != intended {
-        return Err("Apply intent changed; all versions have been preserved".into());
-    }
-    let stage = stage_records::create(&tx, workspace, &intended, &guard)?;
-    checkpoint("before_stage_binding_commit", &guard.path)?;
-    tx.commit().map_err(|e| e.to_string())?;
-    checkpoint("after_stage_binding_commit", &guard.path)?;
-    let tx = db
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(|e| e.to_string())?;
-    authorize(&tx, workspace, &root)?;
-    bind_root(&tx, workspace, &root, &guard)?;
-    if load_review(&tx, workspace, id)? != intended {
-        return Err("Apply intent changed; all versions have been preserved".into());
-    }
-    stage_records::verify(&tx, workspace, &intended, &stage)?;
-    if legacy_pending(&guard.path)? {
-        return Err(
-            "Legacy recovery files need manual review; all versions have been preserved".into(),
-        );
-    }
-    let mut moved = false;
-    let result = (|| -> Result<(), String> {
-        if let Some(name) = &backup_name {
-            checkpoint("before_original_move", &guard.path)?;
-            let original = guard
-                .sidecar
-                .as_ref()
-                .ok_or("The reviewed sidecar is missing")?;
-            rename_owned_no_replace(
-                original,
-                &guard.path.with_file_name(name),
-                guard._directories.last().ok_or("Missing pinned parent")?,
-            )?;
-            moved = true;
-            checkpoint("after_original_move", &guard.path)?;
+    // The intent is durable from here on. Any handled refusal that leaves the
+    // files as reviewed must also return the record to a reviewable state.
+    let mut reviewable = true;
+    let outcome = (|| -> Result<(), String> {
+        checkpoint("after_apply_intent_commit", &guard.path)?;
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        authorize(&tx, workspace, &root)?;
+        bind_root(&tx, workspace, &root, &guard)?;
+        let authoritative = load_review(&tx, workspace, id)?;
+        if authoritative != intended {
+            return Err("Apply intent changed; all versions have been preserved".into());
         }
-        publish_new(&guard, &row.candidate, id, stage, |point| {
-            checkpoint(point, &guard.path)
-        })?;
-        checkpoint("after_apply_publish", &guard.path)?;
-        tx.execute(
-            "UPDATE xmp_operations SET state='applied' WHERE workspace=?1 AND id=?2",
-            params![workspace, id],
-        )
-        .map_err(|e| e.to_string())?;
-        checkpoint("before_apply_acknowledgement", &guard.path)?;
-        Ok(())
-    })();
-    if let Err(error) = result {
-        // Restore only via the retained ORIGINAL handle and no-overwrite rename.
-        // A competing destination always wins. Never restore by copying to or
-        // replacing a pathname. On abrupt process exit this code does not run.
-        let restore = if moved {
-            guard.sidecar.as_ref().map(|original| {
+        let stage = stage_records::create(&tx, workspace, &intended, &guard)?;
+        checkpoint("before_stage_binding_commit", &guard.path)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        checkpoint("after_stage_binding_commit", &guard.path)?;
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        authorize(&tx, workspace, &root)?;
+        bind_root(&tx, workspace, &root, &guard)?;
+        if load_review(&tx, workspace, id)? != intended {
+            return Err("Apply intent changed; all versions have been preserved".into());
+        }
+        stage_records::verify(&tx, workspace, &intended, &stage)?;
+        if legacy_pending(&guard.path)? {
+            return Err(
+                "Legacy recovery files need manual review; all versions have been preserved".into(),
+            );
+        }
+        let mut moved = false;
+        let mut published = false;
+        let result = (|| -> Result<(), String> {
+            if let Some(name) = &backup_name {
+                checkpoint("before_original_move", &guard.path)?;
+                let original = guard
+                    .sidecar
+                    .as_ref()
+                    .ok_or("The reviewed sidecar is missing")?;
                 rename_owned_no_replace(
                     original,
-                    &guard.path,
-                    guard._directories.last().expect("guard always owns parent"),
-                )
-            })
-        } else {
-            None
-        };
-        drop(tx);
-        if row.original.is_some() && (!moved || matches!(restore, Some(Ok(())))) {
-            // A handled refusal with the original intact/restored can be
-            // reviewed again. Do not reset ambiguous or externally won saves.
-            db.execute("UPDATE xmp_operations SET state='review_required',backup_name=NULL,decision_hash=NULL WHERE workspace=?1 AND id=?2 AND state='applying'",params![workspace,id]).map_err(|e|format!("Original preserved, but review state could not be updated: {e}"))?;
+                    &guard.path.with_file_name(name),
+                    guard._directories.last().ok_or("Missing pinned parent")?,
+                )?;
+                moved = true;
+                checkpoint("after_original_move", &guard.path)?;
+            }
+            publish_new(&guard, &row.candidate, id, stage, |point| {
+                checkpoint(point, &guard.path)
+            })?;
+            published = true;
+            checkpoint("after_apply_publish", &guard.path)?;
+            tx.execute(
+                "UPDATE xmp_operations SET state='applied' WHERE workspace=?1 AND id=?2",
+                params![workspace, id],
+            )
+            .map_err(|e| e.to_string())?;
+            checkpoint("before_apply_acknowledgement", &guard.path)?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            // Restore only via the retained ORIGINAL handle and no-overwrite rename.
+            // A competing destination always wins. Never restore by copying to or
+            // replacing a pathname. On abrupt process exit this code does not run.
+            let restore = if moved {
+                guard.sidecar.as_ref().map(|original| {
+                    rename_owned_no_replace(
+                        original,
+                        &guard.path,
+                        guard._directories.last().expect("guard always owns parent"),
+                    )
+                })
+            } else {
+                None
+            };
+            drop(tx);
+            // Do not reset ambiguous or externally won replacements. A first
+            // save has nothing to restore: until its own publication succeeds,
+            // review again; a competing sidecar then blocks Apply and is kept.
+            reviewable = if row.original.is_some() {
+                !moved || matches!(restore, Some(Ok(())))
+            } else {
+                !published
+            };
+            return Err(format!("Apply was not acknowledged: {error}. Original/candidate remain in the journal; recovery original: {}. {}",backup_name.as_deref().unwrap_or("not needed"),match restore{Some(Ok(()))=>"The original was restored without overwriting any file.",Some(Err(_))=>"A current destination or filesystem refusal prevented restore; the saved original was retained.",None=>"No original was moved."}));
         }
-        return Err(format!("Apply was not acknowledged: {error}. Original/candidate remain in the journal; recovery original: {}. {}",backup_name.as_deref().unwrap_or("not needed"),match restore{Some(Ok(()))=>"The original was restored without overwriting any file.",Some(Err(_))=>"A current destination or filesystem refusal prevented restore; the saved original was retained.",None=>"No original was moved."}));
+        reviewable = false;
+        tx.commit().map_err(|e|format!("Sidecar publication completed but acknowledgement failed; retain and inspect recovery records: {e}"))
+    })();
+    if let Err(error) = outcome {
+        if reviewable {
+            // Match this attempt's own intent, never a later decision or attempt.
+            let state = if row.original.is_some() {
+                "review_required"
+            } else {
+                "prepared"
+            };
+            db.execute("UPDATE xmp_operations SET state=?1,backup_name=NULL,decision_hash=NULL WHERE workspace=?2 AND id=?3 AND state='applying' AND decision_hash IS ?4 AND backup_name IS ?5",params![state,workspace,id,fingerprint,backup_name]).map_err(|e|format!("{error} All versions were preserved, but review state could not be updated: {e}"))?;
+        }
+        return Err(error);
     }
-    tx.commit().map_err(|e|format!("Sidecar publication completed but acknowledgement failed; retain and inspect recovery records: {e}"))?;
     Ok(Applied {
         state: "applied".into(),
         backup_name,
@@ -1890,6 +1969,9 @@ fn restore_on(
         || row.candidate_hash != candidate_hash
     {
         return Err("The recovery versions changed or cannot be verified. Read them again before restoring.".into());
+    }
+    if newer_pending(&tx, workspace, &row, &guard)? {
+        return Err(NEWER_PENDING.into());
     }
     let (info, original) = recovery_original(&row, &guard, true);
     if info.status != "verified"

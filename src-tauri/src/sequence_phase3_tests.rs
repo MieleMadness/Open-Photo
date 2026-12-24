@@ -548,3 +548,236 @@ fn phase3_video_used_only_as_added_audio_still_requires_final_source_verificatio
     fs::write(source, b"changed disposable source").unwrap();
     assert!(snapshot.revalidate(|| false).is_err());
 }
+/// Two 26-frame, 30 fps clips. Six grey cells carry each frame's own number in
+/// binary, and every clip has its own background colour and tone.
+fn phase3_numbered_clips(tones: [f64; 2]) -> (Fixture, Snapshot) {
+    let (fixture, mut snapshot) = fixture();
+    snapshot.project.assets.clear();
+    snapshot.project.clips.clear();
+    snapshot.roots.clear();
+    for (index, tone) in tones.into_iter().enumerate() {
+        let background = if index == 0 {
+            [160u8, 24, 24]
+        } else {
+            [24, 24, 160]
+        };
+        let mut raw = Vec::with_capacity(26 * 96 * 64 * 3);
+        for number in 0..26u32 {
+            for y in 0..64 {
+                for x in 0..96 {
+                    raw.extend(if y < 48 {
+                        background
+                    } else {
+                        [phase3_cell(number, x / 16) as u8; 3]
+                    });
+                }
+            }
+        }
+        let frames = fixture.0.join(format!("numbered-{index}.rgb"));
+        fs::write(&frames, raw).unwrap();
+        let file = fixture.0.join(format!("numbered-{index}.mp4"));
+        let sine = format!("sine=frequency={tone}:sample_rate=48000:duration=0.866666667");
+        let mut args: Vec<OsString> =
+            "-nostdin -v error -f rawvideo -pixel_format rgb24 -video_size 96x64 -framerate 30 -i"
+                .split(' ')
+                .map(Into::into)
+                .collect();
+        args.push(frames.clone().into());
+        args.extend(["-f", "lavfi", "-i", &sine].map(OsString::from));
+        args.extend(
+            "-c:v libopenh264 -b:v 1000000 -pix_fmt yuv420p -c:a aac -b:a 128k -ac 2 -fs 262144"
+                .split(' ')
+                .map(OsString::from),
+        );
+        args.push(file.clone().into());
+        video_engine::run(
+            &video_engine::tool(&engine(), "ffmpeg").unwrap(),
+            &args.iter().map(OsString::as_os_str).collect::<Vec<_>>(),
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        fs::remove_file(frames).unwrap();
+        let info = video_probe::probe(&engine(), &file, || false).unwrap();
+        assert_eq!(info.frame_count, Some(26));
+        let mut p = video_project::new_project(fixture.0.to_str().unwrap(), &file, info).unwrap();
+        // Keep source frames 3 through 22, so trimming is part of the check.
+        let base = p.asset.info.time_base.clone().unwrap();
+        p.clips[0].source_in = VideoTime::from_seconds(3.0 / 30.0, &base).unwrap();
+        p.clips[0].source_out = VideoTime::from_seconds(23.0 / 30.0, &base).unwrap();
+        snapshot
+            .roots
+            .insert(p.asset.id.clone(), fixture.0.to_string_lossy().into_owned());
+        snapshot.project.assets.push(p.asset.into());
+        snapshot.project.clips.extend(p.clips);
+    }
+    (fixture, snapshot)
+}
+/// Grey level of one numbering cell: bit `cell` of the source frame number.
+fn phase3_cell(number: u32, cell: u32) -> f64 {
+    if (number >> cell) & 1 == 1 {
+        224.0
+    } else {
+        32.0
+    }
+}
+/// Amplitude of `tone` over 20 ms; both test tones fit whole cycles into it.
+fn phase3_tone(samples: &[f64], start: usize, tone: f64) -> f64 {
+    let (mut sine, mut cosine) = (0.0, 0.0);
+    for (n, value) in samples[start..start + 960].iter().enumerate() {
+        let angle = std::f64::consts::TAU * tone * n as f64 / 48000.0;
+        sine += value * angle.sin();
+        cosine += value * angle.cos();
+    }
+    2.0 * sine.hypot(cosine) / 960.0
+}
+fn phase3_folder_bytes(folder: &Path) -> u64 {
+    fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().metadata().unwrap().len())
+        .sum()
+}
+#[test]
+fn phase3_saved_crossfade_keeps_frame_numbers_and_linked_tones_in_preview_and_export() {
+    const MAX_BYTES: u64 = 8 * 1024 * 1024;
+    // Twenty frames per clip, eight shared: frames 12..20 of 32.
+    const START: u64 = 12;
+    const OVERLAP: u64 = 8;
+    const TOTAL: u64 = 32;
+    const SAMPLES: usize = TOTAL as usize * 1600;
+    let tones = [500.0, 2000.0];
+    let (fixture, source) = phase3_numbered_clips(tones);
+    assert!(phase3_folder_bytes(&fixture.0) < MAX_BYTES);
+    let snapshot = crate::video_workspace::transitions::saved_render_fixture(
+        &fixture.0,
+        &source.project,
+        &source.roots,
+        vec![crate::video_workspace::transitions::Edge {
+            from_clip_id: source.project.clips[0].id.clone(),
+            to_clip_id: source.project.clips[1].id.clone(),
+            frames: OVERLAP,
+        }],
+    )
+    .unwrap();
+    let seconds = TOTAL as f64 / 30.0;
+    assert!((snapshot.duration().unwrap() - seconds).abs() < 1e-9);
+    let preview = build_preview(&engine(), &snapshot, &fixture.0, || false).unwrap();
+    let exported = fixture.0.join("numbered-export.mp4");
+    let control = std::sync::Arc::new(TestControl {
+        mode: "success",
+        destination: exported.clone(),
+        source: fixture.0.join(&source.project.assets[0].relative_path),
+        cancel: std::sync::atomic::AtomicBool::new(false),
+        publish: std::sync::atomic::AtomicBool::new(false),
+    });
+    let report = crate::video_export::export_sequence_file(
+        crate::video_export::SequenceRequest {
+            engine: &engine(),
+            snapshot: &snapshot,
+            destination: &exported,
+            size: ExportSize::Project,
+            acknowledge_first_audio: false,
+        },
+        control,
+    )
+    .unwrap();
+    assert!((report.duration_seconds - seconds).abs() < 0.03);
+    assert!(phase3_folder_bytes(&fixture.0) < MAX_BYTES);
+    for (route, path) in [
+        ("preview", PathBuf::from(&preview.source)),
+        ("export", exported),
+    ] {
+        let info = video_probe::probe(&engine(), &path, || false).unwrap();
+        assert_eq!(info.frame_count, Some(TOTAL), "{route}");
+        assert_eq!(info.audio.len(), 1, "{route}");
+        assert!((info.duration_seconds - seconds).abs() < 0.03, "{route}");
+        // Both sides of the overlap start, its two middle frames, and its end.
+        for frame in [0, START - 1, START, 15, 16, 19, START + OVERLAP, TOTAL - 1] {
+            let raw = phase3_frame(&path, frame);
+            assert_eq!(raw.len(), 96 * 64 * 3);
+            let weight = if frame < START {
+                0.0
+            } else if frame >= START + OVERLAP {
+                1.0
+            } else {
+                (2 * (frame - START) + 1) as f64 / (2 * OVERLAP) as f64
+            };
+            for cell in 0..6u32 {
+                let mut actual = 0.0;
+                for y in 52..60 {
+                    for x in 4..12 {
+                        actual += f64::from(raw[(y * 96 + cell as usize * 16 + x) * 3 + 1]) / 64.0;
+                    }
+                }
+                let mut expected = 0.0;
+                if weight < 1.0 {
+                    expected += (1.0 - weight) * phase3_cell(frame as u32 + 3, cell);
+                }
+                if weight > 0.0 {
+                    expected += weight * phase3_cell((frame - START) as u32 + 3, cell);
+                }
+                assert!(
+                    (actual - expected).abs() <= 12.0,
+                    "{route} frame {frame}, cell {cell}: {actual} versus {expected}"
+                );
+            }
+            let background = (24 * 96 + 48) * 3;
+            let (red, blue) = (raw[background], raw[background + 2]);
+            if weight < 0.3 {
+                assert!(red > blue, "{route} frame {frame}: {red}, {blue}");
+            } else if weight > 0.7 {
+                assert!(blue > red, "{route} frame {frame}: {red}, {blue}");
+            }
+        }
+        let raw = video_engine::run(
+            &video_engine::tool(&engine(), "ffmpeg").unwrap(),
+            &[
+                "-v".as_ref(),
+                "error".as_ref(),
+                "-i".as_ref(),
+                path.as_os_str(),
+                "-map".as_ref(),
+                "0:a:0".as_ref(),
+                "-ac".as_ref(),
+                "1".as_ref(),
+                "-ar".as_ref(),
+                "48000".as_ref(),
+                "-f".as_ref(),
+                "f32le".as_ref(),
+                "pipe:1".as_ref(),
+            ],
+            Duration::from_secs(20),
+        )
+        .unwrap();
+        let samples = raw
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|v| f64::from(f32::from_le_bytes(*v)))
+            .collect::<Vec<_>>();
+        // At most one AAC frame of container padding.
+        assert!(samples.len().abs_diff(SAMPLES) <= 1024, "{route}");
+        // Linked audio uses linear, sample-centered gains over exactly the
+        // video overlap. FFmpeg's sine source has an amplitude of one eighth.
+        let start = START as usize * 1600;
+        let length = OVERLAP as usize * 1600;
+        for window in [
+            8_000,
+            start - 960,
+            start,
+            start + length / 2 - 480,
+            start + length - 960,
+            start + length,
+            SAMPLES - 8_000,
+        ] {
+            let weight = ((window as f64 + 480.0 - start as f64) / length as f64).clamp(0.0, 1.0);
+            for (tone, gain) in [(tones[0], 1.0 - weight), (tones[1], weight)] {
+                let actual = phase3_tone(&samples, window, tone);
+                assert!(
+                    (actual - gain / 8.0).abs() < 0.012,
+                    "{route} sample {window}, {tone} Hz: {actual} versus gain {gain}"
+                );
+            }
+        }
+    }
+    snapshot.revalidate(|| false).unwrap();
+}
