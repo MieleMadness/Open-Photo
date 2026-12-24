@@ -190,6 +190,9 @@ impl IndexWorker {
             plan: None,
         })
     }
+    pub(crate) fn device(&self) -> &'static str {
+        self.session.device()
+    }
     /// One frame is a scheduling unit; returning false yields the inference slot before the next.
     pub(crate) fn process(
         &mut self,

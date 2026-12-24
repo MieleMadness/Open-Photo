@@ -127,12 +127,20 @@ fn vision_provider_parity_and_fallback() {
             let vision = read(1);
             let mut activations = 0;
             let mut copied_bytes = 0u64;
+            // Points where Stop can take effect while the GPU is working.
+            let mut stop_points = 0;
             // Each attention group must keep the full keys and values.
             let mut groups = 0;
             for event in vision.as_array().unwrap() {
                 let args = &event["args"];
                 match args["op_name"].as_str() {
                     Some("Gelu" | "FastGelu") => panic!("Unexpected vision activation"),
+                    Some("Reshape")
+                        if args["provider"] == "CPUExecutionProvider"
+                            && args["input_type_shape"][0]["float"][2] == 768 =>
+                    {
+                        stop_points += 1;
+                    }
                     Some("Sigmoid") => {
                         assert_eq!(args["provider"], "DmlExecutionProvider");
                         activations += 1;
@@ -161,7 +169,8 @@ fn vision_provider_parity_and_fallback() {
                 assert_eq!(rows(1), rows(2));
                 groups += 1;
             }
-            println!("DirectML attention groups {groups}, GPU activations {activations}, copy bytes {copied_bytes}");
+            println!("DirectML attention groups {groups}, GPU activations {activations}, copy bytes {copied_bytes}, stop points {stop_points}");
+            assert_eq!(stop_points, shapes.len() * 7);
             assert_eq!(activations, shapes.len() * 16);
             assert_eq!(groups, shapes.len() * 16 * 3);
         }

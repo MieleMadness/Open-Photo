@@ -1,7 +1,7 @@
 //! Adapters over existing local indexes; these queries never regroup People or index source files.
 use crate::ai_index::normalized;
-use crate::search::{self, Batch, Evidence, Kind, MAX_MATCHES, MAX_SCAN};
-use rusqlite::{params, Connection};
+use crate::search::{self, Batch, Evidence, Kind, MAX_MATCHES};
+use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
 
 /// ATTACH uses a fixed local index path, opened read-only; source paths never become database names.
@@ -120,6 +120,43 @@ pub(crate) fn ocr(
         ocr_from(&db, roots, query, cancelled)
     }
 }
+/// Map the file instead of copying every page. A request only: SQLite reads
+/// normally where it cannot map.
+fn map_file(db: &Connection) {
+    let _ = db.pragma_update_and_check(None, "mmap_size", 2_i64 << 30, |_| Ok(()));
+}
+
+/// One indexed row that matched and still describes the current file.
+struct Current {
+    row: i64,
+    root: String,
+    path: String,
+    modified_unix: i64,
+}
+
+/// Every provider reads its whole table in storage order, keeps the row ids that
+/// match, and only then checks those rows against the library. Joining first
+/// needs a sort of all rows, which is why the scans used to stop at 50,000.
+fn current<'a>(
+    db: &'a Connection,
+    table: &str,
+) -> Result<impl FnMut(i64) -> Result<Option<Current>, String> + 'a, String> {
+    let mut statement = db.prepare(&format!("SELECT a.root,a.path,a.modified_unix FROM {table} a JOIN visible_media m ON m.root=a.root AND m.path=a.path AND m.modified_unix=a.modified_unix JOIN ai_source_versions sv ON sv.root=a.root AND sv.path=a.path AND sv.version=m.source_version WHERE a.rowid=?1")).map_err(|e|e.to_string())?;
+    Ok(move |row| {
+        statement
+            .query_row([row], |r| {
+                Ok(Current {
+                    row,
+                    root: r.get(0)?,
+                    path: r.get(1)?,
+                    modified_unix: r.get(2)?,
+                })
+            })
+            .optional()
+            .map_err(|e| e.to_string())
+    })
+}
+
 fn ocr_from(
     db: &Connection,
     roots: &[String],
@@ -131,57 +168,70 @@ fn ocr_from(
         .map(|term| search::normalize_text(term))
         .filter(|term| !term.is_empty())
         .collect();
-    let key = crate::ai_models::ocr_recognizer_key();
-    let mut statement=db.prepare("SELECT a.root,a.path,a.modified_unix,a.text FROM ocr_index a JOIN visible_media m ON m.root=a.root AND m.path=a.path AND m.modified_unix=a.modified_unix JOIN ai_source_versions sv ON sv.root=a.root AND sv.path=a.path AND sv.version=m.source_version WHERE a.root IN (SELECT value FROM json_each(?1)) AND a.recognizer_key=?2 ORDER BY a.root,a.path LIMIT ?3").map_err(|e|e.to_string())?;
-    let rows = statement
-        .query_map(
-            params![
-                serde_json::to_string(roots).map_err(|e| e.to_string())?,
-                key,
-                (MAX_SCAN + 1) as i64
-            ],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, String>(3)?,
-                ))
-            },
-        )
-        .map_err(|e| e.to_string())?;
     let mut batch = Batch::default();
-    for (index, row) in rows.enumerate() {
+    if words.is_empty() {
+        return Ok(batch);
+    }
+    let matching = |text: &str| -> Vec<String> {
+        let normalized = search::normalize_text(text);
+        words
+            .iter()
+            .filter(|word| normalized.contains(word.as_str()))
+            .cloned()
+            .collect()
+    };
+    let roots = serde_json::to_string(roots).map_err(|e| e.to_string())?;
+    map_file(db);
+    // All steps read one snapshot, so a row cannot change its meaning meanwhile.
+    let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+    let mut matched = Vec::new();
+    {
+        let mut statement = tx.prepare("SELECT a.rowid,a.text FROM ocr_index a WHERE +a.recognizer_key=?2 AND +a.root IN (SELECT value FROM json_each(?1))").map_err(|e|e.to_string())?;
+        let mut rows = statement
+            .query(params![roots, crate::ai_models::ocr_recognizer_key()])
+            .map_err(|e| e.to_string())?;
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            if cancelled() {
+                return Ok(Batch::default());
+            }
+            let text = row.get_ref(1).map_err(|e| e.to_string())?;
+            if !matching(text.as_str().map_err(|e| e.to_string())?).is_empty() {
+                matched.push(row.get::<_, i64>(0).map_err(|e| e.to_string())?);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    let mut check = current(&tx, "ocr_index")?;
+    for row in matched {
         if cancelled() {
             return Ok(Batch::default());
         }
-        if index == MAX_SCAN {
-            batch.truncated = true;
-            break;
+        found.extend(check(row)?);
+    }
+    found.sort_unstable_by(|a, b| (&a.root, &a.path).cmp(&(&b.root, &b.path)));
+    batch.truncated = found.len() > MAX_MATCHES;
+    found.truncate(MAX_MATCHES);
+    let mut statement = tx
+        .prepare("SELECT text FROM ocr_index WHERE rowid=?1")
+        .map_err(|e| e.to_string())?;
+    for item in found {
+        if cancelled() {
+            return Ok(Batch::default());
         }
-        let (root, path, modified_unix, text) = row.map_err(|e| e.to_string())?;
-        let normalized = search::normalize_text(&text);
-        let matched_terms: Vec<String> = words
-            .iter()
-            .filter(|w| normalized.contains(w.as_str()))
-            .cloned()
-            .collect();
-        if !matched_terms.is_empty() {
-            if batch.evidence.len() == MAX_MATCHES {
-                batch.truncated = true;
-                break;
-            }
-            batch.evidence.push(Evidence {
-                root,
-                path,
-                modified_unix,
-                kind: Kind::Ocr,
-                text: search::excerpt(&text, &matched_terms),
-                matched_terms,
-                score: 1.0,
-                timestamp_seconds: None,
-            });
-        }
+        let text: String = statement
+            .query_row([item.row], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        let matched_terms = matching(&text);
+        batch.evidence.push(Evidence {
+            root: item.root,
+            path: item.path,
+            modified_unix: item.modified_unix,
+            kind: Kind::Ocr,
+            text: search::excerpt(&text, &matched_terms),
+            matched_terms,
+            score: 1.0,
+            timestamp_seconds: None,
+        });
     }
     Ok(batch)
 }
@@ -212,81 +262,82 @@ fn people_from(
         crate::image_decode::POLICY,
         crate::ai_models::SUPPORTED_SFACE_SHA256
     );
-    let mut statement=db.prepare("SELECT a.root,a.path,a.modified_unix,a.vector FROM face_embeddings a JOIN visible_media m ON m.root=a.root AND m.path=a.path AND m.modified_unix=a.modified_unix JOIN ai_source_versions sv ON sv.root=a.root AND sv.path=a.path AND sv.version=m.source_version WHERE a.root IN (SELECT value FROM json_each(?1)) AND a.embedder_key=?2 AND a.dimensions=128 AND length(a.vector)=512 ORDER BY a.root,a.path,a.face_index LIMIT ?3").map_err(|e|e.to_string())?;
-    let rows = statement
-        .query_map(
-            params![
-                serde_json::to_string(roots).map_err(|e| e.to_string())?,
-                key,
-                (MAX_SCAN + 1) as i64
-            ],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, Vec<u8>>(3)?,
-                ))
-            },
-        )
-        .map_err(|e| e.to_string())?;
     let mut batch = Batch::default();
-    let mut candidates = Vec::new();
-    let mut keys = HashSet::new();
-    for (index, row) in rows.enumerate() {
+    map_file(db);
+    let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+    // Named people are few. Without a matching name there is nothing to scan.
+    let names: HashMap<String, String> = {
+        let mut statement = tx.prepare("SELECT f.face_key,p.name FROM person_faces f JOIN people p ON p.id=f.person_id WHERE trim(p.name)<>''").map_err(|e|e.to_string())?;
+        let mut rows = statement.query([]).map_err(|e| e.to_string())?;
+        let mut names = HashMap::new();
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            if cancelled() {
+                return Ok(Batch::default());
+            }
+            let name: String = row.get(1).map_err(|e| e.to_string())?;
+            let normalized = search::normalize_text(&name);
+            if words.iter().any(|word| normalized.contains(word)) {
+                names.insert(row.get(0).map_err(|e| e.to_string())?, name);
+            }
+        }
+        names
+    };
+    if names.is_empty() {
+        return Ok(batch);
+    }
+    let mut matched = Vec::new();
+    {
+        let mut statement = tx.prepare("SELECT a.rowid,a.vector,a.face_index FROM face_embeddings a WHERE +a.embedder_key=?2 AND a.dimensions=128 AND length(a.vector)=512 AND +a.root IN (SELECT value FROM json_each(?1))").map_err(|e|e.to_string())?;
+        let mut rows = statement
+            .query(params![
+                serde_json::to_string(roots).map_err(|e| e.to_string())?,
+                key
+            ])
+            .map_err(|e| e.to_string())?;
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            if cancelled() {
+                return Ok(Batch::default());
+            }
+            let vector = row.get_ref(1).map_err(|e| e.to_string())?;
+            let vector = vector.as_blob().map_err(|e| e.to_string())?;
+            if let Some(name) = names.get(&crate::ai_faces::face_key(&key, vector)) {
+                matched.push((
+                    row.get::<_, i64>(0).map_err(|e| e.to_string())?,
+                    row.get::<_, i64>(2).map_err(|e| e.to_string())?,
+                    name,
+                ));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    let mut check = current(&tx, "face_embeddings")?;
+    for (row, face, name) in matched {
         if cancelled() {
             return Ok(Batch::default());
         }
-        if index == MAX_SCAN {
+        found.extend(check(row)?.map(|item| (item, face, name)));
+    }
+    found
+        .sort_unstable_by(|(a, x, _), (b, y, _)| (&a.root, &a.path, x).cmp(&(&b.root, &b.path, y)));
+    let mut seen = HashSet::new();
+    for (item, _, name) in found {
+        if !seen.insert((item.root.clone(), item.path.clone(), name)) {
+            continue;
+        }
+        if batch.evidence.len() == MAX_MATCHES {
             batch.truncated = true;
             break;
         }
-        let (root, path, modified, blob) = row.map_err(|e| e.to_string())?;
-        let face_key = crate::ai_faces::face_key(&key, &blob);
-        keys.insert(face_key.clone());
-        candidates.push((root, path, modified, face_key));
-    }
-    let names: HashMap<String, String> = {
-        let mut statement=db.prepare("SELECT f.face_key,p.name FROM person_faces f JOIN people p ON p.id=f.person_id WHERE trim(p.name)<>'' AND f.face_key IN (SELECT value FROM json_each(?1))").map_err(|e|e.to_string())?;
-        let rows = statement
-            .query_map(
-                [serde_json::to_string(&keys).map_err(|e| e.to_string())?],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-            )
-            .map_err(|e| e.to_string())?;
-        rows.collect::<Result<HashMap<_, _>, _>>()
-            .map_err(|e| e.to_string())?
-    };
-    let names: HashMap<_, _> = names
-        .into_iter()
-        .filter(|(_, name)| {
-            let normalized = search::normalize_text(name);
-            words.iter().any(|word| normalized.contains(word))
-        })
-        .collect();
-    let mut seen = HashSet::new();
-    for (root, path, modified_unix, key) in candidates {
-        if cancelled() {
-            return Ok(Batch::default());
-        }
-        if let Some(name) = names.get(&key) {
-            if seen.insert((root.clone(), path.clone(), name.clone())) {
-                if batch.evidence.len() == MAX_MATCHES {
-                    batch.truncated = true;
-                    break;
-                }
-                batch.evidence.push(Evidence {
-                    root,
-                    path,
-                    modified_unix,
-                    kind: Kind::Person,
-                    text: name.chars().take(200).collect(),
-                    matched_terms: Vec::new(),
-                    score: 1.0,
-                    timestamp_seconds: None,
-                });
-            }
-        }
+        batch.evidence.push(Evidence {
+            root: item.root,
+            path: item.path,
+            modified_unix: item.modified_unix,
+            kind: Kind::Person,
+            text: name.chars().take(200).collect(),
+            matched_terms: Vec::new(),
+            score: 1.0,
+            timestamp_seconds: None,
+        });
     }
     Ok(batch)
 }
@@ -334,8 +385,6 @@ pub(crate) fn semantic(
 const PHOTO_MATCHES: usize = 200;
 
 /// Rank every stored vector first, then confirm the best ones are current.
-/// Sorting whole rows by path, as other providers do, writes the vectors to
-/// temporary files and gets slower than the library grows.
 pub(crate) fn semantic_from(
     db: &Connection,
     roots: &[String],
@@ -343,9 +392,7 @@ pub(crate) fn semantic_from(
     cancelled: impl Fn() -> bool,
 ) -> Result<Batch, String> {
     let roots = serde_json::to_string(roots).map_err(|e| e.to_string())?;
-    // Map the file instead of copying every page. A request only: SQLite reads
-    // normally where it cannot map.
-    let _ = db.pragma_update_and_check(None, "mmap_size", 2_i64 << 30, |_| Ok(()));
+    map_file(db);
     // Both steps read one snapshot, so a photo indexed meanwhile cannot take
     // over a row that was scored for another one.
     let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
@@ -370,7 +417,7 @@ pub(crate) fn semantic_from(
     }
     ranked.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     let mut batch = Batch::default();
-    let mut statement = tx.prepare("SELECT a.root,a.path,a.modified_unix FROM semantic_embeddings a JOIN visible_media m ON m.root=a.root AND m.path=a.path AND m.modified_unix=a.modified_unix JOIN ai_source_versions sv ON sv.root=a.root AND sv.path=a.path AND sv.version=m.source_version WHERE a.rowid=?1").map_err(|e|e.to_string())?;
+    let mut check = current(&tx, "semantic_embeddings")?;
     for (score, row) in ranked {
         if cancelled() {
             return Ok(Batch::default());
@@ -381,15 +428,13 @@ pub(crate) fn semantic_from(
         {
             break;
         }
-        let mut rows = statement.query([row]).map_err(|e| e.to_string())?;
-        let Some(row) = rows.next().map_err(|e| e.to_string())? else {
+        let Some(item) = check(row)? else {
             continue;
         };
-        let get = |e: rusqlite::Error| e.to_string();
         batch.evidence.push(Evidence {
-            root: row.get(0).map_err(get)?,
-            path: row.get(1).map_err(get)?,
-            modified_unix: row.get(2).map_err(get)?,
+            root: item.root,
+            path: item.path,
+            modified_unix: item.modified_unix,
             kind: Kind::Semantic,
             text: String::new(),
             matched_terms: Vec::new(),
@@ -407,75 +452,104 @@ pub(crate) fn semantic_from(
     Ok(batch)
 }
 
+/// Most videos a search returns, and the most moments shown for each.
+const VIDEO_MATCHES: usize = 200;
+const VIDEO_MOMENTS: usize = 5;
+
+/// Rank every frame, pick the videos of the best current frames, then read the
+/// best moments of only those videos.
 fn video_semantic_from(
     db: &Connection,
     roots: &[String],
     vector: &[f32],
     cancelled: impl Fn() -> bool,
 ) -> Result<Batch, String> {
-    let mut stmt=db.prepare("SELECT v.root,v.path,v.modified,v.seconds,v.vector FROM video_frames v JOIN video_index_state s ON s.root=v.root AND s.path=v.path AND s.modified=v.modified AND s.bytes=v.bytes AND s.model=v.model JOIN visible_media m ON m.root=v.root AND m.path=v.path AND m.modified_unix=v.modified AND m.bytes=v.bytes JOIN ai_source_versions sv ON sv.root=v.root AND sv.path=v.path AND sv.version=m.source_version WHERE v.root IN(SELECT value FROM json_each(?1)) AND v.model=?2 AND length(v.vector)=2048 ORDER BY v.root,v.path,v.seconds LIMIT ?3").map_err(|e|e.to_string())?;
-    let rows = stmt
-        .query_map(
-            params![
-                serde_json::to_string(roots).map_err(|e| e.to_string())?,
-                crate::video_semantic::key(),
-                (MAX_SCAN + 1) as i64
-            ],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, f64>(3)?,
-                    r.get::<_, Vec<u8>>(4)?,
-                ))
-            },
-        )
-        .map_err(|e| e.to_string())?;
-    let mut batch = Batch::default();
-    let mut parents: HashMap<(String, String), Vec<Evidence>> = HashMap::new();
-    for (index, row) in rows.enumerate() {
+    let roots = serde_json::to_string(roots).map_err(|e| e.to_string())?;
+    let model = crate::video_semantic::key();
+    let score = |blob: rusqlite::types::ValueRef| -> Result<Option<f32>, String> {
+        let blob = blob.as_blob().map_err(|e| e.to_string())?;
+        let score = crate::ai_embeddings::cosine_stored(vector, blob)?;
+        Ok((score.is_finite() && score >= 0.2).then_some(score))
+    };
+    map_file(db);
+    let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+    let mut ranked: Vec<(f32, i64)> = Vec::new();
+    {
+        let mut statement = tx.prepare("SELECT v.rowid,v.vector FROM video_frames v WHERE +v.model=?2 AND length(v.vector)=2048 AND v.seconds>=0 AND +v.root IN (SELECT value FROM json_each(?1))").map_err(|e|e.to_string())?;
+        let mut rows = statement
+            .query(params![roots, model])
+            .map_err(|e| e.to_string())?;
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            if cancelled() {
+                return Ok(Batch::default());
+            }
+            if let Some(score) = score(row.get_ref(1).map_err(|e| e.to_string())?)? {
+                ranked.push((score, row.get(0).map_err(|e| e.to_string())?));
+            }
+        }
+    }
+    ranked.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    // Frames of an unfinished pass have no matching state row.
+    let mut statement = tx.prepare("SELECT v.root,v.path,v.modified FROM video_frames v JOIN video_index_state s ON s.root=v.root AND s.path=v.path AND s.modified=v.modified AND s.bytes=v.bytes AND s.model=v.model JOIN visible_media m ON m.root=v.root AND m.path=v.path AND m.modified_unix=v.modified AND m.bytes=v.bytes JOIN ai_source_versions sv ON sv.root=v.root AND sv.path=v.path AND sv.version=m.source_version WHERE v.rowid=?1").map_err(|e|e.to_string())?;
+    let mut videos: Vec<(f32, String, String, i64)> = Vec::new();
+    let mut seen = HashSet::new();
+    for (score, row) in ranked {
         if cancelled() {
             return Ok(Batch::default());
         }
-        if index == MAX_SCAN {
-            batch.truncated = true;
+        // Equal scores are ordered by path, so read all of them before stopping.
+        if videos.len() > VIDEO_MATCHES && videos.last().is_some_and(|last| last.0 > score) {
             break;
         }
-        let (root, path, modified, seconds, blob) = row.map_err(|e| e.to_string())?;
-        if !seconds.is_finite() || seconds < 0. {
+        let video = statement
+            .query_row([row], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some((root, path, modified)): Option<(String, String, i64)> = video else {
             continue;
+        };
+        if seen.insert((root.clone(), path.clone())) {
+            videos.push((score, root, path, modified));
         }
-        let candidate = crate::ai_embeddings::decode_f32(&blob)?;
-        let score = crate::ai_embeddings::cosine_similarity(vector, &candidate)?;
-        if !score.is_finite() || score < 0.2 {
-            continue;
+    }
+    videos.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.2.cmp(&b.2)));
+    let mut batch = Batch {
+        truncated: videos.len() > VIDEO_MATCHES,
+        ..Default::default()
+    };
+    videos.truncate(VIDEO_MATCHES);
+    let mut statement = tx.prepare("SELECT seconds,vector FROM video_frames WHERE root=?1 AND path=?2 AND model=?3 AND length(vector)=2048 AND seconds>=0 ORDER BY seconds").map_err(|e|e.to_string())?;
+    for (_, root, path, modified_unix) in videos {
+        if cancelled() {
+            return Ok(Batch::default());
         }
-        let hits = parents.entry((root.clone(), path.clone())).or_default();
-        hits.push(Evidence {
-            root,
-            path,
-            modified_unix: modified,
-            kind: Kind::VideoSemantic,
-            text: String::new(),
-            matched_terms: vec![],
-            score,
-            timestamp_seconds: Some(seconds),
-        });
-        hits.sort_by(|a, b| b.score.total_cmp(&a.score));
-        hits.truncate(5);
+        let mut moments: Vec<(f32, f64)> = Vec::new();
+        let mut rows = statement
+            .query(params![root, path, model])
+            .map_err(|e| e.to_string())?;
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            let seconds: f64 = row.get(0).map_err(|e| e.to_string())?;
+            if let Some(score) = score(row.get_ref(1).map_err(|e| e.to_string())?)? {
+                if seconds.is_finite() {
+                    moments.push((score, seconds));
+                }
+            }
+        }
+        moments.sort_by(|a, b| b.0.total_cmp(&a.0));
+        moments.truncate(VIDEO_MOMENTS);
+        batch
+            .evidence
+            .extend(moments.into_iter().map(|(score, seconds)| Evidence {
+                root: root.clone(),
+                path: path.clone(),
+                modified_unix,
+                kind: Kind::VideoSemantic,
+                text: String::new(),
+                matched_terms: vec![],
+                score,
+                timestamp_seconds: Some(seconds),
+            }));
     }
-    let mut groups = parents.into_values().collect::<Vec<_>>();
-    groups.sort_by(|a, b| {
-        b[0].score
-            .total_cmp(&a[0].score)
-            .then(a[0].path.cmp(&b[0].path))
-    });
-    if groups.len() > 200 {
-        batch.truncated = true;
-        groups.truncate(200);
-    }
-    batch.evidence = groups.into_iter().flatten().collect();
     Ok(batch)
 }
 
@@ -743,6 +817,84 @@ mod tests {
         assert_eq!(batch.evidence[0].path, "r/current/000");
         assert_eq!(batch.evidence[199].path, "r/current/199");
         assert!(semantic_from(&db, &["r".into()], &[1.0; 512], || true)
+            .unwrap()
+            .evidence
+            .is_empty());
+    }
+    #[test]
+    fn matches_beyond_fifty_thousand_rows_are_found_in_text_people_and_videos() {
+        let mut db = db();
+        let people_key = format!(
+            "sface-2021dec:{}:{}",
+            crate::image_decode::POLICY,
+            crate::ai_models::SUPPORTED_SFACE_SHA256
+        );
+        let (other, face) = (vector(0.5, 128), vector(1.0, 128));
+        let (away, toward) = (vector(-1.0, 512), vector(1.0, 512));
+        let tx = db.transaction().unwrap();
+        let last = 50_010;
+        for i in 0..=last {
+            let path = format!("r/{i:06}");
+            let hit = i == last;
+            // Every row is current, so only its position could hide the last one.
+            tx.prepare_cached(
+                "INSERT INTO current_media.media(root,path,modified_unix) VALUES('r',?1,10)",
+            )
+            .unwrap()
+            .execute([&path])
+            .unwrap();
+            tx.prepare_cached("INSERT INTO ocr_index VALUES('r',?1,10,?2,?3)")
+                .unwrap()
+                .execute(params![
+                    path,
+                    if hit { "Harbour" } else { "street" },
+                    crate::ai_models::ocr_recognizer_key()
+                ])
+                .unwrap();
+            tx.prepare_cached("INSERT INTO face_embeddings VALUES('r',?1,10,?2,?3,128,0)")
+                .unwrap()
+                .execute(params![path, if hit { &face } else { &other }, people_key])
+                .unwrap();
+            tx.prepare_cached("INSERT INTO video_frames VALUES('r',?1,10,0,?2,1.5,?3)")
+                .unwrap()
+                .execute(params![
+                    path,
+                    crate::video_semantic::key(),
+                    if hit { &toward } else { &away }
+                ])
+                .unwrap();
+            tx.prepare_cached("INSERT INTO video_index_state VALUES('r',?1,10,0,?2)")
+                .unwrap()
+                .execute(params![path, crate::video_semantic::key()])
+                .unwrap();
+        }
+        tx.execute("INSERT INTO people VALUES('p','Ada Example')", [])
+            .unwrap();
+        tx.execute(
+            "INSERT INTO person_faces VALUES(?1,'p')",
+            [crate::ai_faces::face_key(&people_key, &face)],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        seed_versions(&db);
+        let roots = ["r".to_owned()];
+        for batch in [
+            ocr_from(&db, &roots, &search::terms("harbour"), || false).unwrap(),
+            people_from(&db, &roots, "ada", || false).unwrap(),
+            video_semantic_from(&db, &roots, &[1.0; 512], || false).unwrap(),
+        ] {
+            assert!(!batch.truncated);
+            assert_eq!(batch.evidence.len(), 1);
+            assert_eq!(batch.evidence[0].path, format!("r/{last:06}"));
+        }
+        // A common word returns the first matches by path and says so.
+        let batch = ocr_from(&db, &roots, &search::terms("street"), || false).unwrap();
+        assert!(batch.truncated);
+        assert_eq!(batch.evidence.len(), MAX_MATCHES);
+        assert_eq!(batch.evidence[0].path, "r/000000");
+        // An unfinished video pass stays hidden.
+        db.execute("DELETE FROM video_index_state", []).unwrap();
+        assert!(video_semantic_from(&db, &roots, &[1.0; 512], || false)
             .unwrap()
             .evidence
             .is_empty());

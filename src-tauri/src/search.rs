@@ -5,7 +5,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-pub(crate) const MAX_SCAN: usize = 50_000;
 pub(crate) const MAX_MATCHES: usize = 4096;
 fn semantic_batch(
     cancelled: impl Fn() -> bool,

@@ -8,14 +8,28 @@ use std::{
 };
 
 type Media = (String, String, i64, u64, String);
-type States = HashMap<Media, (usize, bool)>;
+/// Services finished, whether one failed, and services skipped.
+type States = HashMap<Media, (usize, bool, usize)>;
 
 #[derive(Clone, PartialEq)]
 struct Config {
     workspace: String,
     enabled: bool,
+    /// The user's saved Pause for this workspace. Lasts until Resume.
+    paused: bool,
     device: String,
     engine: Option<std::path::PathBuf>,
+}
+impl Config {
+    fn active(&self) -> bool {
+        self.enabled && !self.paused
+    }
+}
+/// The service being worked on and the device it uses.
+#[derive(Clone, Serialize, Debug, PartialEq)]
+pub struct Activity {
+    service: String,
+    device: Option<&'static str>,
 }
 #[derive(Default)]
 struct Control {
@@ -29,8 +43,50 @@ struct Control {
     pace: HashMap<String, f64>,
     /// When the last full report finished, and how long it took.
     reported: Option<(Instant, Duration)>,
+    /// Checking the library or loading models, before the first item.
+    preparing: bool,
+    activity: Option<Activity>,
 }
 impl Control {
+    fn active(&self, workspace: &str) -> bool {
+        self.config
+            .as_ref()
+            .is_some_and(|c| c.active() && c.workspace == workspace)
+    }
+    /// One word for the whole panel, so that the interface never has to guess
+    /// from several flags. `left` and `blocked` count unfinished work.
+    fn run_state(&self, workspace: &str, left: usize, blocked: usize) -> &'static str {
+        let config = self.config.as_ref().filter(|c| c.workspace == workspace);
+        let Some(config) = config.filter(|c| c.enabled) else {
+            return "off";
+        };
+        match (self.running, config.paused) {
+            (true, true) => "stopping",
+            (false, true) => "paused",
+            (true, false) if crate::ai_work_gate::media_active() => "waiting_for_media",
+            (true, false) if self.preparing => "preparing",
+            (true, false) => "running",
+            (false, false) if self.error.is_some() => "error",
+            (false, false) if left > 0 => "waiting",
+            (false, false) if blocked > 0 => "unavailable",
+            (false, false) => "finished",
+        }
+    }
+    fn set_activity(&mut self, service: &str, device: Option<&'static str>) {
+        let moved = self
+            .activity
+            .as_ref()
+            .is_some_and(|a| a.service == service && a.device != device);
+        if moved {
+            // The old speed says nothing about the new device.
+            self.pace.remove(service);
+        }
+        self.preparing = false;
+        self.activity = Some(Activity {
+            service: service.to_owned(),
+            device,
+        });
+    }
     fn record_pace(&mut self, service: &str, spent: Duration) {
         let spent = spent.as_secs_f64() * 1000.0;
         self.pace
@@ -123,6 +179,7 @@ const SERVICE_ORDER: &str = "(CASE service WHEN 'semantic' THEN 0 WHEN 'ocr' THE
 fn initialize(db: &Connection) -> Result<(), String> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS jobs(workspace TEXT,root TEXT,path TEXT,modified INTEGER,bytes INTEGER,service TEXT,model TEXT,status TEXT NOT NULL DEFAULT 'pending',error TEXT,attempted INTEGER,PRIMARY KEY(workspace,root,path,service));
       CREATE TABLE IF NOT EXISTS exclusions(workspace TEXT,folder TEXT,PRIMARY KEY(workspace,folder));
+      CREATE TABLE IF NOT EXISTS pauses(workspace TEXT PRIMARY KEY);
       CREATE INDEX IF NOT EXISTS idx_ai_pending ON jobs(workspace,status,service);").map_err(|e|e.to_string())?;
     // Without this, every photo sorts the whole remaining queue to find the next one.
     db.execute_batch(&format!("CREATE INDEX IF NOT EXISTS idx_ai_next ON jobs(workspace,{SERVICE_ORDER},root,path) WHERE status='pending';")).map_err(|e| e.to_string())?;
@@ -171,6 +228,37 @@ fn exclusions_from(db: &Connection, workspace: &str) -> Result<Vec<String>, Stri
         .collect::<Result<_, _>>()
         .map_err(|e| e.to_string());
     rows
+}
+fn paused(db: &Connection, workspace: &str) -> Result<bool, String> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pauses WHERE workspace=?1)",
+        [workspace],
+        |r| r.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+fn save_pause(db: &Connection, workspace: &str, paused: bool) -> Result<(), String> {
+    db.execute(
+        if paused {
+            "INSERT OR IGNORE INTO pauses VALUES(?1)"
+        } else {
+            "DELETE FROM pauses WHERE workspace=?1"
+        },
+        [workspace],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+/// Give up on everything unfinished. Failures stay listed, results stay saved.
+fn skip_unfinished(db: &Connection, workspace: &str) -> Result<usize, String> {
+    db.execute("UPDATE jobs SET status='skipped',error=NULL WHERE workspace=?1 AND status IN ('pending','running','blocked')",[workspace]).map_err(|e|e.to_string())
+}
+fn queue_skipped(db: &Connection, workspace: &str) -> Result<usize, String> {
+    db.execute(
+        "UPDATE jobs SET status='pending' WHERE workspace=?1 AND status='skipped'",
+        [workspace],
+    )
+    .map_err(|e| e.to_string())
 }
 /// As `allowed`, for folders that are already normalized.
 fn allowed_normalized(path: &str, excluded: &[String]) -> bool {
@@ -326,7 +414,7 @@ fn reconcile(
         }
     }
     {
-        let mut queue = tx.prepare("INSERT INTO jobs(workspace,root,path,modified,bytes,service,model,status,source_version) VALUES(?1,?2,?3,?4,?5,?6,?7,'pending',?8) ON CONFLICT(workspace,root,path,service) DO UPDATE SET modified=excluded.modified,bytes=excluded.bytes,model=excluded.model,source_version=excluded.source_version,status='pending',error=NULL WHERE jobs.modified!=excluded.modified OR jobs.bytes!=excluded.bytes OR jobs.model!=excluded.model OR jobs.source_version!=excluded.source_version").map_err(|e|e.to_string())?;
+        let mut queue = tx.prepare("INSERT INTO jobs(workspace,root,path,modified,bytes,service,model,status,source_version) VALUES(?1,?2,?3,?4,?5,?6,?7,'pending',?8) ON CONFLICT(workspace,root,path,service) DO UPDATE SET modified=excluded.modified,bytes=excluded.bytes,model=excluded.model,source_version=excluded.source_version,status=CASE WHEN jobs.status='skipped' AND jobs.modified=excluded.modified AND jobs.bytes=excluded.bytes AND jobs.source_version=excluded.source_version THEN 'skipped' ELSE 'pending' END,error=NULL WHERE jobs.modified!=excluded.modified OR jobs.bytes!=excluded.bytes OR jobs.model!=excluded.model OR jobs.source_version!=excluded.source_version").map_err(|e|e.to_string())?;
         for (root, path, modified, bytes, version) in wanted {
             for (service, model) in services(path) {
                 let known = fingerprint.of((
@@ -443,6 +531,15 @@ impl Worker {
             )?)),
         }
     }
+    /// Photo and video search can move to CPU while working. The other services
+    /// keep the device they loaded on.
+    fn device(&self) -> Option<&'static str> {
+        match self {
+            Self::Semantic(w) => Some(w.device()),
+            Self::Video(w) => Some(w.device()),
+            Self::Ocr(_) | Self::People(_) => None,
+        }
+    }
     fn process(&mut self, j: &Job, fence: &GenerationFence) -> Result<bool, String> {
         if fence.cancelled() {
             return Ok(false);
@@ -490,6 +587,7 @@ fn run(state: AiIndexState) {
     let mut residency = None;
     let mut worker: Option<Worker> = None;
     let mut service = String::new();
+    let mut loaded_on = None;
     let mut seen = u64::MAX;
     // Work on the current item. A video takes several steps.
     let mut spent = Duration::ZERO;
@@ -497,9 +595,16 @@ fn run(state: AiIndexState) {
         let (config, generation) = {
             let mut control = state.0.lock().unwrap();
             match control.config.clone() {
-                Some(c) if c.enabled => (c, control.generation),
+                Some(c) if c.active() => {
+                    if seen != control.generation {
+                        control.preparing = true;
+                        control.activity = None;
+                    }
+                    (c, control.generation)
+                }
                 _ => {
                     control.running = false;
+                    control.activity = None;
                     break;
                 }
             }
@@ -548,17 +653,29 @@ fn run(state: AiIndexState) {
             }
             let fence = GenerationFence::new(&state, generation);
             if service != job.service {
-                replace_worker(&mut worker, || {
-                    Worker::new(&job.service, &config.device, config.engine.clone(), &fence)
-                })?;
+                state.0.lock().unwrap().preparing = true;
+                let (loaded, device) = crate::ai_runtime::devices_used(|| {
+                    replace_worker(&mut worker, || {
+                        Worker::new(&job.service, &config.device, config.engine.clone(), &fence)
+                    })
+                });
+                loaded?;
+                loaded_on = device;
                 service = job.service.clone();
                 spent = Duration::ZERO;
             }
             if fence.commit(||database.execute("UPDATE jobs SET status='running' WHERE workspace=?1 AND root=?2 AND path=?3 AND service=?4",params![config.workspace,job.root,job.path,job.service]).map_err(|e|e.to_string()))?.is_none() {
                 return Ok(true);
             }
+            let worker = worker.as_mut().unwrap();
+            {
+                let mut control = state.0.lock().unwrap();
+                if control.generation == generation {
+                    control.set_activity(&service, worker.device().or(loaded_on));
+                }
+            }
             let begun = Instant::now();
-            let result = worker.as_mut().unwrap().process(&job, &fence);
+            let result = worker.process(&job, &fence);
             spent += begun.elapsed();
             let complete = matches!(result, Ok(true));
             let ended = complete || result.is_err();
@@ -589,6 +706,7 @@ fn run(state: AiIndexState) {
                 }
                 control.error = result.err();
                 control.running = false;
+                control.activity = None;
                 break;
             }
         }
@@ -617,24 +735,118 @@ pub fn configure_ai_index(
         crate::user_data::workspace_roots(&workspace_id)?;
     }
     let mut control = state.0.lock().map_err(|e| e.to_string())?;
+    let enabled = enabled && !workspace_id.is_empty();
+    let paused = enabled && paused(&db()?, &workspace_id)?;
     control.config = Some(Config {
-        workspace: workspace_id.clone(),
-        enabled: enabled && !workspace_id.is_empty(),
+        workspace: workspace_id,
+        enabled,
+        paused,
         device,
         engine: crate::video_engine::directory(&app).ok(),
     });
     control.generation += 1;
     control.error = None;
     control.snapshot = None;
-    if enabled && !workspace_id.is_empty() && !control.running {
-        control.running = true;
-        let copy = state.inner().clone();
-        tauri::async_runtime::spawn_blocking(move || run(copy));
+    start(&state, &mut control);
+    Ok(())
+}
+/// Start the worker if the configured workspace wants it and it is not running.
+fn start(state: &AiIndexState, control: &mut Control) {
+    if control.running || !control.config.as_ref().is_some_and(Config::active) {
+        return;
     }
+    control.running = true;
+    control.preparing = true;
+    control.error = None;
+    let copy = state.clone();
+    tauri::async_runtime::spawn_blocking(move || run(copy));
+}
+/// Save the pause first. If saving fails, nothing changes.
+fn apply_pause(
+    db: &Connection,
+    state: &AiIndexState,
+    workspace: &str,
+    paused: bool,
+) -> Result<(), String> {
+    let mut control = state.0.lock().map_err(|e| e.to_string())?;
+    save_pause(db, workspace, paused)?;
+    if let Some(config) = control.config.as_mut().filter(|c| c.workspace == workspace) {
+        config.paused = paused;
+        control.generation += 1;
+        control.error = None;
+    }
+    Ok(())
+}
+/// Pause or resume one workspace. The choice is saved, so a restart, Sync or
+/// workspace switch does not start paused work.
+#[tauri::command]
+pub fn set_ai_index_paused(
+    state: tauri::State<'_, AiIndexState>,
+    workspace_id: String,
+    paused: bool,
+) -> Result<(), String> {
+    crate::user_data::workspace_roots(&workspace_id)?;
+    apply_pause(&db()?, &state, &workspace_id, paused)?;
+    let mut control = state.0.lock().map_err(|e| e.to_string())?;
+    start(&state, &mut control);
+    Ok(())
+}
+fn skip_remaining(
+    db: &mut Connection,
+    state: &AiIndexState,
+    workspace: &str,
+    media: impl FnOnce() -> Result<Vec<Media>, String>,
+    excluded: impl FnOnce() -> Result<Vec<String>, String>,
+) -> Result<usize, String> {
+    // Hold the worker first. The queue may not list the newest Sync yet, so
+    // update it before skipping, or those files would still be indexed.
+    apply_pause(db, state, workspace, true)?;
+    reconcile(db, workspace, &media()?, &excluded()?)?;
+    let skipped = skip_unfinished(db, workspace)?;
+    // Files found by a later Sync are new work and should run.
+    apply_pause(db, state, workspace, false)?;
+    Ok(skipped)
+}
+/// Skip everything unfinished in one workspace and return how many steps that
+/// was. If this fails partway, the workspace stays paused.
+#[tauri::command]
+pub async fn cancel_ai_index_remaining(
+    state: tauri::State<'_, AiIndexState>,
+    workspace_id: String,
+) -> Result<usize, String> {
+    let copy = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::user_data::workspace_roots(&workspace_id)?;
+        let skipped = skip_remaining(
+            &mut db()?,
+            &copy,
+            &workspace_id,
+            || media(&workspace_id),
+            || exclusions(&workspace_id),
+        )?;
+        start(&copy, &mut *copy.0.lock().map_err(|e| e.to_string())?);
+        Ok(skipped)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+/// Put skipped files back in the queue and resume.
+#[tauri::command]
+pub fn queue_skipped_ai_index(
+    state: tauri::State<'_, AiIndexState>,
+    workspace_id: String,
+) -> Result<(), String> {
+    crate::user_data::workspace_roots(&workspace_id)?;
+    let database = db()?;
+    queue_skipped(&database, &workspace_id)?;
+    apply_pause(&database, &state, &workspace_id, false)?;
+    let mut control = state.0.lock().map_err(|e| e.to_string())?;
+    start(&state, &mut control);
     Ok(())
 }
 #[derive(Serialize, Default)]
 pub struct Counts {
+    skipped: usize,
     indexed: usize,
     pending: usize,
     failed: usize,
@@ -666,6 +878,7 @@ pub struct ServiceProgress {
     indexed: usize,
     failed: usize,
     blocked: usize,
+    skipped: usize,
     /// Unknown until an item finishes in this app run.
     milliseconds_per_item: Option<f64>,
 }
@@ -677,6 +890,8 @@ pub struct Report {
     eta_seconds: Option<u64>,
     /// False while a service with pending work has not been measured.
     eta_complete: bool,
+    state: &'static str,
+    activity: Option<Activity>,
     media_active: bool,
     counts: Counts,
     folders: Vec<Folder>,
@@ -698,18 +913,19 @@ fn states(db: &Connection, workspace: &str) -> Result<States, String> {
     let rows = statement
         .query_map([workspace], |r| {
             let status = r.get_ref(4)?.as_str()?;
+            let count = |name| usize::from(status == name);
             Ok((
                 (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(5)?),
-                status == "indexed",
-                status == "failed",
+                (count("indexed"), status == "failed", count("skipped")),
             ))
         })
         .map_err(|e| e.to_string())?;
     for row in rows {
-        let (source, indexed, failed) = row.map_err(|e| e.to_string())?;
+        let (source, (indexed, failed, skipped)) = row.map_err(|e| e.to_string())?;
         let state = states.entry(source).or_default();
-        state.0 += usize::from(indexed);
+        state.0 += indexed;
         state.1 |= failed;
+        state.2 += skipped;
     }
     Ok(states)
 }
@@ -736,6 +952,7 @@ fn service_progress(
             "indexed" => &mut entry.indexed,
             "failed" => &mut entry.failed,
             "blocked" => &mut entry.blocked,
+            "skipped" => &mut entry.skipped,
             _ => &mut entry.pending,
         } += count;
     }
@@ -800,7 +1017,7 @@ fn report_counts<'a>(
         } else {
             3
         };
-        let (done, failed) = states.get(file).copied().unwrap_or_default();
+        let (done, failed, skipped) = states.get(file).copied().unwrap_or_default();
         let record = |counts: &mut Counts| {
             if hidden {
                 counts.excluded += 1;
@@ -814,6 +1031,8 @@ fn report_counts<'a>(
                 counts.failed += 1;
             } else if done == required {
                 counts.indexed += 1;
+            } else if skipped > 0 && done + skipped == required {
+                counts.skipped += 1;
             } else {
                 counts.pending += 1;
             }
@@ -848,9 +1067,9 @@ fn report_groups_overlapping_roots_and_versions_without_double_counting() {
         media("C:/Albums", "C:/Albums/Trip.mp4"),
     ];
     let states = HashMap::from([
-        (first, (3, false)),
-        (nested, (1, true)),
-        (files[5].clone(), (1, false)),
+        (first, (3, false, 0)),
+        (nested, (1, true, 0)),
+        (files[5].clone(), (1, false, 0)),
     ]);
     let (all, folders) = report_counts(&states, &files, &["c:/albums/two.jpg".into()]);
     assert_eq!(
@@ -878,7 +1097,7 @@ fn report_fifty_thousand_sources() {
     let states = files
         .iter()
         .take(25000)
-        .map(|item| (item.clone(), (3, false)))
+        .map(|item| (item.clone(), (3, false, 0)))
         .collect();
     let now = std::time::Instant::now();
     let (all, folders) = report_counts(&states, &files, &[]);
@@ -907,10 +1126,7 @@ impl KnownReport {
         control.running
             && control.generation == self.generation
             && (control.revision == self.revision || control.report_is_recent())
-            && control
-                .config
-                .as_ref()
-                .is_some_and(|c| c.enabled && c.workspace == workspace)
+            && control.active(workspace)
     }
 }
 
@@ -927,7 +1143,13 @@ impl Control {
 #[serde(untagged)]
 pub enum ReportUpdate {
     Full(Box<Report>),
-    Unchanged { unchanged: bool, media_active: bool },
+    Unchanged {
+        unchanged: bool,
+        media_active: bool,
+        // These change without finishing a file, so they are always current.
+        state: &'static str,
+        activity: Option<Activity>,
+    },
 }
 
 #[test]
@@ -936,6 +1158,7 @@ fn only_the_same_active_worker_can_skip_a_full_report() {
         config: Some(Config {
             workspace: "one".into(),
             enabled: true,
+            paused: false,
             device: "cpu".into(),
             engine: None,
         }),
@@ -990,7 +1213,7 @@ pub async fn ai_index_report(
     let (cached,generation,revision,pace)={
         let c=copy.0.lock().map_err(|e|e.to_string())?;
         if passive && known.is_some_and(|last|last.current(&c, &workspace_id)) {
-            return Ok(ReportUpdate::Unchanged{unchanged:true,media_active:crate::ai_work_gate::media_active()});
+            return Ok(ReportUpdate::Unchanged{unchanged:true,media_active:crate::ai_work_gate::media_active(),state:c.run_state(&workspace_id,0,0),activity:c.activity.clone()});
         }
         (c.snapshot.as_ref().filter(|(w,_)|w==&workspace_id).map(|(_,f)|f.clone()),c.generation,c.revision,c.pace.clone())
     };
@@ -1006,9 +1229,12 @@ pub async fn ai_index_report(
     let mut control=copy.0.lock().map_err(|e|e.to_string())?;if control.generation!=generation{return Err("Index state changed; refresh status".into());}
     if passive{control.reported=Some((Instant::now(),begun.elapsed()));}
     let current=control.config.as_ref().is_some_and(|c|c.workspace==workspace_id);
+    let (left,blocked)=progress.iter().fold((0,0),|(left,blocked),p|(left+p.pending,blocked+p.blocked));
+    let run_state=control.run_state(&workspace_id,left,blocked);
+    let activity=control.activity.clone().filter(|_|current);
     // Never stamp a snapshot with a revision published after its read began.
     // A racing completion must force the next poll to fetch fresh counts.
-    Ok(ReportUpdate::Full(Box::new(Report{progress,eta_seconds,eta_complete,counts,media_active:crate::ai_work_gate::media_active(),folders,failures,failure_total,running:current&&control.running,error:if current{control.error.clone()}else{None},revision,generation})))
+    Ok(ReportUpdate::Full(Box::new(Report{state:run_state,activity,progress,eta_seconds,eta_complete,counts,media_active:crate::ai_work_gate::media_active(),folders,failures,failure_total,running:current&&control.running,error:if current{control.error.clone()}else{None},revision,generation})))
  }).await.map_err(|e|e.to_string())?
 }
 
@@ -1096,16 +1322,8 @@ pub fn ai_index_exclude(
         *policy = policy.wrapping_add(1);
     }
     drop(policy);
-    if control
-        .config
-        .as_ref()
-        .is_some_and(|c| c.workspace == workspace_id && c.enabled)
-        && !control.running
-    {
-        control.running = true;
-        control.error = None;
-        let copy = state.inner().clone();
-        tauri::async_runtime::spawn_blocking(move || run(copy));
+    if control.active(&workspace_id) {
+        start(&state, &mut control);
     }
     Ok(())
 }
@@ -1120,15 +1338,8 @@ pub fn retry_ai_index(
     let mut control = state.0.lock().map_err(|e| e.to_string())?;
     control.generation += 1;
     control.error = None;
-    if control
-        .config
-        .as_ref()
-        .is_some_and(|c| c.workspace == workspace_id && c.enabled)
-        && !control.running
-    {
-        control.running = true;
-        let copy = state.inner().clone();
-        tauri::async_runtime::spawn_blocking(move || run(copy));
+    if control.active(&workspace_id) {
+        start(&state, &mut control);
     }
     Ok(())
 }
@@ -1196,6 +1407,131 @@ mod tests {
                 "v1".into(),
             ),
         ]
+    }
+    fn configured(workspace: &str) -> AiIndexState {
+        AiIndexState(Arc::new(Mutex::new(Control {
+            config: Some(Config {
+                workspace: workspace.into(),
+                enabled: true,
+                paused: false,
+                device: "cpu".into(),
+                engine: None,
+            }),
+            ..Default::default()
+        })))
+    }
+    #[test]
+    fn pause_is_saved_per_workspace_and_fences_the_running_photo() {
+        let db = memory();
+        let state = configured("a");
+        state.0.lock().unwrap().running = true;
+        let fence = GenerationFence::new(&state, 0);
+        apply_pause(&db, &state, "a", true).unwrap();
+        assert!(fence.cancelled());
+        assert!(paused(&db, "a").unwrap());
+        assert!(!paused(&db, "b").unwrap());
+        // A restart opens the same file again.
+        initialize(&db).unwrap();
+        assert!(paused(&db, "a").unwrap());
+        {
+            let mut control = state.0.lock().unwrap();
+            assert!(!control.active("a"));
+            assert_eq!(control.run_state("a", 5, 0), "stopping");
+            control.running = false;
+            assert_eq!(control.run_state("a", 5, 0), "paused");
+            assert_eq!(control.run_state("b", 5, 0), "off");
+        }
+        // Another workspace's choice leaves the active one alone.
+        apply_pause(&db, &state, "b", true).unwrap();
+        assert_eq!(state.0.lock().unwrap().generation, 1);
+        apply_pause(&db, &state, "a", false).unwrap();
+        assert!(!paused(&db, "a").unwrap());
+        assert!(paused(&db, "b").unwrap());
+        assert!(state.0.lock().unwrap().active("a"));
+    }
+    #[test]
+    fn a_pause_that_cannot_be_saved_changes_nothing() {
+        let db = memory();
+        db.execute_batch("DROP TABLE pauses").unwrap();
+        let state = configured("a");
+        assert!(apply_pause(&db, &state, "a", true).is_err());
+        let control = state.0.lock().unwrap();
+        assert!(control.active("a"));
+        assert_eq!(control.generation, 0);
+    }
+    #[test]
+    fn states_name_what_the_worker_is_doing() {
+        let state = configured("a");
+        let mut control = state.0.lock().unwrap();
+        assert_eq!(control.run_state("a", 0, 0), "finished");
+        assert_eq!(control.run_state("a", 0, 2), "unavailable");
+        assert_eq!(control.run_state("a", 1, 2), "waiting");
+        control.error = Some("Model missing".into());
+        assert_eq!(control.run_state("a", 1, 0), "error");
+        control.running = true;
+        control.preparing = true;
+        assert_eq!(control.run_state("a", 1, 0), "preparing");
+        control.set_activity("semantic", Some("gpu"));
+        assert!(!control.preparing);
+        control.record_pace("semantic", Duration::from_millis(500));
+        control.set_activity("semantic", Some("gpu"));
+        assert!(control.pace.contains_key("semantic"));
+        control.set_activity("semantic", Some("cpu"));
+        assert!(control.pace.is_empty(), "a new device needs a new speed");
+        control.config.as_mut().unwrap().enabled = false;
+        assert_eq!(control.run_state("a", 1, 0), "off");
+    }
+    #[test]
+    fn cancelling_skips_unfinished_files_until_they_change_or_are_queued_again() {
+        let mut db = memory();
+        let mut items = files();
+        let state = configured("a");
+        reconcile(&mut db, "a", &items[1..], &[]).unwrap();
+        reconcile(&mut db, "b", &items, &[]).unwrap();
+        let done = next(&db, "a").unwrap().unwrap();
+        finish(&db, &mut Control::default(), 0, "a", &done, Ok(true)).unwrap();
+        let bad = next(&db, "a").unwrap().unwrap();
+        let error = Err("Decode failed".into());
+        finish(&db, &mut Control::default(), 0, "a", &bad, error).unwrap();
+        // The first file is not in the queue yet. It must be skipped as well.
+        let skip = |db: &mut Connection, state: &AiIndexState, items: &[Media]| {
+            let items = items.to_vec();
+            skip_remaining(db, state, "a", || Ok(items), || Ok(vec![])).unwrap()
+        };
+        assert_eq!(skip(&mut db, &state, &items), 5);
+        assert!(next(&db, "a").unwrap().is_none());
+        assert!(next(&db, "b").unwrap().is_some());
+        assert!(
+            state.0.lock().unwrap().active("a"),
+            "a later Sync still runs"
+        );
+        let c = counts(&states(&db, "a").unwrap(), &items, &[]);
+        assert_eq!((c.skipped, c.failed, c.pending), (2, 1, 0));
+
+        // Restart and Sync without changes: still skipped, also for a new model.
+        initialize(&db).unwrap();
+        db.execute("UPDATE jobs SET model='older' WHERE status='skipped'", [])
+            .unwrap();
+        reconcile(&mut db, "a", &items, &[]).unwrap();
+        assert!(next(&db, "a").unwrap().is_none());
+        // An edited file is new work.
+        items[0].4 = "v2".into();
+        reconcile(&mut db, "a", &items, &[]).unwrap();
+        assert_eq!(next(&db, "a").unwrap().unwrap().path, items[0].1);
+        assert_eq!(skip(&mut db, &state, &items), 3);
+        assert_eq!(queue_skipped(&db, "a").unwrap(), 5);
+        let c = counts(&states(&db, "a").unwrap(), &items, &[]);
+        assert_eq!((c.skipped, c.failed, c.pending), (0, 1, 2));
+    }
+    #[test]
+    fn a_failed_cancel_leaves_the_workspace_paused_and_the_queue_intact() {
+        let mut db = memory();
+        let state = configured("a");
+        reconcile(&mut db, "a", &files(), &[]).unwrap();
+        let failed = || Err("Library unavailable".to_owned());
+        assert!(skip_remaining(&mut db, &state, "a", failed, || Ok(vec![])).is_err());
+        assert!(paused(&db, "a").unwrap());
+        assert!(next(&db, "a").unwrap().is_some());
     }
     #[test]
     fn next_job_comes_from_the_index_in_service_then_path_order() {

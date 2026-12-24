@@ -262,6 +262,15 @@ impl GemmaSession {
         self.encode(image, None, check)
     }
     /// Like `image_checked`, and also stops a graph that is already running.
+    /// Where photos are recognized now. Changes when a GPU failure moves the
+    /// session to CPU.
+    pub(crate) fn device(&self) -> &'static str {
+        if self.gpu_bundle.is_some() {
+            "gpu"
+        } else {
+            "cpu"
+        }
+    }
     pub(crate) fn image_until(
         &mut self,
         image: image::DynamicImage,

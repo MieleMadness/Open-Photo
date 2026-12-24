@@ -93,31 +93,34 @@ fn saved_library_from(db: &Connection, root: &str) -> Result<ScanResult, String>
         return Err("Private vault storage is excluded from Library".into());
     }
     crate::source_version::add_media_column(db)?;
-    let mut statement = db.prepare("SELECT path,bytes,modified_unix,capture_local,live_asset_id,source_version FROM media WHERE root=?1 ORDER BY path LIMIT 100001").map_err(|e| e.to_string())?;
+    let mut statement = db.prepare("SELECT path,bytes,modified_unix,capture_local,live_asset_id,source_version FROM media WHERE root=?1 ORDER BY path LIMIT ?2").map_err(|e| e.to_string())?;
     let mut photos = statement
-        .query_map([root], |row| {
-            let path: String = row.get(0)?;
-            let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_string();
-            let extension = name
-                .rsplit_once('.')
-                .map(|(_, ext)| ext.to_ascii_lowercase())
-                .unwrap_or_default();
-            Ok(crate::Photo {
-                path,
-                name,
-                extension,
-                bytes: row.get(1)?,
-                modified_unix: row.get(2)?,
-                capture_local: row.get(3)?,
-                live_asset_id: row.get(4)?,
-                source_version: row.get(5)?,
-            })
-        })
+        .query_map(
+            rusqlite::params![root, (crate::MAX_FOLDER_MEDIA + 1) as i64],
+            |row| {
+                let path: String = row.get(0)?;
+                let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_string();
+                let extension = name
+                    .rsplit_once('.')
+                    .map(|(_, ext)| ext.to_ascii_lowercase())
+                    .unwrap_or_default();
+                Ok(crate::Photo {
+                    path,
+                    name,
+                    extension,
+                    bytes: row.get(1)?,
+                    modified_unix: row.get(2)?,
+                    capture_local: row.get(3)?,
+                    live_asset_id: row.get(4)?,
+                    source_version: row.get(5)?,
+                })
+            },
+        )
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
-    let truncated = photos.len() > 100_000;
-    photos.truncate(100_000);
+    let truncated = photos.len() > crate::MAX_FOLDER_MEDIA;
+    photos.truncate(crate::MAX_FOLDER_MEDIA);
     Ok(ScanResult {
         scanned_files: photos.len(),
         photos,
@@ -566,6 +569,66 @@ mod tests {
                 .unwrap(),
             2
         );
+    }
+
+    #[test]
+    #[ignore = "generated folder at the size limit, disposable database only"]
+    fn folder_at_the_media_limit_syncs_and_reopens() {
+        // About 60 MB. OPENPHOTO_SCALE_DIR is a new folder, removed afterwards.
+        struct Disposable(std::path::PathBuf);
+        impl Drop for Disposable {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let folder = std::path::PathBuf::from(std::env::var_os("OPENPHOTO_SCALE_DIR").unwrap());
+        std::fs::create_dir(&folder).expect("a new, disposable folder");
+        let _cleanup = Disposable(folder.clone());
+        let mut db = Connection::open(folder.join("library.sqlite")).unwrap();
+        db.execute_batch("CREATE TABLE media(root TEXT NOT NULL,path TEXT NOT NULL,bytes INTEGER NOT NULL,modified_unix INTEGER NOT NULL,capture_local TEXT,live_asset_id TEXT,PRIMARY KEY(root,path));").unwrap();
+        let scan = |count: usize| ScanResult {
+            photos: (0..count)
+                .map(|i| {
+                    let name = format!("IMG_{i:07}.jpg");
+                    crate::Photo {
+                        path: format!("C:/Library/Trip {}/{name}", i % 500),
+                        name,
+                        extension: "jpg".into(),
+                        bytes: 4_000_000,
+                        modified_unix: 1_700_000_000,
+                        capture_local: None,
+                        live_asset_id: None,
+                        source_version: Some(format!("source-v1:4000000:1700000000:0:{i:064x}")),
+                    }
+                })
+                .collect(),
+            scanned_files: count,
+            truncated: false,
+            incomplete: false,
+            errors: vec![],
+        };
+        let limit = crate::MAX_FOLDER_MEDIA;
+        for (label, count, added, removed) in [
+            ("first Sync", limit, limit, 0),
+            ("nothing changed", limit, 0, 0),
+            ("one more file", limit + 1, 1, 0),
+        ] {
+            let scan = scan(count);
+            let start = std::time::Instant::now();
+            let changes = reconcile_scan(&mut db, "C:/Library".into(), scan)
+                .unwrap()
+                .changes;
+            println!("LIMIT {label}: {:?}", start.elapsed());
+            assert_eq!((changes.added, changes.removed), (added, removed));
+            let start = std::time::Instant::now();
+            let saved = saved_library_from(&db, "C:/Library").unwrap();
+            println!("LIMIT reopen {}: {:?}", saved.photos.len(), start.elapsed());
+            assert_eq!(saved.photos.len(), limit);
+            assert_eq!(saved.truncated, count > limit);
+            let start = std::time::Instant::now();
+            let bytes = serde_json::to_vec(&saved).unwrap().len();
+            println!("LIMIT send {bytes} bytes: {:?}", start.elapsed());
+        }
     }
 
     #[test]

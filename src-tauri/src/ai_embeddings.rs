@@ -621,6 +621,9 @@ impl IndexWorker {
             encoded: 0,
         })
     }
+    pub(crate) fn device(&self) -> &'static str {
+        self.session.device()
+    }
     pub(crate) fn process(
         &mut self,
         root: &str,

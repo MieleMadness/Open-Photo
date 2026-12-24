@@ -1,4 +1,6 @@
-# Miele Photo AI Native — 0.1.24 (private/local)
+# Miele Photo AI Native — 0.1.25 (private/local)
+
+Version 0.1.25 lets Stop take effect while the GPU is working on a photo. The runtime queued the whole image model at once and then waited for it, so Stop had nothing to interrupt. Seven points in the image model now wait for the GPU, two layers apart.
 
 Version 0.1.24 adds an opt-in `directml` feature on Windows. `with_directml_vision` selects the high-performance adapter or an adapter index, and `with_directml_text` also moves the text graph used to finish each photo. Each graph falls back to CPU by itself during setup, after a cancellation check, and `gpu_status` reports what loaded and why. `prepared_batch_with_run` encodes photos with equal patch counts together. The feature is off by default, `diagnostics` includes it, and ordinary builds are unchanged. Keep typed queries on a CPU session: the GPU recompiles for each query length. Measurements are in `docs/GPU_RECOGNITION_11A.md`.
 

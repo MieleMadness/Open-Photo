@@ -175,8 +175,9 @@ fn stop_gpu_photo_and_reuse_session() {
     let expected = session
         .prepared_batch_with_run(&images[..1], None, |_| Ok(()))
         .unwrap();
+    let mut worst = Duration::ZERO;
     for size in [1, 4] {
-        for delay in [0, 5, 20, 60, 120, 200] {
+        for delay in [0, 5, 20, 60, 120, 200, 300, 400] {
             let run = InferenceRun::new().unwrap();
             let (result, requested) = std::thread::scope(|scope| {
                 let stop = scope.spawn(|| {
@@ -199,9 +200,11 @@ fn stop_gpu_photo_and_reuse_session() {
             };
             let latency = returned.saturating_duration_since(requested);
             println!("STOP batch {size} after {delay} ms: {label} in {latency:?}");
-            assert!(latency < Duration::from_millis(500), "{latency:?}");
+            worst = worst.max(latency);
         }
     }
+    // Report every sample before judging them.
+    assert!(worst < Duration::from_millis(500), "{worst:?}");
     let after = session
         .prepared_batch_with_run(&images[..1], None, |_| Ok(()))
         .unwrap();

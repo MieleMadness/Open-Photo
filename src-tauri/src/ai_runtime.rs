@@ -119,10 +119,47 @@ pub(crate) fn with_cpu_fallback<T>(
     match load(mode) {
         Err(first) if mode == "auto" => {
             before_retry()?;
-            load("cpu").map_err(|second| format!("{first}. CPU retry failed: {second}"))
+            let session =
+                load("cpu").map_err(|second| format!("{first}. CPU retry failed: {second}"))?;
+            note_loaded("cpu");
+            Ok(session)
         }
-        result => result,
+        result => {
+            if result.is_ok() {
+                note_loaded(if mode == "auto" { "gpu" } else { "cpu" });
+            }
+            result
+        }
     }
+}
+
+thread_local! {
+    static LOADED: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+fn note_loaded(device: &'static str) {
+    LOADED.with_borrow_mut(|loaded| {
+        // Only `devices_used` reads this. Never grow without it.
+        if loaded.len() < 8 {
+            loaded.push(device);
+        }
+    });
+}
+/// The device that the sessions loaded by `work` on this thread ended up on,
+/// after any CPU fallback: "gpu", "cpu", or "mixed" when they differ.
+pub(crate) fn devices_used<T>(work: impl FnOnce() -> T) -> (T, Option<&'static str>) {
+    LOADED.with_borrow_mut(Vec::clear);
+    let result = work();
+    let device = LOADED.with_borrow_mut(|loaded| {
+        let first = loaded.first().copied();
+        let mixed = loaded.iter().any(|&device| Some(device) != first);
+        loaded.clear();
+        if mixed {
+            Some("mixed")
+        } else {
+            first
+        }
+    });
+    (result, device)
 }
 
 pub(crate) fn load_session(
@@ -159,7 +196,28 @@ pub fn ai_runtime_status() -> AiRuntimeStatus {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalized_device, with_cpu_fallback};
+    use super::{devices_used, normalized_device, with_cpu_fallback};
+
+    #[test]
+    fn reports_the_device_after_fallback() {
+        let load = |gpu_works: bool| {
+            with_cpu_fallback(
+                Some("auto"),
+                || Ok(()),
+                |mode| {
+                    if mode == "cpu" || gpu_works {
+                        Ok(())
+                    } else {
+                        Err("no adapter".into())
+                    }
+                },
+            )
+        };
+        assert_eq!(devices_used(|| load(true)).1, Some("gpu"));
+        assert_eq!(devices_used(|| load(false)).1, Some("cpu"));
+        assert_eq!(devices_used(|| (load(true), load(false))).1, Some("mixed"));
+        assert_eq!(devices_used(|| ()).1, None);
+    }
 
     #[test]
     fn automatic_retries_session_initialization_once_on_cpu() {

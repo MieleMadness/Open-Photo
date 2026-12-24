@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 
 const GROUPS: u8 = 3;
 const LAYERS: usize = 16;
-const TILED: &str = "2b4654b3d772cfa123e6cd8f40f67582ea89ffaf4e3c8c766eb68978b2f7d11c";
+const TILED: &str = "b3e2aa7bf6bf85fbfa1225be2c4f884ac89a507cf7fd752b645ec42cfae5bca1";
 
 use crate::graph::{attention, field, integer, node, pinned_gelu};
 

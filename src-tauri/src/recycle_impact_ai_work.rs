@@ -82,6 +82,7 @@ impl Scan<'_> {
                 "indexed" => "marked indexed",
                 "failed" => "failed",
                 "blocked" => "blocked",
+                "skipped" => "skipped",
                 _ => return Err("Unsupported saved AI job state".into()),
             };
             if !within(&path_key, &root_key)

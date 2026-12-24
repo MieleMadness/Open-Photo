@@ -134,7 +134,12 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-const MAX_ENTRIES: usize = 40_000;
+/// Files and folders one Sync looks at in one library folder, media or not.
+/// Only a safeguard against runaway folders.
+const MAX_ENTRIES: usize = 2_000_000;
+/// Photos and videos in one library folder. The saved library uses the same
+/// limit, so a folder that can be read can also be reopened and indexed.
+pub(crate) const MAX_FOLDER_MEDIA: usize = 250_000;
 const PREVIEW_CACHE_LIMIT: usize = 64;
 type PreviewCache = (HashMap<String, String>, VecDeque<String>);
 static PREVIEW_CACHE: OnceLock<Mutex<PreviewCache>> = OnceLock::new();
@@ -951,6 +956,9 @@ fn read_capture_local(path: &Path, extension: &str) -> Option<String> {
 /// Read-only folder scan. Never follows directory symlinks and never writes to the media path.
 #[tauri::command]
 fn scan_library(root: String) -> Result<ScanResult, String> {
+    scan_folder(root, MAX_ENTRIES, MAX_FOLDER_MEDIA)
+}
+fn scan_folder(root: String, max_entries: usize, max_media: usize) -> Result<ScanResult, String> {
     let root_path = Path::new(&root);
     if vault::excluded_path(root_path) {
         return Err("Private vault storage cannot be scanned as a library folder".into());
@@ -973,7 +981,7 @@ fn scan_library(root: String) -> Result<ScanResult, String> {
             }
         };
         for entry in entries {
-            if scanned_files >= MAX_ENTRIES {
+            if scanned_files >= max_entries {
                 truncated = true;
                 break 'scan;
             }
@@ -1013,6 +1021,11 @@ fn scan_library(root: String) -> Result<ScanResult, String> {
                 .to_ascii_lowercase();
             if !SUPPORTED.contains(&ext.as_str()) {
                 continue;
+            }
+            // Check before reading the file, which is the slow part.
+            if photos.len() >= max_media {
+                truncated = true;
+                break 'scan;
             }
             let metadata = match entry.metadata() {
                 Ok(m) => m,
@@ -1427,6 +1440,9 @@ pub fn run() {
             ai_index::ai_index_report,
             ai_index::ai_index_exclude,
             ai_index::retry_ai_index,
+            ai_index::set_ai_index_paused,
+            ai_index::cancel_ai_index_remaining,
+            ai_index::queue_skipped_ai_index,
             ai_embeddings::ai_embedding_status,
             ai_embeddings::ai_find_similar_by_photo,
             ai_batch::start_manual_ai_batch,
@@ -1635,6 +1651,25 @@ mod tests {
         assert_eq!(fs::read(&image).unwrap(), original);
         assert!(root.join("notes.txt").exists());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_over_either_limit_is_reported_as_incomplete() {
+        let root = temp_root();
+        fs::create_dir_all(&root).unwrap();
+        for i in 0..3 {
+            fs::write(root.join(format!("{i}.jpg")), b"generated").unwrap();
+        }
+        fs::write(root.join("notes.txt"), b"not a photo").unwrap();
+        let scan = |entries, media| {
+            let result = scan_folder(root.to_string_lossy().into_owned(), entries, media).unwrap();
+            assert_eq!(result.truncated, result.incomplete);
+            (result.photos.len(), result.truncated)
+        };
+        assert_eq!(scan(4, 3), (3, false), "exactly at both limits");
+        assert_eq!(scan(4, 2), (2, true));
+        assert!(scan(3, 3).1);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
