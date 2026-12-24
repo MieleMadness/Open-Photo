@@ -194,6 +194,14 @@ it("keeps the other folders' health results when one cannot be read",async()=>{
   expect(screen.getByRole("alert").textContent).toContain(EXTRA);
 });
 
+it("names every folder in plain words when none can be checked",async()=>{
+  await start();go("Settings");
+  native.library_health=()=>{throw "The drive is not available.";};
+  press("Check library health");
+  const alert=await screen.findByRole("alert");
+  expect(alert.textContent).toMatch(/^Could not check: /);expect(alert.textContent).toContain(EXTRA);
+});
+
 it("does not keep an old backup success message after a cancelled export",async()=>{
   await start();go("Settings");
   vi.mocked(save).mockResolvedValueOnce("D:\\backup.json");press("Export metadata backup");

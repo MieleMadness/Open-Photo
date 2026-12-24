@@ -2,9 +2,11 @@ import {useEffect,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import PhotoMap,{type PhotoLocation} from "./PhotoMap";
 
+/** The formats that gps_for_photos reads in src-tauri/src/geo.rs. */
+export const LOCATION_FORMATS=["jpg","jpeg","tif","tiff","heic","heif","mov","mp4"];
 const ignoreMarker=()=>{};
 export default function FileLocation({root,path,extension,modified,desktop}:{root:string;path:string;extension:string;modified:number;desktop:boolean}){
-  const supported=["jpg","jpeg","tif","tiff"].includes(extension.toLowerCase());
+  const supported=LOCATION_FORMATS.includes(extension.toLowerCase());
   const identity=JSON.stringify([root,path,modified]);
   const [state,setState]=useState<{identity:string;points:PhotoLocation[];error:boolean}>();
   const [retry,setRetry]=useState(0);
@@ -20,7 +22,7 @@ export default function FileLocation({root,path,extension,modified,desktop}:{roo
   const current=state?.identity===identity?state:undefined;
   return <section className="file-location" aria-label="File location">
     <h3>Location</h3>
-    {!supported?<p>Location metadata is currently supported for JPEG and TIFF photos. Support for other formats is planned.</p>:
+    {!supported?<p>Open-Photo cannot read a location from {extension.toUpperCase()} files. It reads locations from JPEG, TIFF, HEIC and HEIF photos and from MOV and MP4 videos.</p>:
       !desktop?<p>Open this file in the desktop app to read its GPS location.</p>:
       !current?<p role="status">Reading GPS location…</p>:
       current.error?<><p role="alert">The location could not be read.</p><button className="secondary-button" onClick={()=>setRetry(value=>value+1)}>Retry location</button></>:

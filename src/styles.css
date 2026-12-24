@@ -1868,7 +1868,7 @@ select {
 .details-fullscreen>.details-header {
   flex-shrink: 0
 }
-.details-fullscreen>:not(.details-header):not(.details-notices):not(.detail-preview):not(.viewer-filmstrip) {
+.details-fullscreen>:not(.details-header):not(.details-notices):not(.viewer-error):not(.detail-preview):not(.viewer-filmstrip) {
   display: none
 }
 .details-fullscreen .video-project,.details-fullscreen .video-details,.details-fullscreen .video-filmstrip {
@@ -2342,6 +2342,9 @@ select {
 .file-location .photo-location-map { height: 240px; min-height: 240px; margin-top: var(--space-3); }
 
 /* Browse modes share actions and content; only their arrangement changes. */
+.folder-list>p { padding:var(--space-4); }
+.browse-items.tiles>p { padding-inline:0; }
+.library-panel>.results-note { max-width:none; }
 .browse-heading { display:flex; align-items:center; justify-content:space-between; gap:var(--space-3); flex-wrap:wrap; }
 .browse-view button { width:auto; min-width:64px; display:flex; align-items:center; justify-content:center; gap:var(--space-2); padding-inline:var(--space-3); }
 .browse-items.tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr)); gap:var(--space-3); }
