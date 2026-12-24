@@ -5,6 +5,9 @@ impl Scan<'_> {
     pub(super) fn ai_work_references(&mut self, db: &Connection) -> Result<(), String> {
         self.note("Saved AI jobs and exclusions are workspace-owned path/policy candidates, not current content identity, available results, live-worker state or media ownership");
         self.note("No models or recorded source paths are opened by the saved AI metadata scan");
+        self.note(
+            "Saved indexing pauses name a workspace, never a file; they are not read or compared",
+        );
         if self.table_present(db, "jobs")? {
             self.ai_jobs(db)?;
         }
@@ -224,7 +227,9 @@ mod tests {
     fn all_supported_services_and_states_are_saved_path_candidates_only() {
         let settings = settings();
         let db = work(true);
-        for state in ["pending", "running", "indexed", "failed", "blocked"] {
+        for state in [
+            "pending", "running", "indexed", "failed", "blocked", "skipped",
+        ] {
             for service in ["semantic", "ocr", "people", "video"] {
                 job(
                     &db,
@@ -242,7 +247,7 @@ mod tests {
             .iter()
             .filter(|r| r.kind == "ai_job")
             .collect::<Vec<_>>();
-        assert_eq!(refs.len(), 20);
+        assert_eq!(refs.len(), 24);
         assert!(refs
             .iter()
             .all(|r| r.workspace_id.as_ref().unwrap().starts_with("removed-")

@@ -22,6 +22,9 @@ mod annotations;
 mod image_cache;
 #[path = "recycle_impact_legacy.rs"]
 mod legacy;
+#[cfg(test)]
+#[path = "recycle_impact_limits_tests.rs"]
+mod limits_tests;
 #[path = "recycle_impact_ocr_cache.rs"]
 mod ocr_cache;
 #[path = "recycle_impact_people_cache.rs"]
@@ -339,7 +342,7 @@ impl Scan<'_> {
         self.references += 1;
         if self.references > MAX_REFERENCES {
             return Err(
-                "Saved reference inventory exceeds 256 candidates; deeper review is required"
+                "Saved reference inventory exceeds 256 candidates. Select fewer files; indexed videos and photos with many faces use the most"
                     .into(),
             );
         }
@@ -820,7 +823,7 @@ pub(crate) fn scan_with_stores(
     } else {
         scan.skipped_store(stores.unreadable.contains(&StoreKind::People), b"unavailable", "People cache store is unavailable; saved face records, people, assignments and source-version bindings were not checked")?;
     }
-    scan.note("Other windows/processes, background People indexing/grouping lifetimes and other AI result stores remain unchecked");
+    scan.note("Other windows/processes, People grouping, AI work started by hand and other AI result stores remain unchecked");
     scan.report.limitations.sort();
     scan.report.limitations.dedup();
     check()?;

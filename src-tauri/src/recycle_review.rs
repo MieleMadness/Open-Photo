@@ -1150,7 +1150,7 @@ fn review_stores(
 }
 
 /// The complete review: this app's own workers must be idle before and after it.
-fn review_when_idle(
+pub(crate) fn review_when_idle(
     directory: &Path,
     workspace_id: &str,
     selection: &[Selection],
