@@ -13,9 +13,16 @@ it("reads only the selected file and accepts zero coordinates",async()=>{
   expect(screen.getByText("0.00000, 0.00000")).toBeTruthy();
   expect(invoke).toHaveBeenCalledWith("gps_for_photos",{root:props.root,paths:[props.path]});
 });
-it("does not read unsupported media",()=>{
-  render(<FileLocation {...props} extension="mov"/>);
-  expect(screen.getByText(/Support for other formats/)).toBeTruthy();
+it.each(["HEIC","heif","mov","mp4"])("shows the coordinates stored in a %s file",async extension=>{
+  const path=`C:/photos/a.${extension}`;
+  invoke.mockResolvedValue([{path,lat:27.95,lon:-82.45}]);
+  render(<FileLocation {...props} path={path} extension={extension}/>);
+  expect(await screen.findByText("27.95000, -82.45000")).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith("gps_for_photos",{root:props.root,paths:[path]});
+});
+it.each(["png","m4v","mkv"])("explains that %s locations cannot be read",extension=>{
+  render(<FileLocation {...props} extension={extension}/>);
+  expect(screen.getByText(new RegExp(`cannot read a location from ${extension} files.*HEIC.*MP4`,"i"))).toBeTruthy();
   expect(invoke).not.toHaveBeenCalled();
 });
 it("ignores a previous file's late response",async()=>{

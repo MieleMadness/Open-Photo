@@ -111,3 +111,49 @@ it("returns to the same place in the library but starts new views at the top",as
   go("Folders");press(/Pets/);
   expect(grid().scrollTop).toBe(0);
 });
+
+function failing(commands:Record<string,()=>Promise<unknown>>){
+  const answer=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command,args)=>commands[command]?.()??answer(command,args));
+  vi.spyOn(HTMLMediaElement.prototype,"pause").mockImplementation(()=>{});vi.spyOn(HTMLMediaElement.prototype,"load").mockImplementation(()=>{});
+}
+const viewer=()=>within(screen.getByRole("dialog",{name:"File details"}));
+
+it("shows a failed Windows player inside the viewer, for that file only",async()=>{
+  const reveal=vi.fn();HTMLElement.prototype.scrollIntoView=reveal;
+  failing({open_video:()=>Promise.reject("No player is installed")});
+  await start();
+  fireEvent.click(screen.getByText("clip.mp4"));
+  fireEvent.click(viewer().getByRole("button",{name:"Open in Windows player"}));
+  expect(await viewer().findByText("The video could not open in the Windows player")).toBeTruthy();
+  expect(viewer().getByText("No player is installed")).toBeTruthy();
+  expect(reveal).toHaveBeenCalledOnce();
+  expect(screen.queryByText("The library could not finish this action")).toBeNull();
+  fireEvent.keyDown(screen.getByRole("dialog",{name:"File details"}),{key:"ArrowRight"});
+  expect(viewer().getAllByText("dog.jpg").length).toBeGreaterThan(0);
+  expect(screen.queryByText("No player is installed")).toBeNull();
+  fireEvent.keyDown(screen.getByRole("dialog",{name:"File details"}),{key:"ArrowLeft"});
+  expect(viewer().getAllByText("clip.mp4").length).toBeGreaterThan(0);
+  expect(screen.queryByText("No player is installed")).toBeNull();
+});
+it("does not carry an editor failure to the next file",async()=>{
+  failing({edit_workspace_video_project:()=>Promise.reject("Project is locked")});
+  await start();
+  fireEvent.click(screen.getByText("clip.mp4"));
+  fireEvent.click(viewer().getByRole("button",{name:"Edit"}));
+  expect(await viewer().findByText("The editor could not open")).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("dialog",{name:"File details"}),{key:"ArrowRight"});
+  expect(viewer().getAllByText("dog.jpg").length).toBeGreaterThan(0);
+  expect(screen.queryByText("The editor could not open")).toBeNull();
+});
+it("names the file in the library when its player fails after the viewer moved on",async()=>{
+  let fail!:(reason:string)=>void;
+  failing({open_video:()=>new Promise((_,reject)=>{fail=reject;})});
+  await start();
+  fireEvent.click(screen.getByText("clip.mp4"));
+  fireEvent.click(viewer().getByRole("button",{name:"Open in Windows player"}));
+  fireEvent.keyDown(screen.getByRole("dialog",{name:"File details"}),{key:"ArrowRight"});
+  await act(async()=>{fail("No player is installed");});
+  expect(viewer().queryByText(/No player is installed/)).toBeNull();
+  expect(screen.getByText("clip.mp4 could not open in the Windows player: No player is installed")).toBeTruthy();
+});

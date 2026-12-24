@@ -5,10 +5,12 @@ import {PhotoEditor} from "./PhotoEditor";
 import {readStructuredSetting,type Collection,type SmartRule} from "./settingsRepository";
 import {mapCaptureYears} from "./mapDiscovery";
 import {virtualRows} from "./virtualRows";
+import {useBrowsePosition} from "./useBrowsePosition";
+import {parseSearch} from "./unifiedSearch";
 import {LibraryThumbnail as PhotoThumb} from "./LibraryThumbnail";
 import {useScopedTask} from "./useScopedTask";
 import {libraryFolderChoices,matchesLibraryFolder,folderIdentity,folderLabel,type FolderSelection} from "./libraryFolderSelection";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type CSSProperties, type UIEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type CSSProperties } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {PrivateVault} from "./PrivateVault";
@@ -87,6 +89,8 @@ const TILE_CAPTION_HEIGHT=58,TILE_ROW_GAP=18;
 const EDITABLE_IMAGE_EXTENSIONS = new Set(["jpg","jpeg","png","webp","tif","tiff","bmp","avif"]);
 
 
+/** The control that failed can be far below the message. */
+const revealError=(node:HTMLElement|null)=>{node?.scrollIntoView?.({block:"nearest"});};
 function photoDate(photo:Photo):Date {
   if(photo.capture_local){
     const captured=new Date(photo.capture_local);
@@ -206,7 +210,7 @@ export default function App() {
   const [smartRules,setSmartRules]=useSmartRules();
   const [photoView, setPhotoView] = useState<PhotoView>("grid");
   const [sortBy, setSortBy] = useState<SortBy>("newest");
-  const browsingSort=useRef<SortBy>("newest");
+  const browsingSort=useRef<SortBy>("newest"),sortChosen=useRef(false);
   const [tileSize, setTileSize] = useState(180);
   const [selection, setSelection] = useState<string[]>([]);
   const [tagText, setTagText] = useState("");
@@ -255,6 +259,18 @@ export default function App() {
   const [showViewerFilmstrip,setShowViewerFilmstrip]=useState(()=>readSetting("openphoto.viewerFilmstrip")!=="false");
   useEffect(()=>saveSetting("openphoto.viewerFilmstrip",String(showViewerFilmstrip)),[showViewerFilmstrip]);
   const [livePlaying,setLivePlaying]=useState(false);
+  // Viewer failures belong to the open photo and appear inside its dialog.
+  const [viewerError,setViewerError]=useState<{path:string;title:string;error:string}|null>(null),viewedPath=useRef<string|undefined>(undefined);
+  viewedPath.current=selected?.path;
+  useEffect(()=>setViewerError(null),[selected?.path]);
+  const openInPlayer=(path:string)=>{
+    if(!selected)return;
+    const photo=selected,workspaceAtStart=activeWorkspace;setViewerError(null);
+    void invoke("open_video",{root:photo.libraryRoot||root,path}).catch(cause=>{
+      if(viewedPath.current===photo.path)setViewerError({path:photo.path,title:"The video could not open in the Windows player",error:String(cause)});
+      else if(editorWorkspace.current===workspaceAtStart)setError(`${photo.name} could not open in the Windows player: ${String(cause)}`);
+    });
+  };
   const [videoStartAt,setVideoStartAt]=useState(0);
   useEffect(()=>{const time=selected?discovery.match(selected)?.reasons.find(reason=>reason.kind==="video_semantic")?.timestamp_seconds:undefined;setVideoStartAt(time||0);setLivePlaying(time!==undefined&&!!selected&&liveVideoByImage.has(selected.path));},[selected?.path]);
   useEffect(()=>{if(!selected){setFullScreenPreview(false);}},[selected?.path]);
@@ -297,7 +313,7 @@ export default function App() {
     const failed=checks.flatMap((check,index)=>check.status==="rejected"?[`${roots[index]}: ${String(check.reason)}`]:[]);
     const total={indexed:0,available:0,missing:0,inaccessible:0,modified:0};
     for(const check of checks)if(check.status==="fulfilled")for(const key of Object.keys(total) as (keyof LibraryHealth)[])total[key]+=check.value[key];
-    if(failed.length===checks.length)throw Error(failed.join("; "));
+    if(failed.length===checks.length)throw `Could not check: ${failed.join("; ")}`;
     return {...total,folders:checks.length-failed.length,failed};
   });
   const inspectSimilar=async()=>{
@@ -310,7 +326,15 @@ export default function App() {
   const backToLibrary=useCallback(()=>setView("library"),[]);
   const [searchRevision,setSearchRevision]=useState(0);
 
-  function updateSearch(value:string){if(!query.trim()&&value.trim()){browsingSort.current=sortBy==="relevance"?"newest":sortBy;setSortBy("relevance");}else if(query.trim()&&!value.trim()&&sortBy==="relevance")setSortBy(browsingSort.current);setQuery(value);}
+  /** Relevance needs words to compare. Matches for filters alone all score the same, so they keep the browsing order. */
+  function updateSearch(value:string){
+    const compared=parseSearch(query).terms.length>0,compares=parseSearch(value).terms.length>0;
+    if(!value.trim())sortChosen.current=false;
+    if(compares&&!compared&&!sortChosen.current){browsingSort.current=sortBy==="relevance"?"newest":sortBy;setSortBy("relevance");}
+    else if(!compares&&sortBy==="relevance")setSortBy(browsingSort.current);
+    setQuery(value);
+  }
+  function chooseSort(value:SortBy){sortChosen.current=!!query.trim()&&value!=="relevance";setSortBy(value);}
 
   const peopleWork=usePeopleWork<PersonGroup,FaceIndexStatus>({
     scope:JSON.stringify([activeWorkspace,syncGeneration.current,roots,aiOptIn,isDesktop]),workspaceId:activeWorkspace,generation:syncGeneration,roots,desktop:isDesktop,enabled:aiOptIn,names:peopleNames,
@@ -583,31 +607,13 @@ export default function App() {
   const leftPlace=selected&&selectedIndex<0&&viewerPlace.current.path===selected.path?viewerPlace.current.index:-1;
   const previousPhoto=visible[(selectedIndex>=0?selectedIndex:leftPlace)-1];
   const nextPhoto=selectedIndex>=0?visible[selectedIndex+1]:visible[leftPlace];
-  const scrollFrame=useRef<number|null>(null);
-  // The grid unmounts with the library view. Return to the same place only while
-  // it shows the same workspace, filters and layout.
-  const browseKey=JSON.stringify([activeWorkspace,root,query,sortBy,photoView,tileSize,folderFilter,collectionFilter,mediaType,organizeFilter,smartFilter,selectedSmartRule,timelineMonth,memoryYear,selectedTag]);
+  const browseKey=JSON.stringify([activeWorkspace,root,query.trim(),sortBy,photoView,tileSize,folderFilter,collectionFilter,mediaType,organizeFilter,smartFilter,selectedSmartRule,timelineMonth,memoryYear,selectedTag]);
   // Opening a view or removing a row can remove the control that had focus.
   // Continue from the page title instead of leaving keyboard users nowhere.
   useLayoutEffect(()=>{
     if(document.activeElement!==document.body||!lastFocus.current||lastFocus.current.isConnected)return;
     lastFocus.current=null;mainPane.current?.querySelector<HTMLElement>("h1")?.focus({preventScroll:true});
   },[view,browseKey,roots,collections,smartRules]);
-  const browsePosition=useRef({key:"",top:0});
-  useLayoutEffect(() => {
-    if(scrollFrame.current!==null){cancelAnimationFrame(scrollFrame.current);scrollFrame.current=null;}
-    if(!gridHost)return;
-    if(browsePosition.current.key!==browseKey)browsePosition.current={key:browseKey,top:0};
-    gridHost.scrollTop=browsePosition.current.top;
-    setScrollTop(gridHost.scrollTop);
-  }, [gridHost,browseKey]);
-  const handleLibraryScroll=(event:UIEvent<HTMLDivElement>)=>{
-    const next=event.currentTarget.scrollTop;
-    browsePosition.current.top=next;
-    if(scrollFrame.current!==null)cancelAnimationFrame(scrollFrame.current);
-    scrollFrame.current=requestAnimationFrame(()=>{scrollFrame.current=null;setScrollTop(next);});
-  };
-  useEffect(()=>()=>{if(scrollFrame.current!==null)cancelAnimationFrame(scrollFrame.current);},[]);
   const gridGap = 14;
   const columns = Math.max(1, Math.floor((gridWidth - 48 + gridGap) / (tileSize + gridGap)));
   const rowHeight = Math.max(tileSize, (gridWidth - 48) / columns - gridGap) + TILE_CAPTION_HEIGHT + TILE_ROW_GAP;
@@ -615,6 +621,9 @@ export default function App() {
   const {start:windowStart,end:windowEnd}=virtualRows(rowCount,rowHeight,scrollTop,gridHeight,2,6);
   const listRowHeight = 64;
   const {start:listStart,end:listEnd}=virtualRows(visible.length,listRowHeight,scrollTop,gridHeight,3,8);
+  const filtered=!!(query.trim()||folderFilter||currentCollection||mediaType!=="all"||organizeFilter!=="all"||smartFilter||selectedSmartRule||timelineMonth||memoryYear!==null||selectedTag);
+  const handleLibraryScroll=useBrowsePosition({host:gridHost,scope:activeWorkspace,viewKey:browseKey,filtered,items:visible,
+    columns:photoView==="grid"?columns:1,rowHeight:photoView==="grid"?rowHeight:listRowHeight,onPosition:setScrollTop});
   useEffect(()=>{
     if(!selected)return;
     const handle=(event:KeyboardEvent)=>{
@@ -654,9 +663,13 @@ export default function App() {
   /** Open one folder, collection, date or tag. Filters left from an earlier view must not hide its items. */
   function browseLibrary(choose:()=>void,newestFirst=false){clearLibraryFilters();if(newestFirst)setSortBy("newest");choose();setView("library");}
   async function openSelectedVideoEditor(){
-    if(!selected)return;const workspaceAtStart=activeWorkspace;setEditorError("");setEditorBusy(true);
-    try{const value=await workspaceProject(activeWorkspace,{type:"open_source",path:selected.path});if(editorWorkspace.current===workspaceAtStart){setEditorInitial(value);setSelected(null);setView("editor");}}
-    catch(cause){if(editorWorkspace.current===workspaceAtStart)setEditorError(String(cause));}
+    if(!selected)return;const photo=selected,workspaceAtStart=activeWorkspace;setEditorError("");setViewerError(null);setEditorBusy(true);
+    try{const value=await workspaceProject(activeWorkspace,{type:"open_source",path:photo.path});if(editorWorkspace.current===workspaceAtStart){setEditorInitial(value);setSelected(null);setView("editor");}}
+    catch(cause){
+      if(editorWorkspace.current!==workspaceAtStart)return;
+      if(viewedPath.current===photo.path)setViewerError({path:photo.path,title:"The editor could not open",error:String(cause)});
+      else setEditorError(`${photo.name}: ${String(cause)}`);
+    }
     finally{setEditorBusy(false);}
   }
   async function openSequenceEditor(){
@@ -727,7 +740,7 @@ export default function App() {
                 <button className={photoView === "list" ? "active" : ""} title="List view" aria-label="List view" aria-pressed={photoView === "list"} onClick={()=>setPhotoView("list")}><List size={18}/></button>
               </div>
               <LibraryFilters><label className="sort-control">Rating <select aria-label="Organization filter" value={organizeFilter} onChange={e=>setOrganizeFilter(e.target.value as "all"|"favorites"|"rated")}><option value="all">All ratings</option><option value="favorites">Favorites</option><option value="rated">Rated</option></select></label><label className="sort-control">Media <select aria-label="Media type" value={mediaType} onChange={e=>setMediaType(e.target.value as "all"|"photo"|"video")}><option value="all">All media</option><option value="photo">Photos</option><option value="video">Videos</option></select></label>
-              <label className="sort-control"><ArrowUpDown size={16}/><span>Sort:</span><select value={sortBy} aria-label="Sort media" onChange={e=>setSortBy(e.target.value as SortBy)}><option value="relevance" disabled={!query.trim()}>Relevance</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="name">Name A–Z</option><option value="largest">Largest first</option><option value="smallest">Smallest first</option></select></label></LibraryFilters><button className="secondary-button" disabled={!result||!visible.length||discovery.busy||!!discovery.parsed.error} onClick={()=>setSelection(visible.map(p=>p.path))}>Select matching</button>
+              <label className="sort-control"><ArrowUpDown size={16}/><span>Sort:</span><select value={sortBy} aria-label="Sort media" onChange={e=>chooseSort(e.target.value as SortBy)}><option value="relevance" disabled={!discovery.parsed.terms.length}>Relevance</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="name">Name A–Z</option><option value="largest">Largest first</option><option value="smallest">Smallest first</option></select></label></LibraryFilters><button className="secondary-button" disabled={!result||!visible.length||discovery.busy||!!discovery.parsed.error} onClick={()=>setSelection(visible.map(p=>p.path))}>Select matching</button>
 <form className="search-box library-search" role="search" aria-label="Workspace media search" onSubmit={event=>{event.preventDefault();discovery.submit();}}><Search size={17}/><input aria-label="Search library" placeholder="Names, tags, people or content…" maxLength={500} value={query} onChange={e=>updateSearch(e.target.value)} disabled={!result}/>{query&&<button className="icon-button" type="button" aria-label="Clear search" title="Clear search" onClick={()=>updateSearch("")}><X size={16}/></button>}<button className="secondary-button" disabled={!result||!query.trim()||!!discovery.parsed.error} type="submit">Search</button></form>
               <button className="secondary-button" disabled={!roots.length||busy} onClick={()=>void syncFolders(roots)}>{busy?"Syncing…":"Sync"}</button>
             </div>
@@ -772,23 +785,23 @@ export default function App() {
       else if(form==="collection")setCollections(old=>[...old,{id:crypto.randomUUID(),workspaceId:activeWorkspace,name:values.name,paths:[...selection]}]);
       else {const minRating=Number(values.rating),minMB=Number(values.size);if(!Number.isInteger(minRating)||minRating<0||minRating>5||!Number.isFinite(minMB)||minMB<0)throw Error("Choose a rating from 0 to 5 and a file size of zero or greater.");setSmartRules(old=>[...old,{id:crypto.randomUUID(),workspaceId:activeWorkspace,name:values.name,type:values.type as "all"|"photo"|"video",minRating,minMB}]);}
     }}/>}
-    {selected && <Modal label="File details" onClose={()=>{browsePhoto(null);}} className={fullScreenPreview?"details details-fullscreen":"details"}>{editorError&&<ErrorNotice title="The editor could not open" error={editorError}/>}<MediaDetailsHeader filmstripVisible={fullScreenPreview?showViewerFilmstrip:undefined} onToggleFilmstrip={()=>setShowViewerFilmstrip(value=>!value)} video={["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension.toLowerCase())} editing={editorBusy} fullscreen={fullScreenPreview} canPrevious={!!previousPhoto} canNext={!!nextPhoto} onEdit={()=>void openSelectedVideoEditor()} onFullscreen={()=>setFullScreenPreview(value=>!value)} onPrevious={()=>{if(previousPhoto)browsePhoto(previousPhoto);}} onNext={()=>{if(nextPhoto)browsePhoto(nextPhoto);}} onClose={()=>browsePhoto(null)}/>{discovery.showingMatches&&discovery.match(selected)&&<div className="search-match-details"><strong>Why this matched</strong><ul>{discovery.match(selected)!.reasons.map(reason=><li key={reason.kind}>{reason.label}{reason.timestamp_seconds!==undefined&&<button className="secondary-button" onClick={()=>{setVideoStartAt(reason.timestamp_seconds!);if(liveVideoByImage.has(selected.path))setLivePlaying(true);}}>Play near {Math.floor(reason.timestamp_seconds/60)}:{String(Math.floor(reason.timestamp_seconds%60)).padStart(2,"0")}</button>}</li>)}</ul></div>}<div className="file-summary"><strong>{selected.name}</strong><span>{selected.extension.toUpperCase()} · {formatBytes(selected.bytes)}</span><span>{photoDate(selected).toLocaleString()} · {photoDateSource(selected)}</span></div>
+    {selected && <Modal label="File details" onClose={()=>{browsePhoto(null);}} className={fullScreenPreview?"details details-fullscreen":"details"}>{viewerError?.path===selected.path&&<div className="viewer-error" ref={revealError}><ErrorNotice title={viewerError.title} error={viewerError.error}/></div>}<MediaDetailsHeader filmstripVisible={fullScreenPreview?showViewerFilmstrip:undefined} onToggleFilmstrip={()=>setShowViewerFilmstrip(value=>!value)} video={["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension.toLowerCase())} editing={editorBusy} fullscreen={fullScreenPreview} canPrevious={!!previousPhoto} canNext={!!nextPhoto} onEdit={()=>void openSelectedVideoEditor()} onFullscreen={()=>setFullScreenPreview(value=>!value)} onPrevious={()=>{if(previousPhoto)browsePhoto(previousPhoto);}} onNext={()=>{if(nextPhoto)browsePhoto(nextPhoto);}} onClose={()=>browsePhoto(null)}/>{discovery.showingMatches&&discovery.match(selected)&&<div className="search-match-details"><strong>Why this matched</strong><ul>{discovery.match(selected)!.reasons.map(reason=><li key={reason.kind}>{reason.label}{reason.timestamp_seconds!==undefined&&<button className="secondary-button" onClick={()=>{setVideoStartAt(reason.timestamp_seconds!);if(liveVideoByImage.has(selected.path))setLivePlaying(true);}}>Play near {Math.floor(reason.timestamp_seconds/60)}:{String(Math.floor(reason.timestamp_seconds%60)).padStart(2,"0")}</button>}</li>)}</ul></div>}<div className="file-summary"><strong>{selected.name}</strong><span>{selected.extension.toUpperCase()} · {formatBytes(selected.bytes)}</span><span>{photoDate(selected).toLocaleString()} · {photoDateSource(selected)}</span></div>
       {isDesktop&&EDITABLE_IMAGE_EXTENSIONS.has(selectedExtension)?
         <PhotoEditor key={JSON.stringify([activeWorkspace,selected.libraryRoot||root,selected.path,selected.source_version,selected.modified_unix])}
           root={selected.libraryRoot||root} path={selected.path} name={selected.name} guard={photoGuard}
-          motion={livePlaying&&liveVideoByImage.has(selected.path)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode root={selected.libraryRoot||root} path={liveVideoByImage.get(selected.path)!.path} onOpenExternal={()=>void invoke("open_video",{root:selected.libraryRoot||root,path:liveVideoByImage.get(selected.path)!.path}).catch(e=>setError(String(e)))}/>:null}
+          motion={livePlaying&&liveVideoByImage.has(selected.path)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode root={selected.libraryRoot||root} path={liveVideoByImage.get(selected.path)!.path} onOpenExternal={()=>openInPlayer(liveVideoByImage.get(selected.path)!.path)}/>:null}
           liveButton={liveVideoByImage.has(selected.path)&&<button className="secondary-button live-image-play" onClick={()=>setLivePlaying(value=>!value)}><Play size={16}/>{livePlaying?"Show still image":"Play Live image"}</button>}>
           <PhotoThumb root={selected.libraryRoot||root} photo={selected} maxEdge={1600}/>
         </PhotoEditor>:
         <div className={`detail-preview edit-preview-shell${["mov","mp4","m4v","avi","mkv","webm"].includes(selectedExtension)||livePlaying?" detail-preview-video":""}`}>
           {["mov","mp4","m4v","avi","mkv","webm"].includes(selectedExtension)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode
             cachedPoster={libraryPreviews.peek({root:selected.libraryRoot||root,path:selected.path,sourceVersion:selected.source_version,bytes:selected.bytes,modified:selected.modified_unix,maxEdge:photoView==="grid"?Math.max(360,tileSize*2):96,kind:"video"})}
-            root={selected.libraryRoot||root} path={selected.path} onOpenExternal={()=>void invoke("open_video",{root:selected.libraryRoot||root,path:selected.path}).catch(e=>setError(String(e)))}/>:
-            livePlaying&&liveVideoByImage.has(selected.path)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode root={selected.libraryRoot||root} path={liveVideoByImage.get(selected.path)!.path} onOpenExternal={()=>void invoke("open_video",{root:selected.libraryRoot||root,path:liveVideoByImage.get(selected.path)!.path}).catch(e=>setError(String(e)))}/>:
+            root={selected.libraryRoot||root} path={selected.path} onOpenExternal={()=>openInPlayer(selected.path)}/>:
+            livePlaying&&liveVideoByImage.has(selected.path)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode root={selected.libraryRoot||root} path={liveVideoByImage.get(selected.path)!.path} onOpenExternal={()=>openInPlayer(liveVideoByImage.get(selected.path)!.path)}/>:
             <ImageViewport identity={selected.path}><PhotoThumb root={selected.libraryRoot||root} photo={selected} maxEdge={1600}/></ImageViewport>}
           {liveVideoByImage.has(selected.path)&&<button className="secondary-button live-image-play" onClick={()=>setLivePlaying(value=>!value)}><Play size={16}/>{livePlaying?"Show still image":"Play Live image"}</button>}
         </div>}
-      {["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension)&&<button className="primary-button" onClick={()=>invoke("open_video",{root:selected.libraryRoot||root,path:selected.path}).catch(e=>setError(String(e)))}>Open in Windows player</button>}{aiOptIn&&<div className="rating-control"><strong>Local AI</strong>
+      {["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension)&&<button className="primary-button" onClick={()=>openInPlayer(selected.path)}>Open in Windows player</button>}{aiOptIn&&<div className="rating-control"><strong>Local AI</strong>
       <PhotoAiActions
         key={JSON.stringify([libraryTaskScope, selected.libraryRoot || root, selected.path, selected.source_version, semanticReady, aiIndex.report?.folders.filter(folder => folder.excluded).map(folder => folder.path)])}
         root={selected.libraryRoot || root}
