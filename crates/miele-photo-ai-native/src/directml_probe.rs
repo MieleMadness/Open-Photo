@@ -1,9 +1,18 @@
-//! Diagnostic-only DirectML compatibility for one pinned image encoder.
+//! Opt-in DirectML compatibility for the pinned image encoder and text graph.
 mod attention;
+mod text;
+pub(super) use text::verified_graph as verified_text_graph;
 
-use ort::session::{builder::SessionBuilder, Session};
+use ort::{
+    ep::directml::PerformancePreference,
+    session::{builder::SessionBuilder, Session},
+};
 use sha2::{Digest, Sha256};
-use std::{fs::File, io::Read, path::Path};
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+};
 
 const NAME: &str = "vision_encoder_quantized.onnx";
 const SIZE: usize = 162_495;
@@ -55,11 +64,17 @@ pub(super) fn load(
     builder: SessionBuilder,
     root: &Path,
     graph: &[u8],
-    adapter: i32,
-    directory: Option<&Path>,
+    adapter: super::GpuAdapter,
+    profile: Option<PathBuf>,
 ) -> Result<Session, String> {
     let folder = root.join("onnx");
-    let gpu = ort::ep::DirectML::default().with_device_id(adapter);
+    let gpu = ort::ep::DirectML::default();
+    let gpu = match adapter {
+        super::GpuAdapter::Index(index) => gpu.with_device_id(index),
+        super::GpuAdapter::HighPerformance => {
+            gpu.with_performance_preference(PerformancePreference::HighPerformance)
+        }
+    };
     let cpu = ort::ep::CPU::default().with_arena_allocator(false);
     let mut builder = builder
         .with_parallel_execution(false)
@@ -76,10 +91,8 @@ pub(super) fn load(
             cpu.build().error_on_failure(),
         ])
         .map_err(|e| e.to_string())?;
-    if let Some(dir) = directory {
-        builder = builder
-            .with_profiling(dir.join("vision_directml"))
-            .map_err(|e| e.to_string())?;
+    if let Some(path) = profile {
+        builder = builder.with_profiling(path).map_err(|e| e.to_string())?;
     }
     builder.commit_from_memory(graph).map_err(|e| e.to_string())
 }

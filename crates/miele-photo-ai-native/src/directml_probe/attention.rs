@@ -19,7 +19,7 @@ fn scalar(name: &str, value: f32) -> Vec<u8> {
 // DirectML falls back to the host for this graph's ONNX Gelu(tanh).
 // Keep its formula on device using (1 + tanh(z)) / 2 = sigmoid(2z).
 // Each output is x * sigmoid(2 * sqrt(2/pi) * (x + 0.044715 * x^3)).
-fn emit_gelu(bytes: &mut Vec<u8>, layer: usize, x: &str, out: &str) {
+pub(super) fn emit_gelu(bytes: &mut Vec<u8>, layer: usize, x: &str, out: &str) {
     if layer == 0 {
         bytes.extend(scalar("g_cubic", 0.044715));
         bytes.extend(scalar("g_twice", 1.595_769_2)); // 2 * sqrt(2/pi) as f32

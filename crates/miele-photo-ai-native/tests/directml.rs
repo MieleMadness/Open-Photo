@@ -1,5 +1,5 @@
 #![cfg(all(windows, feature = "diagnostics"))]
-use miele_photo_ai_native::{Checkpoint, Session, SessionOptions};
+use miele_photo_ai_native::{Checkpoint, GpuAdapter, Session, SessionOptions};
 use std::{path::PathBuf, time::Instant};
 
 #[test]
@@ -182,4 +182,108 @@ fn vision_provider_parity_and_fallback() {
         },
     );
     assert!(matches!(cancelled,Err(e) if e=="cancel before CPU retry"));
+}
+
+/// Both graphs on the GPU, checked by a kernel trace. Then the same setup with
+/// an adapter that does not exist, and a cancellation that must not retry.
+#[test]
+#[ignore = "verified local bundle and DirectML hardware, synthetic inputs only"]
+fn text_provider_parity_and_fallback() {
+    let root = PathBuf::from(std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").unwrap());
+    let traces = PathBuf::from(std::env::var_os("OPENPHOTO_TEXT_TRACE").unwrap());
+    let env = ort::init()
+        .with_name("Text provider check")
+        .with_telemetry(false)
+        .build()
+        .unwrap();
+    let cpu = SessionOptions::new(true, 4)
+        .unwrap()
+        .with_balanced_cpu_scheduling()
+        .with_unpadded_vision()
+        .with_streamed_text_weights()
+        .with_streamed_vision_weights()
+        .without_cpu_arena();
+    let gpu = |adapter| cpu.with_directml_vision(adapter).with_directml_text();
+    let rgb: Vec<u8> = (0..96 * 64 * 3).map(|i| (i * 71 % 256) as u8).collect();
+    let run = |session: &mut Session| {
+        [
+            session.query("a colorful landscape").unwrap(),
+            session.image_rgb(96, 64, &rgb).unwrap(),
+        ]
+    };
+    let mut session = Session::load(&root, cpu, || Ok(env.clone())).unwrap();
+    let status = session.gpu_status();
+    assert!(!status.vision && !status.text && status.fallback.is_none());
+    let reference = run(&mut session);
+    drop(session);
+    let close = |actual: &[Vec<f32>; 2]| {
+        for (a, b) in actual.iter().zip(&reference) {
+            assert!(a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1e-5));
+        }
+    };
+
+    let mut session = Session::load_profiled(
+        &root,
+        gpu(GpuAdapter::HighPerformance),
+        || Ok(env.clone()),
+        &traces,
+    )
+    .unwrap();
+    let status = session.gpu_status();
+    assert!(status.vision && status.text && status.fallback.is_none());
+    close(&run(&mut session));
+    let mut on_gpu = [0u64; 2];
+    for (graph, path) in session.finish_profiles().unwrap().iter().enumerate() {
+        let trace: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let mut time = std::collections::BTreeMap::<(String, String), (u64, u64)>::new();
+        for event in trace.as_array().unwrap() {
+            let args = &event["args"];
+            let (Some(provider), Some(op)) = (args["provider"].as_str(), args["op_name"].as_str())
+            else {
+                continue;
+            };
+            let entry = time.entry((provider.into(), op.into())).or_default();
+            entry.0 += 1;
+            entry.1 += event["dur"].as_u64().unwrap();
+            if provider == "DmlExecutionProvider" {
+                on_gpu[graph] += 1;
+            }
+            // The heavy projections must never fall back to host kernels.
+            if op.starts_with("MatMul") {
+                assert_eq!(provider, "DmlExecutionProvider", "graph {graph} {op}");
+            }
+        }
+        println!("graph {graph} {time:?}");
+    }
+    assert!(on_gpu.iter().all(|&count| count > 100), "{on_gpu:?}");
+    drop(session);
+
+    let missing = gpu(GpuAdapter::Index(i32::MAX));
+    let mut session = Session::load(&root, missing, || Ok(env.clone())).unwrap();
+    let status = session.gpu_status();
+    assert!(!status.vision && !status.text && status.fallback.is_some());
+    println!("fallback reason: {:?}", status.fallback);
+    // CPU after a failed GPU setup is the ordinary CPU path, bit for bit.
+    assert_eq!(run(&mut session), reference);
+    drop(session);
+
+    let mut attempts = 0;
+    let cancelled = Session::load_checked(
+        &root,
+        missing,
+        || Ok(env.clone()),
+        |point| {
+            assert_ne!(point, Checkpoint::LoadVision);
+            if point == Checkpoint::LoadText {
+                attempts += 1;
+                if attempts == 2 {
+                    return Err("cancel before CPU retry".into());
+                }
+            }
+            Ok(())
+        },
+    );
+    assert!(matches!(cancelled, Err(e) if e == "cancel before CPU retry"));
+    assert_eq!(attempts, 2);
 }
