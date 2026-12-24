@@ -1,0 +1,84 @@
+/** Typed access to the native Family Tree commands for one showing of one workspace. */
+import {invoke} from "@tauri-apps/api/core";
+import {trackProjectWork} from "../projectSession";
+import {flushSettings,readSetting,subscribeSettingChanges} from "../userData";
+
+const ACTIVE="openphoto.activeWorkspace";
+// Matches `Code` in src-tauri/src/family_tree/error.rs.
+const CODES=["workspace_changed","workspace_unavailable","no_tree","tree_exists","newer_database","unreadable_database","recovery_files","busy","invalid_record","invalid_snapshot","destination_unavailable","failed"] as const;
+/** `settings_unsaved` is raised here, before a request is sent. */
+export type FamilyTreeErrorCode=typeof CODES[number]|"settings_unsaved";
+export type FamilyTreeError={code:FamilyTreeErrorCode;message:string};
+/**
+ * `dropped` means the reply no longer belongs to this view, so show nothing. It does
+ * not undo a write that finished before the switch; ask again when the tree is reopened.
+ */
+export type FamilyTreeReply<T>={state:"ok";value:T}|{state:"error";error:FamilyTreeError}|{state:"dropped"};
+
+const FAILED:FamilyTreeError={code:"failed",message:"Family Tree could not finish this request."};
+const UNSAVED:FamilyTreeError={code:"settings_unsaved",message:"The workspace selection is not saved yet. Save settings again, then reopen Family Tree."};
+const DROPPED={state:"dropped"} as const;
+const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==="object"&&!Array.isArray(value);
+const isBoolean=(value:unknown):value is boolean=>typeof value==="boolean";
+const isId=(value:unknown):value is string=>typeof value==="string"&&!!value;
+const isNothing=(value:unknown):value is null=>value===null;
+
+/** Only the native error shape is shown. Other rejections can contain a local path. */
+function nativeError(error:unknown):FamilyTreeError{
+  if(!record(error)||typeof error.message!=="string")return FAILED;
+  const code=CODES.find(item=>item===error.code);
+  return code?{code,message:error.message}:FAILED;
+}
+
+/**
+ * Open one session each time a view shows a workspace, and close it on cleanup.
+ * Selecting another workspace also ends the session for good, so returning to the
+ * first workspace needs a new session and cannot revive an earlier reply.
+ */
+export function openFamilyTree(workspaceId:string){
+  let open=true,issued=0,answered=0;
+  const unsubscribe=subscribeSettingChanges(key=>{if(key===ACTIVE&&readSetting(ACTIVE)!==workspaceId)close();});
+  function close(){open=false;unsubscribe();}
+  // Also covers a session opened for a workspace that was never selected.
+  const showing=()=>open&&readSetting(ACTIVE)===workspaceId;
+
+  async function request<T>(command:string,args:Record<string,string>,valid:(value:unknown)=>value is T,latest=false):Promise<FamilyTreeReply<T>>{
+    if(!open)return DROPPED;
+    const order=++issued;
+    // An older status must not replace what a later request already established.
+    const current=()=>showing()&&!(latest&&order<answered);
+    const fail=(error:FamilyTreeError):FamilyTreeReply<T>=>current()?{state:"error",error}:DROPPED;
+    return trackProjectWork(async()=>{
+      // A view's effects run before the app queues the new selection for saving.
+      await Promise.resolve();
+      try{await flushSettings([ACTIVE,"openphoto.workspaces"]);}
+      catch{return fail(UNSAVED);}
+      if(!showing())return DROPPED;
+      let reply:unknown;
+      try{reply=await invoke<unknown>(command,{workspace:workspaceId,...args});}
+      catch(error){
+        if(record(error)&&typeof error.workspace==="string"&&error.workspace!==workspaceId)return DROPPED;
+        return fail(nativeError(error));
+      }
+      if(!current())return DROPPED;
+      if(!record(reply)||typeof reply.workspace!=="string")return fail(FAILED);
+      if(reply.workspace!==workspaceId)return DROPPED;
+      if(!valid(reply.value))return fail(FAILED);
+      answered=Math.max(answered,order);
+      return {state:"ok",value:reply.value};
+    });
+  }
+
+  return {
+    workspaceId,
+    close,
+    /** Whether this workspace has a tree. A late status yields to any newer answer. */
+    status:()=>request("family_tree_status",{},isBoolean,true),
+    create:()=>request("family_tree_create",{},isNothing),
+    addDataset:(name:string)=>request("family_tree_add_dataset",{name},isId),
+    addPerson:(dataset:string,name:string)=>request("family_tree_add_person",{dataset,name},isId),
+    backup:(destination:string)=>request("family_tree_backup",{destination},isNothing),
+    restore:(source:string)=>request("family_tree_restore",{source},isNothing),
+  };
+}
+export type FamilyTreeSession=ReturnType<typeof openFamilyTree>;

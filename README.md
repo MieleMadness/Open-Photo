@@ -62,6 +62,12 @@ In the photo viewer, choose **Rescan for faces** under **Local AI** after People
 
 People totals require the visible source version to match the face cache ledger. AI failure pages and their totals share the queue’s current-source rule, including Sync failures for sources without a verified version. Failed jobs are retained.
 
+## Native Family Tree groundwork
+
+The test-gated native schema stores separate genealogy dataset and person identities. It verifies the current workspace and reserves the settings writer slot while committing. Family Tree commands and the sidebar entry remain gated.
+
+The native foundation checks the expected genealogy schema before migrating, writing, or copying a store. A verified standalone snapshot can be restored into a new database in its original workspace. If SQLite recovery files are present, restore stops and preserves them. Use the live database backup operation to capture committed records from a write-ahead log. [Storage verification](docs/FAMILY_TREE_NATIVE_FOUNDATION.md)
+
 ## Wider OCR crops in local 0.56.166
 
 Wide text regions preserve more vertical context when the ordinary crop would compress the line. The extra margin stops short of neighboring text. [Scope and verification](docs/AI_QUALITY_0_56_166.md)

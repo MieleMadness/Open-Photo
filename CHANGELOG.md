@@ -152,6 +152,14 @@
 - Count People results only when their source ledger matches the current visible photo. Retain verified zero-face results.
 - Apply the same current-source predicate and SQLite snapshot to AI failure rows and their pagination total. Keep Sync errors for sources that still lack a version.
 
+## Unreleased — test-gated Family Tree storage
+
+- Accept the same Family Tree schema across Windows and Unix line endings. Preserve SQLite recovery files and recheck the workspace and destination before publishing a snapshot.
+- Add native SQLite groundwork for workspace-owned datasets and people with independent identities, transactional migrations and a workspace publication check.
+- Refuse a pending genealogy write if a separate settings connection changed the workspace or still holds the SQLite writer slot. Require a current schema and foreign-key enforcement before creating records.
+- Add test-gated SQLite snapshots and restore into a new destination. Refuse unrecognized schemas, corrupt files, other workspaces, and existing destinations.
+- Require the expected versioned SQLite schema before migration and record writes, using the same schema check as snapshots.
+
 ## 0.56.166 — improve wide OCR crops (unreleased)
 
 - Expand wide, thin text regions vertically with a bound based on neighboring lines. Reindex OCR produced by earlier crop policies. [Scope and verification](docs/AI_QUALITY_0_56_166.md)

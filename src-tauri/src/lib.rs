@@ -64,6 +64,8 @@ mod crossfade_staging;
 #[cfg(windows)]
 mod crossfade_windows_guard;
 mod edit_export;
+#[cfg(test)]
+mod family_tree;
 mod geo;
 mod image_decode;
 mod index;

@@ -1,0 +1,84 @@
+# Family Tree native storage checkpoint
+
+December 5, 2026. Branch `feature/family-tree-native-foundation` starts from the 0.56.166 handoff at `baa952c089147b011c489213bbe79355d10a1ec6`. The documented native patch, F1–F8 reference files and UI images were absent from the supplied attachments, searched local download and development folders, and connected Drive results. The implementation here is independently authored from the [Family Tree product roadmap](https://docs.google.com/document/d/1VYE-pQoulMvb89KPK-XAskW6IZyxeJrk-Y3VrNNfFZE/edit) and the existing Rust/SQLite patterns. The cited patch checksum, 304 prototype checks, and 23 prior browser checks could not be reproduced.
+
+- A dedicated SQLite schema stores workspace ownership, datasets, and people. Random IDs are independent of files and AI face groups. A composite person key is scoped to its dataset.
+- Setup accepts an empty database and rejects unrecognized or future versions. A transactional migration adds the archive state and checks integrity and foreign keys before committing. Fixture migration preserves existing IDs and records across a cold reopen.
+- Authorization resolves the active workspace from native saved settings and checks that the workspace still exists. The database is bound to that workspace. The existing process policy generation and a final workspace read fence publication while settings writes are serialized in the same process.
+- The test-only module keeps storage off normal application entry points. Production storage-path ownership, backup and restore, cross-process authorization, and command delivery fencing remain F1 gates. F2 relationship history and F3 UI are queued behind them.
+- The ordinary schema has no structured medical data or health existence indicators. F8 keeps its own review and installed-Windows acceptance gates before activation. A production encryption or portable recovery format remains undecided.
+
+The focused Windows run passed four native tests. It covers cold reopen with preserved genealogy identities, rollback when integrity validation finds an orphan, refusal of foreign and future databases, and a pending write discarded across a workspace switch. Rust formatting and all-target Clippy with warnings denied passed. These are synthetic native checks against the complete Open-Photo crate.
+
+## December 5, 2026 — independent settings connections
+
+The active workspace and the SQLite settings data version are observed through one native connection. At publication, the code reserves the settings writer slot, rechecks the active workspace and version, and holds the reservation through the genealogy commit. A separate settings connection that changes away from the workspace and then back still invalidates the old operation. Unrelated external settings commits also conservatively require a fresh attempt. A busy settings writer prevents a pending genealogy write from being published.
+
+The six native tests include a two-connection fixture for the round-trip workspace switch and a competing writer, plus refusal of future schemas and writes with foreign keys disabled. Formatting and all-target Clippy with warnings denied passed. Production path ownership, recovery and backup, command delivery, and installed multi-instance acceptance remain open. The module is still test-gated.
+
+## December 5, 2026 — verified snapshots and restore to a new file
+
+The test-gated snapshot path admits the current saved workspace and verifies the SQLite application ID, schema version, exact genealogy schema, owner, integrity, and foreign keys. It writes a consistent SQLite copy into an owned staging file, syncs and closes it, then reopens it read-only for verification. Publication uses the existing no-overwrite output writer inside the native workspace fence. Restore accepts a snapshot belonging to that saved workspace and publishes to a fresh path. [SQLite snapshot behavior](https://sqlite.org/lang_vacuum.html)
+
+The snapshot uses plaintext SQLite for ordinary genealogy records. F8 medical records require a separate authenticated encrypted format. Production path ownership, portable workspace remapping, command delivery, and installed crash recovery remain separate gates.
+
+Nine native Family Tree tests and two shared output safety tests passed. The snapshot tests cover Unicode filenames, stable restored IDs, preservation of existing destinations, malformed files, wrong workspaces, extra schema objects, and committed WAL rows with a competing uncommitted write. Formatting and all-target Clippy with warnings denied passed.
+
+## December 5, 2026 — schema verification across storage entry points
+
+On `feature/family-tree-snapshot` at base `080193340`, migration and record writes now use the same exact schema check as snapshots. The SQLite application ID and version identify the expected schema. The check compares the stored DDL and rejects unknown views, triggers, tables, and indexes. Migration disables SQLite trusted schema and checks version 1 before changing it. The new regression covers refusal of an older store with an unexpected view and refusal of writes to a current store after an unexpected trigger was added. All ten focused native Family Tree tests passed on Windows.
+
+Formatting, all-target Clippy with warnings denied, and `git diff --check` passed. The broader native run in the sandbox had 880 passed, 49 failed, and 21 ignored. All 49 Windows filesystem cases passed in a targeted rerun with normal process permissions and disposable fixtures. The preview disk-cache identity case stayed filtered to avoid using the shared application cache. This is native synthetic verification. Production path ownership, command delivery fencing, and installed crash recovery remain open.
+
+## December 12, 2026 — migration and competing restores
+
+[Issue #138](https://github.com/MieleMadness/Open-Photo/issues/138) remains in progress. The active branch is `feature/family-tree-snapshot`. It contains the foundation at `a4a93ee9f`, the settings check at `f78c3d96a`, snapshots at `080193340` and schema verification at `57fa27fe3`. All four descend from `baa952c08`. No historical patch was reapplied. The separate milestone 9 checkout remains independent.
+
+Three additional tests failed on the previous code while all ten earlier tests passed. SQLite retains line endings in stored table definitions. The comparison now normalizes CRLF to LF and still requires the expected definitions, owner, keys and schema version. Tests migrate version 1 stores from both formats, write a person and revalidate the schema.
+
+A portable restore requires a standalone SQLite snapshot. Refuse a write-ahead log database as restore input, filenames reserved for SQLite recovery and paths beside an existing `-wal`, `-shm` or `-journal` file. Preserve those files. Live databases can still be backed up through their existing connection, including committed WAL rows. The staged database is verified before publication. The destination is checked again while the settings writer reservation is held, and the final file operation refuses replacement.
+
+A second native test process published a newer snapshot, created a journal at a different pending destination and changed workspaces away and back. The older requests stopped. The newer snapshot kept its bytes and person ID, the journal remained in place and a fresh restore succeeded. These checks cover cooperating app processes. They cannot reserve arbitrary filesystem paths against unrelated writers.
+
+All 16 focused native tests passed on Windows, including the helper used by the two-process test. Rust formatting and all-target Clippy with warnings denied passed. The module remains test-only. Ordinary genealogy snapshots are plaintext. No medical fields, AI identifiers, source media or personal library data were used. Production storage ownership, command delivery, installed multi-instance and crash recovery checks, and any portable remapping or encryption decision remain open.
+
+## December 23, 2026 — live storage ownership and request fencing
+
+Branch `claude/138-family-tree-storage` merges `feature/family-tree-snapshot` at `2bb505d68` into the shared baseline at `d4ddebc`. The new `store.rs` owns the live databases. The module is still compiled for tests only.
+
+- **Location.** Each saved workspace has one database under `%LOCALAPPDATA%\Open-Photo\family-tree-v1`. The filename is the SHA-256 of the workspace ID, so an ID can never select another path. Linked folders and linked database files are refused.
+- **Creation.** Looking for a tree creates nothing. Starting one builds the complete database first and publishes it without overwrite, so an interrupted start cannot leave a partial tree. If two app windows start a tree together, both use the one that was published.
+- **Requests.** Every operation names the workspace it was issued for. A request queued before a workspace switch is refused instead of writing to the newly active tree. Reads are checked again before their answer is returned, and each answer carries its workspace ID so a view can drop a late reply. Reads cannot modify the database.
+- **Recovery.** SQLite rolls back an interrupted write when the tree is next opened. If recovery files remain without their database, the app stops and keeps them. Newer, unreadable and unrelated files are also kept.
+- **Restore.** A verified snapshot can fill a workspace that has no tree. It never replaces an existing tree.
+
+The tests use disposable folders and separate processes. One process is aborted after its uncommitted changes reach the database file, and the next open restores the earlier records. Two other processes create the same tree and add ten records each without losing any. Removing the workspace check, the reply check or the orphaned-file check makes the matching test fail.
+
+Before activation:
+
+- Add Tauri commands that pass the workspace ID from the view, and drop replies for another workspace in the frontend.
+- Add `family-tree-v1` to the uninstaller's explicit data removal. The current hook lists known databases by name.
+- Decide what happens to a tree when its workspace is deleted. The file is currently kept.
+- Test two installed app windows and an interrupted write in the packaged app.
+
+## December 23, 2026 — command delivery and late replies
+
+The same branch adds the step between a view and `store.rs`: six native commands in `commands.rs` and a typed client in `src/familyTree/client.ts`. **The commands are not registered.** Nothing in the app calls the client, and the native module is still compiled for tests only.
+
+- **Commands.** They check for a tree, start one, add a dataset or a person, save a snapshot and restore one. The view supplies the workspace ID. The work runs on a blocking worker, which opens the saved settings when it starts so that a queued request is checked against the workspace selected at that time. Every answer and every failure repeats the requested workspace ID.
+- **Errors.** Each failure has a stable code and a fixed sentence. Separate codes cover a changed workspace, no tree yet, a newer database, an unreadable database, leftover recovery files and a busy database. Error text from SQLite, Windows and shared helpers is discarded because it can contain a full local path. Snapshot replies do not repeat the chosen path.
+- **Late replies.** A view opens one client session for the workspace it is showing. Closing the session or selecting another workspace ends it permanently, so switching away and back cannot revive an older reply. The client drops late answers and late errors alike. An older status cannot replace a newer answer, while each write still reports to its own caller.
+- **Saved selection.** The client waits for the workspace selection to be saved before it sends a request, and does not send one that went stale during that wait.
+
+Any settings change saved during a request, not only a workspace switch, still refuses that request with the changed-workspace code. Nothing is written and the person can try again. A dropped reply does not undo a write that finished before the switch.
+
+Before activation:
+
+- Register the commands in `lib.rs` and compile the module outside tests.
+- Add `family-tree-v1` to the uninstaller's explicit data removal.
+- Decide what happens to a tree when its workspace is deleted. The file is currently kept.
+- Test two installed app windows and an interrupted write in the packaged app.
+
+No command lists datasets or people yet. Reading records for display belongs with profiles in F2.
+
+On December 24 all 34 focused native tests passed on Windows, seven of them new. Warnings-denied all-target Clippy, the format check on these files and TypeScript also passed. The 14 new client tests passed. Removing any one of seven client checks, including the away-and-back, ordering and workspace label checks, makes at least one test fail. The full native suite was not rerun.
