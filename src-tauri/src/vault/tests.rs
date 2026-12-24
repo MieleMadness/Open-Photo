@@ -949,3 +949,572 @@ fn closed_backup_verification_refuses_tampering_and_cancellation_before_publicat
     drop(state);
     fs::remove_dir_all(parent).unwrap();
 }
+
+/// Unpublished decrypted files beside a destination.
+fn unfinished_copies(parent: &Path) -> Vec<PathBuf> {
+    fs::read_dir(parent)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(".openphoto-")
+        })
+        .collect()
+}
+fn damaged_state_files(root: &Path) -> Vec<Vec<u8>> {
+    fs::read_dir(root)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("state-damaged-")
+        })
+        .map(|path| fs::read(path).unwrap())
+        .collect()
+}
+/// Remove a fixture after checking that the test stayed small.
+fn finish(parent: PathBuf) {
+    fn size(path: &Path) -> u64 {
+        fs::read_dir(path)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                let metadata = entry.metadata().unwrap();
+                if metadata.is_dir() {
+                    size(&entry.path())
+                } else {
+                    metadata.len()
+                }
+            })
+            .sum()
+    }
+    assert!(size(&parent) <= 16 * 1024 * 1024, "fixture grew too large");
+    fs::remove_dir_all(parent).unwrap();
+}
+/// A two-chunk synthetic video, just over 1 MB.
+fn clip(parent: &Path) -> (PathBuf, Vec<u8>) {
+    let path = parent.join("private clip.mp4");
+    let bytes: Vec<u8> = (0..CHUNK as usize + 4096)
+        .map(|i| (i % 249) as u8)
+        .collect();
+    fs::write(&path, &bytes).unwrap();
+    (path, bytes)
+}
+fn vault_at(root: PathBuf) -> VaultState {
+    VaultState::new(root, Box::new(|| Ok("one".into())), || true)
+}
+fn current_epoch(state: &VaultState) -> u64 {
+    state.epoch.load(Ordering::SeqCst)
+}
+
+#[test]
+fn export_saves_exact_bytes_and_refuses_unsafe_or_existing_destinations() {
+    let (parent, state, _) = fixture();
+    let grant = state.setup(PIN, PIN).unwrap();
+    let (source, original) = clip(&parent);
+    let id = state.import(&grant.token, &source).unwrap()[0].id.clone();
+    let before = fs::read(state.root.join("state.opv")).unwrap();
+    let saved = parent.join("saved clip.mp4");
+    state.export(&grant.token, &id, &saved).unwrap();
+    assert_eq!(fs::read(&saved).unwrap(), original);
+    // Writable and deletable like any other file the user owns.
+    drop(OpenOptions::new().write(true).open(&saved).unwrap());
+
+    let taken = parent.join("taken.mp4");
+    fs::write(&taken, b"existing file").unwrap();
+    assert!(state.export(&grant.token, &id, &taken).is_err());
+    assert_eq!(fs::read(&taken).unwrap(), b"existing file");
+    let inside = state.root.join("plain.mp4");
+    assert!(state.export(&grant.token, &id, &inside).is_err());
+    assert!(!inside.exists());
+    for name in [
+        "clip.mp4:stream",
+        "NUL",
+        "com1.mp4",
+        "trailing.",
+        "trailing ",
+    ] {
+        assert!(!items::ordinary_name(name), "{name}");
+        assert!(state.export(&grant.token, &id, &parent.join(name)).is_err());
+    }
+    for name in [
+        "private holiday.png",
+        "Ünïcode 写真.jpg",
+        "console.png",
+        "com10.png",
+    ] {
+        assert!(items::ordinary_name(name), "{name}");
+    }
+    let absent = parent.join("absent folder").join("clip.mp4");
+    assert!(state.export(&grant.token, &id, &absent).is_err());
+    let other = parent.join("other.mp4");
+    assert!(state.export(&grant.token, &"0".repeat(32), &other).is_err());
+    assert!(state.export(&"0".repeat(64), &id, &other).is_err());
+    state.lock();
+    assert!(state.export(&grant.token, &id, &other).is_err());
+    assert!(!other.exists());
+    assert!(unfinished_copies(&parent).is_empty());
+    assert_eq!(fs::read(state.root.join("state.opv")).unwrap(), before);
+    assert_eq!(fs::read(source).unwrap(), original);
+    drop(state);
+    finish(parent);
+}
+
+#[test]
+fn export_of_tampered_or_missing_media_never_creates_a_plaintext_file() {
+    let (parent, state, _) = fixture();
+    let grant = state.setup(PIN, PIN).unwrap();
+    let (source, _) = clip(&parent);
+    let id = state.import(&grant.token, &source).unwrap()[0].id.clone();
+    let object = state.store().unwrap().object_path(&id).unwrap();
+    let stored = fs::read(&object).unwrap();
+    let saved = parent.join("saved.mp4");
+    let mut late = stored.clone();
+    *late.last_mut().unwrap() ^= 1;
+    for damaged in [late, stored[..stored.len() - 1].to_vec()] {
+        fs::write(&object, damaged).unwrap();
+        assert!(state.export(&grant.token, &id, &saved).is_err());
+        assert!(!saved.exists());
+        assert!(unfinished_copies(&parent).is_empty());
+    }
+    fs::remove_file(&object).unwrap();
+    assert!(state.export(&grant.token, &id, &saved).is_err());
+    assert!(!saved.exists());
+    drop(state);
+    finish(parent);
+}
+
+#[test]
+fn cancel_lock_and_workspace_change_at_every_export_check_leave_no_plaintext() {
+    for mode in ["cancel", "lock", "workspace"] {
+        let (parent, mut state, _) = fixture();
+        let countdown = Arc::new(AtomicU64::new(0));
+        let owner = Arc::new(std::sync::OnceLock::<std::sync::Weak<VaultState>>::new());
+        let (remaining, target) = (countdown.clone(), owner.clone());
+        Arc::get_mut(&mut state).unwrap().authority = Box::new(move || {
+            if remaining.load(Ordering::SeqCst) > 0 && remaining.fetch_sub(1, Ordering::SeqCst) == 1
+            {
+                let state = target.get().unwrap().upgrade().unwrap();
+                match mode {
+                    "cancel" => {
+                        state.work_epoch.fetch_add(1, Ordering::SeqCst);
+                    }
+                    "lock" => {
+                        state.lock();
+                    }
+                    _ => return Ok("two".into()),
+                }
+            }
+            Ok("one".into())
+        });
+        assert!(owner.set(Arc::downgrade(&state)).is_ok());
+        let mut grant = state.setup(PIN, PIN).unwrap();
+        let source = photo(&parent);
+        let original = fs::read(&source).unwrap();
+        let id = state.import(&grant.token, &source).unwrap()[0].id.clone();
+        let saved = parent.join("saved.png");
+        let mut interrupted = 0;
+        // The first check only admits the request. Stop once every later one was interrupted.
+        for check in 2..64 {
+            countdown.store(check, Ordering::SeqCst);
+            let result = state.export(&grant.token, &id, &saved);
+            countdown.store(0, Ordering::SeqCst);
+            assert!(unfinished_copies(&parent).is_empty(), "{mode} at {check}");
+            if result.is_ok() {
+                assert_eq!(fs::read(&saved).unwrap(), original);
+                break;
+            }
+            assert!(!saved.exists(), "{mode} at {check}");
+            interrupted += 1;
+            if mode != "cancel" {
+                assert!(state.list(&grant.token).is_err());
+                grant = state.unlock(PIN).unwrap();
+            }
+        }
+        assert!(interrupted >= 6, "{mode} reached {interrupted} checks");
+        assert!(saved.exists());
+        drop(state);
+        finish(parent);
+    }
+}
+
+#[test]
+fn removal_works_for_healthy_damaged_and_missing_items_and_keeps_originals() {
+    let (parent, state, _) = fixture();
+    let grant = state.setup(PIN, PIN).unwrap();
+    let source = photo(&parent);
+    let original = fs::read(&source).unwrap();
+    for _ in 0..4 {
+        state.import(&grant.token, &source).unwrap();
+    }
+    let ids: Vec<String> = state
+        .list(&grant.token)
+        .unwrap()
+        .iter()
+        .map(|item| item.id.clone())
+        .collect();
+    let store = state.store().unwrap();
+    let path = |id: &str| store.object_path(id).unwrap();
+    // An unlisted object without a removal record is never reclaimed.
+    let orphan = path(&"a".repeat(32));
+    fs::write(&orphan, b"unlisted fixture").unwrap();
+    fs::write(path(&ids[1]), b"damaged fixture").unwrap();
+    fs::remove_file(path(&ids[2])).unwrap();
+    assert!(state.remove(&"0".repeat(64), &ids[0]).is_err());
+    assert!(state.remove(&grant.token, &"b".repeat(32)).is_err());
+    assert_eq!(state.list(&grant.token).unwrap().len(), 4);
+    for (index, id) in ids[..3].iter().enumerate() {
+        let left = state.remove(&grant.token, id).unwrap();
+        assert_eq!(left.len(), 3 - index);
+        assert!(!path(id).exists());
+        assert!(store.copy_is_current(left.len()));
+        assert!(!state.root.join("removals.opv").exists());
+    }
+    let (bytes, ..) = state.media(&grant.token, &ids[3], None).unwrap();
+    assert_eq!(&*bytes, &original);
+    assert!(orphan.exists());
+    assert_eq!(fs::read(&source).unwrap(), original);
+
+    // A file still in use is deleted at the next unlock.
+    let held = regular(&path(&ids[3]), false).unwrap();
+    assert!(state.remove(&grant.token, &ids[3]).unwrap().is_empty());
+    assert!(path(&ids[3]).exists());
+    assert!(state.root.join("removals.opv").exists());
+    drop(held);
+    state.lock();
+    assert!(state.unlock(PIN).unwrap().items.is_empty());
+    assert!(!path(&ids[3]).exists());
+    assert!(!state.root.join("removals.opv").exists());
+    assert!(orphan.exists());
+    assert_eq!(fs::read(source).unwrap(), original);
+    drop(store);
+    drop(state);
+    finish(parent);
+}
+
+#[test]
+fn refused_removal_keeps_the_item_and_a_replaced_record_deletes_nothing_listed() {
+    let (parent, state, _) = fixture();
+    let grant = state.setup(PIN, PIN).unwrap();
+    let source = photo(&parent);
+    let id = state.import(&grant.token, &source).unwrap()[0].id.clone();
+    let before = fs::read(state.root.join("state.opv")).unwrap();
+    let held = regular(&state.root.join("state.opv"), false).unwrap();
+    assert!(state.remove(&grant.token, &id).is_err());
+    drop(held);
+    assert_eq!(fs::read(state.root.join("state.opv")).unwrap(), before);
+    assert!(!state.root.join("removals.opv").exists());
+    // A record naming a listed item, or one this vault did not seal, deletes nothing.
+    let lease = state.lease(&grant.token, false).unwrap();
+    let store = state.store().unwrap();
+    let (header, _) = store.state().unwrap();
+    store
+        .set_removals(&header.id, &lease.master, std::slice::from_ref(&id))
+        .unwrap();
+    state.lock();
+    let grant = state.unlock(PIN).unwrap();
+    assert!(state.media(&grant.token, &id, None).is_ok());
+    let orphan = store.object_path(&"c".repeat(32)).unwrap();
+    fs::write(&orphan, b"unlisted fixture").unwrap();
+    store
+        .set_removals(&header.id, &[7; 32], &["c".repeat(32)])
+        .unwrap();
+    state.lock();
+    state.unlock(PIN).unwrap();
+    assert!(orphan.exists());
+    drop(store);
+    drop(state);
+    finish(parent);
+}
+
+#[test]
+fn damaged_items_are_listed_and_only_a_confirmed_partial_backup_omits_them() {
+    let (parent, state, _) = fixture();
+    let grant = state.setup(PIN, PIN).unwrap();
+    let source = photo(&parent);
+    let original = fs::read(&source).unwrap();
+    for name in ["healthy.png", "damaged.png", "missing.png"] {
+        let path = parent.join(name);
+        fs::copy(&source, &path).unwrap();
+        state.import(&grant.token, &path).unwrap();
+    }
+    let ids: Vec<String> = state
+        .list(&grant.token)
+        .unwrap()
+        .iter()
+        .map(|item| item.id.clone())
+        .collect();
+    let complete = parent.join("complete.opvault");
+    assert!(state
+        .backup_omitting(&grant.token, &complete, &[])
+        .unwrap()
+        .is_empty());
+    let store = state.store().unwrap();
+    let object = store.object_path(&ids[1]).unwrap();
+    let mut stored = fs::read(&object).unwrap();
+    stored[12] ^= 1;
+    fs::write(&object, stored).unwrap();
+    fs::remove_file(store.object_path(&ids[2]).unwrap()).unwrap();
+
+    let backup = parent.join("partial.opvault");
+    let first = std::slice::from_ref(&ids[1]);
+    for omit in [&[] as &[String], first] {
+        let damaged = state.backup_omitting(&grant.token, &backup, omit).unwrap();
+        let found: Vec<(&str, bool)> = damaged
+            .iter()
+            .map(|item| (item.id.as_str(), item.missing))
+            .collect();
+        assert_eq!(
+            found,
+            vec![(ids[1].as_str(), false), (ids[2].as_str(), true)]
+        );
+        assert!(!backup.exists());
+    }
+    // A healthy or unknown item can never be left out.
+    assert!(state.backup_omitting(&grant.token, &backup, &ids).is_err());
+    assert!(state
+        .backup_omitting(&grant.token, &backup, &["d".repeat(32)])
+        .is_err());
+    assert!(!backup.exists());
+    let before = fs::read(state.root.join("state.opv")).unwrap();
+    assert!(state
+        .backup_omitting(&grant.token, &backup, &ids[1..])
+        .unwrap()
+        .is_empty());
+    assert_eq!(fs::read(state.root.join("state.opv")).unwrap(), before);
+
+    let restored = vault_at(parent.join("restored-partial"));
+    let unlocked = restored.restore(&backup, PIN).unwrap();
+    assert_eq!(unlocked.items.len(), 1);
+    assert_eq!(unlocked.items[0].name, "healthy.png");
+    assert_eq!(unlocked.omitted, ["damaged.png", "missing.png"]);
+    let (bytes, ..) = restored.media(&unlocked.token, &ids[0], None).unwrap();
+    assert_eq!(&*bytes, &original);
+    assert!(restored.store().unwrap().copy_is_current(1));
+    drop(restored);
+
+    // Complete vaults and backups keep the original catalog encoding.
+    let (header, _) = store.state().unwrap();
+    let lease = state.lease(&grant.token, false).unwrap();
+    let plain = open_catalog(&header, &lease.master).unwrap();
+    assert!(!String::from_utf8_lossy(&plain).contains("omitted"));
+    let restored = vault_at(parent.join("restored-complete"));
+    let unlocked = restored.restore(&complete, PIN).unwrap();
+    assert_eq!(unlocked.items.len(), 3);
+    assert!(unlocked.omitted.is_empty());
+    drop(restored);
+
+    fs::remove_file(store.object_path(&ids[0]).unwrap()).unwrap();
+    let nothing = parent.join("nothing.opvault");
+    assert!(state.backup_omitting(&grant.token, &nothing, &ids).is_err());
+    assert!(!nothing.exists());
+    drop(store);
+    drop(state);
+    finish(parent);
+}
+
+#[test]
+fn damaged_state_is_recovered_from_the_second_copy_without_losing_evidence() {
+    let flip = |value: &serde_json::Value| {
+        let engine = base64::engine::general_purpose::STANDARD;
+        let mut bytes = engine.decode(value.as_str().unwrap()).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        serde_json::json!(engine.encode(bytes))
+    };
+    for damage in ["garbage", "truncated", "absent", "catalog", "wrapped"] {
+        let (parent, state, _) = fixture();
+        let grant = state.setup(PIN, PIN).unwrap();
+        let source = photo(&parent);
+        let original = fs::read(&source).unwrap();
+        let id = state.import(&grant.token, &source).unwrap()[0].id.clone();
+        let path = state.root.join("state.opv");
+        let good = fs::read(&path).unwrap();
+        assert_eq!(fs::read(state.root.join("state-copy.opv")).unwrap(), good);
+        state.lock();
+        assert!(!state.status().unwrap().damaged);
+        assert!(state.recover_at(PIN, current_epoch(&state)).is_err());
+        assert_eq!(fs::read(&path).unwrap(), good);
+
+        let mut json: serde_json::Value = serde_json::from_slice(&good).unwrap();
+        let evidence = match damage {
+            "garbage" => b"not a vault".to_vec(),
+            "truncated" => good[..good.len() / 2].to_vec(),
+            "absent" => vec![],
+            field => {
+                let changed = flip(&json[field]);
+                json[field] = changed;
+                serde_json::to_vec(&json).unwrap()
+            }
+        };
+        if damage == "absent" {
+            fs::remove_file(&path).unwrap();
+        } else {
+            fs::write(&path, &evidence).unwrap();
+        }
+        assert!(state.unlock(PIN).is_err(), "{damage}");
+        let status = state.status().unwrap();
+        assert!(status.damaged && status.recovery_copy, "{damage}");
+        assert!(state.setup(PIN, PIN).is_err());
+
+        // Looking, and a wrong PIN, change nothing and still count as attempts.
+        let epoch = current_epoch(&state);
+        assert!(state.recover_at("654321", epoch).is_err());
+        assert_eq!(state.attempts().unwrap().failures, 1);
+        let preview = state.inspect_recovery_at(PIN, epoch).unwrap();
+        assert_eq!(
+            (preview.items, preview.missing, preview.unlisted),
+            (1, 0, 0)
+        );
+        assert_eq!(preview.complete, damage == "wrapped");
+        assert_eq!(path.exists(), damage != "absent");
+        if damage != "absent" {
+            assert_eq!(fs::read(&path).unwrap(), evidence);
+        }
+
+        let grant = state.recover_at(PIN, epoch).unwrap();
+        let (bytes, ..) = state.media(&grant.token, &id, None).unwrap();
+        assert_eq!(&*bytes, &original);
+        let kept = damaged_state_files(&state.root);
+        if damage == "absent" {
+            assert!(kept.is_empty());
+        } else {
+            assert_eq!(kept, vec![evidence]);
+        }
+        assert!(!state.status().unwrap().damaged);
+        assert!(state.store().unwrap().copy_is_current(1));
+        state.lock();
+        assert!(state.unlock("654321").is_err());
+        assert_eq!(state.unlock(PIN).unwrap().items.len(), 1);
+        drop(state);
+        finish(parent);
+    }
+}
+
+#[test]
+fn recovery_reports_an_older_copy_and_refuses_unusable_or_newer_state() {
+    let (parent, state, _) = fixture();
+    let grant = state.setup(PIN, PIN).unwrap();
+    let source = photo(&parent);
+    state.import(&grant.token, &source).unwrap();
+    let path = state.root.join("state.opv");
+    let copy = state.root.join("state-copy.opv");
+    let older = fs::read(&copy).unwrap();
+    let items = state.import(&grant.token, &source).unwrap();
+    fs::remove_file(state.root.join(format!("{}.opv", items[0].id))).unwrap();
+    let good = fs::read(&path).unwrap();
+    fs::write(&copy, &older).unwrap();
+    assert!(!state.store().unwrap().copy_is_current(2));
+    state.lock();
+    // An intact main list always wins and refreshes the copy.
+    state.unlock(PIN).unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), good);
+    fs::write(&copy, &older).unwrap();
+    state.lock();
+
+    let mut future: serde_json::Value = serde_json::from_slice(&good).unwrap();
+    future["version"] = serde_json::json!(2);
+    let future = serde_json::to_vec(&future).unwrap();
+    fs::write(&path, &future).unwrap();
+    assert!(state.status().is_err());
+    assert!(state.recover_at(PIN, current_epoch(&state)).is_err());
+    assert_eq!(fs::read(&path).unwrap(), future);
+
+    fs::write(&path, b"damaged").unwrap();
+    let preview = state
+        .inspect_recovery_at(PIN, current_epoch(&state))
+        .unwrap();
+    assert_eq!(
+        (preview.items, preview.missing, preview.unlisted),
+        (1, 1, 1)
+    );
+    assert!(!preview.complete);
+
+    // A lock between the request and the work prevents any change.
+    let stale = current_epoch(&state);
+    state.lock();
+    assert!(state.recover_at(PIN, stale).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"damaged");
+
+    fs::write(&copy, b"also damaged").unwrap();
+    let status = state.status().unwrap();
+    assert!(status.damaged && !status.recovery_copy);
+    assert!(state.recover_at(PIN, current_epoch(&state)).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"damaged");
+    assert_eq!(fs::read(&copy).unwrap(), b"also damaged");
+    assert!(damaged_state_files(&state.root).is_empty());
+    drop(state);
+    finish(parent);
+}
+
+#[test]
+fn pin_change_rewraps_the_second_copy_so_the_old_pin_opens_neither() {
+    let (parent, state, _) = fixture();
+    let grant = state.setup(PIN, PIN).unwrap();
+    state.import(&grant.token, &photo(&parent)).unwrap();
+    state
+        .change_pin(&grant.token, PIN, "987654", "987654")
+        .unwrap();
+    let store = state.store().unwrap();
+    assert!(store.copy_is_current(1));
+    let (copy, _) = store.state_copy().unwrap();
+    assert!(unwrap(&copy, PIN).is_err());
+    assert!(unwrap(&copy, "987654").is_ok());
+    drop(store);
+    drop(state);
+    finish(parent);
+}
+
+#[test]
+fn a_clock_change_never_makes_the_wait_longer_than_the_limit() {
+    let (parent, mut state, _) = fixture();
+    let clock = Arc::new(AtomicU64::new(1_000_000));
+    let source = clock.clone();
+    Arc::get_mut(&mut state).unwrap().clock = Box::new(move || source.load(Ordering::SeqCst));
+    state.setup(PIN, PIN).unwrap();
+    state.lock();
+    let normal = Attempts {
+        version: 1,
+        failures: 12,
+        until: 1_000_000 + 128,
+    };
+    state.write_attempts(&normal).unwrap();
+    assert_eq!(state.status().unwrap().retry_after_seconds, 128);
+    assert_eq!(state.attempts().unwrap().until, 1_000_128);
+
+    // The clock moves back. The wait restarts at the limit and then counts down.
+    clock.store(1000, Ordering::SeqCst);
+    let busy = state.operation.lock().unwrap();
+    assert_eq!(state.status().unwrap().retry_after_seconds, MAX_WAIT);
+    assert_eq!(state.attempts().unwrap().until, 1_000_128);
+    drop(busy);
+    assert_eq!(state.status().unwrap().retry_after_seconds, MAX_WAIT);
+    clock.store(1000 + MAX_WAIT - 1, Ordering::SeqCst);
+    assert_eq!(state.status().unwrap().retry_after_seconds, 1);
+    assert!(state.unlock(PIN).is_err());
+    assert_eq!(state.attempts().unwrap().failures, 12);
+    clock.store(1000 + MAX_WAIT, Ordering::SeqCst);
+    assert!(state.unlock("654321").is_err());
+    let attempts = state.attempts().unwrap();
+    assert_eq!(attempts.failures, 13);
+    assert_eq!(attempts.until, 1000 + MAX_WAIT + 256);
+    assert_eq!(wait_after(u32::MAX), MAX_WAIT);
+    clock.store(attempts.until, Ordering::SeqCst);
+    state.unlock(PIN).unwrap();
+    drop(state);
+    finish(parent);
+}
+
+#[test]
+fn ordinary_paths_are_refused_when_the_vault_location_is_unknown() {
+    let root = std::env::temp_dir().join("openphoto-vault-exclusion/private-vault-v1");
+    assert!(excluded_from(&root.join("item.opv"), Some(root.clone())));
+    assert!(!excluded_from(
+        &root.with_file_name("holiday.png"),
+        Some(root.clone())
+    ));
+    assert!(excluded_from(&root.with_file_name("holiday.png"), None));
+}

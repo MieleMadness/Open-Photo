@@ -17,7 +17,22 @@ impl From<&str> for MediaFailure {
 }
 type MediaPayload = (Zeroizing<Vec<u8>>, String, u64, u64, u64, bool);
 impl VaultState {
+    #[cfg(test)]
     pub(super) fn backup(&self, token: &str, destination: &Path) -> Result<(), String> {
+        if self.backup_omitting(token, destination, &[])?.is_empty() {
+            Ok(())
+        } else {
+            Err("Some vault items are damaged".into())
+        }
+    }
+    /// Save a backup. An empty result means it was saved. Otherwise nothing was saved and the
+    /// result lists every damaged item; the caller may name them in `omit` after confirmation.
+    pub(super) fn backup_omitting(
+        &self,
+        token: &str,
+        destination: &Path,
+        omit: &[String],
+    ) -> Result<Vec<items::DamagedItem>, String> {
         let _operation = self.operation.lock().map_err(poisoned)?;
         let lease = self.lease(token, true)?;
         let store = self.store()?;
@@ -36,21 +51,78 @@ impl VaultState {
         if parent.starts_with(fs::canonicalize(&store.path).map_err(io_error)?) {
             return Err("Save backups outside the vault directory".into());
         }
-        let (header, raw) = store.state()?;
-        let catalog = catalog(&header, &lease.master)?;
+        let cancelled = || !self.current(&lease, true);
+        let (mut header, mut raw) = store.state()?;
+        let complete = catalog(&header, &lease.master)?;
+        let mut partial = None;
+        if !omit.is_empty() {
+            for id in omit {
+                let object = complete
+                    .items
+                    .iter()
+                    .find(|o| &o.id == id)
+                    .ok_or("Vault item is unavailable")?;
+                if items::damage(&store, &header.id, object, &cancelled)?.is_none() {
+                    return Err("An item chosen to be left out can be read. Nothing was saved. Start the backup again.".into());
+                }
+            }
+            let (left_out, kept): (Vec<&Object>, Vec<&Object>) =
+                complete.items.iter().partition(|o| omit.contains(&o.id));
+            if kept.is_empty() {
+                return Err("Every vault item is damaged, so there is nothing to back up.".into());
+            }
+            let mut omitted = complete.omitted.clone();
+            omitted.extend(left_out.into_iter().map(|o| o.name.clone()));
+            let surplus = omitted.len().saturating_sub(500);
+            omitted.drain(..surplus);
+            let subset = Catalog {
+                version: 1,
+                items: kept.into_iter().cloned().collect(),
+                omitted,
+            };
+            set_catalog(&mut header, &lease.master, &subset)?;
+            raw = serde_json::to_vec(&header).map_err(io_error)?;
+            partial = Some(subset);
+        }
+        let catalog = partial.as_ref().unwrap_or(&complete);
         let required = 12 + raw.len() as u64 + catalog.items.iter().map(cipher_len).sum::<u64>();
         if crate::video_export::available_space(&parent)?
             .is_some_and(|free| free < required + 8 * 1024 * 1024)
         {
             return Err("Not enough space for this encrypted backup".into());
         }
-        let mut output = crate::safe_output::StagedOutput::new(destination)?;
+        let output = crate::safe_output::StagedOutput::new(destination)?;
+        match self.write_backup(&lease, &store, &header, &raw, catalog, output) {
+            Ok(()) => Ok(vec![]),
+            Err(error) => {
+                if cancelled() {
+                    return Err(error);
+                }
+                let damaged = items::damaged_items(&store, &header.id, &complete, &cancelled)?;
+                if damaged.is_empty() {
+                    Err(error)
+                } else {
+                    Ok(damaged)
+                }
+            }
+        }
+    }
+    fn write_backup(
+        &self,
+        lease: &Lease,
+        store: &Storage,
+        header: &Header,
+        raw: &[u8],
+        catalog: &Catalog,
+        mut output: crate::safe_output::StagedOutput,
+    ) -> Result<(), String> {
+        let required = 12 + raw.len() as u64 + catalog.items.iter().map(cipher_len).sum::<u64>();
         output.file().write_all(BACKUP).map_err(io_error)?;
         output
             .file()
             .write_all(&(raw.len() as u32).to_le_bytes())
             .map_err(io_error)?;
-        output.file().write_all(&raw).map_err(io_error)?;
+        output.file().write_all(raw).map_err(io_error)?;
         #[cfg(test)]
         tests::crash::point("backup-partial-write");
         let mut buffer = vec![0; CHUNK as usize];
@@ -61,7 +133,7 @@ impl VaultState {
             }
             let mut left = cipher_len(object);
             while left > 0 {
-                if !self.current(&lease, true) {
+                if !self.current(lease, true) {
                     return Err("Vault backup cancelled or locked".into());
                 }
                 let count = left.min(CHUNK) as usize;
@@ -74,16 +146,16 @@ impl VaultState {
             }
         }
         if output.file().metadata().map_err(io_error)?.len() != required
-            || !self.current(&lease, true)
+            || !self.current(lease, true)
         {
             return Err("Vault backup did not pass final validation".into());
         }
         output.verify_closed(|path| {
-            verify_backup(path, &raw, &header.id, &catalog, &|| {
-                !self.current(&lease, true)
+            verify_backup(path, raw, &header.id, catalog, &|| {
+                !self.current(lease, true)
             })
         })?;
-        if !self.current(&lease, true) {
+        if !self.current(lease, true) {
             return Err("Vault backup cancelled or locked".into());
         }
         #[cfg(test)]
@@ -182,7 +254,8 @@ impl VaultState {
         publish_directory(&staged, &self.root, cancelled)?;
         #[cfg(test)]
         tests::crash::point("restore-after-publish");
-        self.store()?;
+        self.damaged.store(false, Ordering::SeqCst);
+        let _ = self.store()?.keep_copy(&raw, catalog.items.len());
         self.grant(master, &catalog, workspace, epoch)
     }
     pub(super) fn media(

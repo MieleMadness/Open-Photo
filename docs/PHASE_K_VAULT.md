@@ -22,7 +22,7 @@ Use an isolated native-owned `Open-Photo/private-vault-v1` directory. A bounded 
 
 Each native unlock session uses an unpredictable token, current workspace identity, native monotonic inactivity timing and a cancellation epoch. Native lock invalidates tokens before workers can deliver or publish, clears owned keys and emits a lock event. A native watchdog checks Windows session state and five-minute inactivity; media polling does not extend the session. Every media response rechecks authorization and carries no-store/no-referrer headers. Frontend lock clears passwords/media URLs and unmounts the viewer. Closing the vault, application closure and workspace changes lock it.
 
-Imports are copy-only. Supported first-version previews use original JPEG/PNG/WebP/GIF/BMP and WebView-compatible MP4/WebM videos; files and image dimensions are bounded. Unsupported playback produces a clear error and preserves the encrypted copy. No FFmpeg scratch, persistent plaintext thumbnails, AI, face/OCR indexing, recent-project entries or automatic decrypted exports are permitted. Normal scanning explicitly excludes the private directory, including ancestor scans. Shared normal output writers reject vault destinations after canonicalizing their parent; only a native store-created ciphertext target can use the encrypted-object output path. Decrypted export/delete and full master-key rotation are not exposed in this version.
+Imports are copy-only. Supported first-version previews use original JPEG/PNG/WebP/GIF/BMP and WebView-compatible MP4/WebM videos; files and image dimensions are bounded. Unsupported playback produces a clear error and preserves the encrypted copy. No FFmpeg scratch, persistent plaintext thumbnails, AI, face/OCR indexing, recent-project entries or automatic decrypted exports are permitted. A decrypted copy is written only when the user chooses "Save a copy" for one item. Normal scanning explicitly excludes the private directory, including ancestor scans. Shared normal output writers reject vault destinations after canonicalizing their parent; only a native store-created ciphertext target can use the encrypted-object output path. Explicit decrypted export and item removal are described under [Recovery and item management](#recovery-and-item-management). Full master-key rotation is not exposed in this version.
 
 Recovery is intentionally account-bound: encrypted backup/restore needs the same Windows account's DPAPI credentials and PIN. There is no bypass/reset/wipe for a forgotten PIN. Restore refuses an existing vault and validates all chunks before publishing a complete new vault. PIN change atomically rewraps the same master key and invalidates prior sessions; a crash leaves either old or new credentials valid. Normal uninstall and ordinary app-data cleanup retain the encrypted vault. Setup explains these limitations before the first import.
 
@@ -140,6 +140,52 @@ Regression coverage verifies PNG/JPEG/BMP with mismatched extensions, private re
 
 The v1 format is unchanged. Source copy and archive authentication remain two streaming passes; no plaintext file or full-archive memory buffer is introduced. Owned decryption buffers zeroize on drop. Failed verification leaves the staged output uncommittable, and publication still refuses existing destinations. The final native authorization check is retained before publication. Regression cases alter archive magic/length/header/ciphertext/tags, truncate/append data, and cancel between chunks; each failed verification must prevent commit and preserve existing backups and sources.
 
+## Recovery and item management
+
+Status: implemented in source on `claude/133-vault-recovery`. The frontend checks pass. The native code and its tests have been formatted but not compiled or run, so they are not verification evidence yet. The release gate is unchanged.
+
+### Save a copy
+
+The user picks a destination for one item while the vault is unlocked. The stored object is authenticated completely before any plaintext file is created. It is then decrypted again, chunk by chunk, into a temporary file named `.openphoto-copy-<random>.tmp` in the destination folder. That file is read back and compared with the stored length and digest, then renamed to the chosen name without replacing anything. Session, epoch, workspace and cancellation are checked for every chunk and before the rename. Destinations inside the vault, existing files and names Windows would not keep as written are refused.
+
+Windows deletes the temporary file when its handle closes until the copy is verified, so a failure, cancel, lock or process exit removes it. Three cases can leave decrypted data in the destination folder under the temporary name:
+
+- The process ends between the end of verification and the rename. The file is complete.
+- Power is lost while the copy is being written. The file may be partial, and deleted data may remain on the disk.
+- The destination does not support deletion on close, as some network folders do not, and the process ends abruptly.
+
+The app does not search for such files later. If it cannot remove one itself, it shows the path. The saved copy is ordinary unencrypted media.
+
+### Remove an item
+
+After a confirmation that names the item, removal follows this order: record the object ID in `removals.opv`, sealed with the master key; commit the new catalog; update the second copy; delete the encrypted object; delete the record. A crash leaves the old or the new catalog. The next unlock finishes the deletion, but only for objects named in the sealed record and absent from the current catalog. Unreferenced objects without a record are still preserved. Removal works when the object is damaged or missing. Files outside the vault and earlier backups are not changed.
+
+### Backups with damaged items
+
+A backup still saves everything or nothing. When it fails because of stored items, the app checks every item and lists those that are damaged or missing. The user can then save a partial backup without them. The app checks again that each omitted item is unreadable, and refuses to omit a readable one. The partial backup goes through the same archive verification.
+
+The archive format stays at version 1. A partial backup's catalog has one additional optional field, `omitted`, with the names of the items left out. The vault shows them after a restore. The field is absent from complete vaults and backups, so their encoding does not change and existing backups stay readable. Preview builds from before this change refuse a partial backup, and a vault restored from one, without changing it.
+
+### Second copy of the vault list
+
+`state-copy.opv` holds the same bytes as `state.opv`: the same key wrapper, protected by the PIN and DPAPI, and the same encrypted catalog. It is written after each committed change and refreshed at unlock, once the main list has been fully authenticated. An empty new vault has no copy until its first change. A PIN change removes the copy before it saves the new key wrapper, then writes a new copy. The app shows a warning when the copy is not current.
+
+Recovery is offered only when the main list is missing, unreadable or fails authentication with a correct PIN. A list from a newer version, a busy file or a link stays an error. Recovery works as follows:
+
+1. The user enters the PIN. The normal attempt limits apply. The app shows how many items the copy lists, how many of their files are missing, and how many encrypted files it does not list. Nothing changes.
+2. The user confirms. The damaged list is renamed to `state-damaged-<random>.opv` and the recovered list is published as `state.opv`. If only the key section was damaged, the newest catalog is kept.
+
+The copy can be one change behind after a crash, and the interface says what may be missing. A crash during recovery leaves the copy intact, and recovery can be repeated. If both lists are unusable, the interface explains how to move the vault folder aside and restore a backup. The second copy is on the same disk and does not replace a backup.
+
+### Other changes
+
+- A wait after wrong PINs never exceeds 300 seconds, also after the Windows clock is moved back. The failure count is kept.
+- Ordinary scans, media commands and output writers refuse all paths if the local data folder cannot be determined. The library database and settings also need that folder, so normal use already stops in that case.
+- The version control offers the vault only when the build enables it. This check does not open vault storage.
+- The interface says that earlier backups keep their PIN and that previews and indexes made from an original stay in the normal library.
+
+Locking at once on page reload or resume from sleep is not included.
+
 ## Remaining release gates and queue
 
 1. Independently review the threat model, FFI/crypto format, PIN/recovery policy, metadata publication and plaintext lifetimes. Keep default release activation disabled.
@@ -147,4 +193,4 @@ The v1 format is unchanged. Source copy and archive authentication remain two st
 3. On disposable installed Windows, verify actual WebView range seeking/audio, native file pickers, OS lock/disconnect, inactivity, keyboard/screen-reader behavior, multi-instance handling and profile/account-bound restoration. Inspect actual WebView cache/temp behavior and test cold crashes, no-space and persistent filesystem/antivirus denials.
 4. Run prepared installer upgrade/default-uninstall/explicit-cleanup retention checks, including encrypted vault preservation, then signed upgrade acceptance before release activation.
 
-Phase J release validation remains paused and its local changes are retained. Portable recovery, decrypted export/delete, HEIC/MOV conversion inside the vault and full master-key rotation require separate design/implementation; they are not exposed by this first version.
+Phase J release validation remains paused and its local changes are retained. Portable recovery, HEIC/MOV conversion inside the vault and full master-key rotation require separate design/implementation; they are not exposed by this first version.

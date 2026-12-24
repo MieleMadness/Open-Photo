@@ -102,7 +102,7 @@ impl Drop for StagedOutput {
 }
 
 #[cfg(windows)]
-fn publish(source: &Path, destination: &Path) -> std::io::Result<()> {
+pub(crate) fn publish(source: &Path, destination: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
     let destination: Vec<u16> = destination
@@ -126,7 +126,7 @@ fn publish(source: &Path, destination: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn publish(source: &Path, destination: &Path) -> std::io::Result<()> {
+pub(crate) fn publish(source: &Path, destination: &Path) -> std::io::Result<()> {
     fs::hard_link(source, destination)
 }
 
