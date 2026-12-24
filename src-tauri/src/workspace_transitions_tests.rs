@@ -1,5 +1,54 @@
 use super::*;
 
+/// Saves a project and its crossfade proposal through the ordinary stores, then
+/// returns the snapshot that production preview and export requests receive.
+#[cfg(windows)]
+pub(crate) fn saved_render_fixture(
+    directory: &Path,
+    project: &Sequence,
+    bindings: &BTreeMap<String, String>,
+    edges: Vec<Edge>,
+) -> Result<crate::video_sequence_render::Snapshot, String> {
+    let settings =
+        Connection::open(directory.join("settings.sqlite")).map_err(|e| e.to_string())?;
+    settings
+        .execute_batch("CREATE TABLE user_data(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+        .map_err(|e| e.to_string())?;
+    settings
+        .execute(
+            "INSERT INTO user_data VALUES('openphoto.workspaces',?1)",
+            [serde_json::json!([{"id":"one","root":directory}]).to_string()],
+        )
+        .map_err(|e| e.to_string())?;
+    let projects =
+        Connection::open(directory.join("projects.sqlite")).map_err(|e| e.to_string())?;
+    super::super::initialize(&projects)?;
+    super::super::store(&projects, "one", project, bindings, None)?;
+    let id = project.id.clone();
+    let initial = edit(&settings, &projects, "one", Action::Load { id: id.clone() })?;
+    let saved = edit(
+        &settings,
+        &projects,
+        "one",
+        Action::Save {
+            id: id.clone(),
+            expected_project: initial.project,
+            expected_revision: initial.revision,
+            edges,
+            rebase: false,
+        },
+    )?;
+    render_transition_snapshot(
+        &settings,
+        &projects,
+        "one",
+        &id,
+        &saved.project,
+        saved.revision,
+        || false,
+    )
+}
+
 #[test]
 fn portable_files_are_bounded_validated_and_published_without_overwriting_existing_data() {
     let (directory, settings, projects, id) = render_fixture(false);
