@@ -12,7 +12,7 @@ import {NumberField} from "./EditorFields";
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
 const selected=[{root:"C:\\Pictures",path:"C:\\Pictures\\one.jpg",expected_source_version:"source-v1:fixture"}];
 const fields=[{name:"name",label:"Collection name",value:"Album"}];
-const report=():CleanupReview=>({read_only:true,selected_aliases:[],items:selected.map(item=>({...item,status:"current",notes:[],related:[]})),impact:{complete:false,items:selected.map(item=>({...item,references:[]})),limitations:["Incomplete"]},limitations:["Advisory"]});
+const report=():CleanupReview=>({read_only:true,blocked:false,blockers:[],selected_aliases:[],items:selected.map(item=>({...item,status:"current",notes:[],related:[]})),impact:{complete:false,items:selected.map(item=>({...item,references:[]})),limitations:["Incomplete"]},limitations:["Advisory"]});
 let finishTasks:(()=>void)[]=[];
 function deferred<T>(fallback:T){let resolve!:(value:T)=>void,reject!:(error:unknown)=>void;const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no;});finishTasks.push(()=>resolve(fallback));return {promise,resolve,reject};}
 function submit(){fireEvent.submit(screen.getByLabelText("Collection name").closest("form")!);}

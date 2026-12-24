@@ -9,7 +9,7 @@ vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
 const row={id:7,path:"C:\\Photos\\one.jpg",state:"review_required",original:"original",candidate:"candidate",original_hash:"a",candidate_hash:"b"};
 const snapshot={current:"current",fingerprint:"fresh",can_apply:true,can_restore:false,reason:null,observation:"changed",backup_name:null,candidate_hash:"b"};
 const selected=[{root:"C:\\Photos",path:row.path,expected_source_version:"source-v1:fixture"}];
-const report=():CleanupReview=>({read_only:true,selected_aliases:[],items:selected.map(item=>({...item,status:"current",notes:[],related:[]})),impact:{complete:false,items:selected.map(item=>({...item,references:[]})),limitations:["Incomplete"]},limitations:[]});
+const report=():CleanupReview=>({read_only:true,blocked:false,blockers:[],selected_aliases:[],items:selected.map(item=>({...item,status:"current",notes:[],related:[]})),impact:{complete:false,items:selected.map(item=>({...item,references:[]})),limitations:["Incomplete"]},limitations:[]});
 let finishTasks:(()=>void)[]=[];
 function deferred<T>(fallback:T){let resolve!:(value:T)=>void,reject!:(error:unknown)=>void;const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no;});finishTasks.push(()=>resolve(fallback));return {promise,resolve,reject};}
 async function backend(name:string){

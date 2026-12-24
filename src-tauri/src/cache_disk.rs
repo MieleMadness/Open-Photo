@@ -89,6 +89,17 @@ pub fn write(key: &str, bytes: &[u8]) {
     prune();
 }
 
+/// Only names built by `location`: a lowercase SHA-256 digest plus `.png`.
+fn generated_name(name: &str) -> bool {
+    name.strip_suffix(".png").is_some_and(|digest| {
+        digest.len() == 64
+            && digest
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+// Anything this cache did not name itself, and any link, is neither counted nor removed.
 fn prune() {
     let Some(directory) = directory() else {
         return;
@@ -99,12 +110,13 @@ fn prune() {
     let mut files: Vec<_> = entries
         .flatten()
         .filter_map(|entry| {
-            let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("png") {
+            if !entry.file_name().to_str().is_some_and(generated_name)
+                || !entry.file_type().ok()?.is_file()
+            {
                 return None;
             }
             let modified = entry.metadata().ok()?.modified().ok()?;
-            Some((modified, path))
+            Some((modified, entry.path()))
         })
         .collect();
     if files.len() <= MAX_DISK_ITEMS {
@@ -128,6 +140,60 @@ mod tests {
         let key = "too-large";
         write(key, &vec![0_u8; MAX_CACHED_BYTES + 1]);
         assert!(read(key).is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn aged(path: &std::path::Path, bytes: &[u8], seconds: u64) {
+        fs::write(path, bytes).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_times(
+                fs::FileTimes::new()
+                    .set_modified(UNIX_EPOCH + std::time::Duration::from_secs(seconds)),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn pruning_removes_only_the_oldest_generated_previews() {
+        let root = crate::tests::temp_root();
+        let cache = root.join("cache");
+        let _directory = test_directory(cache.clone());
+        fs::create_dir_all(&cache).unwrap();
+        let foreign = [
+            "holiday.png".to_string(),
+            format!("{}.png", "A".repeat(64)),
+            format!("{}.png", "a".repeat(63)),
+            format!("{}.png.bak", "a".repeat(64)),
+        ];
+        for name in &foreign {
+            aged(&cache.join(name), b"personal picture", 1_000);
+        }
+        // A folder can carry a generated name without being a cached preview.
+        let folder = cache.join(format!("{}.png", "f".repeat(64)));
+        fs::create_dir(&folder).unwrap();
+        let owned = |number: u64| cache.join(format!("{number:064x}.png"));
+        for number in 0..=MAX_DISK_ITEMS as u64 {
+            aged(&owned(number), b"p", 2_000 + number);
+        }
+        prune();
+        for name in &foreign {
+            assert_eq!(fs::read(cache.join(name)).unwrap(), b"personal picture");
+        }
+        assert!(folder.is_dir());
+        assert!(!owned(0).exists());
+        assert!((1..=MAX_DISK_ITEMS as u64).all(|number| owned(number).is_file()));
+        // Ordinary writes use the recognised name and still displace the oldest entry.
+        write("new-preview", b"new");
+        assert_eq!(read("new-preview").as_deref(), Some(&b"new"[..]));
+        assert!(!owned(1).exists());
+        assert!(owned(2).is_file());
+        assert_eq!(
+            fs::read(cache.join("holiday.png")).unwrap(),
+            b"personal picture"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

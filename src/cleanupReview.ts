@@ -6,18 +6,31 @@ import {validStageName} from "./xmpStageInspection";
 export type CleanupSelection = {root:string;path:string;expected_source_version:string};
 export type CleanupItem = {
   root:string;path:string;status:"current"|"changed"|"unavailable"|"unverified";
-  notes:string[];related:{path:string;kind:"xmp_candidate"|"live_asset_id_match"}[];
+  notes:string[];related:{path:string;kind:RelatedKind}[];
 };
+/** Codes are stable for callers; messages are plain text for people. */
+export type CleanupBlocker = {code:string;message:string};
+const relatedKinds = ["xmp_candidate","xmp_shared_candidate","live_asset_id_match","live_stem_match","raw_jpeg_match","aae_sidecar"] as const;
+export type RelatedKind = typeof relatedKinds[number];
 export type SavedReference={kind:"ai_cache"|"ai_job"|"ai_exclusion"|"global_rating"|"global_rating_history"|"global_keep"|"global_keep_history"|"global_comparison"|"global_comparison_history"|"xmp_stage_creation"|"xmp_folder_identity"|"xmp_source_identity"|"xmp_source_hash"|"xmp_folder_binding"|"xmp_operation"|"workspace_folder"|"collection"|"project"|"project_history"|"legacy_project"|"legacy_project_history"|"legacy_sequence"|"legacy_sequence_history"|"workspace_history"|"collection_history"|"transition_base"|"transition_draft"|"transition_revision";workspace_id:string|null;workspace_name:string|null;name:string;id:string;revision:number|null;history_id:number|null;source_snapshot?:string|null};
 export type CleanupImpact={complete:false;items:{root:string;path:string;references:SavedReference[]}[];limitations:string[]};
 export type CleanupAliasPath = {root:string;path:string};
-export type CleanupReview = {read_only:true;selected_aliases:CleanupAliasPath[][];items:CleanupItem[];limitations:string[];impact:CleanupImpact};
+export type CleanupReview = {read_only:true;blocked:boolean;blockers:CleanupBlocker[];selected_aliases:CleanupAliasPath[][];items:CleanupItem[];limitations:string[];impact:CleanupImpact};
 const statuses = new Set(["current","changed","unavailable","unverified"]);
 const strings = (value:unknown):value is string[] => Array.isArray(value)&&value.every(v=>typeof v==="string");
 function validAiFolder(value:string){
   return value.length<=4096&&!value.includes(String.fromCharCode(0))&&/^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(value)&&!value.replaceAll("\\","/").split("/").some(part=>part==="."||part==="..");
 }
 const positive=(value:unknown)=>value===null||(typeof value==="number"&&Number.isSafeInteger(value)&&value>0);
+/** A report that omits or contradicts its blocked state must never read as clear. */
+function validBlockers(report:CleanupReview){
+  if(typeof report.blocked!=="boolean"||!Array.isArray(report.blockers)||report.blockers.length>64||report.blocked!==report.blockers.length>0)return false;
+  const codes=new Set<string>();
+  return report.blockers.every(blocker=>{
+    if(!blocker||typeof blocker.code!=="string"||!/^[a-z][a-z0-9_]{0,63}$/.test(blocker.code)||typeof blocker.message!=="string"||!blocker.message.trim()||codes.has(blocker.code))return false;
+    codes.add(blocker.code);return true;
+  });
+}
 function validAliases(report:CleanupReview){
   if(!Array.isArray(report.selected_aliases)||report.selected_aliases.length>10)return false;
   const current=new Set(report.items.filter(item=>item.status==="current").map(item=>JSON.stringify([item.root,item.path])));
@@ -73,8 +86,9 @@ export async function reviewCleanup(workspaceId:string,selection:CleanupSelectio
     if(!report||report.read_only!==true||!Array.isArray(report.items)||report.items.length!==selection.length||!strings(report.limitations)){
       throw new Error("The review is incomplete. Close it and select the files again.");
     }
+    if(!validBlockers(report))throw new Error("The review does not say whether its evidence is blocked. Refresh the review.");
     for(const item of report.items){
-      if(!item||!expected.delete(identity(item))||!statuses.has(item.status)||!strings(item.notes)||!Array.isArray(item.related)||item.related.some(r=>!r||typeof r.path!=="string"||!["xmp_candidate","live_asset_id_match"].includes(r.kind))){
+      if(!item||!expected.delete(identity(item))||!statuses.has(item.status)||!strings(item.notes)||!Array.isArray(item.related)||item.related.some(r=>!r||typeof r.path!=="string"||!relatedKinds.includes(r.kind))){
         throw new Error("The review no longer matches this selection. Refresh the review.");
       }
     }

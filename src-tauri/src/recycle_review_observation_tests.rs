@@ -824,3 +824,325 @@ fn native_identity_and_hash_candidates_distinguish_selected_copies_from_hard_lin
         );
     }
 }
+/// Copy the in-memory stores into a disposable data folder below the fixture root.
+#[cfg(windows)]
+fn data_directory(f: &Fixture) -> std::path::PathBuf {
+    let directory = f.root.join("data");
+    fs::create_dir(&directory).unwrap();
+    for (db, file) in [
+        (&f.settings, "user-data.sqlite"),
+        (&f.index, "media-index.sqlite"),
+    ] {
+        db.execute("VACUUM INTO ?1", [directory.join(file).to_str().unwrap()])
+            .unwrap();
+    }
+    directory
+}
+#[cfg(windows)]
+fn codes(report: &Review) -> Vec<&'static str> {
+    assert_eq!(report.blocked, !report.blockers.is_empty());
+    report.blockers.iter().map(|b| b.code).collect()
+}
+#[cfg(windows)]
+#[test]
+fn absent_optional_stores_are_limits_but_unreadable_stores_block_the_evidence() {
+    let f = Fixture::new();
+    let directory = data_directory(&f);
+    let selected = std::slice::from_ref(&f.selection);
+    let run = || review_stores(&directory, "one", selected, &|| Ok(()));
+    let people_note = |report: &Review| {
+        serde_json::to_string(&report.impact)
+            .unwrap()
+            .contains("People cache store is unavailable")
+    };
+    let report = run().unwrap();
+    assert!(codes(&report).is_empty());
+    assert!(people_note(&report));
+    assert!(!directory.join("ai-faces.sqlite").exists());
+
+    let people = directory.join("ai-faces.sqlite");
+    let damaged = b"this is not a database file, but it is certainly present".repeat(20);
+    fs::write(&people, &damaged).unwrap();
+    let report = run().unwrap();
+    assert_eq!(codes(&report), ["people_store_unreadable"]);
+    assert!(!people_note(&report));
+    assert_eq!(report.items[0].status, Status::Current);
+    assert_eq!(fs::read(&people).unwrap(), damaged);
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["blocked"], true);
+    assert_eq!(json["blockers"][0]["code"], "people_store_unreadable");
+    assert!(json["blockers"][0]["message"].is_string());
+    assert!(json["items"][0].get("blockers").is_none());
+    assert!(json["items"][0].get("admitted").is_none());
+
+    // Lost content is not the same as a store that was never created.
+    fs::write(&people, b"").unwrap();
+    assert_eq!(codes(&run().unwrap()), ["people_store_unreadable"]);
+    fs::remove_file(&people).unwrap();
+    Connection::open(&people)
+        .unwrap()
+        .execute_batch("CREATE TABLE people(id TEXT PRIMARY KEY,name TEXT)")
+        .unwrap();
+    assert!(codes(&run().unwrap()).is_empty());
+    assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
+}
+#[cfg(windows)]
+#[test]
+fn every_optional_store_reports_its_own_blocker() {
+    let f = Fixture::new();
+    let directory = data_directory(&f);
+    for file in [
+        "video-projects.sqlite",
+        "ai-work.sqlite",
+        "ai-embeddings.sqlite",
+        "ai-embeddings-gemma2.sqlite",
+        "ai-ocr.sqlite",
+    ] {
+        fs::write(directory.join(file), b"damaged").unwrap();
+    }
+    // A folder in place of the store exists, so it is not an absent store.
+    fs::create_dir(directory.join("ai-faces.sqlite")).unwrap();
+    let report = review_stores(
+        &directory,
+        "one",
+        std::slice::from_ref(&f.selection),
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(
+        codes(&report),
+        [
+            "projects_store_unreadable",
+            "ai_work_store_unreadable",
+            "image_search_store_unreadable",
+            "gemma_search_store_unreadable",
+            "text_recognition_store_unreadable",
+            "people_store_unreadable",
+        ]
+    );
+}
+#[cfg(windows)]
+#[test]
+fn required_stores_distinguish_absence_from_damage_without_creating_files() {
+    let f = Fixture::new();
+    let directory = data_directory(&f);
+    let run = || {
+        review_stores(
+            &directory,
+            "one",
+            std::slice::from_ref(&f.selection),
+            &|| Ok(()),
+        )
+        .unwrap_err()
+    };
+    let index = directory.join("media-index.sqlite");
+    fs::write(&index, b"damaged").unwrap();
+    assert!(run().contains("Saved library index exists but is locked, damaged"));
+    fs::remove_file(&index).unwrap();
+    assert!(run().contains("Saved library index not found"));
+    assert!(!index.exists());
+    fs::write(directory.join("user-data.sqlite"), b"damaged").unwrap();
+    assert!(run().contains("Saved settings store exists but is locked, damaged"));
+}
+#[test]
+fn unverified_originals_block_the_evidence() {
+    let f = Fixture::new();
+    f.index
+        .execute("UPDATE media SET source_version=NULL", [])
+        .unwrap();
+    let report = f.review();
+    assert!(report.blocked);
+    assert_eq!(report.blockers, [SOURCE_NOT_CURRENT]);
+}
+
+fn related<'a>(report: &'a Review, name: &str) -> Vec<&'a str> {
+    report.items[0]
+        .related
+        .iter()
+        .filter(|r| Path::new(&r.path).file_name().unwrap() == name)
+        .map(|r| r.kind)
+        .collect()
+}
+fn index_file(f: &Fixture, name: &str, live: Option<&str>) {
+    f.index
+        .execute(
+            "INSERT OR REPLACE INTO media VALUES(?1,?2,1,NULL,?3)",
+            params![
+                f.selection.root,
+                f.root.join(name).to_string_lossy().into_owned(),
+                live
+            ],
+        )
+        .unwrap();
+}
+#[test]
+fn same_name_companions_are_reported_and_preserved() {
+    let f = Fixture::new();
+    let companions = ["photo.MOV", "photo.cr2", "photo.AAE", "photo.xmp"];
+    for name in companions
+        .iter()
+        .chain(&["photo.txt", "photo2.mov", "other.aae"])
+    {
+        fs::write(f.root.join(name), name).unwrap();
+    }
+    fs::create_dir(f.root.join("photo.dng")).unwrap();
+    let report = f.review();
+    assert_eq!(related(&report, "photo.MOV"), ["live_stem_match"]);
+    assert_eq!(related(&report, "photo.cr2"), ["raw_jpeg_match"]);
+    assert_eq!(related(&report, "photo.AAE"), ["aae_sidecar"]);
+    assert_eq!(related(&report, "photo.xmp"), ["xmp_shared_candidate"]);
+    assert_eq!(report.items[0].related.len(), 4);
+    assert!(report.items[0]
+        .notes
+        .iter()
+        .any(|note| note.contains("owner is unclear")));
+    assert!(!report.blocked);
+    for name in companions {
+        assert_eq!(fs::read(f.root.join(name)).unwrap(), name.as_bytes());
+    }
+}
+#[test]
+fn a_selected_raw_file_reports_its_jpeg() {
+    let mut f = Fixture::new();
+    let raw = f.root.join("photo.nef");
+    fs::copy(&f.selection.path, &raw).unwrap();
+    f.selection.path = raw.to_string_lossy().into_owned();
+    f.selection.expected_source_version = crate::source_version::read(&raw).unwrap();
+    f.index
+        .execute(
+            "INSERT INTO media VALUES(?1,?2,18,?3,NULL)",
+            params![
+                f.selection.root,
+                f.selection.path,
+                f.selection.expected_source_version
+            ],
+        )
+        .unwrap();
+    assert_eq!(related(&f.review(), "photo.jpg"), ["raw_jpeg_match"]);
+}
+#[test]
+fn live_name_pairs_follow_the_library_rule() {
+    // Two possible images: the Library does not pair them, so only a note remains.
+    let f = Fixture::new();
+    fs::write(f.root.join("photo.mov"), b"m").unwrap();
+    fs::write(f.root.join("photo.heic"), b"h").unwrap();
+    let report = f.review();
+    assert!(related(&report, "photo.mov").is_empty());
+    assert!(report.items[0]
+        .notes
+        .iter()
+        .any(|note| note.contains("does not pair them")));
+    // The HEIC is already paired by identifier elsewhere, which leaves one image.
+    index_file(&f, "photo.heic", Some("pair"));
+    index_file(&f, "renamed.mov", Some(" pair "));
+    assert_eq!(related(&f.review(), "photo.mov"), ["live_stem_match"]);
+    // Once the video itself is paired by identifier it is no longer available.
+    index_file(&f, "renamed.mov", None);
+    index_file(&f, "photo.mov", Some("pair"));
+    assert!(related(&f.review(), "photo.mov").is_empty());
+    // MP4 pairs only by identifier in the Library, never by name.
+    let f = Fixture::new();
+    fs::write(f.root.join("photo.mp4"), b"m").unwrap();
+    assert!(related(&f.review(), "photo.mp4").is_empty());
+}
+#[test]
+fn folder_listing_is_bounded_and_discloses_an_incomplete_inventory() {
+    let f = Fixture::new();
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        fs::write(f.root.join(name), b"x").unwrap();
+    }
+    let run = |limit| {
+        let mut item = inspect(&f.index, &f.selection, &mut 100).unwrap();
+        companions::observe_limited(
+            &f.index,
+            std::slice::from_ref(&f.selection.root),
+            std::slice::from_ref(&f.selection),
+            vec![&mut item],
+            limit,
+            &|| Ok(()),
+        )
+        .unwrap();
+        item.blockers
+    };
+    assert_eq!(run(2), [companions::INCOMPLETE]);
+    assert!(run(4).is_empty());
+}
+#[test]
+fn companions_changed_during_review_require_a_new_review() {
+    for change in ["create", "edit", "replace", "remove"] {
+        let f = Fixture::new();
+        let sidecar = f.root.join("photo.xmp");
+        if change != "create" {
+            fs::write(&sidecar, b"before").unwrap();
+        }
+        let held = held_review(&f);
+        let selected = std::slice::from_ref(&f.selection);
+        held.recheck(selected, &|| Ok(())).unwrap();
+        match change {
+            "remove" => fs::remove_file(&sidecar).unwrap(),
+            "replace" => {
+                // Equal bytes and time: only the retained identity shows this.
+                let next = f.root.join("next.tmp");
+                let time = fs::metadata(&sidecar).unwrap().modified().unwrap();
+                fs::write(&next, b"before").unwrap();
+                fs::File::options()
+                    .write(true)
+                    .open(&next)
+                    .unwrap()
+                    .set_times(fs::FileTimes::new().set_modified(time))
+                    .unwrap();
+                fs::rename(&sidecar, f.root.join("held.tmp")).unwrap();
+                fs::rename(&next, &sidecar).unwrap();
+            }
+            _ => fs::write(&sidecar, b"changed later").unwrap(),
+        }
+        assert!(held
+            .recheck(selected, &|| Ok(()))
+            .unwrap_err()
+            .contains("changed, review again"));
+        assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
+    }
+}
+#[test]
+fn unrelated_files_and_rows_do_not_invalidate_a_review() {
+    let f = Fixture::new();
+    let held = held_review(&f);
+    let selected = std::slice::from_ref(&f.selection);
+    fs::write(f.root.join("holiday.xmp"), b"unrelated").unwrap();
+    index_file(&f, "holiday.jpg", Some("other"));
+    held.recheck(selected, &|| Ok(())).unwrap();
+    held.companions
+        .recheck_index(
+            &f.index,
+            std::slice::from_ref(&f.selection.root),
+            selected,
+            &|| Ok(()),
+        )
+        .unwrap();
+}
+#[test]
+fn index_changes_during_review_require_a_new_review() {
+    for sql in [
+        "UPDATE media SET source_version='newer' WHERE path LIKE '%photo.jpg'",
+        "UPDATE media SET live_asset_id='late' WHERE path LIKE '%photo.jpg'",
+        "UPDATE media SET live_asset_id='pair' WHERE path LIKE '%renamed.jpg'",
+        "DELETE FROM media WHERE path LIKE '%photo.jpg'",
+    ] {
+        let f = Fixture::new();
+        fs::write(f.root.join("photo.mov"), b"m").unwrap();
+        index_file(&f, "photo.mov", Some("pair"));
+        index_file(&f, "renamed.jpg", None);
+        let held = held_review(&f);
+        let check = || {
+            held.companions.recheck_index(
+                &f.index,
+                std::slice::from_ref(&f.selection.root),
+                std::slice::from_ref(&f.selection),
+                &|| Ok(()),
+            )
+        };
+        check().unwrap();
+        assert_eq!(f.index.execute(sql, []).unwrap(), 1);
+        assert!(check().unwrap_err().contains("changed, review again"));
+    }
+}

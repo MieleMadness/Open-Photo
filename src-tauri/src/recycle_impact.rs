@@ -228,6 +228,15 @@ impl Scan<'_> {
         }
         Ok(exists)
     }
+    /// Fingerprint why a store was skipped. Only absence is a standing limitation.
+    fn skipped_store(&mut self, unreadable: bool, stamp: &[u8], note: &str) -> Result<(), String> {
+        if unreadable {
+            return self.record(b"store unreadable");
+        }
+        self.record(stamp)?;
+        self.note(note);
+        Ok(())
+    }
     fn note(&mut self, note: &str) {
         if !self.report.limitations.iter().any(|value| value == note) {
             self.report.limitations.push(note.into());
@@ -636,6 +645,15 @@ pub(crate) fn scan_with_ai_work(
         check,
     )
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StoreKind {
+    Projects,
+    AiWork,
+    ImageSearch,
+    GemmaSearch,
+    TextRecognition,
+    People,
+}
 #[derive(Default)]
 pub(crate) struct Stores<'a> {
     pub(crate) projects: Option<&'a Connection>,
@@ -644,6 +662,9 @@ pub(crate) struct Stores<'a> {
     pub(crate) gemma_cache: Option<&'a Connection>,
     pub(crate) ocr_cache: Option<&'a Connection>,
     pub(crate) people_cache: Option<&'a Connection>,
+    /// Stores that exist but could not be read. The caller reports these as
+    /// blockers; every other missing connection means the store is absent.
+    pub(crate) unreadable: Vec<StoreKind>,
 }
 pub(crate) fn scan_with_stores(
     settings: &Connection,
@@ -680,8 +701,7 @@ pub(crate) fn scan_with_stores(
         scan.project_migrations(&tx)?;
         scan.transition_references(&tx)?;
     } else {
-        scan.record(b"project store unavailable")?;
-        scan.report.limitations.push("Project reference store is unavailable; projects and recovery snapshots were not checked".into());
+        scan.skipped_store(stores.unreadable.contains(&StoreKind::Projects), b"project store unavailable", "Project reference store is unavailable; projects and recovery snapshots were not checked")?;
     }
     if let Some(ai_work) = stores.ai_work {
         let tx = ai_work
@@ -689,8 +709,7 @@ pub(crate) fn scan_with_stores(
             .map_err(|_| "AI work snapshot is unavailable")?;
         scan.ai_work_references(&tx)?;
     } else {
-        scan.record(b"AI work store unavailable")?;
-        scan.note("AI work store is unavailable; saved indexing jobs and folder exclusions were not checked");
+        scan.skipped_store(stores.unreadable.contains(&StoreKind::AiWork), b"AI work store unavailable", "AI work store is unavailable; saved indexing jobs and folder exclusions were not checked")?;
     }
     scan.record(b"image search cache")?;
     if let Some(cache) = stores.image_cache {
@@ -699,8 +718,7 @@ pub(crate) fn scan_with_stores(
             .map_err(|_| "Image search cache snapshot is unavailable")?;
         scan.image_cache_references(&tx)?;
     } else {
-        scan.record(b"unavailable")?;
-        scan.note("Image/video search cache store is unavailable; saved embeddings, video index/frame work and source-version bindings were not checked");
+        scan.skipped_store(stores.unreadable.contains(&StoreKind::ImageSearch), b"unavailable", "Image/video search cache store is unavailable; saved embeddings, video index/frame work and source-version bindings were not checked")?;
     }
     scan.record(b"Gemma image search cache")?;
     if let Some(cache) = stores.gemma_cache {
@@ -709,8 +727,7 @@ pub(crate) fn scan_with_stores(
             .map_err(|_| "Gemma search cache snapshot is unavailable")?;
         scan.image_cache_references(&tx)?;
     } else {
-        scan.record(b"unavailable")?;
-        scan.note("Gemma image/video cache store is unavailable; its saved embeddings and source-version bindings were not checked");
+        scan.skipped_store(stores.unreadable.contains(&StoreKind::GemmaSearch), b"unavailable", "Gemma image/video cache store is unavailable; its saved embeddings and source-version bindings were not checked")?;
     }
     scan.record(b"OCR cache")?;
     if let Some(cache) = stores.ocr_cache {
@@ -719,8 +736,7 @@ pub(crate) fn scan_with_stores(
             .map_err(|_| "Text-recognition cache snapshot is unavailable")?;
         scan.ocr_cache_references(&tx)?;
     } else {
-        scan.record(b"unavailable")?;
-        scan.note("Text-recognition cache store is unavailable; saved OCR results and source-version bindings were not checked");
+        scan.skipped_store(stores.unreadable.contains(&StoreKind::TextRecognition), b"unavailable", "Text-recognition cache store is unavailable; saved OCR results and source-version bindings were not checked")?;
     }
     scan.record(b"People cache")?;
     if let Some(cache) = stores.people_cache {
@@ -729,8 +745,7 @@ pub(crate) fn scan_with_stores(
             .map_err(|_| "People cache snapshot is unavailable")?;
         scan.people_cache_references(&tx)?;
     } else {
-        scan.record(b"unavailable")?;
-        scan.note("People cache store is unavailable; saved face records, people, assignments and source-version bindings were not checked");
+        scan.skipped_store(stores.unreadable.contains(&StoreKind::People), b"unavailable", "People cache store is unavailable; saved face records, people, assignments and source-version bindings were not checked")?;
     }
     scan.note("Other windows/processes, background People indexing/grouping lifetimes and other AI result stores remain unchecked");
     scan.report.limitations.sort();

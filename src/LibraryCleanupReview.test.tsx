@@ -9,7 +9,7 @@ import {reviewCleanup,type CleanupReview} from "./cleanupReview";
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
 vi.mock("./userData",()=>({flushSettings:vi.fn(async()=>{}),settingsSaveVersion:()=>"stable",subscribeSettingChanges:()=>()=>{}}));
 const selection=[{root:"C:\\Photos",path:"C:\\Photos\\one.jpg",expected_source_version:"source-v1:one"}];
-const report=():CleanupReview=>({read_only:true,selected_aliases:[],impact:{complete:false,items:selection.map(item=>({...item,references:[]})),limitations:["Physical aliases are unchecked"]},items:[{...selection[0],status:"current",notes:[],related:[{path:"C:\\Photos\\one.xmp",kind:"xmp_candidate"},{path:"C:\\Photos\\one.mov",kind:"live_asset_id_match"}]}],limitations:["Windows Recycle Bin execution and undo are not enabled"]});
+const report=():CleanupReview=>({read_only:true,blocked:false,blockers:[],selected_aliases:[],impact:{complete:false,items:selection.map(item=>({...item,references:[]})),limitations:["Physical aliases are unchecked"]},items:[{...selection[0],status:"current",notes:[],related:[{path:"C:\\Photos\\one.xmp",kind:"xmp_candidate"},{path:"C:\\Photos\\one.mov",kind:"live_asset_id_match"}]}],limitations:["Windows Recycle Bin execution and undo are not enabled"]});
 const props={workspaceId:"one",selection,snapshot:{},scope:"one"};
 it.each([
   "Existing waveform peak-cache records were observed read-only; opaque keys do not establish source/range ownership or selected-media references",
@@ -470,4 +470,49 @@ it("a failed cancellation transport cannot turn an aborted reply into success",a
   const pending=reviewCleanup("one",selection,controller.signal);
   await act(async()=>{});controller.abort();finish(report());
   await expect(pending).rejects.toThrow(/cancelled/);
+});
+
+const peopleBlocker={code:"people_store_unreadable",message:"Saved People data exists but is locked, damaged or unreadable, so faces and names could not be checked"};
+it("shows blocked evidence before the results and separately from standing limits",async()=>{
+  const value={...report(),blocked:true,blockers:[peopleBlocker]};nativeReview.mockResolvedValue(value);
+  render(<LibraryCleanupReview {...props}/>);open();check();
+  const blocked=await screen.findByRole("region",{name:"Blocked evidence"});
+  expect(within(blocked).getAllByRole("listitem").map(item=>item.textContent)).toEqual([peopleBlocker.message]);
+  expect(blocked.compareDocumentPosition(screen.getByRole("list",{name:"Reviewed originals"}))&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(blocked).queryByText("Windows Recycle Bin execution and undo are not enabled")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("Review finished with blocked evidence. Files remain unchanged.");
+  expect(screen.queryByRole("button",{name:/recycle|delete|undo/i})).toBeNull();
+});
+it("shows no blocked-evidence section for a complete check and keeps the incomplete-inventory warning",async()=>{
+  nativeReview.mockResolvedValue(report());render(<LibraryCleanupReview {...props}/>);open();check();
+  await screen.findByText("Matches saved snapshot");expect(screen.queryByRole("region",{name:"Blocked evidence"})).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("Read-only review complete. Files remain unchanged.");
+  expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();
+});
+it("rejects a response from before structured blockers existed",async()=>{
+  const {blocked,blockers,...old}=report();expect([blocked,blockers]).toEqual([false,[]]);nativeReview.mockResolvedValue(old);
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/evidence is blocked/);
+});
+it.each([
+  {blocked:undefined},{blocked:"false"},{blockers:undefined},{blockers:null},{blockers:{}},
+  {blocked:true},{blocked:false,blockers:[peopleBlocker]},
+  {blocked:true,blockers:[null]},{blocked:true,blockers:["people_store_unreadable"]},
+  {blocked:true,blockers:[{code:"people_store_unreadable"}]},{blocked:true,blockers:[{...peopleBlocker,message:" "}]},
+  {blocked:true,blockers:[{...peopleBlocker,code:"People store"}]},{blocked:true,blockers:[peopleBlocker,peopleBlocker]},
+])("rejects missing, malformed or contradictory blocker evidence %j",async invalid=>{
+  nativeReview.mockResolvedValue({...report(),...invalid});
+  await expect(reviewCleanup("one",selection)).rejects.toThrow(/evidence is blocked/);
+});
+it("accepts a blocker code added by a newer native build",async()=>{
+  const value={...report(),blocked:true,blockers:[{code:"future_store_unreadable",message:"A newer store could not be checked"}]};nativeReview.mockResolvedValue(value);
+  await expect(reviewCleanup("one",selection)).resolves.toEqual(value);
+});
+it.each([
+  ["xmp_candidate",/^XMP candidate: /],["xmp_shared_candidate",/owner unclear: /],["live_asset_id_match",/^Live-image identifier match: /],
+  ["live_stem_match",/^Live Photo pair by file name/],["raw_jpeg_match",/^RAW and JPEG pair by file name/],["aae_sidecar",/^AAE edit sidecar/],
+] as const)("labels %s companions as preserved candidates",async(kind,label)=>{
+  const value=report();value.items[0].related=[{path:"C:\\Photos\\one.companion",kind}];nativeReview.mockResolvedValue(value);
+  render(<LibraryCleanupReview {...props}/>);open();check();
+  const summary=await screen.findByText("1 related candidate — preserved, not selected");
+  expect(within(summary.closest("details")!).getByRole("listitem",{hidden:true}).textContent).toMatch(label);
 });
