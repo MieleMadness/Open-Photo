@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test": "vitest run",
+    "test": "node --test scripts/check-ocr-observation.test.mjs && vitest run --exclude scripts/check-ocr-observation.test.mjs",
     "prepare:video": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-video-engine.ps1",
     "prepare:models": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-ai-models.ps1"
   },
