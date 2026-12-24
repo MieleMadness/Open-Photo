@@ -33,7 +33,7 @@ button:disabled {
   opacity: .55;
   cursor: not-allowed
 }
-button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible,.xmp-recovery h2:focus-visible {
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible,.page-heading h1:focus-visible,.xmp-recovery h2:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 3px
 }

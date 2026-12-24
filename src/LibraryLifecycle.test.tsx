@@ -40,7 +40,7 @@ it("creates and removes a smart filter through explicit saved-rule intent",async
   render(<App/>);await screen.findByText("alpha-0.jpg");fireEvent.click(screen.getByRole("button",{name:"Collections"}));fireEvent.click(screen.getByRole("button",{name:"Create smart collection"}));
   fireEvent.change(screen.getByLabelText("Collection name"),{target:{value:"Large favourites"}});fireEvent.change(screen.getByLabelText("Minimum star rating"),{target:{value:"4"}});fireEvent.change(screen.getByLabelText("Minimum file size (MB)"),{target:{value:"1.25"}});fireEvent.click(screen.getByRole("button",{name:"Create"}));
   await screen.findByRole("button",{name:/Large favourites/});let saved=JSON.parse(localStorage.getItem("openphoto.smartRules")!);expect(saved).toHaveLength(1);expect(saved[0]).toMatchObject({workspaceId:"library",name:"Large favourites",type:"all",minRating:4,minMB:1.25});
-  fireEvent.click(screen.getByTitle("Remove this smart collection rule"));expect(JSON.parse(localStorage.getItem("openphoto.smartRules")!)).toEqual([]);expect(screen.queryByRole("button",{name:/Large favourites/})).toBeNull();
+  vi.spyOn(window,"confirm").mockReturnValue(true);fireEvent.click(screen.getByTitle("Remove this smart collection rule"));expect(JSON.parse(localStorage.getItem("openphoto.smartRules")!)).toEqual([]);expect(screen.queryByRole("button",{name:/Large favourites/})).toBeNull();
 });
 it("opens the library without rewriting existing versioned People-name preferences",async()=>{
   const original=JSON.stringify({schemaVersion:1,value:{"legacy-person":"Earlier name"}});localStorage.setItem("openphoto.peopleNames",original);
