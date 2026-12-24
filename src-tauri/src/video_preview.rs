@@ -218,7 +218,7 @@ fn remove_generated_preview(directory: &Path) -> Option<()> {
 }
 /// Uncertain answers count as running. A reused process ID only delays removal.
 #[cfg(windows)]
-fn process_running(pid: u32) -> bool {
+pub(crate) fn process_running(pid: u32) -> bool {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, WAIT_OBJECT_0},
         System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
@@ -236,7 +236,7 @@ fn process_running(pid: u32) -> bool {
 }
 // Development platforms without a process filesystem keep the age rule alone.
 #[cfg(not(windows))]
-fn process_running(pid: u32) -> bool {
+pub(crate) fn process_running(pid: u32) -> bool {
     Path::new("/proc").join(pid.to_string()).exists()
 }
 // Remove only our old derivative folders. Recent folders may belong to another app instance.

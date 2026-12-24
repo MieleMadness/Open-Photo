@@ -40,6 +40,10 @@ impl StagedOutput {
         if destination.exists() {
             return Err("That output already exists; choose a new filename".into());
         }
+        #[cfg(windows)]
+        if !ciphertext {
+            leftovers::clear_once(&parent);
+        }
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|e| e.to_string())?
@@ -91,6 +95,93 @@ impl StagedOutput {
         self.file.take();
         publish(&self.temporary, &self.destination).map_err(|e| e.to_string())?;
         Ok(self.destination.clone())
+    }
+}
+
+/// Unfinished outputs from an app run that ended without cleaning up.
+#[cfg(windows)]
+mod leftovers {
+    use std::{
+        collections::HashSet,
+        fs::{self, OpenOptions},
+        os::windows::{
+            fs::{MetadataExt, OpenOptionsExt},
+            io::AsRawHandle,
+        },
+        path::{Path, PathBuf},
+        sync::Mutex,
+        time::Duration,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileDispositionInfo, SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_DISPOSITION_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+    };
+
+    pub(super) const MINIMUM_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+    const MAX_ENTRIES: usize = 50_000;
+
+    /// Best effort, once per folder and app run, so a batch export lists its folder once.
+    pub(super) fn clear_once(folder: &Path) {
+        static SEEN: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+        let first = SEEN.lock().is_ok_and(|mut seen| {
+            seen.get_or_insert_with(HashSet::new)
+                .insert(folder.to_path_buf())
+        });
+        if first {
+            clear(folder, MINIMUM_AGE);
+        }
+    }
+    pub(super) fn clear(folder: &Path, minimum_age: Duration) {
+        let Ok(entries) = fs::read_dir(folder) else {
+            return;
+        };
+        for entry in entries.take(MAX_ENTRIES).flatten() {
+            let owner = entry.file_name().to_str().and_then(owner);
+            if owner.is_some_and(|pid| !crate::video_preview::process_running(pid)) {
+                let _ = remove(&entry.path(), minimum_age);
+            }
+        }
+    }
+    /// The process ID in a name that `prepare` generates, and in no other name.
+    pub(super) fn owner(name: &str) -> Option<u32> {
+        let mut parts = name
+            .strip_prefix(".openphoto-")?
+            .strip_suffix(".tmp")?
+            .split('-');
+        let (pid, stamp, sequence) = (parts.next()?, parts.next()?, parts.next()?);
+        let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        if parts.next().is_some() || stamp.len() != 19 || !digits(stamp) || !digits(sequence) {
+            return None;
+        }
+        digits(pid).then(|| pid.parse().ok())?
+    }
+    /// The process may run on another computer when the folder is shared. Opening without
+    /// sharing fails while any program holds the file, and the same handle deletes it.
+    fn remove(path: &Path, minimum_age: Duration) -> Option<()> {
+        let file = OpenOptions::new()
+            .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .ok()?;
+        let metadata = file.metadata().ok()?;
+        if !metadata.is_file()
+            || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            || metadata.modified().ok()?.elapsed().ok()? < minimum_age
+        {
+            return None;
+        }
+        let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // SAFETY: the handle is live and the buffer has the exact documented type and size.
+        let removed = unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfo,
+                (&raw const disposition).cast(),
+                std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )
+        };
+        (removed != 0).then_some(())
     }
 }
 
@@ -150,6 +241,54 @@ mod tests {
     }
     use super::*;
     use std::io::Write;
+
+    #[cfg(windows)]
+    #[test]
+    fn only_old_closed_outputs_of_an_ended_app_run_are_removed() {
+        use std::time::Duration;
+        // A process that has really ended, so its ID is not in use.
+        let mut child = std::process::Command::new("cmd")
+            .args(["/c", "exit"])
+            .spawn()
+            .unwrap();
+        let ended = child.id();
+        child.wait().unwrap();
+        drop(child);
+        let directory = std::env::temp_dir().join(format!(
+            "openphoto-leftovers-{}",
+            crate::video_project::id()
+        ));
+        fs::create_dir(&directory).unwrap();
+        let stamp = "1798000000000000000";
+        let leftover = directory.join(format!(".openphoto-{ended}-{stamp}-0.tmp"));
+        let open = directory.join(format!(".openphoto-{ended}-{stamp}-1.tmp"));
+        let kept = [
+            format!(".openphoto-{}-{stamp}-2.tmp", std::process::id()),
+            format!(".openphoto-xmp-{ended}-{stamp}-3.tmp"),
+            format!(".openphoto-{ended}-{stamp}-4.jpg"),
+            format!(".openphoto-{ended}-5.tmp"),
+            format!("openphoto-{ended}-{stamp}-6.tmp"),
+            "photo.jpg".into(),
+        ]
+        .map(|name| directory.join(name));
+        for path in kept.iter().chain([&leftover, &open]) {
+            fs::write(path, b"synthetic").unwrap();
+        }
+        let folder = directory.join(format!(".openphoto-{ended}-{stamp}-7.tmp"));
+        fs::create_dir(&folder).unwrap();
+        // A recent file is kept, whatever its name says.
+        leftovers::clear(&directory, leftovers::MINIMUM_AGE);
+        assert!(leftover.exists());
+        let held = File::open(&open).unwrap();
+        leftovers::clear(&directory, Duration::ZERO);
+        assert!(!leftover.exists());
+        assert!(open.exists() && folder.is_dir());
+        assert!(kept.iter().all(|path| path.exists()));
+        drop(held);
+        leftovers::clear(&directory, Duration::ZERO);
+        assert!(!open.exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn cancelled_or_failed_outputs_never_publish_and_racing_destinations_survive() {
