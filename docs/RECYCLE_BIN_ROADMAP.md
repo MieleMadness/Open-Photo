@@ -10,10 +10,47 @@ Libraries of normal size can now be reviewed; see the scan bounds under Stage 2.
 
 A selected original is matched under its given path, its resolved location (which replaces a substituted or mapped drive) and its short name. Letter case is ignored for accented letters too. Other hard links are listed as related files. Recycling one name leaves the others working, so references to them are not checked. If the list cannot be proved complete, the review is blocked with `hard_links_incomplete`. This includes network folders and files with more than 64 links.
 
+### Working with large-library indexing (#159, #160)
+
+- **Every saved store gets a page check.** The first pass runs SQLite's page check on the settings, the library index and each AI and project store up to 16 GiB. A larger store ends the review with a message. Before, stores above 32 MiB were not checked, and damage could hide a reference without a blocker.
+- **Skipped files** from **Cancel remaining** are listed as indexing work with the state "skipped". An unknown state still ends the review.
+- **Saved pauses** name a workspace and never a file, so the review does not read or compare them, and says so. Pausing or resuming the active workspace still requires a new review, because indexing changed. Damage in that table blocks the whole AI work store.
+- **Stopping counts as running.** After Pause or Cancel, a review waits until the worker has left.
+- **Sync** no longer writes unchanged files, so a Sync without changes never disturbs a review. A changed, moved or removed row of a selected file requires a new review.
+- **Moved and copied photos** can reuse a saved search vector. Each path keeps its own record and is listed only for that path. The record of the old path stays saved.
+
+Going back to a version from before pauses (checked with the queries of `d4ddebc`):
+
+| Saved data | In the older version | After updating again |
+| --- | --- | --- |
+| Finished results | Kept, not repeated | Kept, not repeated |
+| Pause | Ignored: indexing starts again | Still paused |
+| Skipped files | Counted as waiting, never processed until the file or model changes | Still skipped. **Index skipped files** works |
+| Cleanup review | Refuses while one skipped file is saved, and for any library above its 1,000 records | Works |
+| Moved or copied photos | Recognized again | Reused |
+| Folders above 40,000 files | Sync no longer updates them | Updated by the next Sync |
+| Folders above 100,000 files | Also shown only in part, and indexing stops with an error | Complete |
+| The two new indexes | Kept up to date by SQLite | Used as they are |
+
+### How large a library fits
+
+| Per file | Rows | One folder of 250,000 files | Limit |
+| --- | ---: | ---: | ---: |
+| Photo without faces | 9 | 2,250,000 | 5,000,000 |
+| Photo with two named faces | 13 | 3,250,000 | 5,000,000 |
+| Photo with five named faces | 19 | 4,750,000 | 5,000,000 |
+| Video of 48 seconds or more | 51 | 12,750,000 | 5,000,000 |
+
+A photo has three indexing jobs, and one result and one source version for each of the three searches. Each named face adds two rows. A second workspace with the same folder adds three rows for each photo, and results of the older search model add two. So a review works for about 550,000 photos without faces, 380,000 with two faces each, or 98,000 long videos. Larger libraries are refused with a message, never reviewed in part. Measured with generated records and long paths, 250,000 photos with five faces each hold about 3.3 GiB of saved data, so the row limit is reached long before the 16 GiB limit.
+
+The limit of 256 listed references is reached much sooner. An indexed photo uses 10, plus two for each named face, and a long video uses 52. Twenty photos with one face each fit. With two faces each, 18 fit. Four long videos fit. The message asks for a smaller selection.
+
 ### Limits that remain
 
 - Nothing locks other processes. A second Open Photo process, a sync client or another editor can change a file or a store after the check. Two scans and held file handles detect many changes during a review, never after it.
 - References saved through a different mapped drive than the selected path, and partly shortened paths, are not resolved.
+- While the originals are read, a Sync that has changes to save waits, and fails after five seconds. Sync again after the review. This matters for large videos, because a review can read up to 64 GiB.
+- Indexing started by hand, such as rescanning one photo for People, is not held back. If it saves something between the two passes, the review asks to be repeated.
 - Hard-link names are listed once. A rename of another link later in the same review is not detected.
 
 ### Receipts

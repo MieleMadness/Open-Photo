@@ -768,6 +768,8 @@ pub(crate) fn scan_with_stores(
     scan.xmp_folder_references(&settings_tx)?;
     scan.xmp_references(&settings_tx)?;
     scan.xmp_stage_references(&settings_tx)?;
+    // Scanning the other stores of a large library takes longer than a save waits.
+    drop(settings_tx);
     if let Some(projects) = stores.projects {
         let tx = projects
             .unchecked_transaction()

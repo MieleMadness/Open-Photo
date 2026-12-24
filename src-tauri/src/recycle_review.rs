@@ -1104,8 +1104,8 @@ fn review_stores(
     let settings_path = directory.join("user-data.sqlite");
     let index_path = directory.join("media-index.sqlite");
     // Open existing stores read-only: review cannot create, migrate or reconcile them.
-    let settings = stores::required(&settings_path, SETTINGS)?;
-    let index = stores::required(&index_path, INDEX)?;
+    let settings = stores::required(&settings_path, SETTINGS, check)?;
+    let index = stores::required(&index_path, INDEX, check)?;
     let before = crate::user_data::workspace_roots_from(&settings, workspace_id)?;
     let tx = index.unchecked_transaction().map_err(|e| e.to_string())?;
     let mut observed =
@@ -1124,11 +1124,11 @@ fn review_stores(
         &content,
         check,
     )?;
-    let fresh = stores::required(&settings_path, SETTINGS)?;
+    let fresh = stores::required_again(&settings_path, SETTINGS)?;
     if before != crate::user_data::workspace_roots_from(&fresh, workspace_id)? {
         return Err("Workspace folders changed during review; retry".into());
     }
-    let fresh_saved = stores::OptionalStores::open(directory, check)?;
+    let fresh_saved = saved.open_again(directory, check)?;
     let (_, fresh_stamp) = crate::recycle_impact::scan_with_stores(
         &fresh,
         fresh_saved.connections(),
@@ -1139,7 +1139,7 @@ fn review_stores(
     if stamp != fresh_stamp {
         return Err("Saved reference inventory changed during review; refresh it".into());
     }
-    let fresh_index = stores::required(&index_path, INDEX)?;
+    let fresh_index = stores::required_again(&index_path, INDEX)?;
     observed
         .companions
         .recheck_index(&fresh_index, &before, selection, check)?;
