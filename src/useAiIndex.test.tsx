@@ -116,3 +116,22 @@ it("skips hidden editor polls without pausing AI and catches up immediately on r
     hook.unmount();
   }finally{vi.useRealTimers();}
 });
+it("saves pause, resume, cancel and requeue for the open workspace, then reads the new state",async()=>{
+ const {result}=renderHook(()=>useAiIndex(initial));await waitFor(()=>expect(result.current.report).not.toBeNull());
+ vi.mocked(invoke).mockClear();
+ for(const [run,command,args] of [
+  [()=>result.current.controls.pause(),"set_ai_index_paused",{workspaceId:"one",paused:true}],
+  [()=>result.current.controls.resume(),"set_ai_index_paused",{workspaceId:"one",paused:false}],
+  [()=>result.current.controls.cancelRemaining(),"cancel_ai_index_remaining",{workspaceId:"one"}],
+  [()=>result.current.controls.queueSkipped(),"queue_skipped_ai_index",{workspaceId:"one"}],
+ ] as const){
+  await act(run);expect(invoke).toHaveBeenCalledWith(command,args);
+  expect(vi.mocked(invoke).mock.lastCall).toEqual(["ai_index_report",{workspaceId:"one"}]);
+ }
+});
+it("refuses a retry while paused instead of appearing to do nothing",async()=>{
+ vi.mocked(invoke).mockImplementation(async cmd=>cmd==="ai_index_report"?{...report,state:"paused"}:undefined);
+ const {result}=renderHook(()=>useAiIndex(initial));await waitFor(()=>expect(result.current.report?.state).toBe("paused"));
+ await expect(result.current.retry("a.jpg")).rejects.toThrow("Indexing is paused");
+ expect(vi.mocked(invoke).mock.calls.some(([cmd])=>cmd==="retry_ai_index")).toBe(false);
+});

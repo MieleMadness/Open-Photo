@@ -1,0 +1,20 @@
+.ai-progress { display:grid; gap:var(--space-4); margin-block:var(--space-4); font-variant-numeric:tabular-nums; }
+.ai-progress-state { font-weight:600; }
+.ai-progress-state:focus:not(:focus-visible) { outline:none; }
+.ai-progress-main { display:grid; grid-template-columns:1fr auto; gap:var(--space-2); }
+.ai-progress-main progress { grid-column:1/-1; width:100%; accent-color:var(--primary); }
+.ai-progress-main small { grid-column:1/-1; color:var(--muted); }
+.ai-progress-actions { display:flex; flex-wrap:wrap; gap:var(--space-3); }
+.ai-progress-actions:empty { display:none; }
+.ai-progress-actions [aria-disabled="true"] { opacity:.55; cursor:not-allowed; }
+.ai-progress-counts { display:flex; flex-wrap:wrap; gap:var(--space-3) var(--space-6); margin:0; }
+.ai-progress-counts dt { color:var(--muted); }
+.ai-progress-counts dd { margin:0; font-weight:600; }
+.ai-progress-services { display:grid; gap:var(--space-2); margin:0; padding:0; list-style:none; }
+.ai-progress-services li { display:grid; grid-template-columns:minmax(120px,180px) 1fr; gap:var(--space-3); }
+@media(max-width:620px){
+  .ai-progress-actions>button { flex:1 1 100%; }
+  .ai-progress-counts { display:grid; gap:var(--space-2); }
+  .ai-progress-counts>div { display:flex; justify-content:space-between; }
+  .ai-progress-services li { grid-template-columns:1fr; gap:0; }
+}

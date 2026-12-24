@@ -1,13 +1,14 @@
 type Model={kind:string;installed:boolean;compatible:boolean;bytes:number};
 
-function processingSummary(device: "auto" | "cpu", runtime: {directml_available: boolean} | null) {
+function processingSummary(device: "auto" | "cpu", runtime: {directml_available: boolean; gpu_recognition?: boolean} | null) {
   if (device === "cpu") return "CPU is selected for search, People and text recognition.";
   if (!runtime) return "Search uses the CPU. DirectML status is unknown. People and text recognition can use the CPU.";
   if (!runtime.directml_available) return "Search uses the CPU. DirectML was not detected. People and text recognition can use the CPU.";
+  if (runtime.gpu_recognition) return "Automatic mode tries the GPU for photo indexing, People and text recognition, and uses the CPU when that fails. Searches you type use the CPU.";
   return "Search uses the CPU. Automatic mode tries DirectML for People and text recognition, with CPU fallback.";
 }
 
-export function LocalAiSettings({enabled,onChange,models,busy,message,onRefresh,onCheck,checking,runtime,device,onDeviceChange}:{enabled:boolean;onChange:(value:boolean)=>void;models:Model[];busy:boolean;message:string;onRefresh:()=>void;onCheck:()=>void;checking:boolean;runtime:{directml_available:boolean}|null;device:"auto"|"cpu";onDeviceChange:(value:"auto"|"cpu")=>void}){
+export function LocalAiSettings({enabled,onChange,models,busy,message,onRefresh,onCheck,checking,runtime,device,onDeviceChange}:{enabled:boolean;onChange:(value:boolean)=>void;models:Model[];busy:boolean;message:string;onRefresh:()=>void;onCheck:()=>void;checking:boolean;runtime:{directml_available:boolean;gpu_recognition?:boolean}|null;device:"auto"|"cpu";onDeviceChange:(value:"auto"|"cpu")=>void}){
   const ready=models.length===7&&models.every(model=>model.compatible);
   return <section className="settings-card" aria-label="Local AI settings"><div>
     <h2>Local AI</h2><p>EmbeddingGemma 2 powers local photo and video search. People and text recognition use separate included models. Photos stay on this computer.</p>

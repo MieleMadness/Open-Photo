@@ -892,6 +892,8 @@ pub struct Report {
     eta_complete: bool,
     state: &'static str,
     activity: Option<Activity>,
+    /// Why photo search last moved from GPU to CPU, while that lasts.
+    gpu_problem: Option<String>,
     media_active: bool,
     counts: Counts,
     folders: Vec<Folder>,
@@ -1234,7 +1236,7 @@ pub async fn ai_index_report(
     let activity=control.activity.clone().filter(|_|current);
     // Never stamp a snapshot with a revision published after its read began.
     // A racing completion must force the next poll to fetch fresh counts.
-    Ok(ReportUpdate::Full(Box::new(Report{state:run_state,activity,progress,eta_seconds,eta_complete,counts,media_active:crate::ai_work_gate::media_active(),folders,failures,failure_total,running:current&&control.running,error:if current{control.error.clone()}else{None},revision,generation})))
+    Ok(ReportUpdate::Full(Box::new(Report{gpu_problem:crate::ai_gemma::gpu::fallback(),state:run_state,activity,progress,eta_seconds,eta_complete,counts,media_active:crate::ai_work_gate::media_active(),folders,failures,failure_total,running:current&&control.running,error:if current{control.error.clone()}else{None},revision,generation})))
  }).await.map_err(|e|e.to_string())?
 }
 
