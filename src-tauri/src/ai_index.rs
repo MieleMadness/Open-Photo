@@ -193,9 +193,33 @@ pub(crate) fn test_generation_fence() -> (GenerationFence, impl Fn() + Send + Sy
 #[cfg(test)]
 #[path = "recycle_indexing_tests.rs"]
 mod cleanup_tests;
+/// One scheduling step of a video, with the checks that the worker makes.
+#[cfg(test)]
+pub(crate) fn test_video_step(
+    worker: crate::video_semantic::IndexWorker,
+    root: &str,
+    path: &str,
+    modified: i64,
+    bytes: u64,
+) -> impl FnMut(&GenerationFence) -> Result<bool, String> {
+    let mut worker = Worker::Video(Box::new(worker));
+    let job = Job {
+        root: root.into(),
+        path: path.into(),
+        modified,
+        bytes,
+        service: "video".into(),
+        model: model("video"),
+        source_version: crate::source_version::capture(root, path).unwrap(),
+    };
+    move |fence| worker.process(&job, fence)
+}
+
 #[cfg(test)]
 #[path = "ai_generation_fence_tests.rs"]
 mod fence_tests;
+#[cfg(test)]
+mod run_tests;
 #[cfg(test)]
 #[path = "ai_scale_tests.rs"]
 mod scale_tests;
@@ -524,6 +548,9 @@ enum Worker {
     Ocr(crate::ai_ocr::IndexWorker),
     People(crate::ai_faces::IndexWorker),
     Video(Box<crate::video_semantic::IndexWorker>),
+    /// Stands in for a model, so that tests can run the real worker loop.
+    #[cfg(test)]
+    Test(Box<dyn FnMut(&Job, &GenerationFence) -> Result<bool, String> + Send>),
 }
 /// Release the previous service before allocating its replacement. On failure,
 /// leave the slot empty; a stale worker must never stand in for the new service.
@@ -571,6 +598,8 @@ impl Worker {
             Self::Semantic(w) => Some(w.device()),
             Self::Video(w) => Some(w.device()),
             Self::Ocr(_) | Self::People(_) => None,
+            #[cfg(test)]
+            Self::Test(_) => None,
         }
     }
     fn process(&mut self, j: &Job, fence: &GenerationFence) -> Result<bool, String> {
@@ -586,6 +615,8 @@ impl Worker {
             Self::Ocr(w) => w.process(&j.root, &j.path, j.modified, j.bytes, fence),
             Self::People(w) => w.process(&j.root, &j.path, j.modified, j.bytes, fence),
             Self::Video(w) => w.process(&j.root, &j.path, j.modified, j.bytes, fence),
+            #[cfg(test)]
+            Self::Test(w) => w(j, fence),
         };
         if fence.cancelled() {
             return Ok(false);
@@ -616,6 +647,17 @@ fn finish(
     Ok(())
 }
 fn run(state: AiIndexState) {
+    run_with(state, db, media, |job, config, fence| {
+        Worker::new(&job.service, &config.device, config.engine.clone(), fence)
+    });
+}
+/// The whole worker. Tests supply their own database, library and models.
+fn run_with(
+    state: AiIndexState,
+    db: impl Fn() -> Result<Connection, String>,
+    media: impl Fn(&str) -> Result<Vec<Media>, String>,
+    load: impl Fn(&Job, &Config, &GenerationFence) -> Result<Worker, String>,
+) {
     // Declared first so model destruction precedes residency release on exit.
     let mut residency = None;
     let mut worker: Option<Worker> = None;
@@ -648,11 +690,12 @@ fn run(state: AiIndexState) {
                 worker = None;
                 residency = None;
                 service.clear();
+                let excluded = exclusions_from(&database, &config.workspace)?;
                 reconcile(
                     &mut database,
                     &config.workspace,
                     &media(&config.workspace)?,
-                    &exclusions(&config.workspace)?,
+                    &excluded,
                 )?;
                 seen = generation;
             }
@@ -688,9 +731,7 @@ fn run(state: AiIndexState) {
             if service != job.service {
                 state.0.lock().unwrap().preparing = true;
                 let (loaded, device) = crate::ai_runtime::devices_used(|| {
-                    replace_worker(&mut worker, || {
-                        Worker::new(&job.service, &config.device, config.engine.clone(), &fence)
-                    })
+                    replace_worker(&mut worker, || load(&job, &config, &fence))
                 });
                 loaded?;
                 loaded_on = device;
@@ -785,16 +826,22 @@ pub fn configure_ai_index(
 }
 /// Start the worker if the configured workspace wants it and it is not running.
 fn start(state: &AiIndexState, control: &mut Control) {
+    if claim(control) {
+        let copy = state.clone();
+        tauri::async_runtime::spawn_blocking(move || run(copy));
+    }
+}
+/// True if the caller must now start the worker.
+fn claim(control: &mut Control) -> bool {
     if control.running || !control.config.as_ref().is_some_and(Config::active) {
-        return;
+        return false;
     }
     control.running = true;
     // Cleanup review must notice a run that starts and ends without finishing a file.
     control.revision += 1;
     control.preparing = true;
     control.error = None;
-    let copy = state.clone();
-    tauri::async_runtime::spawn_blocking(move || run(copy));
+    true
 }
 /// Save the pause first. If saving fails, nothing changes.
 fn apply_pause(

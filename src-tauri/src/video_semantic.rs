@@ -623,6 +623,53 @@ mod tests {
         std::fs::remove_dir(folder).unwrap();
     }
     #[test]
+    #[ignore = "prepared local model CPU acceptance; run explicitly"]
+    fn a_video_is_read_in_full_only_when_it_starts_and_when_it_is_published() {
+        let bundle = std::env::var_os("OPENPHOTO_AI_BUNDLE_DIRECTORY").unwrap();
+        crate::ai_models::configure_bundled_directory(bundle.into());
+        let (engine, folder, source) = fixture();
+        let meta = source.metadata().unwrap();
+        let modified = meta.modified().unwrap();
+        let modified = modified.duration_since(std::time::UNIX_EPOCH).unwrap();
+        let db = Connection::open(folder.join("frames.sqlite")).unwrap();
+        initialize(&db).unwrap();
+        let worker = IndexWorker {
+            db,
+            session: ai_inference::semantic_image_session(Some("cpu")).unwrap(),
+            engine,
+            plan: None,
+        };
+        let mut step = crate::ai_index::test_video_step(
+            worker,
+            folder.to_str().unwrap(),
+            source.to_str().unwrap(),
+            modified.as_secs() as i64,
+            meta.len(),
+        );
+        let (fence, _invalidate) = crate::ai_index::test_generation_fence();
+        let reads = &crate::source_version::READS;
+        let mut each = Vec::new();
+        loop {
+            reads.set(0);
+            let done = step(&fence).unwrap();
+            each.push(reads.get());
+            if done {
+                break;
+            }
+        }
+        println!(
+            "VIDEO full reads for each of {} frames: {each:?}",
+            each.len()
+        );
+        // Reopened and unchanged.
+        reads.set(0);
+        assert!(step(&fence).unwrap());
+        println!("VIDEO full reads when unchanged: {}", reads.get());
+        drop(step);
+        std::fs::remove_dir_all(folder).unwrap();
+        assert_eq!(each, [2, 0, 2]);
+    }
+    #[test]
     fn short_real_frames_reach_each_scene_preserve_sources_and_cancel_cleanly() {
         let (engine, folder, source) = fixture();
         let before = crate::video_project::fingerprint(&source, || false).unwrap();

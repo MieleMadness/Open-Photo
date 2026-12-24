@@ -2,6 +2,12 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use std::{fs::File, io::Read, path::Path, time::UNIX_EPOCH};
 
+#[cfg(test)]
+thread_local! {
+    /// Files this thread has read in full.
+    pub(crate) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Stream content with bounded scratch memory; timestamps alone are not identity.
 pub(crate) fn read(path: &Path) -> Result<String, String> {
     read_limited(path, u64::MAX)
@@ -32,6 +38,8 @@ pub(crate) fn read_file_limited_cancellable(
     mut check: impl FnMut() -> Result<(), String>,
 ) -> Result<String, String> {
     check()?;
+    #[cfg(test)]
+    READS.set(READS.get() + 1);
     let before = file.metadata().map_err(|e| e.to_string())?;
     if before.len() > limit {
         return Err("Source exceeds this review's read budget".into());
