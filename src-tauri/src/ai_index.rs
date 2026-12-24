@@ -108,6 +108,12 @@ impl AiIndexState {
             .lock()
             .map_err(|_| "AI indexing state is unavailable; restart Open-Photo")?;
         if control.running {
+            if !control.config.as_ref().is_some_and(Config::active) {
+                return Err(
+                    "AI indexing is still stopping. Wait a moment, then review cleanup again."
+                        .into(),
+                );
+            }
             return Err(
                 "AI indexing is running. Pause it in Settings, then review cleanup again.".into(),
             );
@@ -184,6 +190,9 @@ pub(crate) fn test_generation_fence() -> (GenerationFence, impl Fn() + Send + Sy
     })
 }
 
+#[cfg(test)]
+#[path = "recycle_indexing_tests.rs"]
+mod cleanup_tests;
 #[cfg(test)]
 #[path = "ai_generation_fence_tests.rs"]
 mod fence_tests;
@@ -780,6 +789,8 @@ fn start(state: &AiIndexState, control: &mut Control) {
         return;
     }
     control.running = true;
+    // Cleanup review must notice a run that starts and ends without finishing a file.
+    control.revision += 1;
     control.preparing = true;
     control.error = None;
     let copy = state.clone();

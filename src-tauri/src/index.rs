@@ -152,7 +152,7 @@ pub fn scan_indexed_with_changes(root: String) -> Result<IndexedScan, String> {
     reconcile_scan(&mut database()?, root, scan)
 }
 
-fn reconcile_scan(
+pub(crate) fn reconcile_scan(
     db: &mut Connection,
     root: String,
     scan: ScanResult,

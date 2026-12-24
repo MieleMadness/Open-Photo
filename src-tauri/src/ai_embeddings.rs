@@ -90,7 +90,7 @@ fn embedding_is_current(
 /// A vector already made from the same bytes, for photos that were moved, copied
 /// or only given a new timestamp. The vector and its version row are always
 /// written together, so a match means this model has seen exactly this photo.
-fn same_photo_vector(
+pub(crate) fn same_photo_vector(
     db: &Connection,
     model_key: &str,
     version: &str,
@@ -113,7 +113,7 @@ fn same_photo_vector(
 }
 
 #[cfg(test)]
-fn store_embedding(
+pub(crate) fn store_embedding(
     db: &Connection,
     root: &str,
     path: &str,
@@ -610,8 +610,9 @@ impl IndexWorker {
         device: &str,
         fence: &crate::ai_index::GenerationFence,
     ) -> Result<Self, String> {
-        let session =
-            crate::ai_inference::semantic_image_session_checked(Some(device), || fence.inference_checkpoint())?;
+        let session = crate::ai_inference::semantic_image_session_checked(Some(device), || {
+            fence.inference_checkpoint()
+        })?;
         fence.check()?;
         Ok(Self {
             db: database()?,
