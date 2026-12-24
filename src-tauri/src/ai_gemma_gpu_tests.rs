@@ -118,3 +118,195 @@ fn app_session_uses_gpu_then_moves_to_cpu_once_and_releases_memory() {
     assert!(next.gpu_bundle.is_none());
     gpu::working();
 }
+
+/// CPU and wall time of the last stretch. Cycle counts, because the ordinary
+/// Windows CPU clock only moves in steps of 15.6 ms.
+struct Meter {
+    at: Instant,
+    process: u64,
+    thread: u64,
+}
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetCurrentProcess() -> *mut std::ffi::c_void;
+    fn GetCurrentThread() -> *mut std::ffi::c_void;
+    fn QueryProcessCycleTime(process: *mut std::ffi::c_void, cycles: *mut u64) -> i32;
+    fn QueryThreadCycleTime(thread: *mut std::ffi::c_void, cycles: *mut u64) -> i32;
+    fn GetProcessTimes(
+        process: *mut std::ffi::c_void,
+        created: *mut u64,
+        ended: *mut u64,
+        kernel: *mut u64,
+        user: *mut u64,
+    ) -> i32;
+}
+impl Meter {
+    fn now() -> Self {
+        let (mut process, mut thread) = (0, 0);
+        // SAFETY: Pseudo handles of this process and thread, and live outputs.
+        unsafe {
+            assert_ne!(QueryProcessCycleTime(GetCurrentProcess(), &mut process), 0);
+            assert_ne!(QueryThreadCycleTime(GetCurrentThread(), &mut thread), 0);
+        }
+        Self {
+            at: Instant::now(),
+            process,
+            thread,
+        }
+    }
+    /// Wall seconds, then process and calling thread cycles.
+    fn since(&self, earlier: &Self) -> [f64; 3] {
+        [
+            (self.at - earlier.at).as_secs_f64(),
+            (self.process - earlier.process) as f64,
+            (self.thread - earlier.thread) as f64,
+        ]
+    }
+    fn cpu_seconds() -> f64 {
+        let (mut created, mut ended, mut kernel, mut user) = (0, 0, 0, 0);
+        // SAFETY: FILETIME is two 32-bit halves of one 64-bit count of 100 ns.
+        let ok = unsafe {
+            GetProcessTimes(
+                GetCurrentProcess(),
+                &mut created,
+                &mut ended,
+                &mut kernel,
+                &mut user,
+            )
+        };
+        assert_ne!(ok, 0);
+        (kernel + user) as f64 / 1e7
+    }
+}
+
+/// What a photo costs, by stage. Each generated 12 MP JPEG is new to the session.
+/// The first of a pair also brings a new input shape, which DirectML has to
+/// prepare for. The second has other content in the same shape.
+#[test]
+#[ignore = "verified local bundle and a DirectML adapter, timing on a quiet PC"]
+fn unseen_photo_cost_by_stage() {
+    const PHASES: [&str; 4] = ["decode", "prepare", "vision", "text"];
+    // Neighbors have different token counts, so each pair changes both inputs.
+    const SHAPES: [(u32, u32); 10] = [
+        (4000, 3000),
+        (4619, 2598),
+        (3464, 3464),
+        (4243, 2828),
+        (3873, 3098),
+        (5477, 2191),
+        (4899, 2449),
+        (3742, 3207),
+        (6000, 2000),
+        (4427, 2711),
+    ];
+    let root = PathBuf::from(std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").expect("bundle"));
+    let folder = std::env::temp_dir().join(format!("openphoto-gpu-cost-{}", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    let mut files = Vec::new();
+    let mut bytes = 0;
+    let mut previous = 0;
+    for (index, (w, h)) in SHAPES.into_iter().enumerate() {
+        let tokens = {
+            let rgb = vec![0; (w * h * 3) as usize];
+            miele_photo_ai_core::prepare_rgb(w, h, &rgb)
+                .unwrap()
+                .soft_tokens
+        };
+        assert_ne!(tokens, previous);
+        previous = tokens;
+        for copy in 0..2u32 {
+            let seed = index as u32 * 2 + copy;
+            let image = image::RgbImage::from_fn(w, h, |x, y| {
+                let block = ((x * 12 / w + y * 9 / h + seed) % 5) * 40;
+                let grain = (x.wrapping_mul(7919) ^ y.wrapping_mul(104_729)) >> 3 & 15;
+                image::Rgb([
+                    (x * 200 / w + block + seed * 29 + grain) as u8,
+                    (y * 200 / h + block / 2 + seed * 53 + grain) as u8,
+                    ((x ^ y) + seed * 11) as u8,
+                ])
+            });
+            let mut jpeg = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 88)
+                .encode_image(&image)
+                .unwrap();
+            bytes += jpeg.len();
+            assert!(bytes < 400 << 20, "generated photos are too large");
+            let path = folder.join(format!("{seed}.jpg"));
+            std::fs::write(&path, &jpeg).unwrap();
+            files.push((path, tokens, copy == 0));
+        }
+    }
+    let mut session = GemmaSession::new(&root, Some("auto")).unwrap();
+    assert!(session.gpu_bundle.is_some());
+    session.image(photo(64, 64)).unwrap();
+    let (begin, cpu) = (Meter::now(), Meter::cpu_seconds());
+    let mut rows = Vec::new();
+    for round in 0..2 {
+        for (path, tokens, new_shape) in &files {
+            let marks = std::cell::RefCell::new(vec![Meter::now()]);
+            let decoded = crate::image_decode::decode(path).unwrap();
+            marks.borrow_mut().push(Meter::now());
+            session
+                .image_until(decoded, &|| false, |point| {
+                    if matches!(
+                        point,
+                        Checkpoint::Vision | Checkpoint::ImageText | Checkpoint::ImageFinished
+                    ) {
+                        marks.borrow_mut().push(Meter::now());
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            let marks = marks.into_inner();
+            assert_eq!(marks.len(), PHASES.len() + 1);
+            let phases: Vec<_> = marks.windows(2).map(|w| w[1].since(&w[0])).collect();
+            rows.push((round, *tokens, *new_shape, phases));
+        }
+    }
+    let cycles = Meter::now().since(&begin)[1];
+    let rate = cycles / (Meter::cpu_seconds() - cpu);
+    std::fs::remove_dir_all(&folder).unwrap();
+    println!(
+        "cycles per CPU second {rate:.4e}, {} MiB of photos",
+        bytes >> 20
+    );
+    let ms = |v: f64| (v * 10_000.0).round() / 10.0;
+    for (round, tokens, new_shape, phases) in &rows {
+        let phases: Vec<_> = phases
+            .iter()
+            .map(|p| [ms(p[0]), ms(p[1] / rate), ms(p[2] / rate)])
+            .collect();
+        println!("PHOTO round {round} tokens {tokens} new {new_shape} wall/cpu/main {phases:?}");
+    }
+    for new_shape in [true, false] {
+        let mut total = Vec::new();
+        for phase in 0..=PHASES.len() {
+            let mut stats = Vec::new();
+            for column in 0..3 {
+                let mut values: Vec<f64> = rows
+                    .iter()
+                    .filter(|row| row.2 == new_shape)
+                    .map(|row| {
+                        let sum = |range: &[[f64; 3]]| range.iter().map(|p| p[column]).sum();
+                        let value: f64 = match phase {
+                            4 => sum(&row.3),
+                            _ => sum(&row.3[phase..=phase]),
+                        };
+                        ms(if column == 0 { value } else { value / rate })
+                    })
+                    .collect();
+                values.sort_by(f64::total_cmp);
+                stats.push((values[values.len() / 2], values[values.len() - 1]));
+            }
+            let name = PHASES.get(phase).copied().unwrap_or("photo");
+            total.push(serde_json::json!({
+                "phase": name, "wallMedianMs": stats[0].0, "wallMaxMs": stats[0].1,
+                "cpuMedianMs": stats[1].0, "cpuMaxMs": stats[1].1, "mainThreadMedianMs": stats[2].0,
+            }));
+        }
+        println!(
+            "RESULT {}",
+            serde_json::json!({ "newShape": new_shape, "photos": rows.len() / 2, "phases": total })
+        );
+    }
+}
