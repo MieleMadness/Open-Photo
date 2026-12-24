@@ -38,6 +38,10 @@ Focus a rating star and press 1–5 to rate or 0 to clear. For selected library 
 
 See the [numbered roadmap](docs/ROADMAP_EXECUTION_CHECKLIST.md) for milestone progress and the [project execution pipeline](docs/PROJECT_EXECUTION_PIPELINE.md) for the bug queue, dependencies, acceptance criteria, and agent handoffs.
 
+## Open File Location
+
+In the Windows library, right-click a photo or video in grid or list view and choose **Open File Location** to reveal its original in Explorer. With the item focused, press Shift+F10 or the Menu key to open the same action. Press Escape to return focus to the item. Moving focus elsewhere or filtering the item out closes the menu.
+
 ## Indexed People and OCR search
 
 When the same photo needs reindexing, Open Photo keeps reviewed names across small CPU and Automatic differences. The match must be unique and use the same source and embedding model. For group photos, Open Photo checks the position and facial landmarks as well as the overall change in the face vector. A distant group may still need **Rescan for faces**. If a later scan misses a named face on an unchanged photo, Open Photo can keep the saved face and name when the embedding model is unchanged, the new results do not conflict and the photo has room within the 100-face limit. This cannot restore records already lost. [Windows provider checks](docs/WINDOWS_PROVIDER_CHECKS.md)

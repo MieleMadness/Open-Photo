@@ -79,6 +79,7 @@ mod recycle_review;
 mod recycle_review_jobs;
 mod recycle_source;
 mod render_work;
+mod reveal_location;
 mod safe_output;
 mod search;
 mod search_providers;
@@ -1536,6 +1537,7 @@ pub fn run() {
             edit_export::export_edited_copy,
             edit_export::preview_edited_photo,
             open_video,
+            reveal_location::reveal_file_location,
             updater_channel_status,
             set_update_channel,
             check_app_update,

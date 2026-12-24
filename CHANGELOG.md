@@ -1,3 +1,8 @@
+## Unreleased — Open File Location
+
+- Reveal a saved photo or video in Windows Explorer from the library grid or list. The action is available by right-click and keyboard.
+- Close the menu when focus leaves or the item disappears. Switching layouts during a settings save no longer leaves Open File Location disabled.
+
 ## Unreleased — Shared AI
 
 - Show indexing progress, time left and the active processing device in Settings. Pause stays in effect until Resume, also after a restart. **Cancel remaining** skips unfinished files, which can be queued again later. See [the dashboard](docs/INDEXING_DASHBOARD_PROPOSAL.md).

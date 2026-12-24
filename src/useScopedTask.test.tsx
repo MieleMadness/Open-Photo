@@ -16,3 +16,19 @@ it("reset and a newer request own finalization; a late reply cannot replace them
   await act(async()=>{a.reject(Error("obsolete"));await first;});expect(result.current.busy).toBe(true);expect(result.current.error).toBe("");
   await act(async()=>{b.resolve(2);await second;});expect(result.current.value).toBe(2);
 });
+it("starts idle when returning to a scope with no intervening request", async () => {
+  const pending = deferred<string>();
+  const {result, rerender} = renderHook(scope => useScopedTask<string>(scope), {initialProps: "A"});
+  let first!: Promise<void>;
+  act(() => { first = result.current.run(() => pending.promise); });
+  rerender("B");
+  rerender("A");
+  expect(result.current.busy).toBe(false);
+  await act(async () => { pending.reject(Error("obsolete")); await first; });
+  expect(result.current.error).toBe("");
+  await act(async () => { await result.current.run(async () => "fresh"); });
+  expect(result.current.value).toBe("fresh");
+  rerender("B");
+  rerender("A");
+  expect(result.current.value).toBeNull();
+});

@@ -38,7 +38,8 @@ import {PeoplePhotoRescan} from "./PeoplePhotoRescan";
 import {useSmartRules} from "./useSmartRules";
 import {LibraryFilmstrip} from "./LibraryFilmstrip";
 import {ImageViewport} from "./ImageViewport";
-import FileLocation from "./FileLocation";
+import FileLocation from './FileLocation';
+import {useFileRevealMenu} from './FileRevealMenu';
 import PhotoMap, {type PhotoLocation} from "./PhotoMap";
 import {VideoSequences} from "./VideoSequences";
 import {workspaceProject,type LoadedSequence} from "./videoSequence";
@@ -687,6 +688,8 @@ export default function App() {
     catch(cause){if(editorWorkspace.current===workspaceAtStart)setEditorError(String(cause));}
     finally{setEditorBusy(false);}
   }
+  const fileReveal = useFileRevealMenu(activeWorkspace, JSON.stringify([libraryTaskScope, photoView, view, selected?.path, vaultOpen, busy]), isDesktop && view === "library" && !selected && !vaultOpen && !busy, isDesktop);
+  const revealBindings = fileReveal.bindings;
   const selectedExtension = selected?.extension.toLowerCase() ?? "";
   const videoViewerOpen=!!selected&&(livePlaying||["mov","mp4","m4v","avi","mkv","webm"].includes(selectedExtension));
   // A viewer action (including opening Edit) should not rebuild unchanged
@@ -698,10 +701,10 @@ export default function App() {
     const windowPhotos = visible.slice(windowStart * columns, windowEnd * columns);
     const listPhotos = visible.slice(listStart,listEnd);
     return photoView === "grid" ? <div style={{height:rowCount*rowHeight,position:"relative"}}><div className="virtual-rows" style={{position:"absolute",top:windowStart*rowHeight,left:24,right:24,display:"grid",gridTemplateColumns:`repeat(${columns},minmax(0,1fr))`,gridAutoRows:rowHeight,gap:0}}>
-                {windowPhotos.map(p=><div className="tile-cell" key={p.path}><button className={selectedPathsSet.has(p.path) ? "photo-tile is-selected" : "photo-tile"} onClick={e=>e.ctrlKey||e.metaKey ? toggleSelection(p.path):setSelected(p)}><PhotoThumb grid root={p.libraryRoot||root} photo={p} maxEdge={Math.max(360,tileSize*2)} hoverDisabled={videoViewerOpen} hoverVideoPath={["mov","mp4","m4v","avi","mkv","webm"].includes(p.extension.toLowerCase())?p.path:liveVideoByImage.get(p.path)?.path}/><span className="tile-caption"><span className="tile-name" title={p.name}>{p.name}</span><span className="tile-meta" title={showingMatches?match(p)?.reasons.map(reason=>reason.label).join(" · "):undefined}>{["mov","mp4","m4v","avi","mkv","webm"].includes(p.extension.toLowerCase())?"Video":liveVideoByImage.has(p.path)?"Live image":"Image"}{photoRatings[p.path]?` · ${photoRatings[p.path]} stars`:""}</span></span></button><input type="checkbox" aria-label={`Select ${p.name}`} checked={selectedPathsSet.has(p.path)} onChange={()=>toggleSelection(p.path)}/></div>)}
-              </div></div> : <div className="virtual-list-spacer" style={{height:visible.length*listRowHeight,position:"relative"}}><div style={{position:"absolute",top:listStart*listRowHeight,left:0,right:0}}>{listPhotos.map(p=><div key={p.path} className="selectable-row"><input type="checkbox" aria-label={`Select ${p.name}`} checked={selectedPathsSet.has(p.path)} onChange={()=>toggleSelection(p.path)}/><button className="file-row" onClick={()=>setSelected(p)}><div className="file-avatar"><PhotoThumb grid root={p.libraryRoot||root} photo={p} maxEdge={96}/></div><div className="file-name"><strong>{p.name}</strong><small>{p.extension.toUpperCase()} · {formatBytes(p.bytes)}{` · ${["mov","mp4","m4v","avi","mkv","webm"].includes(p.extension.toLowerCase())?"Video":liveVideoByImage.has(p.path)?"Live image":"Image"}`}{showingMatches?` · ${match(p)?.reasons[0]?.label||"Matches filters"}`:""}</small></div><ChevronRight size={16}/></button></div>)}</div></div>;
+                {windowPhotos.map(p=><div className="tile-cell" key={p.path}><button className={selectedPathsSet.has(p.path) ? "photo-tile is-selected" : "photo-tile"} {...revealBindings(p.libraryRoot||root,p.path)} onClick={e=>e.ctrlKey||e.metaKey ? toggleSelection(p.path):setSelected(p)}><PhotoThumb grid root={p.libraryRoot||root} photo={p} maxEdge={Math.max(360,tileSize*2)} hoverDisabled={videoViewerOpen} hoverVideoPath={["mov","mp4","m4v","avi","mkv","webm"].includes(p.extension.toLowerCase())?p.path:liveVideoByImage.get(p.path)?.path}/><span className="tile-caption"><span className="tile-name" title={p.name}>{p.name}</span><span className="tile-meta" title={showingMatches?match(p)?.reasons.map(reason=>reason.label).join(" · "):undefined}>{["mov","mp4","m4v","avi","mkv","webm"].includes(p.extension.toLowerCase())?"Video":liveVideoByImage.has(p.path)?"Live image":"Image"}{photoRatings[p.path]?` · ${photoRatings[p.path]} stars`:""}</span></span></button><input type="checkbox" aria-label={`Select ${p.name}`} checked={selectedPathsSet.has(p.path)} onChange={()=>toggleSelection(p.path)}/></div>)}
+              </div></div> : <div className="virtual-list-spacer" style={{height:visible.length*listRowHeight,position:"relative"}}><div style={{position:"absolute",top:listStart*listRowHeight,left:0,right:0}}>{listPhotos.map(p=><div key={p.path} className="selectable-row"><input type="checkbox" aria-label={`Select ${p.name}`} checked={selectedPathsSet.has(p.path)} onChange={()=>toggleSelection(p.path)}/><button className="file-row" {...revealBindings(p.libraryRoot||root,p.path)} onClick={()=>setSelected(p)}><div className="file-avatar"><PhotoThumb grid root={p.libraryRoot||root} photo={p} maxEdge={96}/></div><div className="file-name"><strong>{p.name}</strong><small>{p.extension.toUpperCase()} · {formatBytes(p.bytes)}{` · ${["mov","mp4","m4v","avi","mkv","webm"].includes(p.extension.toLowerCase())?"Video":liveVideoByImage.has(p.path)?"Live image":"Image"}`}{showingMatches?` · ${match(p)?.reasons[0]?.label||"Matches filters"}`:""}</small></div><ChevronRight size={16}/></button></div>)}</div></div>;
   },[view,result,visible,windowStart,windowEnd,listStart,listEnd,columns,rowHeight,rowCount,listRowHeight,
-     photoView,selectedPathsSet,root,tileSize,videoViewerOpen,liveVideoByImage,photoRatings,match,showingMatches]);
+     photoView,selectedPathsSet,root,tileSize,videoViewerOpen,liveVideoByImage,photoRatings,match,showingMatches,revealBindings]);
   // Keep the same hold across the direct viewer-to-editor handoff, until the
   // grid has unsubscribed. Otherwise up to three hidden jobs start on Edit.
   const gridCovered=videoViewerOpen||view==="editor";
@@ -754,6 +757,8 @@ export default function App() {
             {tagMessage&&<div><p role="status" className="results-note">{tagMessage}</p><button className="secondary-button" onClick={()=>setView("tags")}>Review saved XMP changes</button></div>}
             {error && <ErrorNotice title="The library could not finish this action" error={error}/>}
             {!busy&&result?.truncated&&<p role="status" className="results-note">Some files are missing from this list. A folder has more files than one Sync can read. Add its subfolders as separate folders to include them.</p>}
+            {fileReveal.error && <ErrorNotice title="The file location could not open" error={fileReveal.error}/>}
+            {fileReveal.menu}
             {busy && <div className="empty"><div className="empty-symbol"><Images size={28}/></div><h3>Scanning your folder</h3><p>Reading file names and sizes. No photos are being changed.</p></div>}
             {!busy && !result && <div className="empty"><div className="empty-symbol"><ImageOff size={32}/></div><h3>Your library starts here</h3><p>Choose a folder containing photos or videos. Open-Photo keeps them in place and shows local previews.</p><button className="secondary-button" onClick={chooseFolder}><FolderOpen size={16}/> Add media folder</button></div>}
             {(smartFilter || selectedSmartRule) && view==="library" && <div className="selection-toolbar"><strong>Smart collection: {selectedSmartRule ? smartRules.find(rule=>rule.id===selectedSmartRule)?.name : smartFilter==="recent"?"Last 30 days":smartFilter==="thisDay"?"On this day":smartFilter==="thisMonth"?"This month in past years":smartFilter==="unrated"?"Unrated media":"Large media"}</strong><button className="secondary-button" onClick={()=>{setSmartFilter("");setSelectedSmartRule("")}}>Show all media</button></div>}

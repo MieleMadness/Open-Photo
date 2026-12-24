@@ -5,6 +5,7 @@ vi.hoisted(()=>{(window as unknown as Record<string,unknown>).__TAURI_INTERNALS_
 import {invoke} from "@tauri-apps/api/core";
 import {open} from "@tauri-apps/plugin-dialog";
 import App from "./App";
+import {saveSetting} from "./userData";
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn(),convertFileSrc:(path:string)=>path}));
 vi.mock("@tauri-apps/api/app",()=>({getVersion:async()=>"0.56.2"}));
 vi.mock("@tauri-apps/plugin-dialog",()=>({open:vi.fn(),save:vi.fn()}));
@@ -169,4 +170,104 @@ it("folder filter excludes a neighboring folder",async()=>{
  render(<App/>);await screen.findByText("other.jpg");openFolders();
  fireEvent.click(screen.getByRole("button",{name:"Trips"}));
  expect(screen.queryByText("other.jpg")).toBeNull();
+});
+
+it("reveals the right-clicked grid item's original without opening the viewer or changing selection", async () => {
+  render(<App />);
+  const trigger = await screen.findByRole("button", {name: /beta-0\.jpg/});
+  fireEvent.contextMenu(trigger, {clientX: 120, clientY: 100});
+  const action = screen.getByRole("menuitem", {name: "Open File Location"});
+  expect(document.activeElement).toBe(action);
+  fireEvent.click(action);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("reveal_file_location", {
+    workspaceId: "library", root: B, path: B + "\\photo-0.jpg",
+  }));
+  expect(screen.queryByRole("dialog", {name: "File details"})).toBeNull();
+  expect((screen.getByRole("checkbox", {name: "Select beta-0.jpg"}) as HTMLInputElement).checked).toBe(false);
+  expect(document.activeElement).toBe(trigger);
+});
+
+it("opens the list action by keyboard, restores focus on Escape, and reports an unavailable original", async () => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "reveal_file_location") throw new Error("Photo not found");
+    return fallback(command, args);
+  });
+  render(<App />);
+  await screen.findByRole("button", {name: /alpha-0\.jpg/});
+  fireEvent.click(screen.getByRole("button", {name: "List view"}));
+  const trigger = screen.getByRole("button", {name: /alpha-0\.jpg/});
+  trigger.focus();
+  fireEvent.keyDown(trigger, {key: "F10", shiftKey: true});
+  const action = screen.getByRole("menuitem", {name: "Open File Location"});
+  fireEvent.keyDown(action, {key: "Escape"});
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  expect(invoke).not.toHaveBeenCalledWith("reveal_file_location", expect.anything());
+  fireEvent.keyDown(trigger, {key: "ContextMenu"});
+  fireEvent.click(screen.getByRole("menuitem", {name: "Open File Location"}));
+  await screen.findByText("The file location could not open");
+  expect(invoke).toHaveBeenCalledWith("reveal_file_location", {
+    workspaceId: "library", root: A, path: A + "\\photo-0.jpg",
+  });
+});
+
+async function startRevealDuringSettingsSave() {
+  let finishSave!: () => void;
+  render(<App />);
+  const trigger = await screen.findByRole("button", {name: /alpha-0\.jpg/});
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "save_user_data" && (args as {key: string}).key === "openphoto.activeWorkspace") {
+      return new Promise<void>(resolve => { finishSave = resolve; });
+    }
+    return fallback(command, args);
+  });
+  saveSetting("openphoto.activeWorkspace", "library");
+  await waitFor(() => expect(finishSave).toBeTypeOf("function"));
+  fireEvent.contextMenu(trigger);
+  fireEvent.click(screen.getByRole("menuitem", {name: "Open File Location"}));
+  expect(invoke).not.toHaveBeenCalledWith("reveal_file_location", expect.anything());
+  return finishSave;
+}
+
+it("waits for native workspace settings and drops a reveal after leaving the library", async () => {
+  const finishSave = await startRevealDuringSettingsSave();
+  openFolders();
+  await act(async () => finishSave());
+  expect(invoke).not.toHaveBeenCalledWith("reveal_file_location", expect.anything());
+});
+
+it("dismisses the media menu when focus moves to search without a pointer event", async () => {
+  render(<App />);
+  const trigger = await screen.findByRole("button", {name: /alpha-0\.jpg/});
+  fireEvent.keyDown(trigger, {key: "ContextMenu"});
+  expect(document.activeElement).toBe(screen.getByRole("menuitem"));
+  const search = screen.getByRole("textbox", {name: "Search library"});
+  act(() => search.focus());
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(document.activeElement).toBe(search);
+  expect(invoke).not.toHaveBeenCalledWith("reveal_file_location", expect.anything());
+});
+
+it("drops the menu if a library filter removes its trigger", async () => {
+  render(<App />);
+  const trigger = await screen.findByRole("button", {name: /alpha-0\.jpg/});
+  fireEvent.contextMenu(trigger);
+  expect(screen.getByRole("menu")).toBeTruthy();
+  fireEvent.change(screen.getByRole("textbox", {name: "Search library"}), {target: {value: "beta"}});
+  await waitFor(() => expect(trigger.isConnected).toBe(false));
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith("reveal_file_location", expect.anything());
+});
+
+it("allows another reveal after changing layouts and returning during a settings save", async () => {
+  const finishSave = await startRevealDuringSettingsSave();
+  fireEvent.click(screen.getByRole("button", {name: "List view"}));
+  fireEvent.click(screen.getByRole("button", {name: "Icon grid"}));
+  await act(async () => finishSave());
+  expect(invoke).not.toHaveBeenCalledWith("reveal_file_location", expect.anything());
+  fireEvent.contextMenu(screen.getByRole("button", {name: /beta-0\.jpg/}));
+  fireEvent.click(screen.getByRole("menuitem"));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("reveal_file_location", {
+    workspaceId: "library", root: B, path: B + "\\photo-0.jpg",
+  }));
 });

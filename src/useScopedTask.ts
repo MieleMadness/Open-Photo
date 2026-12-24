@@ -1,19 +1,39 @@
-import {useEffect,useRef,useState} from "react";
+import {useLayoutEffect, useMemo, useState} from "react";
 
-/** A reply owns one request in one library scope, including its errors and busy state. */
-export function useScopedTask<T>(scope:string){
-  const owner=useRef({scope,request:0,mounted:true});
-  if(owner.current.scope!==scope){owner.current.scope=scope;owner.current.request++;}
-  const [state,setState]=useState<{scope:string;value:T|null;busy:boolean;error:string}>({scope,value:null,busy:false,error:""});
-  useEffect(()=>{owner.current.mounted=true;return()=>{owner.current.mounted=false;owner.current.request++;};},[]);
-  function reset(){owner.current.request++;setState({scope,value:null,busy:false,error:""});}
-  async function run(work:()=>Promise<T>){
-    if(!owner.current.mounted||owner.current.scope!==scope)return;
-    const request=++owner.current.request;
-    const current=()=>owner.current.mounted&&owner.current.scope===scope&&owner.current.request===request;
-    setState({scope,value:null,busy:true,error:""});
-    try{const value=await work();if(current())setState({scope,value,busy:false,error:""});}
-    catch(error){if(current())setState({scope,value:null,busy:false,error:String(error)});}
+/** A reply owns one request in one visit to a library scope, including its errors and busy state. */
+export function useScopedTask<T>(scope: string) {
+  // Returning to A after visiting B must not revive A's cancelled request or its state.
+  const owner = useMemo(() => ({scope, request: 0, mounted: false}), [scope]);
+  const [state, setState] = useState<{owner: typeof owner; value: T | null; busy: boolean; error: string}>({
+    owner, value: null, busy: false, error: "",
+  });
+  useLayoutEffect(() => {
+    owner.mounted = true;
+    return () => {
+      owner.mounted = false;
+      owner.request++;
+    };
+  }, [owner]);
+
+  function reset() {
+    if (!owner.mounted) return;
+    owner.request++;
+    setState({owner, value: null, busy: false, error: ""});
   }
-  return {value:state.scope===scope?state.value:null,busy:state.scope===scope&&state.busy,error:state.scope===scope?state.error:"",run,reset};
+
+  async function run(work: (isCurrent: () => boolean) => Promise<T>) {
+    if (!owner.mounted) return;
+    const request = ++owner.request;
+    const current = () => owner.mounted && owner.request === request;
+    setState({owner, value: null, busy: true, error: ""});
+    try {
+      const value = await work(current);
+      if (current()) setState({owner, value, busy: false, error: ""});
+    } catch (error) {
+      if (current()) setState({owner, value: null, busy: false, error: String(error)});
+    }
+  }
+
+  const active = state.owner === owner;
+  return {value: active ? state.value : null, busy: active && state.busy, error: active ? state.error : "", run, reset};
 }
