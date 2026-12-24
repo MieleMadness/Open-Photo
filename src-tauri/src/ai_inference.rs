@@ -46,10 +46,11 @@ pub(crate) fn run_semantic_image_with_session(
 pub(crate) fn run_semantic_dynamic_checked(
     session: &mut crate::ai_gemma::GemmaSession,
     image: image::DynamicImage,
+    cancelled: &(impl Fn() -> bool + Sync),
     check: impl FnMut(miele_photo_ai_native::Checkpoint) -> Result<(), String>,
 ) -> Result<InferenceResult, String> {
     Ok(InferenceResult {
-        values: session.image_checked(image, check)?,
+        values: session.image_until(image, cancelled, check)?,
         output_shape: vec![1, 512],
         model_key: session.model_key(),
     })
@@ -58,6 +59,7 @@ pub(crate) fn run_semantic_image_with_session_checked(
     session: &mut crate::ai_gemma::GemmaSession,
     root: &str,
     path: &str,
+    cancelled: &(impl Fn() -> bool + Sync),
     mut check: impl FnMut() -> Result<(), String>,
 ) -> Result<InferenceResult, String> {
     check()?;
@@ -65,7 +67,7 @@ pub(crate) fn run_semantic_image_with_session_checked(
     check()?;
     let image = crate::image_decode::decode(&source)?;
     check()?;
-    run_semantic_dynamic_checked(session, image, |_| check())
+    run_semantic_dynamic_checked(session, image, cancelled, |_| check())
 }
 pub(crate) fn run_semantic_image(
     root: String,

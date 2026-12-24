@@ -299,7 +299,7 @@ impl IndexWorker {
             None
         } else {
             let result =
-                ai_inference::run_semantic_dynamic_checked(&mut self.session, image, |_| {
+                ai_inference::run_semantic_dynamic_checked(&mut self.session, image, &cancel, |_| {
                     fence.inference_checkpoint()
                 })?;
             Some(

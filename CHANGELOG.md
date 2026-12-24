@@ -1,5 +1,7 @@
 ## Unreleased — Shared AI
 
+- Add photo search recognition on Windows GPUs behind the `gpu-recognition` build feature, off by default, with CPU fallback. Pause now also interrupts a photo that is already being recognized, on CPU and GPU. See [measurements](docs/GPU_RECOGNITION_11A.md).
+
 - Allow optional hosts to manage helper threads for four-thread CPU vision sessions in private library 0.1.23. Keep Open Photo's default CPU policy.
 
 - Reuse verified graph definitions and constant prefixes during streamed CPU model setup in private library 0.1.22. Avoid four duplicate file opens with both encoders enabled. Report captured byte counts in diagnostics.

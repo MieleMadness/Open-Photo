@@ -171,6 +171,7 @@ fn gemma_provider_profiles() {
                     &directory,
                 )
                 .unwrap(),
+                gpu_bundle: None,
             };
             assert_eq!(session.inner.has_vision(), vision);
             if vision {

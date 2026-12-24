@@ -580,7 +580,7 @@ Open-Photo uses one shared visual system across the photo library, settings, loc
 | Natural-language semantic search | 🧪 Experimental | Included in the unified Library search with the exact supported OpenCLIP bundle; AI accuracy and installed hardware acceptance remain experimental |
 | Face recognition / People | 🧪 Experimental | YuNet detection + SFace embeddings + local suggested groups; manual naming is local-only |
 | OCR | 🧪 Experimental | English-first PP-OCR detector + recognizer, local text index and photo-text search |
-| GPU acceleration | 🧪 Windows foundation | Automatic mode prefers DirectML when available and safely falls back to CPU |
+| GPU acceleration | 🧪 Windows foundation | Automatic mode uses DirectML for People and OCR when available and falls back to CPU. Photo search uses the CPU; a GPU version is [measured](docs/GPU_RECOGNITION_11A.md) and off by default |
 | RAW support | 🧪 Partial | NEF/ARW embedded JPEG previews work; DNG/CR2/NEF/ARW plus CR3/RAF/IIQ can be indexed for metadata; full sensor-data development is not implemented |
 | Immich synchronization | 🚧 Not implemented | Architecture planning only; no API bridge is active |
 | Non-destructive photo editing/export | 🧪 Experimental | Live preview, crop, resize, rotate, flip, brightness and contrast; always saves a new copy |

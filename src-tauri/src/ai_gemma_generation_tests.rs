@@ -34,7 +34,7 @@ fn background_generation_cancels_loading_and_image_stages() {
         image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(64, 64, image::Rgb([255, 0, 0])))
     };
     let mut points = Vec::new();
-    let error = crate::ai_inference::run_semantic_dynamic_checked(&mut session, image(), |point| {
+    let error = crate::ai_inference::run_semantic_dynamic_checked(&mut session, image(), &|| fence.cancelled(), |point| {
         points.push(point);
         if point == Checkpoint::VisionFinished {
             invalidate();
@@ -53,6 +53,7 @@ fn background_generation_cancels_loading_and_image_stages() {
         &mut session,
         "unavailable root",
         "unavailable image",
+        &|| fence.cancelled(),
         || fence.check(),
     )
     .err()

@@ -14,6 +14,8 @@ default = []
 # Explicit acceptance builds only; normal release installers keep rendering gated.
 phase-j-preview = []
 private-vault = []
+# Semantic photo indexing on DirectML. Off until #159 acceptance and #127 hardware checks.
+gpu-recognition = ["miele-photo-ai-native/directml"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

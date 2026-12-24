@@ -577,6 +577,7 @@ impl IndexWorker {
             &mut self.session,
             root,
             path,
+            &|| fence.cancelled(),
             || fence.inference_checkpoint(),
         )?;
         if fence.cancelled() {
