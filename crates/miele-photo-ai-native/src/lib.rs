@@ -1,4 +1,4 @@
-//! Shared Windows-native Gemma CPU backend. Hosts own decoding, runtime lifetime and publication.
+//! Shared Windows-native Gemma backend. CPU by default, DirectML when a host opts in. Hosts own decoding, runtime lifetime and publication.
 use miele_photo_ai_core::{normalize_embedding as normalized, MAX_PATCHES};
 use ort::session::builder::SessionBuilder;
 use serde::Deserialize;
@@ -8,7 +8,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
-#[cfg(all(windows, feature = "diagnostics"))]
+#[cfg(all(windows, feature = "directml"))]
 mod directml_probe;
 mod graph;
 mod startup;
@@ -95,10 +95,22 @@ pub struct SessionOptions {
     balance_cpu: bool,
     larger_vision_blocks: bool,
     parallel_cpu_load: bool,
-    #[cfg(all(windows, feature = "diagnostics"))]
-    vision_adapter: Option<i32>,
+    #[cfg(all(windows, feature = "directml"))]
+    vision_adapter: Option<GpuAdapter>,
+    #[cfg(all(windows, feature = "directml"))]
+    text_on_gpu: bool,
     unpadded_vision: bool,
 }
+
+/// Which device DirectML should use. Automatic selection asks Windows for its
+/// high performance GPU, so it is not tied to one vendor.
+#[cfg(all(windows, feature = "directml"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GpuAdapter {
+    HighPerformance,
+    Index(i32),
+}
+
 impl SessionOptions {
     pub fn new(with_vision: bool, intra_threads: usize) -> Result<Self, String> {
         if !matches!(intra_threads, 1 | 2 | 4) {
@@ -114,18 +126,38 @@ impl SessionOptions {
             balance_cpu: false,
             larger_vision_blocks: false,
             parallel_cpu_load: false,
-            #[cfg(all(windows, feature = "diagnostics"))]
+            #[cfg(all(windows, feature = "directml"))]
             vision_adapter: None,
+            #[cfg(all(windows, feature = "directml"))]
+            text_on_gpu: false,
             unpadded_vision: false,
         })
     }
 
     /// Windows diagnostic trials only. Text stays on CPU. If provider setup
     /// fails, build a fresh CPU vision session before running any images.
-    #[cfg(all(windows, feature = "diagnostics"))]
+    #[cfg(all(windows, feature = "directml"))]
     #[must_use]
-    pub fn with_directml_vision_probe(mut self, adapter: i32) -> Self {
+    pub fn with_directml_vision_probe(self, adapter: i32) -> Self {
+        self.with_directml_vision(GpuAdapter::Index(adapter))
+    }
+
+    /// Run the image encoder on DirectML. If the device cannot be set up, the
+    /// load continues with a fresh CPU session before any image is processed.
+    #[cfg(all(windows, feature = "directml"))]
+    #[must_use]
+    pub fn with_directml_vision(mut self, adapter: GpuAdapter) -> Self {
         self.vision_adapter = Some(adapter);
+        self
+    }
+
+    /// Also run the text graph on the device chosen for vision. Meant for
+    /// indexing sessions, where each photo ends with a text graph pass.
+    /// Ignored unless DirectML vision is selected. Falls back to CPU by itself.
+    #[cfg(all(windows, feature = "directml"))]
+    #[must_use]
+    pub fn with_directml_text(mut self) -> Self {
+        self.text_on_gpu = true;
         self
     }
 
@@ -151,7 +183,7 @@ impl SessionOptions {
         if !self.balance_cpu {
             return None;
         }
-        #[cfg(all(windows, feature = "diagnostics"))]
+        #[cfg(all(windows, feature = "directml"))]
         if self.vision_adapter.is_some() {
             return Some(4);
         }
@@ -184,7 +216,7 @@ impl SessionOptions {
     }
 
     fn parallel_setup(self) -> bool {
-        #[cfg(all(windows, feature = "diagnostics"))]
+        #[cfg(all(windows, feature = "directml"))]
         if self.vision_adapter.is_some() {
             return false;
         }
@@ -243,7 +275,7 @@ impl SessionOptions {
     }
 
     fn use_per_image_arena(self) -> bool {
-        #[cfg(all(windows, feature = "diagnostics"))]
+        #[cfg(all(windows, feature = "directml"))]
         if self.vision_adapter.is_some() {
             return false;
         }
@@ -272,7 +304,7 @@ fn host_threads_only_apply_to_the_balanced_streamed_vision_pool() {
                 .with_balanced_cpu_scheduling()
                 .with_parallel_cpu_load()
                 .managed_vision());
-            #[cfg(all(windows, feature = "diagnostics"))]
+            #[cfg(all(windows, feature = "directml"))]
             assert!(!active.with_directml_vision_probe(0).managed_vision());
         }
     }
@@ -289,7 +321,7 @@ fn scheduling_only_reduces_the_four_thread_multimodal_text_pool() {
             assert!(!normal.parallel_setup());
             let startup = normal.with_parallel_cpu_load();
             assert_eq!(startup.parallel_setup(), vision && threads == 4);
-            #[cfg(all(windows, feature = "diagnostics"))]
+            #[cfg(all(windows, feature = "directml"))]
             assert!(!startup.with_directml_vision_probe(0).parallel_setup());
             let tuned = normal.with_balanced_cpu_scheduling();
             let active = vision && threads == 4;
@@ -323,7 +355,7 @@ fn larger_blocks_leave_text_and_other_pool_policies_unchanged() {
                 trial.with_per_image_cpu_arena().dynamic_block_base(true),
                 normal
             );
-            #[cfg(all(windows, feature = "diagnostics"))]
+            #[cfg(all(windows, feature = "directml"))]
             assert_eq!(
                 trial.with_directml_vision_probe(0).dynamic_block_base(true),
                 normal
@@ -345,7 +377,7 @@ fn per_image_memory_is_limited_to_opted_in_compact_cpu_vision() {
         assert_eq!(opt_in.use_per_image_arena(), threads == 4);
         assert!(opt_in.disable_cpu_arena);
         assert!(!opt_in.without_cpu_arena().use_per_image_arena());
-        #[cfg(all(windows, feature = "diagnostics"))]
+        #[cfg(all(windows, feature = "directml"))]
         assert!(!opt_in.with_directml_vision_probe(0).use_per_image_arena());
     }
     let padded = SessionOptions::new(true, 4)
@@ -420,9 +452,19 @@ fn run_compact_vision(
     Ok(values.to_vec())
 }
 
+/// Successful registration and graph creation on the GPU, for reporting.
+#[cfg(all(windows, feature = "directml"))]
+#[derive(Clone, Debug, Default)]
+pub struct GpuStatus {
+    pub vision: bool,
+    pub text: bool,
+    /// The setup error behind a CPU fallback. Absent when none happened.
+    pub fallback: Option<String>,
+}
+
 pub struct Session {
-    #[cfg(all(windows, feature = "diagnostics"))]
-    directml_vision: bool,
+    #[cfg(all(windows, feature = "directml"))]
+    gpu: GpuStatus,
     text: ort::session::Session,
     vision: Option<ort::session::Session>,
     per_image_arena: bool,
@@ -614,27 +656,50 @@ impl Session {
                 .commit_from_file(root.join("onnx").join(name))
                 .map_err(|e| format!("Cannot load Gemma {name}: {e}"))
         };
-        let text = || startup::measure(|| load("model_quantized.onnx", options.text_threads()));
+        let text = || load("model_quantized.onnx", options.text_threads());
         let cpu = || load("vision_encoder_quantized.onnx", options.intra_threads);
         let tokenizer = || startup::measure(|| tokenizer::load(tokenizer_bytes));
-        #[cfg(all(windows, feature = "diagnostics"))]
-        let mut directml_vision = false;
+        #[cfg(all(windows, feature = "directml"))]
+        let mut gpu = GpuStatus::default();
+        #[cfg(all(windows, feature = "directml", not(feature = "diagnostics")))]
+        let directory: Option<&Path> = None;
         let (text, vision, tokenizer) = if options.parallel_setup() {
             startup::parallel(
                 &mut check,
-                text,
+                || startup::measure(text),
                 || startup::measure(|| cpu().map(Some)),
                 tokenizer,
             )?
         } else {
             check(Checkpoint::LoadText)?;
-            let text = text()?;
+            #[cfg(all(windows, feature = "directml"))]
+            let text = startup::measure(|| {
+                let Some(adapter) = options.vision_adapter.filter(|_| options.text_on_gpu) else {
+                    return text();
+                };
+                let graph = directml_probe::verified_text_graph(&root)?;
+                let builder = make_builder(options.text_threads(), false)?;
+                let profile = directory.map(|dir| dir.join("text_directml"));
+                match directml_probe::load(builder, &root, &graph, adapter, profile) {
+                    Ok(session) => {
+                        gpu.text = true;
+                        Ok(session)
+                    }
+                    Err(error) => {
+                        check(Checkpoint::LoadText)?;
+                        gpu.fallback = Some(error);
+                        text()
+                    }
+                }
+            })?;
+            #[cfg(not(all(windows, feature = "directml")))]
+            let text = startup::measure(text)?;
             let vision = startup::measure(|| {
                 if !options.with_vision {
                     return Ok(None);
                 }
                 check(Checkpoint::LoadVision)?;
-                #[cfg(all(windows, feature = "diagnostics"))]
+                #[cfg(all(windows, feature = "directml"))]
                 let mut load_vision =
                     || {
                         let Some(adapter) = options.vision_adapter else {
@@ -644,22 +709,24 @@ impl Session {
                         // never cancellation, model verification or an inference.
                         let graph = directml_probe::verified_graph(&root)?;
                         let builder = make_builder(options.intra_threads, true)?;
-                        match directml_probe::load(builder, &root, &graph, adapter, directory) {
+                        let profile = directory.map(|dir| dir.join("vision_directml"));
+                        match directml_probe::load(builder, &root, &graph, adapter, profile) {
                             Ok(session) => {
-                                directml_vision = true;
+                                gpu.vision = true;
                                 Ok(session)
                             }
                             Err(error) => {
                                 check(Checkpoint::LoadVision)?;
+                                gpu.fallback = Some(error.clone());
                                 cpu().map_err(|second| {
                             format!("DirectML setup failed: {error}. CPU retry failed: {second}")
                         })
                             }
                         }
                     };
-                #[cfg(all(windows, feature = "diagnostics"))]
+                #[cfg(all(windows, feature = "directml"))]
                 let session = load_vision()?;
-                #[cfg(not(all(windows, feature = "diagnostics")))]
+                #[cfg(not(all(windows, feature = "directml")))]
                 let session = cpu()?;
                 Ok(Some(session))
             })?;
@@ -669,8 +736,8 @@ impl Session {
         drop(verified.inputs);
         check(Checkpoint::Ready)?;
         Ok(Self {
-            #[cfg(all(windows, feature = "diagnostics"))]
-            directml_vision,
+            #[cfg(all(windows, feature = "directml"))]
+            gpu,
             text: text.value,
             vision: vision.value,
             per_image_arena: options.use_per_image_arena(),
@@ -691,9 +758,15 @@ impl Session {
     }
     /// Indicates successful registration and graph creation. Use a profile to
     /// determine actual kernel placement.
-    #[cfg(all(windows, feature = "diagnostics"))]
+    #[cfg(all(windows, feature = "directml"))]
     pub fn has_directml_vision(&self) -> bool {
-        self.directml_vision
+        self.gpu.vision
+    }
+
+    /// What was set up on the GPU, and why a graph uses CPU instead.
+    #[cfg(all(windows, feature = "directml"))]
+    pub fn gpu_status(&self) -> &GpuStatus {
+        &self.gpu
     }
 
     pub fn has_vision(&self) -> bool {
@@ -716,14 +789,19 @@ impl Session {
         text: &str,
         features: Vec<f32>,
         tokens: usize,
+        batch: usize,
         run: Option<&InferenceRun>,
-    ) -> Result<Vec<f32>, String> {
+    ) -> Result<Vec<Vec<f32>>, String> {
         let encoding = self
             .tokenizer
             .encode(text, true)
             .map_err(|e| e.to_string())?;
         let ids: Vec<i64> = encoding.get_ids().iter().map(|id| i64::from(*id)).collect();
-        if ids.is_empty() || ids.len() > 4096 || features.len() != tokens * 512 {
+        if ids.is_empty()
+            || ids.len() > 4096
+            || batch == 0
+            || features.len() != batch * tokens * 512
+        {
             return Err("Invalid Gemma input contract".into());
         }
         let image_id = self
@@ -743,18 +821,20 @@ impl Session {
             ort::value::Tensor::from_array((shape, values.into_boxed_slice()))
                 .map_err(|e| e.to_string())
         };
-        let input_ids =
-            ort::value::Tensor::from_array(([1, ids.len()], ids.clone().into_boxed_slice()))
-                .map_err(|e| e.to_string())?;
+        let input_ids = ort::value::Tensor::from_array((
+            [batch, ids.len()],
+            ids.repeat(batch).into_boxed_slice(),
+        ))
+        .map_err(|e| e.to_string())?;
         let attention = ort::value::Tensor::from_array((
-            [1, ids.len()],
-            vec![1i64; ids.len()].into_boxed_slice(),
+            [batch, ids.len()],
+            vec![1i64; batch * ids.len()].into_boxed_slice(),
         ))
         .map_err(|e| e.to_string())?;
         let inputs = ort::inputs![
             "input_ids" => input_ids,
             "attention_mask" => attention,
-            "image_features" => tensor(vec![tokens, 512], features)?,
+            "image_features" => tensor(vec![batch * tokens, 512], features)?,
             "video_features" => tensor(vec![0, 512], vec![])?,
             "audio_features" => tensor(vec![0, 512], vec![])?
         ];
@@ -766,7 +846,15 @@ impl Session {
         let (_, values) = outputs["sentence_embedding"]
             .try_extract_tensor::<f32>()
             .map_err(|e| e.to_string())?;
-        normalized(values)
+        if values.len() != batch * miele_photo_ai_core::NATIVE_DIMENSIONS {
+            return Err("Gemma returned an unexpected batch".into());
+        }
+        values
+            .as_chunks::<{ miele_photo_ai_core::NATIVE_DIMENSIONS }>()
+            .0
+            .iter()
+            .map(|row| normalized(row))
+            .collect()
     }
     pub fn query(&mut self, text: &str) -> Result<Vec<f32>, String> {
         self.query_checked(text, |_| Ok(()))
@@ -785,7 +873,9 @@ impl Session {
         mut check: impl FnMut(Checkpoint) -> Result<(), String>,
     ) -> Result<Vec<f32>, String> {
         check(Checkpoint::Query)?;
-        let result = self.embed(&miele_photo_ai_core::search_query(text)?, vec![], 0, run)?;
+        let result = self
+            .embed(&miele_photo_ai_core::search_query(text)?, vec![], 0, 1, run)?
+            .remove(0);
         check(Checkpoint::QueryFinished)?;
         Ok(result)
     }
@@ -866,10 +956,11 @@ impl Session {
         #[cfg(feature = "diagnostics")]
         let phase = std::time::Instant::now();
         check(Checkpoint::ImageText)?;
-        let result = self.embed(
+        let mut result = self.embed(
             &format!("<|image>{}<image|>", "<|image|>".repeat(tokens)),
             features,
             tokens,
+            1,
             run,
         )?;
         check(Checkpoint::ImageFinished)?;
@@ -881,6 +972,62 @@ impl Session {
                 text_stage_ms: phase.elapsed().as_millis(),
             });
         }
+        Ok(result.remove(0))
+    }
+
+    /// Encode photos that share one patch count in a single graph call. Hosts
+    /// group them with [`PreparedImage::patches`]. Results keep input order.
+    #[cfg(all(windows, feature = "directml"))]
+    pub fn prepared_batch_with_run(
+        &mut self,
+        images: &[PreparedImage],
+        run: Option<&InferenceRun>,
+        mut check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<Vec<Vec<f32>>, String> {
+        let first = images.first().ok_or("Empty Gemma image batch")?;
+        let (patches, tokens, batch) = (first.patches, first.tokens, images.len());
+        if images.iter().any(|image| image.patches != patches) || !self.unpadded_vision {
+            return Err("Gemma image batches need one patch count".into());
+        }
+        check(Checkpoint::Vision)?;
+        let mut pixels = Vec::with_capacity(batch * patches * 768);
+        let mut positions = Vec::with_capacity(batch * patches * 2);
+        for image in images {
+            pixels.extend_from_slice(&image.pixels);
+            positions.extend_from_slice(&image.positions);
+        }
+        let pixels =
+            ort::value::Tensor::from_array(([batch, patches, 768], pixels.into_boxed_slice()))
+                .map_err(|e| e.to_string())?;
+        let positions =
+            ort::value::Tensor::from_array(([batch, patches, 2], positions.into_boxed_slice()))
+                .map_err(|e| e.to_string())?;
+        let features = {
+            let vision = self
+                .vision
+                .as_mut()
+                .ok_or("Gemma image session is unavailable")?;
+            let inputs = ort::inputs!["pixel_values" => pixels, "pixel_position_ids" => positions];
+            let outputs = match run {
+                Some(run) => vision.run_with_options(inputs, &run.standard),
+                None => vision.run(inputs),
+            }
+            .map_err(|e| e.to_string())?;
+            let (_, values) = outputs["image_features"]
+                .try_extract_tensor::<f32>()
+                .map_err(|e| e.to_string())?;
+            values.to_vec()
+        };
+        check(Checkpoint::VisionFinished)?;
+        check(Checkpoint::ImageText)?;
+        let result = self.embed(
+            &format!("<|image>{}<image|>", "<|image|>".repeat(tokens)),
+            features,
+            tokens,
+            batch,
+            run,
+        )?;
+        check(Checkpoint::ImageFinished)?;
         Ok(result)
     }
     pub fn query_token_count(&self, text: &str) -> Result<usize, String> {
@@ -888,6 +1035,39 @@ impl Session {
             .encode(miele_photo_ai_core::search_query(text)?, true)
             .map(|e| e.len())
             .map_err(|e| e.to_string())
+    }
+}
+
+/// One photo after resizing and patching, with no padding. Preparing it needs
+/// no model, so a host can do this on another thread while the GPU is busy.
+#[cfg(all(windows, feature = "directml"))]
+pub struct PreparedImage {
+    pixels: Vec<f32>,
+    positions: Vec<i64>,
+    patches: usize,
+    tokens: usize,
+}
+
+#[cfg(all(windows, feature = "directml"))]
+impl PreparedImage {
+    pub fn new(width: u32, height: u32, rgb: impl AsRef<[u8]>) -> Result<Self, String> {
+        let input = miele_photo_ai_core::prepare_rgb(width, height, rgb.as_ref())?;
+        drop(rgb);
+        let (mut pixels, mut positions) = (input.pixel_values, input.pixel_position_ids);
+        let tokens = input.soft_tokens;
+        let patches = unpadded_patch_count(&positions, tokens)?;
+        pixels.truncate(patches * 768);
+        positions.truncate(patches * 2);
+        Ok(Self {
+            pixels,
+            positions,
+            patches,
+            tokens,
+        })
+    }
+
+    pub fn patches(&self) -> usize {
+        self.patches
     }
 }
 

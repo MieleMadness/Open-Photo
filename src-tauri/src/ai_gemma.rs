@@ -2,6 +2,9 @@
 #[cfg(test)]
 #[path = "ai_gemma_generation_tests.rs"]
 mod generation_tests;
+#[cfg(all(test, windows, feature = "gpu-recognition"))]
+#[path = "ai_gemma_gpu_tests.rs"]
+mod gpu_tests;
 #[cfg(all(test, target_os = "windows"))]
 #[path = "ai_gemma_lifetime_tests.rs"]
 mod lifetime_tests;
@@ -17,9 +20,9 @@ pub(crate) use miele_photo_ai_native::verify_bundle;
 use miele_photo_ai_native::Checkpoint;
 #[cfg(test)]
 use sha2::{Digest, Sha256};
-use std::path::Path;
 #[cfg(test)]
-use std::{fs, path::PathBuf};
+use std::fs;
+use std::path::{Path, PathBuf};
 pub(crate) fn key() -> String {
     format!("{KEY}:{}", crate::image_decode::POLICY)
 }
@@ -33,8 +36,94 @@ fn patches(image: image::DynamicImage) -> Result<(Vec<f32>, Vec<i64>, usize), St
         input.soft_tokens,
     ))
 }
+/// Why photo recognition last left the GPU. Shared by every session, so one
+/// failure does not make each new indexing pass repeat a slow GPU setup.
+#[cfg_attr(not(all(windows, feature = "gpu-recognition")), allow(dead_code))]
+pub(crate) mod gpu {
+    use std::{
+        sync::Mutex,
+        time::{Duration, Instant},
+    };
+    pub(crate) const COMPILED: bool = cfg!(all(windows, feature = "gpu-recognition"));
+    /// Drivers reset and games free memory, so try again after a while.
+    const RETRY: Duration = Duration::from_secs(10 * 60);
+    static FAILED: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+
+    pub(super) fn wanted(device: &str, now: Instant) -> bool {
+        COMPILED
+            && device == "auto"
+            && FAILED.lock().is_ok_and(|failed| {
+                failed
+                    .as_ref()
+                    .is_none_or(|(at, _)| now.duration_since(*at) >= RETRY)
+            })
+    }
+    pub(super) fn failed(now: Instant, reason: String) {
+        if let Ok(mut failed) = FAILED.lock() {
+            *failed = Some((now, reason));
+        }
+    }
+    pub(super) fn working() {
+        if let Ok(mut failed) = FAILED.lock() {
+            *failed = None;
+        }
+    }
+    pub(crate) fn fallback() -> Option<String> {
+        FAILED
+            .lock()
+            .ok()?
+            .as_ref()
+            .map(|(_, reason)| reason.clone())
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_failure_pauses_gpu_attempts_and_cpu_only_never_uses_the_gpu() {
+        let start = Instant::now();
+        assert!(!wanted("cpu", start));
+        assert_eq!(wanted("auto", start), COMPILED);
+        failed(start, "device removed".into());
+        assert_eq!(fallback().as_deref(), Some("device removed"));
+        assert!(!wanted("auto", start + RETRY / 2));
+        assert_eq!(wanted("auto", start + RETRY), COMPILED);
+        assert!(!wanted("cpu", start + RETRY));
+        working();
+        assert!(fallback().is_none());
+    }
+}
+
+/// Stops the graph that is running when the owner cancels, instead of waiting
+/// for it to finish. The caller must still check before publishing a result.
+fn stop_when<T>(
+    cancelled: &(impl Fn() -> bool + Sync),
+    work: impl FnOnce(&miele_photo_ai_native::InferenceRun) -> Result<T, String>,
+) -> Result<T, String> {
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    let run = miele_photo_ai_native::InferenceRun::new()?;
+    // Dropping the sender ends the watcher, also when the work panics.
+    let (working, finished) = channel::<()>();
+    std::thread::scope(|scope| {
+        let watched = &run;
+        scope.spawn(move || {
+            let interval = std::time::Duration::from_millis(25);
+            while finished.recv_timeout(interval) == Err(RecvTimeoutError::Timeout) {
+                if cancelled() {
+                    // A failed request leaves the ordinary stage checks in charge.
+                    let _ = watched.terminate();
+                    break;
+                }
+            }
+        });
+        let result = work(&run);
+        drop(working);
+        result
+    })
+}
+
 pub(crate) struct GemmaSession {
     inner: miele_photo_ai_native::Session,
+    /// Set while a GPU graph is in use, to allow one move to CPU.
+    gpu_bundle: Option<PathBuf>,
 }
 impl GemmaSession {
     pub(crate) fn model_key(&self) -> String {
@@ -87,6 +176,20 @@ impl GemmaSession {
         check: impl FnMut(Checkpoint) -> Result<(), String>,
     ) -> Result<Self, String> {
         let options = Self::session_options(device, with_vision, threads)?;
+        #[cfg(all(windows, feature = "gpu-recognition"))]
+        if with_vision
+            && gpu::wanted(
+                crate::ai_runtime::normalized_device(device)?,
+                std::time::Instant::now(),
+            )
+        {
+            // Setup falls back to CPU inside this load, with the usual threads.
+            let options = options
+                .with_unpadded_vision()
+                .with_directml_vision(miele_photo_ai_native::GpuAdapter::HighPerformance)
+                .with_directml_text();
+            return Self::load_gpu(root, options, check);
+        }
         Ok(Self {
             inner: miele_photo_ai_native::Session::load_checked(
                 root,
@@ -94,7 +197,45 @@ impl GemmaSession {
                 crate::ai_runtime::environment,
                 check,
             )?,
+            gpu_bundle: None,
         })
+    }
+    #[cfg(all(windows, feature = "gpu-recognition"))]
+    fn load_gpu(
+        root: &Path,
+        options: miele_photo_ai_native::SessionOptions,
+        check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        let inner = miele_photo_ai_native::Session::load_checked(
+            root,
+            options,
+            crate::ai_runtime::environment,
+            check,
+        )?;
+        let status = inner.gpu_status();
+        match &status.fallback {
+            Some(reason) => gpu::failed(std::time::Instant::now(), reason.clone()),
+            None => gpu::working(),
+        }
+        let gpu_bundle = (status.vision || status.text).then(|| root.to_path_buf());
+        Ok(Self { inner, gpu_bundle })
+    }
+    /// Rebuild on CPU after the GPU fails during a photo. Cancellation is
+    /// checked first, and a CPU session never comes back here.
+    fn move_to_cpu(
+        &mut self,
+        error: String,
+        mut check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<(), String> {
+        check(Checkpoint::LoadText)?;
+        let Some(root) = self.gpu_bundle.clone() else {
+            return Err(error);
+        };
+        gpu::failed(std::time::Instant::now(), error.clone());
+        let cpu = Self::load_checked(&root, Some("cpu"), true, 1, check)
+            .map_err(|second| format!("{error}. CPU retry failed: {second}"))?;
+        *self = cpu;
+        Ok(())
     }
     #[cfg(test)]
     pub(crate) fn query(&mut self, text: &str) -> Result<Vec<f32>, String> {
@@ -116,13 +257,40 @@ impl GemmaSession {
     pub(crate) fn image_checked(
         &mut self,
         image: image::DynamicImage,
+        check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<Vec<f32>, String> {
+        self.encode(image, None, check)
+    }
+    /// Like `image_checked`, and also stops a graph that is already running.
+    pub(crate) fn image_until(
+        &mut self,
+        image: image::DynamicImage,
+        cancelled: &(impl Fn() -> bool + Sync),
+        check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<Vec<f32>, String> {
+        stop_when(cancelled, |run| self.encode(image, Some(run), check))
+    }
+    fn encode(
+        &mut self,
+        image: image::DynamicImage,
+        run: Option<&miele_photo_ai_native::InferenceRun>,
         mut check: impl FnMut(Checkpoint) -> Result<(), String>,
     ) -> Result<Vec<f32>, String> {
         check(Checkpoint::PrepareImage)?;
         // Consume an owned RGB buffer instead of copying a full camera frame.
         let rgb = image.into_rgb8();
-        self.inner
-            .image_rgb_checked(rgb.width(), rgb.height(), rgb.as_raw(), check)
+        let (width, height) = rgb.dimensions();
+        match self
+            .inner
+            .image_rgb_with_run(width, height, rgb.as_raw(), run, &mut check)
+        {
+            Err(error) if self.gpu_bundle.is_some() => {
+                self.move_to_cpu(error, &mut check)?;
+                self.inner
+                    .image_rgb_with_run(width, height, rgb.as_raw(), run, check)
+            }
+            result => result,
+        }
     }
 }
 #[cfg(test)]

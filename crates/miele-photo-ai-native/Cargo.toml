@@ -1,6 +1,6 @@
 [package]
 name = "miele-photo-ai-native"
-version = "0.1.23"
+version = "0.1.24"
 edition = "2021"
 rust-version = "1.92"
 publish = false
@@ -8,7 +8,9 @@ description = "Shared pinned native Gemma CPU sessions with host-owned runtime"
 
 [features]
 default = []
-diagnostics = []
+# Opt-in GPU image recognition on Windows. Off in shipped builds until #159 is accepted.
+directml = []
+diagnostics = ["directml"]
 
 [dependencies]
 miele-photo-ai-core = { path = "../miele-photo-ai-core", version = "=0.1.0" }

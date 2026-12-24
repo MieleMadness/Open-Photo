@@ -16,15 +16,15 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 
 pub(super) const DOMAIN: &str = "org.openphoto";
-struct PinnedGraph {
-    size: usize,
-    header: usize,
+pub(super) struct PinnedGraph {
+    pub(super) size: usize,
+    pub(super) header: usize,
     projections: usize,
-    original: &'static str,
+    pub(super) original: &'static str,
     streamed: &'static str,
 }
 
-const TEXT: PinnedGraph = PinnedGraph {
+pub(super) const TEXT: PinnedGraph = PinnedGraph {
     size: 495_165,
     header: 15,
     projections: 146,
@@ -127,7 +127,7 @@ pub(super) fn load(
 
 // Only length-delimited fields with short tags in the hash-checked graph.
 // No generic model importer. Limit lengths to three varint bytes.
-fn take<'a>(rest: &mut &'a [u8], tag: u8) -> Result<&'a [u8], &'static str> {
+pub(super) fn take<'a>(rest: &mut &'a [u8], tag: u8) -> Result<&'a [u8], &'static str> {
     let mut input = rest.strip_prefix(&[tag]).ok_or(INVALID)?;
     let mut len = 0usize;
     for shift in [0, 7, 14] {
@@ -143,7 +143,7 @@ fn take<'a>(rest: &mut &'a [u8], tag: u8) -> Result<&'a [u8], &'static str> {
     Err(INVALID)
 }
 
-fn name<'a>(rest: &mut &'a [u8], tag: u8) -> Result<&'a str, &'static str> {
+pub(super) fn name<'a>(rest: &mut &'a [u8], tag: u8) -> Result<&'a str, &'static str> {
     std::str::from_utf8(take(rest, tag)?).map_err(|_| INVALID)
 }
 

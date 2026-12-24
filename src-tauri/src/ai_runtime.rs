@@ -59,6 +59,10 @@ pub struct AiRuntimeStatus {
     directml_available: bool,
     automatic_policy: &'static str,
     cpu_fallback: bool,
+    /// This build can run photo search recognition on the GPU.
+    gpu_recognition: bool,
+    /// Why photo search recognition last moved to CPU, if it did.
+    gpu_recognition_fallback: Option<String>,
 }
 
 pub(crate) fn normalized_device(device: Option<&str>) -> Result<&'static str, String> {
@@ -148,6 +152,8 @@ pub fn ai_runtime_status() -> AiRuntimeStatus {
         directml_available,
         automatic_policy: "DirectML first, CPU fallback",
         cpu_fallback: true,
+        gpu_recognition: crate::ai_gemma::gpu::COMPILED,
+        gpu_recognition_fallback: crate::ai_gemma::gpu::fallback(),
     }
 }
 

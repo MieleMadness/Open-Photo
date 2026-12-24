@@ -1,4 +1,8 @@
-# Miele Photo AI Native — 0.1.23 (private/local)
+# Miele Photo AI Native — 0.1.24 (private/local)
+
+Version 0.1.24 adds an opt-in `directml` feature on Windows. `with_directml_vision` selects the high-performance adapter or an adapter index, and `with_directml_text` also moves the text graph used to finish each photo. Each graph falls back to CPU by itself during setup, after a cancellation check, and `gpu_status` reports what loaded and why. `prepared_batch_with_run` encodes photos with equal patch counts together. The feature is off by default, `diagnostics` includes it, and ordinary builds are unchanged. Keep typed queries on a CPU session: the GPU recompiles for each query length. Measurements are in `docs/GPU_RECOGNITION_11A.md`.
+
+DirectML needs two verified in-memory graph edits, both pinned by digest: reshapes that never see zero sizes, and 48 text Gelu(tanh) nodes written as their sigmoid formula because the current provider runs those on CPU.
 
 `Session::load_with_vision_threads` lets an opt-in host supply an ORT thread manager for the four-thread, balanced CPU vision session with parallel loading, streamed weights and unpadded inputs. The per-image arena and larger-block diagnostics retain the standard pool. The manager controls worker creation and joining. The runtime still owns operator scheduling and the thread limit. The ordinary loader and Open Photo defaults are unchanged.
 
