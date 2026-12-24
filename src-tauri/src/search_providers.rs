@@ -900,6 +900,89 @@ mod tests {
             .is_empty());
     }
     #[test]
+    #[ignore = "generated rows in memory, prints timings only"]
+    fn text_people_and_video_search_at_one_hundred_thousand() {
+        let mut db = db();
+        let people_key = format!(
+            "sface-2021dec:{}:{}",
+            crate::image_decode::POLICY,
+            crate::ai_models::SUPPORTED_SFACE_SHA256
+        );
+        let words = ["street", "market", "garden", "ticket", "station", "museum"];
+        let face = |i: usize| vector(1.0 + (i % 50_000) as f32, 128);
+        let tx = db.transaction().unwrap();
+        for i in 0..100_000usize {
+            let path = format!("r/{i:06}");
+            let text: Vec<_> = (0..30).map(|n| words[(i + n * 7) % words.len()]).collect();
+            let text = format!("{} number{i}", text.join(" "));
+            tx.prepare_cached(
+                "INSERT INTO current_media.media(root,path,modified_unix) VALUES('r',?1,10)",
+            )
+            .unwrap()
+            .execute([&path])
+            .unwrap();
+            tx.prepare_cached("INSERT INTO ocr_index VALUES('r',?1,10,?2,?3)")
+                .unwrap()
+                .execute(params![path, text, crate::ai_models::ocr_recognizer_key()])
+                .unwrap();
+            tx.prepare_cached("INSERT INTO face_embeddings VALUES('r',?1,10,?2,?3,128,0)")
+                .unwrap()
+                .execute(params![path, face(i), people_key])
+                .unwrap();
+            // 2,000 videos of 50 frames. Half of the frames point away.
+            let video = format!("r/{:06}", i / 50);
+            let frame = vector(if i % 2 == 0 { 1.0 } else { -1.0 }, 512);
+            tx.prepare_cached("INSERT INTO video_frames VALUES('r',?1,10,0,?2,?3,?4)")
+                .unwrap()
+                .execute(params![
+                    video,
+                    crate::video_semantic::key(),
+                    (i % 50) as f64,
+                    frame
+                ])
+                .unwrap();
+            if i % 50 == 0 {
+                tx.prepare_cached("INSERT INTO video_index_state VALUES('r',?1,10,0,?2)")
+                    .unwrap()
+                    .execute(params![video, crate::video_semantic::key()])
+                    .unwrap();
+            }
+        }
+        tx.execute("INSERT INTO people VALUES('p','Ada Example')", [])
+            .unwrap();
+        tx.execute(
+            "INSERT INTO person_faces VALUES(?1,'p')",
+            [crate::ai_faces::face_key(&people_key, &face(7))],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        seed_versions(&db);
+        let roots = ["r".to_owned()];
+        let time = |label: &str, found: usize, run: &dyn Fn() -> Batch| {
+            let mut times: Vec<_> = (0..5)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    assert_eq!(run().evidence.len(), found, "{label}");
+                    start.elapsed()
+                })
+                .collect();
+            times.sort();
+            println!(
+                "PROVIDER {label}: median {:?}, worst {:?}",
+                times[2], times[4]
+            );
+        };
+        let text = |word: &str| ocr_from(&db, &roots, &search::terms(word), || false).unwrap();
+        time("rare text", 1, &|| text("number99999"));
+        time("common text", MAX_MATCHES, &|| text("market"));
+        let person = |name: &str| people_from(&db, &roots, name, || false).unwrap();
+        time("named person", 2, &|| person("ada"));
+        time("unknown person", 0, &|| person("nobody"));
+        time("video", VIDEO_MATCHES * VIDEO_MOMENTS, &|| {
+            video_semantic_from(&db, &roots, &[1.0; 512], || false).unwrap()
+        });
+    }
+    #[test]
     fn stale_and_deleted_content_is_excluded_before_provider_limits() {
         let db = db();
         let key = crate::ai_models::ocr_recognizer_key();

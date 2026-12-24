@@ -171,17 +171,9 @@ fn reconcile_scan(
     }
     crate::source_version::add_media_column(db)?;
     let transaction = db.transaction().map_err(|e| e.to_string())?;
-    // Track the complete snapshot while preserving unchanged indexed rows.
-    // This avoids tearing down and rebuilding the index on every sync.
-    transaction
-        .execute_batch(
-            "CREATE TEMP TABLE IF NOT EXISTS seen_paths (path TEXT PRIMARY KEY);
-             DELETE FROM seen_paths;",
-        )
-        .map_err(|e| e.to_string())?;
     // Fetch the prior snapshot once rather than executing one SELECT per media file.
     // This reduces SQLite round-trips significantly for large libraries.
-    let previous_entries: HashMap<String, PriorMedia> = {
+    let mut previous_entries: HashMap<String, PriorMedia> = {
         let mut statement = transaction
             .prepare("SELECT path, bytes, modified_unix, capture_local, live_asset_id, source_version FROM media WHERE root = ?1")
             .map_err(|e| e.to_string())?;
@@ -202,9 +194,6 @@ fn reconcile_scan(
         rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?
     };
     {
-        let mut seen = transaction
-            .prepare("INSERT OR IGNORE INTO seen_paths(path) VALUES (?1)")
-            .map_err(|e| e.to_string())?;
         let mut upsert = transaction
             .prepare(
                 "INSERT INTO media(root, path, bytes, modified_unix, capture_local, live_asset_id, source_version)
@@ -214,31 +203,28 @@ fn reconcile_scan(
                      modified_unix = excluded.modified_unix,
                      capture_local = excluded.capture_local,
                      live_asset_id = excluded.live_asset_id,
-                     source_version = excluded.source_version
-                 WHERE media.bytes != excluded.bytes
-                    OR media.modified_unix != excluded.modified_unix
-                    OR media.capture_local IS NOT excluded.capture_local
-                    OR media.live_asset_id IS NOT excluded.live_asset_id
-                    OR media.source_version IS NOT excluded.source_version",
+                     source_version = excluded.source_version",
             )
             .map_err(|e| e.to_string())?;
         for photo in &scan.photos {
-            match previous_entries.get(&photo.path) {
+            // What is left in the snapshot afterwards is no longer on disk.
+            match previous_entries.remove(&photo.path) {
                 Some((bytes, modified, capture_local, live_asset_id, source_version)) => {
-                    if *bytes != photo.bytes as i64
-                        || *modified != photo.modified_unix as i64
-                        || capture_local != &photo.capture_local
-                        || live_asset_id != &photo.live_asset_id
-                        || source_version != &photo.source_version
+                    // Most files are the same in every Sync. Writing them again
+                    // is what made a large folder slow.
+                    if bytes == photo.bytes as i64
+                        && modified == photo.modified_unix as i64
+                        && capture_local == photo.capture_local
+                        && live_asset_id == photo.live_asset_id
+                        && source_version == photo.source_version
                     {
-                        changes.updated += 1;
-                    } else {
                         changes.unchanged += 1;
+                        continue;
                     }
+                    changes.updated += 1;
                 }
                 None => changes.added += 1,
             }
-            seen.execute([&photo.path]).map_err(|e| e.to_string())?;
             upsert
                 .execute(params![
                     root,
@@ -252,13 +238,14 @@ fn reconcile_scan(
                 .map_err(|e| e.to_string())?;
         }
     }
-    changes.removed = transaction
-        .execute(
-            "DELETE FROM media WHERE root = ?1
-             AND NOT EXISTS (SELECT 1 FROM seen_paths WHERE seen_paths.path = media.path)",
-            [&root],
-        )
-        .map_err(|e| e.to_string())?;
+    {
+        let mut remove = transaction
+            .prepare("DELETE FROM media WHERE root = ?1 AND path = ?2")
+            .map_err(|e| e.to_string())?;
+        for path in previous_entries.keys() {
+            changes.removed += remove.execute([&root, path]).map_err(|e| e.to_string())?;
+        }
+    }
     transaction.commit().map_err(|e| e.to_string())?;
     Ok(IndexedScan { scan, changes })
 }
@@ -664,6 +651,63 @@ mod tests {
                 .changes
                 .removed,
             1
+        );
+    }
+
+    #[test]
+    fn a_sync_writes_only_what_changed_and_leaves_other_folders_alone() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE media(root TEXT,path TEXT,bytes INTEGER,modified_unix INTEGER,capture_local TEXT,live_asset_id TEXT,source_version TEXT,PRIMARY KEY(root,path));
+            INSERT INTO media VALUES('a','same.jpg',10,1,NULL,NULL,'v1'),('a','edited.jpg',10,1,NULL,NULL,'v1'),('a','gone.jpg',10,1,NULL,NULL,'v1'),('b','gone.jpg',10,1,NULL,NULL,'v1');").unwrap();
+        let photo = |path: &str, version: &str| crate::Photo {
+            path: path.into(),
+            name: path.into(),
+            extension: "jpg".into(),
+            bytes: 10,
+            modified_unix: 1,
+            capture_local: None,
+            live_asset_id: None,
+            source_version: Some(version.into()),
+        };
+        let scan = ScanResult {
+            photos: vec![
+                photo("same.jpg", "v1"),
+                photo("edited.jpg", "v2"),
+                photo("new.jpg", "v1"),
+            ],
+            scanned_files: 3,
+            truncated: false,
+            incomplete: false,
+            errors: vec![],
+        };
+        let before = db.total_changes();
+        let changes = reconcile_scan(&mut db, "a".into(), scan).unwrap().changes;
+        assert_eq!(
+            (
+                changes.added,
+                changes.updated,
+                changes.unchanged,
+                changes.removed
+            ),
+            (1, 1, 1, 1)
+        );
+        assert_eq!(db.total_changes() - before, 3);
+        let mut statement = db
+            .prepare("SELECT root||'/'||path||'/'||source_version FROM media ORDER BY 1")
+            .unwrap();
+        let rows: Vec<String> = statement
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "a/edited.jpg/v2",
+                "a/new.jpg/v1",
+                "a/same.jpg/v1",
+                "b/gone.jpg/v1"
+            ]
         );
     }
 
