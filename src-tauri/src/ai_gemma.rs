@@ -20,9 +20,9 @@ pub(crate) use miele_photo_ai_native::verify_bundle;
 use miele_photo_ai_native::Checkpoint;
 #[cfg(test)]
 use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::fs;
+use std::path::{Path, PathBuf};
 pub(crate) fn key() -> String {
     format!("{KEY}:{}", crate::image_decode::POLICY)
 }
@@ -69,7 +69,11 @@ pub(crate) mod gpu {
         }
     }
     pub(crate) fn fallback() -> Option<String> {
-        FAILED.lock().ok()?.as_ref().map(|(_, reason)| reason.clone())
+        FAILED
+            .lock()
+            .ok()?
+            .as_ref()
+            .map(|(_, reason)| reason.clone())
     }
 
     #[cfg(test)]

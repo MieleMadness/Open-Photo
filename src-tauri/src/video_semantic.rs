@@ -298,10 +298,12 @@ impl IndexWorker {
         let vector = if duplicate {
             None
         } else {
-            let result =
-                ai_inference::run_semantic_dynamic_checked(&mut self.session, image, &cancel, |_| {
-                    fence.inference_checkpoint()
-                })?;
+            let result = ai_inference::run_semantic_dynamic_checked(
+                &mut self.session,
+                image,
+                &cancel,
+                |_| fence.inference_checkpoint(),
+            )?;
             Some(
                 result
                     .values
