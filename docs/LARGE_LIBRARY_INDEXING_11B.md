@@ -69,8 +69,8 @@ Automated tests cover the rest: interrupted jobs resume, workspaces keep separat
 
 ## Limits
 
-- One folder scan stops at 40,000 files (`MAX_ENTRIES` in `lib.rs`), and an incomplete scan is not used to update the library. Split larger folders into several registered folders. Saved libraries stop at 100,000 files for each folder. Both limits predate this work and were not changed.
-- Text, People and video search still read at most 50,000 rows and say so when they stop early. Their stores were not measured.
+- One library folder can hold 250,000 photos and videos, and 2,000,000 files and folders in total. The earlier limits were 40,000 entries for a scan and 100,000 files for a saved library. An incomplete scan is still not used to update the library. **Written December 24. Not compiled, tested or measured yet.**
+- Text, People and video search now read every row instead of the first 50,000. Text and People return at most 4,096 matches and video search 200 videos, and they say when there are more. **Written December 24. Not compiled, tested or measured yet.**
 - Reuse covers photo search only. Text and People run again for a moved or copied photo.
 - File checks still read every photo in full. That is how edits are detected, and it is not in the table.
 - Search time grows with the library, because it compares every vector.
@@ -89,4 +89,4 @@ Set the variables and run the built `open_photo_lib` test program with `--ignore
 | `library_scale_storage_and_search` | `OPENPHOTO_SCALE_DIR`, `OPENPHOTO_SCALE_COUNT` (1,000 to 100,000). Each database stops at 1 GiB |
 | `indexing_passes_encode_only_new_photos_across_restarts` | `OPENPHOTO_GEMMA_BUNDLE`, `OPENPHOTO_PASS_DIR`, `OPENPHOTO_PASS_COUNT` (5 to 500), `OPENPHOTO_PASS_DEVICE` (`cpu` or `auto`) |
 
-Evidence on RYZEN5: `%LOCALAPPDATA%\OpenPhoto\audit-native\m11b-index-1223`. The [dashboard proposal](INDEXING_DASHBOARD_PROPOSAL.md) covers the user interface, which is unchanged here.
+Evidence on RYZEN5: `%LOCALAPPDATA%\OpenPhoto\audit-native\m11b-index-1223`. The [dashboard document](INDEXING_DASHBOARD_PROPOSAL.md) covers the user interface.

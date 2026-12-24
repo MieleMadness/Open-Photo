@@ -1,5 +1,11 @@
 ## Unreleased — Shared AI
 
+- Show indexing progress, time left and the active processing device in Settings. Pause stays in effect until Resume, also after a restart. **Cancel remaining** skips unfinished files, which can be queued again later. See [the dashboard](docs/INDEXING_DASHBOARD_PROPOSAL.md).
+
+- Read up to 250,000 photos and videos in one library folder, up from 40,000 files. Search all recognized text, named People and video frames instead of the first 50,000 rows of each.
+
+- Let Stop take effect while the GPU works on a photo, in private library 0.1.25. The GPU build remains off by default.
+
 - Search every indexed photo in large libraries instead of the first 50,000. Keep the indexing queue fast as it grows, reuse recognition for moved, copied or touched photos, and report progress, speed and time left for each AI service. See [measurements](docs/LARGE_LIBRARY_INDEXING_11B.md).
 
 - Add photo search recognition on Windows GPUs behind the `gpu-recognition` build feature, off by default, with CPU fallback. Pause now also interrupts a photo that is already being recognized, on CPU and GPU. See [measurements](docs/GPU_RECOGNITION_11A.md).

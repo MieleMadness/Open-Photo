@@ -37,6 +37,8 @@ One run each. Four photos at a time save about 5% and need nearly three times th
 
 ### Stop
 
+> **Change of December 24, not measured yet.** A trace shows why Stop took 860 ms. The runtime queues the whole image model on the GPU in about 180 ms and then waits for it in one step of about 345 ms, longer when the GPU is shared. Stop only acts between steps. Private library 0.1.25 leaves one small reshape on the CPU after every second layer, seven in total. Each one waits for the queued GPU work, so Stop should wait for about two layers instead of the whole model. The 500 ms limit is unchanged, and the Stop test now reports every sample before it fails. The numbers below are for version 0.1.24. Speed, accuracy and Stop must be measured again.
+
 | Session | Longest wait after Stop |
 | --- | ---: |
 | App session, CPU, three stops | 137 ms |

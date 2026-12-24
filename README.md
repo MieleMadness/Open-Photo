@@ -508,7 +508,7 @@ File Details includes a location map below metadata for GPS-tagged photos. The M
 
 > Earlier feature checkpoint: **0.56.67** added automatic local AI indexing with counters/failures/folder exclusions, video-content search with matching times, expanded zoomable previews and a fullscreen library filmstrip. Signed Preview update support is prepared; channel publication and installed upgrade acceptance remain pending.
 
-Turn Local AI on in Settings to index known workspace media automatically; use manual **Sync** to discover new/changed files. The AI dashboard shows progress and failed files, with retries and **Don't index** per folder. Counters count source files (a Live still and motion can count separately). Video sampling can miss brief content; HEIC AI and HDR conversion remain unsupported. See [AI indexing](docs/AUTOMATIC_AI_INDEXING.md).
+Turn Local AI on in Settings to index known workspace media automatically; use manual **Sync** to discover new/changed files. **Pause** lasts until you choose **Resume**, also after a restart. **Cancel remaining** skips unfinished files and keeps finished results. The AI dashboard shows progress and failed files, with retries and **Don't index** per folder. Counters count source files (a Live still and motion can count separately). Video sampling can miss brief content; HEIC AI and HDR conversion remain unsupported. See [AI indexing](docs/AUTOMATIC_AI_INDEXING.md).
 
 In File Details, scroll over an image to zoom, drag to pan, or use **+ / − / 0** and **Fit**. **100% preview** refers to the decoded preview, not original resolution. Fullscreen has side navigation and a remembered **Hide filmstrip** control; **Play Live image** uses the shared stage. See [viewer controls](docs/MEDIA_VIEWER.md).
 

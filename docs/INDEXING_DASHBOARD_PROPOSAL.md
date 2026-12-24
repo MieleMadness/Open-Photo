@@ -1,6 +1,22 @@
-# Indexing dashboard proposal (Milestone 11B, #160)
+# Indexing dashboard (Milestone 11B, #160)
 
-**Status: proposal only, December 23, 2026. No UI described here is implemented.** Codex owns the shared UI and needs to agree the points under [Decisions](#decisions-for-codex) first.
+**Status: written on `claude/159-160-combined`, December 24, 2026.** Philip approved this proposal, including Cancel. The interface tests pass and the panel was checked in a browser with generated data. The Rust commands behind it are not compiled or tested yet, because the shared build folder is full.
+
+What was written:
+
+- Steps 1 to 5 of the [implementation order](#implementation-order). The panel is in `src/AiProgressPanel.tsx`, its wording in `src/aiProgress.ts`.
+- `set_ai_index_paused`, `cancel_ai_index_remaining` and `queue_skipped_ai_index` in `ai_index.rs`. Pause is saved for each workspace in `ai-work.sqlite`.
+- The report returns one `state`, and the active service with its device after any CPU fallback.
+
+What differs from the proposal below:
+
+- Counts say "files", because the library also holds videos.
+- The device has its own line. There is no Details section, because step 6 (CPU, GPU and memory readings) is not written.
+- An unavailable folder changes the main message only when no other work is left. Its note stays in the folder list.
+- If Cancel fails partway, the workspace stays paused instead of resuming.
+- Skipped files stay skipped when the search model changes. **Index skipped files** queues them again.
+
+The rest of this document is the original proposal of December 23.
 
 The proposal extends the existing **Settings → AI indexing** panel (`src/AiDashboard.tsx`, fed by `src/useAiIndex.ts`). It keeps the folder list, exclusions and failure browser. It adds a progress summary, a time estimate and direct Pause, Resume and Cancel controls.
 
