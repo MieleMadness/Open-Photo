@@ -107,11 +107,11 @@ Grouping photos by shape could save more than batching, because a changed shape 
 Do not add CUDA now. DirectML already meets the main target, works across vendors and ships with the app. CUDA was researched only. Nothing was downloaded or run, so its speed with these models is unknown.
 
 - ONNX Runtime has an 8-bit version of the main operation used by these models on CUDA ([commit](https://app.semanticdiff.com/gh/microsoft/onnxruntime/commit/3a7c8b3a5c0df41306d945270ea8c3856bf5eb37)).
-- It also needs NVIDIA's CUDA and cuDNN libraries ([install guide](https://onnxruntime.ai/docs/install/)). cuDNN 8 and 9 builds are not interchangeable ([provider page](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)).
+- It also needs NVIDIA's CUDA and cuDNN libraries ([install guide](https://onnxruntime.ai/docs/install/)). cuDNN 8 and 9 builds are not interchangeable, and packages since 1.27 default to CUDA 13 ([provider page](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)).
 - The Windows ONNX Runtime GPU package for Python is about 207 to 210 MB ([1.24.4](https://pypi.org/project/onnxruntime-gpu/1.24.4/)). The size of the NVIDIA libraries was not confirmed.
 - It would help NVIDIA owners only, and DirectML would still be needed for everyone else.
 
-The better long-term option to evaluate is Windows ML. Microsoft has moved new development there and keeps DirectML supported ([DirectML](https://learn.microsoft.com/windows/ai/directml)). Windows ML downloads a provider made by each GPU vendor. Its NVIDIA provider needs Windows 11 24H2, a GeForce RTX 30 series card or newer, and driver 32.0.15.5585 or later ([supported providers](https://learn.microsoft.com/en-in/windows/ai/new-windows-ml/supported-execution-providers)). Check its license terms and its download behavior against the app's offline promise first. Neither was confirmed here.
+The better long-term option to evaluate is Windows ML. Microsoft has moved new development there and keeps DirectML supported ([DirectML](https://learn.microsoft.com/windows/ai/directml)). Windows ML downloads a provider made by each GPU vendor on demand, so the first use needs the internet. Its NVIDIA provider needs Windows 11 24H2, a GeForce RTX 30 series card or newer, and lists driver 32.0.15.5585 with CUDA 12.5 as the recommended minimum ([supported providers](https://learn.microsoft.com/en-in/windows/ai/new-windows-ml/supported-execution-providers)). Check that download against the app's offline promise, and the license terms in Microsoft's third-party notices, first. The terms were not reviewed here.
 
 ## Not tested
 
