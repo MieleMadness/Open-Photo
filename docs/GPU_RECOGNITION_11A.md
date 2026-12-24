@@ -15,7 +15,7 @@ Each figure comes from generated photos on one PC. The runs covered eight shapes
 | App default: CPU, one thread | 1, two photos | 13.19 s | 13.07 s (second photo) | not measured | 0 |
 | CPU, four threads (the Offline settings) | 1 | 5.37 s | 4.96–5.21 s, all shapes | see left | 0 |
 | GPU image model, CPU text model | 1 | 1.56 s | 0.92–1.14 s, all shapes | see left | 571 MiB |
-| GPU for both models | 2 | 1.41 and 1.64 s | 0.44–0.45 s | 0.81–0.93 s | 922 MiB |
+| GPU for both models | 3 | 1.41 to 2.78 s | 0.44–0.45 s | 0.81–0.93 s | 922 MiB |
 
 A photo needs both models: the image model, then a short pass through the text model. DirectML compiles a graph again when the input shape changes, so mixed shapes cost more. Rotating a photo keeps its patch count, so portrait and landscape photos from one camera count as the same shape.
 
@@ -47,15 +47,23 @@ Pause now interrupts a model that is already running. This applies to CPU builds
 
 ### Under competing GPU load
 
-Not measured yet.
+A second program recognized photos on the same GPU in batches of four. One run each, with the engine only.
+
+| | GPU to itself | Shared GPU |
+| --- | ---: | ---: |
+| Same shape as the photo before | 0.43–0.44 s | 0.46–1.02 s |
+| Different shape | 0.81–0.85 s | 1.37–1.44 s |
+| Stop | See above | **860 ms, over the 500 ms limit** |
+
+Accuracy did not change. The Stop test ends at its first miss, so 860 ms is not a known maximum. A Stop waits for GPU work that has already been submitted, and another program can hold that up. The second program was not busy for the whole run, so a game or video export could slow recognition more.
 
 ## Targets
 
 | Target | Result |
 | --- | --- |
-| Less than 1 s per photo on the GPU | Met after the first photo of a session, which takes 1.4 to 1.6 s |
+| Less than 1 s per photo on the GPU | Met after the first photo of a session, which takes 1.4 to 2.8 s. Missed when another program uses the GPU heavily, at up to 1.4 s |
 | Stretch: 250 ms per photo | Missed. The best result was 396 ms |
-| Stop in less than 500 ms | Met |
+| Stop in less than 500 ms | Met with the GPU to itself. Missed on a busy GPU, at 860 ms |
 | 10,000 photos in less than 3 hours | Not run. 0.44 to 0.93 s per photo works out to 1.2 to 2.6 hours for recognition alone, without decoding, file checks, OCR or People |
 
 ## Is the GPU doing the work?
