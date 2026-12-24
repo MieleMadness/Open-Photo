@@ -330,62 +330,79 @@ pub(crate) fn semantic(
         Ok(photos)
     }
 }
-fn semantic_from(
+/// Most matches a photo search returns.
+const PHOTO_MATCHES: usize = 200;
+
+/// Rank every stored vector first, then confirm the best ones are current.
+/// Sorting whole rows by path, as other providers do, writes the vectors to
+/// temporary files and gets slower than the library grows.
+pub(crate) fn semantic_from(
     db: &Connection,
     roots: &[String],
     vector: &[f32],
     cancelled: impl Fn() -> bool,
 ) -> Result<Batch, String> {
-    let key = crate::ai_gemma::key();
-    let mut statement=db.prepare("SELECT a.root,a.path,a.modified_unix,a.vector FROM semantic_embeddings a JOIN visible_media m ON m.root=a.root AND m.path=a.path AND m.modified_unix=a.modified_unix JOIN ai_source_versions sv ON sv.root=a.root AND sv.path=a.path AND sv.version=m.source_version WHERE a.root IN (SELECT value FROM json_each(?1)) AND a.model_sha256=?2 AND a.dimensions=512 AND length(a.vector)=2048 ORDER BY a.root,a.path LIMIT ?3").map_err(|e|e.to_string())?;
-    let rows = statement
-        .query_map(
-            params![
-                serde_json::to_string(roots).map_err(|e| e.to_string())?,
-                key,
-                (MAX_SCAN + 1) as i64
-            ],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, Vec<u8>>(3)?,
-                ))
-            },
-        )
-        .map_err(|e| e.to_string())?;
+    let roots = serde_json::to_string(roots).map_err(|e| e.to_string())?;
+    // Map the file instead of copying every page. A request only: SQLite reads
+    // normally where it cannot map.
+    let _ = db.pragma_update_and_check(None, "mmap_size", 2_i64 << 30, |_| Ok(()));
+    // Both steps read one snapshot, so a photo indexed meanwhile cannot take
+    // over a row that was scored for another one.
+    let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+    let mut ranked: Vec<(f32, i64)> = Vec::new();
+    {
+        // The unary plus keeps this a plain pass over the table.
+        let mut statement = tx.prepare("SELECT a.rowid,a.vector FROM semantic_embeddings a WHERE +a.model_sha256=?2 AND a.dimensions=512 AND length(a.vector)=2048 AND +a.root IN (SELECT value FROM json_each(?1))").map_err(|e|e.to_string())?;
+        let mut rows = statement
+            .query(params![roots, crate::ai_gemma::key()])
+            .map_err(|e| e.to_string())?;
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            if cancelled() {
+                return Ok(Batch::default());
+            }
+            let blob = row.get_ref(1).map_err(|e| e.to_string())?;
+            let blob = blob.as_blob().map_err(|e| e.to_string())?;
+            let score = crate::ai_embeddings::cosine_stored(vector, blob)?;
+            if score.is_finite() && score >= 0.2 {
+                ranked.push((score, row.get(0).map_err(|e| e.to_string())?));
+            }
+        }
+    }
+    ranked.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     let mut batch = Batch::default();
-    for (index, row) in rows.enumerate() {
+    let mut statement = tx.prepare("SELECT a.root,a.path,a.modified_unix FROM semantic_embeddings a JOIN visible_media m ON m.root=a.root AND m.path=a.path AND m.modified_unix=a.modified_unix JOIN ai_source_versions sv ON sv.root=a.root AND sv.path=a.path AND sv.version=m.source_version WHERE a.rowid=?1").map_err(|e|e.to_string())?;
+    for (score, row) in ranked {
         if cancelled() {
             return Ok(Batch::default());
         }
-        if index == MAX_SCAN {
-            batch.truncated = true;
+        // Equal scores are ordered by path, so read all of them before stopping.
+        if batch.evidence.len() > PHOTO_MATCHES
+            && batch.evidence.last().is_some_and(|last| last.score > score)
+        {
             break;
         }
-        let (root, path, modified_unix, blob) = row.map_err(|e| e.to_string())?;
-        let candidate = crate::ai_embeddings::decode_f32(&blob)?;
-        let score = crate::ai_embeddings::cosine_similarity(vector, &candidate)?;
-        if score.is_finite() && score >= 0.2 {
-            batch.evidence.push(Evidence {
-                root,
-                path,
-                modified_unix,
-                kind: Kind::Semantic,
-                text: String::new(),
-                matched_terms: Vec::new(),
-                score,
-                timestamp_seconds: None,
-            });
-        }
+        let mut rows = statement.query([row]).map_err(|e| e.to_string())?;
+        let Some(row) = rows.next().map_err(|e| e.to_string())? else {
+            continue;
+        };
+        let get = |e: rusqlite::Error| e.to_string();
+        batch.evidence.push(Evidence {
+            root: row.get(0).map_err(get)?,
+            path: row.get(1).map_err(get)?,
+            modified_unix: row.get(2).map_err(get)?,
+            kind: Kind::Semantic,
+            text: String::new(),
+            matched_terms: Vec::new(),
+            score,
+            timestamp_seconds: None,
+        });
     }
     batch
         .evidence
         .sort_by(|a, b| b.score.total_cmp(&a.score).then(a.path.cmp(&b.path)));
-    if batch.evidence.len() > 200 {
+    if batch.evidence.len() > PHOTO_MATCHES {
         batch.truncated = true;
-        batch.evidence.truncate(200);
+        batch.evidence.truncate(PHOTO_MATCHES);
     }
     Ok(batch)
 }
@@ -687,6 +704,48 @@ mod tests {
         assert_eq!(batch.evidence.len(), 1);
         assert_eq!(batch.evidence[0].path, "best");
         assert!(batch.evidence[0].score > 0.99);
+    }
+    #[test]
+    fn better_scores_from_stale_or_hidden_photos_never_crowd_out_current_ones() {
+        let db = db();
+        let key = crate::ai_gemma::key();
+        let weaker = [vector(1.0, 256), vector(0.0, 256)].concat();
+        let add = |path: &str, blob: &[u8]| {
+            db.execute(
+                "INSERT INTO semantic_embeddings VALUES('r',?1,10,?2,?3,512)",
+                params![path, blob, key],
+            )
+            .unwrap();
+        };
+        for i in 0..300 {
+            add(&format!("r/deleted/{i}"), &vector(1.0, 512));
+            add(&format!("r/hidden/{i}"), &vector(1.0, 512));
+            db.execute(
+                "INSERT INTO current_media.media(root,path,modified_unix) VALUES('r',?1,10)",
+                [format!("r/hidden/{i}")],
+            )
+            .unwrap();
+        }
+        for i in 0..250 {
+            add(&format!("r/current/{i:03}"), &weaker);
+            db.execute(
+                "INSERT INTO current_media.media(root,path,modified_unix) VALUES('r',?1,10)",
+                [format!("r/current/{i:03}")],
+            )
+            .unwrap();
+        }
+        seed_versions(&db);
+        prepare_scope(&db, &["r/hidden".into()]).unwrap();
+        let batch = semantic_from(&db, &["r".into()], &[1.0; 512], || false).unwrap();
+        assert!(batch.truncated);
+        assert_eq!(batch.evidence.len(), 200);
+        // Equal scores keep path order, also at the cut.
+        assert_eq!(batch.evidence[0].path, "r/current/000");
+        assert_eq!(batch.evidence[199].path, "r/current/199");
+        assert!(semantic_from(&db, &["r".into()], &[1.0; 512], || true)
+            .unwrap()
+            .evidence
+            .is_empty());
     }
     #[test]
     fn stale_and_deleted_content_is_excluded_before_provider_limits() {

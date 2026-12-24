@@ -4,7 +4,7 @@ use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
-    time::{Duration, UNIX_EPOCH},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 type Media = (String, String, i64, u64, String);
@@ -25,6 +25,19 @@ struct Control {
     error: Option<String>,
     revision: u64,
     snapshot: Option<(String, Arc<Vec<Media>>)>,
+    /// Average milliseconds per finished item, by service, for this app run.
+    pace: HashMap<String, f64>,
+    /// When the last full report finished, and how long it took.
+    reported: Option<(Instant, Duration)>,
+}
+impl Control {
+    fn record_pace(&mut self, service: &str, spent: Duration) {
+        let spent = spent.as_secs_f64() * 1000.0;
+        self.pace
+            .entry(service.to_owned())
+            .and_modify(|average| *average += (spent - *average) * 0.1)
+            .or_insert(spent);
+    }
 }
 #[derive(Clone, Default)]
 pub struct AiIndexState(Arc<Mutex<Control>>);
@@ -94,6 +107,9 @@ pub(crate) fn test_generation_fence() -> (GenerationFence, impl Fn() + Send + Sy
 #[cfg(test)]
 #[path = "ai_generation_fence_tests.rs"]
 mod fence_tests;
+#[cfg(test)]
+#[path = "ai_scale_tests.rs"]
+mod scale_tests;
 fn db() -> Result<Connection, String> {
     let path = crate::index::database_path()?.with_file_name("ai-work.sqlite");
     let db = Connection::open(path).map_err(|e| e.to_string())?;
@@ -102,10 +118,14 @@ fn db() -> Result<Connection, String> {
     initialize(&db)?;
     Ok(db)
 }
+/// The index and the query must use the same expression to match.
+const SERVICE_ORDER: &str = "(CASE service WHEN 'semantic' THEN 0 WHEN 'ocr' THEN 1 ELSE 2 END)";
 fn initialize(db: &Connection) -> Result<(), String> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS jobs(workspace TEXT,root TEXT,path TEXT,modified INTEGER,bytes INTEGER,service TEXT,model TEXT,status TEXT NOT NULL DEFAULT 'pending',error TEXT,attempted INTEGER,PRIMARY KEY(workspace,root,path,service));
       CREATE TABLE IF NOT EXISTS exclusions(workspace TEXT,folder TEXT,PRIMARY KEY(workspace,folder));
       CREATE INDEX IF NOT EXISTS idx_ai_pending ON jobs(workspace,status,service);").map_err(|e|e.to_string())?;
+    // Without this, every photo sorts the whole remaining queue to find the next one.
+    db.execute_batch(&format!("CREATE INDEX IF NOT EXISTS idx_ai_next ON jobs(workspace,{SERVICE_ORDER},root,path) WHERE status='pending';")).map_err(|e| e.to_string())?;
     let columns = db
         .prepare("PRAGMA table_info(jobs)")
         .map_err(|e| e.to_string())?
@@ -151,6 +171,17 @@ fn exclusions_from(db: &Connection, workspace: &str) -> Result<Vec<String>, Stri
         .collect::<Result<_, _>>()
         .map_err(|e| e.to_string());
     rows
+}
+/// As `allowed`, for folders that are already normalized.
+fn allowed_normalized(path: &str, excluded: &[String]) -> bool {
+    if excluded.is_empty() {
+        return true;
+    }
+    let path = normalized(path);
+    !excluded.iter().any(|folder| {
+        path.strip_prefix(folder.as_str())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
 }
 pub(crate) fn allowed(path: &str, excluded: &[String]) -> bool {
     !excluded.iter().any(|folder| within(path, folder))
@@ -231,34 +262,94 @@ fn model(service: &str) -> String {
         ),
     }
 }
+/// Compare rows by a 128-bit fingerprint instead of keeping every path twice.
+#[derive(Default)]
+struct Fingerprint(std::hash::RandomState, std::hash::RandomState);
+impl Fingerprint {
+    fn of(&self, value: impl std::hash::Hash) -> (u64, u64) {
+        use std::hash::BuildHasher;
+        (self.0.hash_one(&value), self.1.hash_one(&value))
+    }
+}
+/// Bring the queue in line with the saved library. Most calls find nothing to
+/// do, so unchanged rows are only read, once and in storage order.
 fn reconcile(
     db: &mut Connection,
     workspace: &str,
     media: &[Media],
     excluded: &[String],
 ) -> Result<(), String> {
-    let tx = db.transaction().map_err(|e| e.to_string())?;
-    tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS seen(root TEXT,path TEXT,PRIMARY KEY(root,path)); DELETE FROM seen;").map_err(|e|e.to_string())?;
-    for (root, path, modified, bytes, version) in media {
-        if !supported(path) || !allowed(path, excluded) {
-            continue;
-        }
-        tx.execute(
-            "INSERT OR IGNORE INTO seen VALUES(?1,?2)",
-            params![root, path],
-        )
+    // Up to 64 MiB while this runs. The default suits single jobs.
+    db.pragma_update(None, "cache_size", -65_536)
         .map_err(|e| e.to_string())?;
-        let services = if crate::video_semantic::is_video(path) {
-            vec!["video"]
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    let images = ["semantic", "ocr", "people"].map(|service| (service, model(service)));
+    let videos = [("video", model("video"))];
+    let services = |path: &str| {
+        if crate::video_semantic::is_video(path) {
+            &videos[..]
         } else {
-            vec!["semantic", "ocr", "people"]
-        };
-        for service in services {
-            tx.execute("INSERT INTO jobs(workspace,root,path,modified,bytes,service,model,status,source_version) VALUES(?1,?2,?3,?4,?5,?6,?7,'pending',?8) ON CONFLICT(workspace,root,path,service) DO UPDATE SET modified=excluded.modified,bytes=excluded.bytes,model=excluded.model,source_version=excluded.source_version,status='pending',error=NULL WHERE jobs.modified!=excluded.modified OR jobs.bytes!=excluded.bytes OR jobs.model!=excluded.model OR jobs.source_version!=excluded.source_version",params![workspace,root,path,modified,bytes,service,model(service),version]).map_err(|e|e.to_string())?;
+            &images[..]
+        }
+    };
+    let excluded: Vec<String> = excluded.iter().map(|folder| normalized(folder)).collect();
+    let wanted: Vec<&Media> = media
+        .iter()
+        .filter(|item| supported(&item.1) && allowed_normalized(&item.1, &excluded))
+        .collect();
+    let fingerprint = Fingerprint::default();
+    let paths: HashSet<_> = wanted
+        .iter()
+        .map(|(root, path, ..)| fingerprint.of((root.as_str(), path.as_str())))
+        .collect();
+    let mut current = HashSet::with_capacity(wanted.len() * 3);
+    let mut removed: Vec<i64> = Vec::new();
+    {
+        let mut statement = tx.prepare("SELECT rowid,root,path,modified,bytes,service,model,source_version FROM jobs WHERE +workspace=?1").map_err(|e| e.to_string())?;
+        let mut rows = statement.query([workspace]).map_err(|e| e.to_string())?;
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            let text = |index| -> Result<&str, String> {
+                row.get_ref(index)
+                    .and_then(|value| value.as_str().map_err(Into::into))
+                    .map_err(|e| e.to_string())
+            };
+            let number = |index| row.get::<_, i64>(index).map_err(|e| e.to_string());
+            let (root, path) = (text(1)?, text(2)?);
+            if paths.contains(&fingerprint.of((root, path))) {
+                current.insert(fingerprint.of((
+                    (root, path, number(3)?, number(4)?),
+                    (text(5)?, text(6)?, text(7)?),
+                )));
+            } else {
+                removed.push(number(0)?);
+            }
         }
     }
-    // Removing/excluding a folder removes queue ownership, never source media or shared indexes.
-    tx.execute("DELETE FROM jobs WHERE workspace=?1 AND NOT EXISTS(SELECT 1 FROM seen WHERE seen.root=jobs.root AND seen.path=jobs.path)",[workspace]).map_err(|e|e.to_string())?;
+    {
+        let mut queue = tx.prepare("INSERT INTO jobs(workspace,root,path,modified,bytes,service,model,status,source_version) VALUES(?1,?2,?3,?4,?5,?6,?7,'pending',?8) ON CONFLICT(workspace,root,path,service) DO UPDATE SET modified=excluded.modified,bytes=excluded.bytes,model=excluded.model,source_version=excluded.source_version,status='pending',error=NULL WHERE jobs.modified!=excluded.modified OR jobs.bytes!=excluded.bytes OR jobs.model!=excluded.model OR jobs.source_version!=excluded.source_version").map_err(|e|e.to_string())?;
+        for (root, path, modified, bytes, version) in wanted {
+            for (service, model) in services(path) {
+                let known = fingerprint.of((
+                    (root.as_str(), path.as_str(), *modified, *bytes as i64),
+                    (*service, model.as_str(), version.as_str()),
+                ));
+                if !current.contains(&known) {
+                    queue
+                        .execute(params![
+                            workspace, root, path, modified, bytes, service, model, version
+                        ])
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        // Removing/excluding a folder removes queue ownership, never source media or shared indexes.
+        let mut remove = tx
+            .prepare("DELETE FROM jobs WHERE rowid=?1")
+            .map_err(|e| e.to_string())?;
+        for row in removed {
+            remove.execute([row]).map_err(|e| e.to_string())?;
+        }
+    }
     tx.execute(
         "UPDATE jobs SET status='pending' WHERE workspace=?1 AND status IN ('running','blocked')",
         [workspace],
@@ -305,7 +396,7 @@ struct Job {
 }
 fn next(db: &Connection, workspace: &str) -> Result<Option<Job>, String> {
     use rusqlite::OptionalExtension;
-    db.query_row("SELECT root,path,modified,bytes,service,model,source_version FROM jobs WHERE workspace=?1 AND status='pending' ORDER BY CASE service WHEN 'semantic' THEN 0 WHEN 'ocr' THEN 1 ELSE 2 END,root,path LIMIT 1",[workspace],|r|Ok(Job{root:r.get(0)?,path:r.get(1)?,modified:r.get(2)?,bytes:r.get(3)?,service:r.get(4)?,model:r.get(5)?,source_version:r.get(6)?})).optional().map_err(|e|e.to_string())
+    db.query_row(&format!("SELECT root,path,modified,bytes,service,model,source_version FROM jobs WHERE workspace=?1 AND status='pending' ORDER BY {SERVICE_ORDER},root,path LIMIT 1"),[workspace],|r|Ok(Job{root:r.get(0)?,path:r.get(1)?,modified:r.get(2)?,bytes:r.get(3)?,service:r.get(4)?,model:r.get(5)?,source_version:r.get(6)?})).optional().map_err(|e|e.to_string())
 }
 enum Worker {
     Semantic(Box<crate::ai_embeddings::IndexWorker>),
@@ -400,6 +491,8 @@ fn run(state: AiIndexState) {
     let mut worker: Option<Worker> = None;
     let mut service = String::new();
     let mut seen = u64::MAX;
+    // Work on the current item. A video takes several steps.
+    let mut spent = Duration::ZERO;
     loop {
         let (config, generation) = {
             let mut control = state.0.lock().unwrap();
@@ -459,20 +552,32 @@ fn run(state: AiIndexState) {
                     Worker::new(&job.service, &config.device, config.engine.clone(), &fence)
                 })?;
                 service = job.service.clone();
+                spent = Duration::ZERO;
             }
             if fence.commit(||database.execute("UPDATE jobs SET status='running' WHERE workspace=?1 AND root=?2 AND path=?3 AND service=?4",params![config.workspace,job.root,job.path,job.service]).map_err(|e|e.to_string()))?.is_none() {
                 return Ok(true);
             }
+            let begun = Instant::now();
             let result = worker.as_mut().unwrap().process(&job, &fence);
+            spent += begun.elapsed();
+            let complete = matches!(result, Ok(true));
+            let ended = complete || result.is_err();
             // A source unit can finish after pause/exclusion; only its current generation may commit progress.
+            let mut control = state.0.lock().unwrap();
             finish(
                 &database,
-                &mut state.0.lock().unwrap(),
+                &mut control,
                 generation,
                 &config.workspace,
                 &job,
                 result,
             )?;
+            if complete && control.generation == generation {
+                control.record_pace(&job.service, spent);
+            }
+            if ended {
+                spent = Duration::ZERO;
+            }
             Ok(true)
         })();
         match step {
@@ -553,8 +658,25 @@ pub struct Failure {
     error: String,
     attempted: Option<i64>,
 }
+/// Queue totals for one kind of recognition.
+#[derive(Serialize, Default, Debug, PartialEq)]
+pub struct ServiceProgress {
+    service: String,
+    pending: usize,
+    indexed: usize,
+    failed: usize,
+    blocked: usize,
+    /// Unknown until an item finishes in this app run.
+    milliseconds_per_item: Option<f64>,
+}
 #[derive(Serialize)]
 pub struct Report {
+    progress: Vec<ServiceProgress>,
+    /// Time left for the services measured so far. Excludes model loading and
+    /// waiting for playback or other foreground work.
+    eta_seconds: Option<u64>,
+    /// False while a service with pending work has not been measured.
+    eta_complete: bool,
     media_active: bool,
     counts: Counts,
     folders: Vec<Folder>,
@@ -566,35 +688,78 @@ pub struct Report {
     generation: u64,
 }
 fn states(db: &Connection, workspace: &str) -> Result<States, String> {
-    let mut statement=db.prepare("SELECT root,path,modified,bytes,status,COUNT(*),source_version FROM jobs WHERE workspace=?1 GROUP BY root,path,modified,bytes,status,source_version").map_err(|e|e.to_string())?;
+    // Group in memory. Sorting every path in SQLite takes far longer.
+    let mut statement = db
+        .prepare(
+            "SELECT root,path,modified,bytes,status,source_version FROM jobs WHERE +workspace=?1",
+        )
+        .map_err(|e| e.to_string())?;
     let mut states = States::new();
     let rows = statement
         .query_map([workspace], |r| {
+            let status = r.get_ref(4)?.as_str()?;
             Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, usize>(5)?,
-                r.get::<_, String>(6)?,
+                (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(5)?),
+                status == "indexed",
+                status == "failed",
             ))
         })
         .map_err(|e| e.to_string())?;
     for row in rows {
-        let (root, path, modified, bytes, status, count, version) =
-            row.map_err(|e| e.to_string())?;
-        let state = states
-            .entry((root, path, modified, bytes, version))
-            .or_default();
-        if status == "indexed" {
-            state.0 += count;
-        }
-        if status == "failed" {
-            state.1 = true;
-        }
+        let (source, indexed, failed) = row.map_err(|e| e.to_string())?;
+        let state = states.entry(source).or_default();
+        state.0 += usize::from(indexed);
+        state.1 |= failed;
     }
     Ok(states)
+}
+fn service_progress(
+    db: &Connection,
+    workspace: &str,
+    pace: &HashMap<String, f64>,
+) -> Result<(Vec<ServiceProgress>, Option<u64>, bool), String> {
+    let mut statement = db.prepare("SELECT service,status,COUNT(*) FROM jobs WHERE workspace=?1 GROUP BY status,service ORDER BY service").map_err(|e|e.to_string())?;
+    let rows = statement
+        .query_map([workspace], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, usize>(2)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut services = std::collections::BTreeMap::<String, ServiceProgress>::new();
+    for row in rows {
+        let (service, status, count) = row.map_err(|e| e.to_string())?;
+        let entry = services.entry(service).or_default();
+        *match status.as_str() {
+            "indexed" => &mut entry.indexed,
+            "failed" => &mut entry.failed,
+            "blocked" => &mut entry.blocked,
+            _ => &mut entry.pending,
+        } += count;
+    }
+    let mut left = None;
+    let mut complete = true;
+    let services = services
+        .into_iter()
+        .map(|(service, mut entry)| {
+            entry.milliseconds_per_item = pace.get(&service).copied();
+            if entry.pending > 0 {
+                match entry.milliseconds_per_item {
+                    Some(each) => *left.get_or_insert(0.0) += each * entry.pending as f64,
+                    None => complete = false,
+                }
+            }
+            entry.service = service;
+            entry
+        })
+        .collect();
+    Ok((
+        services,
+        left.map(|milliseconds: f64| (milliseconds / 1000.0).ceil() as u64),
+        complete,
+    ))
 }
 // Classify each source once. Nested roots may refer to the same file. Keep
 // first-match semantics globally and independently for each folder.
@@ -741,11 +906,20 @@ impl KnownReport {
     fn current(&self, control: &Control, workspace: &str) -> bool {
         control.running
             && control.generation == self.generation
-            && control.revision == self.revision
+            && (control.revision == self.revision || control.report_is_recent())
             && control
                 .config
                 .as_ref()
                 .is_some_and(|c| c.enabled && c.workspace == workspace)
+    }
+}
+
+impl Control {
+    /// Counting a very large library takes seconds. While work continues, spend
+    /// at most about a tenth of the time on it. Small libraries never notice.
+    fn report_is_recent(&self) -> bool {
+        self.reported
+            .is_some_and(|(at, cost)| at.elapsed() < cost * 10)
     }
 }
 
@@ -781,6 +955,13 @@ fn only_the_same_active_worker_can_skip_a_full_report() {
     c.generation -= 1;
     c.revision += 1;
     assert!(!known.current(&c, "one"));
+    c.reported = Some((Instant::now(), Duration::from_secs(60)));
+    assert!(
+        known.current(&c, "one"),
+        "an expensive report is not repeated at once"
+    );
+    c.reported = Some((Instant::now(), Duration::ZERO));
+    assert!(!known.current(&c, "one"));
     c.revision -= 1;
     c.running = false;
     assert!(!known.current(&c, "one"));
@@ -805,26 +986,29 @@ pub async fn ai_index_report(
     let offset = failure_offset.unwrap_or(0).min(1_000_000);
     let copy = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move||{
-    let (cached,generation,revision)={
+    let begun=Instant::now();
+    let (cached,generation,revision,pace)={
         let c=copy.0.lock().map_err(|e|e.to_string())?;
         if passive && known.is_some_and(|last|last.current(&c, &workspace_id)) {
             return Ok(ReportUpdate::Unchanged{unchanged:true,media_active:crate::ai_work_gate::media_active()});
         }
-        (c.snapshot.as_ref().filter(|(w,_)|w==&workspace_id).map(|(_,f)|f.clone()),c.generation,c.revision)
+        (c.snapshot.as_ref().filter(|(w,_)|w==&workspace_id).map(|(_,f)|f.clone()),c.generation,c.revision,c.pace.clone())
     };
     let files=match cached {Some(files)=>files,None=>{let files=Arc::new(media(&workspace_id)?);let mut c=copy.0.lock().map_err(|e|e.to_string())?;if c.generation==generation{c.snapshot=Some((workspace_id.clone(),files.clone()));}files}};
     let excluded=exclusions(&workspace_id)?;let database=db()?;let states=states(&database,&workspace_id)?;let mut folders=vec![];
     let roots=crate::user_data::workspace_roots(&workspace_id)?;
     let (counts, mut per_root)=report_counts(&states,&files,&excluded);
+    let (progress,eta_seconds,eta_complete)=service_progress(&database,&workspace_id,&pace)?;
     for root in &roots {let note=database.query_row("SELECT error FROM jobs WHERE workspace=?1 AND root=?2 AND status='blocked' LIMIT 1",params![workspace_id,root],|r|r.get::<_,String>(0)).optional().map_err(|e|e.to_string())?;folders.push(Folder{note,excluded:!allowed(root,&excluded),inherited:!allowed(root,&excluded)&&!excluded.iter().any(|folder|normalized(folder)==normalized(root)),counts:per_root.remove(root.as_str()).unwrap_or_default(),path:root.clone()});}
     crate::search_providers::attach_current(&database,&crate::index::database_path()?)?;
     crate::search_providers::prepare_scope(&database,&excluded)?;
     let (failures, failure_total) = failure_page(&database, &workspace_id, &roots, &query, offset)?;
-    let control=copy.0.lock().map_err(|e|e.to_string())?;if control.generation!=generation{return Err("Index state changed; refresh status".into());}
+    let mut control=copy.0.lock().map_err(|e|e.to_string())?;if control.generation!=generation{return Err("Index state changed; refresh status".into());}
+    if passive{control.reported=Some((Instant::now(),begun.elapsed()));}
     let current=control.config.as_ref().is_some_and(|c|c.workspace==workspace_id);
     // Never stamp a snapshot with a revision published after its read began.
     // A racing completion must force the next poll to fetch fresh counts.
-    Ok(ReportUpdate::Full(Box::new(Report{counts,media_active:crate::ai_work_gate::media_active(),folders,failures,failure_total,running:current&&control.running,error:if current{control.error.clone()}else{None},revision,generation})))
+    Ok(ReportUpdate::Full(Box::new(Report{progress,eta_seconds,eta_complete,counts,media_active:crate::ai_work_gate::media_active(),folders,failures,failure_total,running:current&&control.running,error:if current{control.error.clone()}else{None},revision,generation})))
  }).await.map_err(|e|e.to_string())?
 }
 
@@ -1012,6 +1196,68 @@ mod tests {
                 "v1".into(),
             ),
         ]
+    }
+    #[test]
+    fn next_job_comes_from_the_index_in_service_then_path_order() {
+        let mut db = memory();
+        reconcile(&mut db, "a", &files(), &[]).unwrap();
+        let plan: Vec<String> = db
+            .prepare(&format!("EXPLAIN QUERY PLAN SELECT path FROM jobs WHERE workspace='a' AND status='pending' ORDER BY {SERVICE_ORDER},root,path LIMIT 1"))
+            .unwrap()
+            .query_map([], |r| r.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|step| step.contains("idx_ai_next")),
+            "{plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|step| step.contains("TEMP B-TREE")),
+            "{plan:?}"
+        );
+        let mut order = Vec::new();
+        while let Some(job) = next(&db, "a").unwrap() {
+            finish(&db, &mut Control::default(), 0, "a", &job, Ok(true)).unwrap();
+            order.push((job.service, job.path));
+        }
+        let expect = [
+            ("semantic", "one.jpg"),
+            ("semantic", "private/two.jpg"),
+            ("ocr", "one.jpg"),
+            ("ocr", "private/two.jpg"),
+            ("video", "clip.mp4"),
+            ("people", "one.jpg"),
+            ("people", "private/two.jpg"),
+        ]
+        .map(|(service, path)| (service.to_owned(), format!("C:/photos/{path}")));
+        assert_eq!(order, expect);
+    }
+    #[test]
+    fn progress_reports_each_service_and_a_time_only_for_measured_work() {
+        let mut db = memory();
+        reconcile(&mut db, "a", &files(), &[]).unwrap();
+        reconcile(&mut db, "other", &files(), &[]).unwrap();
+        let mut control = Control::default();
+        let (services, left, complete) = service_progress(&db, "a", &control.pace).unwrap();
+        assert_eq!(services.iter().map(|s| s.pending).sum::<usize>(), 7);
+        assert_eq!((left, complete), (None, false));
+        control.record_pace("semantic", Duration::from_millis(1000));
+        control.record_pace("semantic", Duration::from_millis(2000));
+        let job = next(&db, "a").unwrap().unwrap();
+        finish(&db, &mut control, 0, "a", &job, Ok(true)).unwrap();
+        let (services, left, complete) = service_progress(&db, "a", &control.pace).unwrap();
+        let semantic = services.iter().find(|s| s.service == "semantic").unwrap();
+        assert_eq!((semantic.indexed, semantic.pending), (1, 1));
+        assert!((semantic.milliseconds_per_item.unwrap() - 1100.0).abs() < 0.01);
+        assert_eq!((left, complete), (Some(2), false));
+        for service in ["ocr", "people", "video"] {
+            control.record_pace(service, Duration::from_millis(100));
+        }
+        let (_, left, complete) = service_progress(&db, "a", &control.pace).unwrap();
+        assert_eq!((left, complete), (Some(2), true));
+        db.execute("UPDATE jobs SET status='indexed'", []).unwrap();
+        assert_eq!(service_progress(&db, "a", &control.pace).unwrap().1, None);
     }
     #[test]
     fn migrating_legacy_queue_success_requires_reindexing() {

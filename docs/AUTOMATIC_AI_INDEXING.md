@@ -28,7 +28,7 @@ Each frame is a scheduling unit, allowing foreground search between frames. A pr
 
 Unified search creates one text vector and ranks image and video evidence together, retaining at most five matching times per video and a global bounded media candidate set. Workspace/root/freshness/exclusion filters apply before provider caps. Windows/Unicode exclusion policy is resolved in Rust, not SQLite's ASCII-only case conversion. Verified Live motion evidence is projected to its paired still, preserving timestamps. **Play near…** opens/seeks the shared player near a match.
 
-Sampling can miss brief appearances, and model similarity is not a confidence percentage. Native content scans are bounded to 50,000 compatible rows per provider, with truncation disclosed; large-library acceleration remains Phase G. HEIC AI decoding, video OCR/faces and model accuracy/GPU acceptance remain outside this patch.
+Sampling can miss brief appearances, and model similarity is not a confidence percentage. Photo meaning search compares every indexed photo. Text, People and video scans are bounded to 50,000 compatible rows per provider, with truncation disclosed. See [large-library indexing](LARGE_LIBRARY_INDEXING_11B.md). HEIC AI decoding, video OCR/faces and model accuracy/GPU acceptance remain outside this patch.
 
 ## Local verification
 

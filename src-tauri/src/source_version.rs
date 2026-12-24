@@ -94,7 +94,8 @@ pub(crate) fn verify(root: &str, path: &str, expected: &str) -> Result<(), Strin
 /// Missing ledger rows intentionally invalidate all legacy AI results.
 pub(crate) fn initialize(db: &Connection) -> Result<(), String> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS ai_source_versions(root TEXT,path TEXT,version TEXT NOT NULL,PRIMARY KEY(root,path));
-        CREATE TABLE IF NOT EXISTS ai_staged_versions(root TEXT,path TEXT,version TEXT NOT NULL,PRIMARY KEY(root,path));")
+        CREATE TABLE IF NOT EXISTS ai_staged_versions(root TEXT,path TEXT,version TEXT NOT NULL,PRIMARY KEY(root,path));
+        CREATE INDEX IF NOT EXISTS idx_ai_content ON ai_source_versions(substr(version,-64));")
         .map_err(|e| e.to_string())
 }
 
@@ -112,6 +113,13 @@ pub(crate) fn matches(
     .optional()
     .map(|saved| saved.as_deref() == Some(version))
     .map_err(|e| e.to_string())
+}
+
+/// The SHA-256 of the file's bytes, without its timestamps. Every version made
+/// by `read` ends with it. Anything else has no comparable content.
+pub(crate) fn content(version: &str) -> Option<&str> {
+    let digest = version.strip_prefix("source-v1:")?.rsplit(':').next()?;
+    (digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())).then_some(digest)
 }
 
 /// Call inside the same transaction as the result rows; failed verification rolls both back.

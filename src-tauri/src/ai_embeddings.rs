@@ -1,6 +1,6 @@
 //! Persistent local semantic image embeddings.
 //! Embeddings are stored in application data and never written to original photos.
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::{path::Path, time::UNIX_EPOCH};
 
@@ -21,6 +21,11 @@ pub(crate) fn database() -> Result<Connection, String> {
     connection
         .busy_timeout(std::time::Duration::from_secs(5))
         .map_err(|e| e.to_string())?;
+    initialize(&connection)?;
+    Ok(connection)
+}
+
+pub(crate) fn initialize(connection: &Connection) -> Result<(), String> {
     connection
         .execute_batch(
             "CREATE TABLE IF NOT EXISTS semantic_embeddings (
@@ -35,9 +40,8 @@ pub(crate) fn database() -> Result<Connection, String> {
             CREATE INDEX IF NOT EXISTS idx_semantic_model ON semantic_embeddings(model_sha256);",
         )
         .map_err(|e| e.to_string())?;
-    crate::video_semantic::initialize(&connection)?;
-    crate::source_version::initialize(&connection)?;
-    Ok(connection)
+    crate::video_semantic::initialize(connection)?;
+    crate::source_version::initialize(connection)
 }
 
 fn encode_f32(values: &[f32]) -> Vec<u8> {
@@ -81,6 +85,31 @@ fn embedding_is_current(
     )
     .map(|exists| exists != 0)
     .map_err(|e| e.to_string())
+}
+
+/// A vector already made from the same bytes, for photos that were moved, copied
+/// or only given a new timestamp. The vector and its version row are always
+/// written together, so a match means this model has seen exactly this photo.
+fn same_photo_vector(
+    db: &Connection,
+    model_key: &str,
+    version: &str,
+) -> Result<Option<Vec<f32>>, String> {
+    let Some(content) = crate::source_version::content(version) else {
+        return Ok(None);
+    };
+    db.query_row(
+        "SELECT a.vector FROM ai_source_versions v
+         JOIN semantic_embeddings a ON a.root=v.root AND a.path=v.path
+         WHERE substr(v.version,-64)=?1 AND v.version LIKE 'source-v1:%'
+           AND a.model_sha256=?2 AND a.dimensions=512 AND length(a.vector)=2048 LIMIT 1",
+        params![content, model_key],
+        |row| row.get::<_, Vec<u8>>(0),
+    )
+    .optional()
+    .map_err(|e| e.to_string())?
+    .map(|blob| decode_f32(&blob))
+    .transpose()
 }
 
 #[cfg(test)]
@@ -362,6 +391,36 @@ pub(crate) fn decode_f32(bytes: &[u8]) -> Result<Vec<f32>, String> {
         .collect())
 }
 
+/// Compare a stored vector without copying it. Eight running sums let the
+/// compiler use vector instructions.
+pub(crate) fn cosine_stored(query: &[f32], stored: &[u8]) -> Result<f32, String> {
+    let (values, rest) = stored.as_chunks::<4>();
+    if values.len() != query.len() || !rest.is_empty() || query.is_empty() {
+        return Err("Embedding dimensions do not match".into());
+    }
+    let (left, left_rest) = query.as_chunks::<8>();
+    let (right, right_rest) = values.as_chunks::<8>();
+    let mut sums = [[0.0_f32; 8]; 3];
+    let mut add = |lane: usize, a: f32, b: f32| {
+        sums[0][lane] += a * b;
+        sums[1][lane] += a * a;
+        sums[2][lane] += b * b;
+    };
+    for (left, right) in left.iter().zip(right) {
+        for lane in 0..8 {
+            add(lane, left[lane], f32::from_le_bytes(right[lane]));
+        }
+    }
+    for (lane, (a, b)) in left_rest.iter().zip(right_rest).enumerate() {
+        add(lane, *a, f32::from_le_bytes(*b));
+    }
+    let [dot, left, right] = sums.map(|lanes| lanes.iter().sum::<f32>());
+    if left == 0.0 || right == 0.0 {
+        return Err("Cannot compare zero-length embedding vectors".into());
+    }
+    Ok(dot / (left.sqrt() * right.sqrt()))
+}
+
 pub(crate) fn cosine_similarity(left: &[f32], right: &[f32]) -> Result<f32, String> {
     if left.len() != right.len() || left.is_empty() {
         return Err("Embedding dimensions do not match".into());
@@ -539,7 +598,13 @@ pub(crate) struct IndexWorker {
     db: Connection,
     key: String,
     session: crate::ai_gemma::GemmaSession,
+    /// Photos that needed the model, for checks that nothing is repeated.
+    #[cfg(test)]
+    encoded: usize,
 }
+#[cfg(test)]
+#[path = "ai_index_pass_tests.rs"]
+mod pass_tests;
 impl IndexWorker {
     pub(crate) fn new(
         device: &str,
@@ -552,6 +617,8 @@ impl IndexWorker {
             db: database()?,
             key: session.model_key(),
             session,
+            #[cfg(test)]
+            encoded: 0,
         })
     }
     pub(crate) fn process(
@@ -573,12 +640,22 @@ impl IndexWorker {
         if embedding_is_current(&self.db, root, path, modified, &self.key, &version)? {
             return Ok(true);
         }
-        let result = crate::ai_inference::run_semantic_image_with_session_checked(
-            &mut self.session,
-            root,
-            path,
-            || fence.inference_checkpoint(),
-        )?;
+        let values = match same_photo_vector(&self.db, &self.key, &version)? {
+            Some(values) => values,
+            None => {
+                #[cfg(test)]
+                {
+                    self.encoded += 1;
+                }
+                crate::ai_inference::run_semantic_image_with_session_checked(
+                    &mut self.session,
+                    root,
+                    path,
+                    || fence.inference_checkpoint(),
+                )?
+                .values
+            }
+        };
         if fence.cancelled() {
             return Ok(false);
         }
@@ -588,7 +665,7 @@ impl IndexWorker {
             path,
             modified_unix: modified,
             model_key: &self.key,
-            values: &result.values,
+            values: &values,
             version: &version,
         }
         .stage(&self.db)?
@@ -664,6 +741,52 @@ mod tests {
         assert_eq!(decode_f32(&blob).unwrap(), vec![2.; 512]);
         assert!(embedding_is_current(&db, root, path, 10, "model", &after).unwrap());
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn moved_copied_and_touched_photos_reuse_the_vector_for_the_same_model_and_bytes() {
+        let db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        let hash = |digit: &str| digit.repeat(64);
+        let version = |time: u32, digit: &str| format!("source-v1:9:{time}:0:{}", hash(digit));
+        db.execute(
+            "INSERT INTO semantic_embeddings VALUES('r','old.jpg',1,'model',512,?1)",
+            [encode_f32(&[0.5; 512])],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO ai_source_versions VALUES('r','old.jpg',?1)",
+            [version(1, "a")],
+        )
+        .unwrap();
+        let find = |model: &str, version: &str| same_photo_vector(&db, model, version).unwrap();
+        assert_eq!(find("model", &version(1, "a")), Some(vec![0.5; 512]));
+        assert_eq!(find("model", &version(2, "a")), Some(vec![0.5; 512]));
+        assert_eq!(find("model", &version(1, "b")), None, "edited bytes");
+        assert_eq!(find("newer-model", &version(1, "a")), None);
+        assert_eq!(find("model", &format!("legacy:{}", hash("a"))), None);
+        assert_eq!(find("model", ""), None);
+        let plan: String = db
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT 1 FROM ai_source_versions v WHERE substr(v.version,-64)='x'",
+                [],
+                |r| r.get(3),
+            )
+            .unwrap();
+        assert!(plan.contains("idx_ai_content"), "{plan}");
+    }
+
+    #[test]
+    fn stored_comparison_matches_the_reference_calculation() {
+        for length in [1, 7, 8, 9, 512] {
+            let a: Vec<f32> = (0..length).map(|i| (i as f32 * 0.37).sin() + 0.1).collect();
+            let b: Vec<f32> = (0..length).map(|i| (i as f32 * 0.61).cos()).collect();
+            let expected = cosine_similarity(&a, &b).unwrap();
+            assert!((cosine_stored(&a, &encode_f32(&b)).unwrap() - expected).abs() < 1e-5);
+        }
+        assert!(cosine_stored(&[1.0], &[0; 4]).is_err());
+        assert!(cosine_stored(&[1.0], &[0; 5]).is_err());
+        assert!(cosine_stored(&[1.0, 2.0], &[0; 4]).is_err());
     }
 
     #[test]

@@ -1,5 +1,7 @@
 ## Unreleased — Shared AI
 
+- Search every indexed photo in large libraries instead of the first 50,000. Keep the indexing queue fast as it grows, reuse recognition for moved, copied or touched photos, and report progress, speed and time left for each AI service. See [measurements](docs/LARGE_LIBRARY_INDEXING_11B.md).
+
 - Allow optional hosts to manage helper threads for four-thread CPU vision sessions in private library 0.1.23. Keep Open Photo's default CPU policy.
 
 - Reuse verified graph definitions and constant prefixes during streamed CPU model setup in private library 0.1.22. Avoid four duplicate file opens with both encoders enabled. Report captured byte counts in diagnostics.
