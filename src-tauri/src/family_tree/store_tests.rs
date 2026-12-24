@@ -10,10 +10,10 @@ use std::{
 };
 
 /// Disposable settings and store folders. Nothing touches real app data.
-struct Fixture(PathBuf);
+pub(super) struct Fixture(pub(super) PathBuf);
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let directory = std::env::temp_dir().join(format!(
             "open-photo-family-store-{}",
             crate::video_project::id()
@@ -23,12 +23,12 @@ impl Fixture {
         seed_settings(&fixture.settings());
         fixture
     }
-    fn settings(&self) -> Connection {
+    pub(super) fn settings(&self) -> Connection {
         let settings = Connection::open(self.0.join("settings.sqlite")).unwrap();
         settings.busy_timeout(Duration::from_secs(5)).unwrap();
         settings
     }
-    fn root(&self) -> PathBuf {
+    pub(super) fn root(&self) -> PathBuf {
         self.0.join("family-tree-v1")
     }
     fn spawn(&self, step: &str) -> Child {
@@ -70,7 +70,7 @@ fn files(directory: &Path) -> usize {
     fs::read_dir(directory).unwrap().count()
 }
 
-fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+pub(super) fn sidecar(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
     name.into()
@@ -187,7 +187,7 @@ fn unreadable_newer_and_foreign_files_are_kept() {
             store.create().unwrap_err(),
             store.add_dataset("Refused").unwrap_err(),
         ] {
-            assert!(error.contains(message), "{error}");
+            assert!(error.message.contains(message), "{error:?}");
         }
         assert_eq!(fs::read(&path).unwrap(), before);
     };
@@ -204,7 +204,7 @@ fn unreadable_newer_and_foreign_files_are_kept() {
     refuse("could not be read");
     fs::remove_file(&path).unwrap();
     fs::create_dir(&path).unwrap();
-    assert!(store.create().unwrap_err().contains("regular file"));
+    assert!(store.create().unwrap_err().message.contains("regular file"));
 }
 
 #[test]
@@ -262,7 +262,11 @@ fn restore_fills_an_empty_workspace_and_never_replaces_a_tree() {
     let backup = fixture.0.join("backup.sqlite");
     store.backup(&backup).unwrap();
     store.add_person(&dataset, "Casey").unwrap();
-    assert!(store.restore(&backup).unwrap_err().contains("already has"));
+    assert!(store
+        .restore(&backup)
+        .unwrap_err()
+        .message
+        .contains("already has"));
     assert_eq!(names(&store, "persons"), ["Avery", "Casey"]);
 
     fs::remove_file(store.path()).unwrap();

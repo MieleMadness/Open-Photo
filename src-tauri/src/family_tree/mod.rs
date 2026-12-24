@@ -4,10 +4,22 @@ use crate::user_data::{setting_from, workspace_roots_from};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::time::Duration;
 
+pub(crate) mod commands;
+mod error;
+mod snapshot;
+mod store;
+
+use error::{Code, Error};
+
 const APPLICATION_ID: i64 = 0x4f504654; // OPFT
 const SCHEMA_VERSION: i64 = 2;
 const ARCHIVE_PERSONS: &str =
     "ALTER TABLE persons ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1));";
+
+const UNAVAILABLE: Error = Error::new(
+    Code::WorkspaceUnavailable,
+    "Choose a saved workspace before opening Family Tree.",
+);
 
 struct WorkspaceScope<'a> {
     settings: &'a Connection,
@@ -17,17 +29,17 @@ struct WorkspaceScope<'a> {
 }
 
 impl<'a> WorkspaceScope<'a> {
-    fn active(settings: &Connection) -> Result<String, String> {
+    fn active(settings: &Connection) -> Result<String, Error> {
         let id = setting_from(settings, "openphoto.activeWorkspace")?
             .filter(|id| !id.is_empty())
-            .ok_or("Choose a saved workspace before opening Family Tree")?;
-        workspace_roots_from(settings, &id)?;
+            .ok_or(UNAVAILABLE)?;
+        workspace_roots_from(settings, &id).map_err(|_| UNAVAILABLE)?;
         Ok(id)
     }
 
     /// `expected` is the workspace the request was issued for. The caller's view
     /// may be older than the saved settings.
-    fn admit(settings: &'a Connection, expected: &str) -> Result<Self, String> {
+    fn admit(settings: &'a Connection, expected: &str) -> Result<Self, Error> {
         let policy = crate::ai_index::manual_policy_guard()?;
         let version = settings_version(settings)?;
         let scope = Self {
@@ -37,45 +49,45 @@ impl<'a> WorkspaceScope<'a> {
             settings_version: version,
         };
         if settings_version(settings)? != version {
-            return Err("The saved workspace changed. Reopen Family Tree.".into());
+            return Err(Error::CHANGED);
         }
         if scope.id != expected {
-            return Err("This request belongs to another workspace. Reopen Family Tree.".into());
+            return Err(Error::new(
+                Code::WorkspaceChanged,
+                "This request belongs to another workspace. Reopen Family Tree.",
+            ));
         }
         Ok(scope)
     }
 
-    fn publish<T>(&self, tx: Transaction<'_>, value: T) -> Result<T, String> {
+    fn publish<T>(&self, tx: Transaction<'_>, value: T) -> Result<T, Error> {
         self.publish_checked(|| {
-            tx.commit().map_err(|error| error.to_string())?;
+            tx.commit()?;
             Ok(value)
         })
     }
 
-    fn publish_checked<T>(&self, publish: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    fn publish_checked<T>(&self, publish: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
         let policy = crate::ai_index::manual_policy_guard()?;
         if *policy != self.generation {
-            return Err("The active workspace changed. Reopen Family Tree.".into());
+            return Err(Error::CHANGED);
         }
         // Hold the SQLite settings writer slot during the final check and commit.
         let settings_guard =
-            Transaction::new_unchecked(self.settings, TransactionBehavior::Immediate)
-                .map_err(|error| error.to_string())?;
+            Transaction::new_unchecked(self.settings, TransactionBehavior::Immediate)?;
         if settings_version(&settings_guard)? != self.settings_version
             || Self::active(&settings_guard)? != self.id
         {
-            return Err("The active workspace changed. Reopen Family Tree.".into());
+            return Err(Error::CHANGED);
         }
         publish()
     }
 }
 
-fn settings_version(settings: &Connection) -> Result<i64, String> {
+fn settings_version(settings: &Connection) -> rusqlite::Result<i64> {
     // Keep this observation on one connection so external commits remain
     // detectable even if the previous workspace was selected again.
-    settings
-        .pragma_query_value(None, "data_version", |row| row.get(0))
-        .map_err(|error| error.to_string())
+    settings.pragma_query_value(None, "data_version", |row| row.get(0))
 }
 
 fn configure(db: &Connection) -> rusqlite::Result<()> {
@@ -83,12 +95,10 @@ fn configure(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;")
 }
 
-fn migrate(db: &mut Connection, scope: &WorkspaceScope) -> Result<(), String> {
-    configure(db).map_err(|error| error.to_string())?;
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|error| error.to_string())?;
-    migrate_schema(&tx, scope).map_err(|error| error.to_string())?;
+fn migrate(db: &mut Connection, scope: &WorkspaceScope) -> Result<(), Error> {
+    configure(db)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    migrate_schema(&tx, scope)?;
     scope.publish(tx, ())
 }
 
@@ -172,46 +182,40 @@ fn check_owner(db: &Connection, scope: &WorkspaceScope) -> rusqlite::Result<()> 
     Ok(())
 }
 
-fn check_store(db: &Connection, scope: &WorkspaceScope) -> Result<(), String> {
-    let (application, version, foreign_keys) = db
-        .query_row(
-            "SELECT (SELECT application_id FROM pragma_application_id),
+fn check_store(db: &Connection, scope: &WorkspaceScope) -> Result<(), Error> {
+    let (application, version, foreign_keys) = db.query_row(
+        "SELECT (SELECT application_id FROM pragma_application_id),
                 (SELECT user_version FROM pragma_user_version),
                 (SELECT foreign_keys FROM pragma_foreign_keys)",
-            [],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, i64>(2)?,
-                ))
-            },
-        )
-        .map_err(|error| error.to_string())?;
+        [],
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        },
+    )?;
     if (application, version, foreign_keys) != (APPLICATION_ID, SCHEMA_VERSION, 1) {
-        return Err("Open a current Family Tree store with foreign keys enabled.".into());
+        return Err(Error::UNREADABLE);
     }
-    check_schema(db, version)
-        .and_then(|()| check_owner(db, scope))
-        .map_err(|error| error.to_string())
+    check_schema(db, version)?;
+    check_owner(db, scope)?;
+    Ok(())
 }
 
 fn create_dataset(
     db: &mut Connection,
     scope: &WorkspaceScope,
     name: &str,
-) -> Result<String, String> {
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|error| error.to_string())?;
+) -> Result<String, Error> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     check_store(&tx, scope)?;
-    let id = tx
-        .query_row(
-            "INSERT INTO main.datasets(name) VALUES(?1) RETURNING id",
-            [name.trim()],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
+    let id = tx.query_row(
+        "INSERT INTO main.datasets(name) VALUES(?1) RETURNING id",
+        [name.trim()],
+        |row| row.get(0),
+    )?;
     scope.publish(tx, id)
 }
 
@@ -220,24 +224,19 @@ fn create_person(
     scope: &WorkspaceScope,
     dataset_id: &str,
     name: &str,
-) -> Result<String, String> {
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|error| error.to_string())?;
+) -> Result<String, Error> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     check_store(&tx, scope)?;
-    let id = tx
-        .query_row(
-            "INSERT INTO main.persons(dataset_id,display_name) VALUES(?1,?2) RETURNING id",
-            rusqlite::params![dataset_id, name.trim()],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
+    let id = tx.query_row(
+        "INSERT INTO main.persons(dataset_id,display_name) VALUES(?1,?2) RETURNING id",
+        rusqlite::params![dataset_id, name.trim()],
+        |row| row.get(0),
+    )?;
     scope.publish(tx, id)
 }
 
-mod snapshot;
-mod store;
-
+#[cfg(test)]
+mod command_tests;
 #[cfg(test)]
 mod store_tests;
 #[cfg(test)]

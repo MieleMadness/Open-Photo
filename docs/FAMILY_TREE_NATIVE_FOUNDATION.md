@@ -60,3 +60,25 @@ Before activation:
 - Add `family-tree-v1` to the uninstaller's explicit data removal. The current hook lists known databases by name.
 - Decide what happens to a tree when its workspace is deleted. The file is currently kept.
 - Test two installed app windows and an interrupted write in the packaged app.
+
+## December 23, 2026 — command delivery and late replies
+
+The same branch adds the step between a view and `store.rs`: six native commands in `commands.rs` and a typed client in `src/familyTree/client.ts`. **The commands are not registered.** Nothing in the app calls the client, and the native module is still compiled for tests only.
+
+- **Commands.** They check for a tree, start one, add a dataset or a person, save a snapshot and restore one. The view supplies the workspace ID. The work runs on a blocking worker, which opens the saved settings when it starts so that a queued request is checked against the workspace selected at that time. Every answer and every failure repeats the requested workspace ID.
+- **Errors.** Each failure has a stable code and a fixed sentence. Separate codes cover a changed workspace, no tree yet, a newer database, an unreadable database, leftover recovery files and a busy database. Error text from SQLite, Windows and shared helpers is discarded because it can contain a full local path. Snapshot replies do not repeat the chosen path.
+- **Late replies.** A view opens one client session for the workspace it is showing. Closing the session or selecting another workspace ends it permanently, so switching away and back cannot revive an older reply. The client drops late answers and late errors alike. An older status cannot replace a newer answer, while each write still reports to its own caller.
+- **Saved selection.** The client waits for the workspace selection to be saved before it sends a request, and does not send one that went stale during that wait.
+
+Any settings change saved during a request, not only a workspace switch, still refuses that request with the changed-workspace code. Nothing is written and the person can try again. A dropped reply does not undo a write that finished before the switch.
+
+Before activation:
+
+- Register the commands in `lib.rs` and compile the module outside tests.
+- Add `family-tree-v1` to the uninstaller's explicit data removal.
+- Decide what happens to a tree when its workspace is deleted. The file is currently kept.
+- Test two installed app windows and an interrupted write in the packaged app.
+
+No command lists datasets or people yet. Reading records for display belongs with profiles in F2.
+
+On December 24 all 34 focused native tests passed on Windows, seven of them new. Warnings-denied all-target Clippy, the format check on these files and TypeScript also passed. The 14 new client tests passed. Removing any one of seven client checks, including the away-and-back, ordering and workspace label checks, makes at least one test fail. The full native suite was not rerun.
