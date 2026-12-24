@@ -1194,3 +1194,130 @@ fn index_changes_during_review_require_a_new_review() {
         assert!(check().unwrap_err().contains("changed, review again"));
     }
 }
+
+/// Hide most rows of one page of the queue, as a lost write can. The rest of the
+/// file stays readable, so only a page check can notice it.
+#[cfg(windows)]
+#[test]
+fn a_damaged_store_of_a_large_library_blocks_the_review() {
+    let f = Fixture::new();
+    let directory = data_directory(&f);
+    let file = directory.join("ai-work.sqlite");
+    let db = Connection::open(&file).unwrap();
+    // Above the old 32 MiB limit of the page check, and at most 64 MiB.
+    db.query_row("PRAGMA max_page_count=16384", [], |r| r.get::<_, i64>(0))
+        .unwrap();
+    db.execute_batch("CREATE TABLE jobs(workspace TEXT,root TEXT,path TEXT,modified INTEGER,bytes INTEGER,service TEXT,model TEXT,status TEXT,error TEXT,attempted INTEGER,source_version TEXT,PRIMARY KEY(workspace,root,path,service))").unwrap();
+    let insert = |count: i64, path: &str| {
+        db.execute("WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<?1-1) INSERT INTO jobs SELECT 'one',?2,replace(?3,'NUMBER',printf('%06d',i)),10,1000,'semantic',?4,'indexed',NULL,20,'source-v1' FROM n", params![count, f.selection.root, path, "m".repeat(200)]).unwrap();
+    };
+    insert(60_000, &f.root.join("before-NUMBER.jpg").to_string_lossy());
+    insert(1, &f.selection.path);
+    drop(db);
+    let size = fs::metadata(&file).unwrap().len();
+    assert!(size > 32 << 20, "{size}");
+    let run = || {
+        review_stores(
+            &directory,
+            "one",
+            std::slice::from_ref(&f.selection),
+            &|| Ok(()),
+        )
+        .unwrap()
+    };
+    let queued = |report: &Review| {
+        serde_json::to_string(&report.impact)
+            .unwrap()
+            .contains("\"ai_job\"")
+    };
+    let started = std::time::Instant::now();
+    let report = run();
+    println!(
+        "REVIEW with a {} MiB queue: {:?}",
+        size >> 20,
+        started.elapsed()
+    );
+    assert!(queued(&report) && !report.blocked);
+
+    let mut bytes = fs::read(&file).unwrap();
+    let selected = f.selection.path.as_bytes();
+    let mut hidden = 0;
+    // Index leaf pages start with 10 and hold their cell count at offset 3.
+    for page in bytes.as_chunks_mut::<4096>().0 {
+        if page[0] == 10 && page.windows(selected.len()).any(|part| part == selected) {
+            hidden += u16::from_be_bytes([page[3], page[4]]);
+            page[3..5].copy_from_slice(&1_u16.to_be_bytes());
+        }
+    }
+    assert!(hidden > 1);
+    fs::write(&file, &bytes).unwrap();
+    let report = run();
+    assert!(!queued(&report), "the damage hides the selected file");
+    assert_eq!(codes(&report), ["ai_work_store_unreadable"]);
+}
+
+/// A long scan of the other stores must not make a rating or setting fail to save.
+#[cfg(windows)]
+#[test]
+fn settings_can_be_saved_while_the_other_stores_are_scanned() {
+    let f = Fixture::new();
+    let directory = data_directory(&f);
+    let work = Connection::open_in_memory().unwrap();
+    work.execute_batch("CREATE TABLE exclusions(workspace TEXT,folder TEXT);
+        WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<49) INSERT INTO exclusions SELECT 'one','C:/Generated/'||i FROM n").unwrap();
+    let file = directory.join("user-data.sqlite");
+    let settings = readonly(&file).unwrap();
+    let writer = Connection::open(&file).unwrap();
+    writer.busy_timeout(std::time::Duration::ZERO).unwrap();
+    let saved = std::cell::Cell::new(0);
+    crate::recycle_impact::scan_with_ai_work(
+        &settings,
+        None,
+        Some(&work),
+        std::slice::from_ref(&f.selection),
+        &[None],
+        &|| {
+            let save = "INSERT OR REPLACE INTO user_data VALUES('openphoto.later','1')";
+            saved.set(saved.get() + usize::from(writer.execute(save, []).is_ok()));
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(saved.get() >= 50, "{}", saved.get());
+}
+/// Lost library or settings rows would hide companions, metadata history and ratings.
+#[cfg(windows)]
+#[test]
+fn damaged_pages_in_a_required_store_stop_the_review() {
+    for name in ["media-index.sqlite", "user-data.sqlite"] {
+        let f = Fixture::new();
+        let directory = data_directory(&f);
+        let file = directory.join(name);
+        // A separate table: the review itself never reads the damaged page.
+        let db = Connection::open(&file).unwrap();
+        db.execute_batch("CREATE TABLE unrelated(value TEXT); INSERT INTO unrelated VALUES('x')")
+            .unwrap();
+        let page: usize = db
+            .query_row(
+                "SELECT rootpage FROM sqlite_schema WHERE name='unrelated'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        drop(db);
+        let run = || {
+            review_stores(
+                &directory,
+                "one",
+                std::slice::from_ref(&f.selection),
+                &|| Ok(()),
+            )
+        };
+        assert!(!run().unwrap().blocked);
+        let mut bytes = fs::read(&file).unwrap();
+        bytes[(page - 1) * 4096..page * 4096].fill(0xff);
+        fs::write(&file, &bytes).unwrap();
+        let error = run().unwrap_err();
+        assert!(error.contains("locked, damaged or unreadable"), "{error}");
+    }
+}

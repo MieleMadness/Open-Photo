@@ -15,8 +15,9 @@ export function useAiIndex({workspace,enabled,device,snapshot,desktop,onProgress
  const readReport=useCallback(async(passive:boolean)=>{
   if(!desktop||!workspace)return;
   const last=applied.current;
-  // Bound reuse even if a worker spends a long time loading a model.
-  const reuse=passive&&last.workspace===workspace&&last.running&&performance.now()-last.checkedAt<12000;
+  // Bound reuse even if a worker spends a long time loading a model. Without a
+  // worker nothing changes by itself, and counting a large library is slow.
+  const reuse=passive&&last.workspace===workspace&&performance.now()-last.checkedAt<(last.running?12000:120000);
   const args=reuse?{workspaceId:workspace,known:{generation:last.generation,revision:last.revision}}:{workspaceId:workspace};
   const value=await invoke<IndexReport|{unchanged:true;media_active:boolean;state?:RunState;activity?:Activity}>("ai_index_report",args);
   if(latest.current!==workspace||!value||typeof value!=="object")return;

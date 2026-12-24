@@ -10,7 +10,7 @@ Settings → AI indexing shows indexed, pending, failed, excluded and unsupporte
 
 Each registered folder has **Don't index / Index folder**. An excluded ancestor also excludes its descendants; enable that ancestor before enabling a nested folder. Exclusion stops queued work and hides existing AI evidence in this workspace; it does not remove the folder, affect ordinary metadata search, delete media or erase another workspace's indexes. Existing shared cached indexes remain available if the folder is re-enabled. Offline folders are held pending with an explanation rather than generating a failure for every file.
 
-**View failures** shows file, service, error and attempt time. Search and page through the full failure list, retry one file, or use **Retry failed / resume**. Corrupt files are not retried endlessly. Missing/incompatible models pause the service with one actionable error. Reconnect an unavailable folder before resuming. Switching AI off pauses scheduling immediately, even if saving preferences fails; the current photo/frame may finish. Completed data and person names are kept.
+**View failures** shows the file, service, error and attempt time. Search and page through the list, retry one file or choose **Retry failed files**. If indexing is paused, choose **Resume** first. Missing or incompatible models pause the service with an explanation. Reconnect an unavailable folder before choosing **Try again**. Switching AI off stops scheduling immediately, even if saving preferences fails. The current photo or frame may finish. Completed data and person names are kept.
 
 ## Architecture and safety
 

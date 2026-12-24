@@ -2,9 +2,38 @@
 
 December 23, 2026, updated December 24 · [Issue #159](https://github.com/MieleMadness/Open-Photo/issues/159) · Branch `claude/159-160-combined`
 
-On an RTX 3060, DirectML recognizes a photo for search in 0.46 to 1.05 seconds after the first photo. The app's current CPU setting takes about 13 seconds. The vectors match the CPU result within 4.6 × 10⁻⁷, against a limit of 10⁻⁵.
+On an RTX 3060, DirectML recognizes a photo for search in 0.46 seconds after the first photo, for the common formats. Rare formats take about 0.9 seconds. The app's current CPU setting takes about 13 seconds. The vectors match the CPU result within 4.7 × 10⁻⁷, against a limit of 10⁻⁵.
 
 GPU recognition is behind a build feature that is off by default. Ordinary builds still use the CPU.
+
+## One input shape (December 24)
+
+**What was wrong.** Until this change, almost every photo cost about 0.4 s more than needed. ONNX Runtime keeps the prepared DirectML kernels only for the first input shape of a session. Every other shape is prepared again on every run, even when the photo before had the same shape ([source](https://github.com/microsoft/onnxruntime/blob/main/onnxruntime/core/providers/dml/DmlExecutionProvider/src/MLOperatorAuthorImpl.cpp), `AbiOpKernel::Compute`). The older tables below compare "same shape" with "different shape". Their "same shape" photos were fast because they matched the first photo, not the one before.
+
+**What changed.** On the GPU, both models now get one input size, filled up with masked patches and masked text. It fits photos of up to 266 image tokens: 4:3, 3:2, 16:9, 5:4, 1:1, 2:1 and the phone formats 19.5:9 and 20:9. Larger inputs, such as 16:10 with 273, keep their own size and cost what they did before. When a session starts with such a photo, a small blank picture runs first, so later photos stay fast. The CPU path and the model files are unchanged.
+
+Medians for 20 photos that the session had not seen, each the first of its shape, as generated 12-megapixel JPEG files in an optimized app build:
+
+| PC | Wall time before | Wall time now | CPU time before | CPU time now |
+| --- | ---: | ---: | ---: | ---: |
+| Quiet | 913 ms | 536 ms | 511 ms | 132 ms |
+| All processors busy with another program | 4,330 ms | 953 ms | 731 ms | 180 ms |
+| GPU 99 to 100% busy with two other programs | 1,910 ms | 1,465 ms | 550 ms | 136 ms |
+
+Where the time goes now, on a quiet PC:
+
+| Step | Wall time | CPU time before | CPU time now |
+| --- | ---: | ---: | ---: |
+| Decode the JPEG | 72 ms | 73 ms | 73 ms |
+| Resize and cut into patches | 21 ms | 22 ms | 21 ms |
+| Image model | 389 ms | 168 ms | 23 ms |
+| Text model | 54 ms | 244 ms | 14 ms |
+
+- Four of the 20 photos have a rare format. They still take up to 952 ms on a quiet PC and up to 4.8 s beside a program that uses every processor.
+- The remaining wall time in the two models is almost all waiting for the GPU. The waiting thread sleeps. Nearly all CPU time is on the calling thread, so there are no surplus threads and no busy waiting. Decoding is now the largest CPU cost.
+- A 4:3 photo takes 455 to 464 ms, against 455 to 474 ms before. Peak GPU memory is 915 to 923 MiB, as before.
+- Two runs of the eight benchmark photos differ from the unchanged CPU reference by at most 4.7 × 10⁻⁷. The first photo took 1.34 and 1.46 s. A first photo in a rare format took 2.28 s.
+- A search text on the GPU now takes 52 to 53 ms instead of 291 to 375 ms. The app still runs search text on the CPU.
 
 ## Results
 
@@ -39,7 +68,7 @@ One run each. Four photos at a time save about 5% and need nearly three times th
 
 Pause interrupts a model that is already running. This applies to CPU builds too, where one photo can take 13 seconds. The same session gives correct results afterwards.
 
-Measured December 24 with private library 0.1.25. The app recognizes one photo at a time.
+The first table was measured December 24 with private library 0.1.25. The app recognizes one photo at a time. Its Stop delays reached only the first 400 ms of a run. [More samples](#stop-with-more-samples) cover the whole run.
 
 | Longest wait after Stop | GPU to itself | GPU shared with two other programs |
 | --- | ---: | ---: |
@@ -58,6 +87,26 @@ The GPU was 93% busy on average in the shared runs. The 860 ms came from a light
 
 **Cost.** Two runs of eight photos took 0.46 to 0.47 s for a repeated shape and 0.87 to 1.05 s for a different one, against 0.44 to 0.45 s and 0.81 to 0.93 s before. The largest difference from the CPU vectors is still 4.6 × 10⁻⁷. GPU memory was not measured again in the benchmark; the app session used 915 MiB as before.
 
+#### Stop with more samples
+
+Stop at evenly spread random moments of the whole run, including the text model. "Other programs" recognize photos on the same GPU without a pause.
+
+| Case | Samples | Median | 99% | Longest | 500 ms or more |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| One photo, quiet PC | 396 | 11 ms | 34 to 38 ms | 39 ms | 0 |
+| One photo, GPU 100% busy, GPU memory nearly full | 199 | 38 to 41 ms | 76 to 83 ms | 127 ms | 0 |
+| Four photos, quiet PC, before the shape change | 98 | 39 to 43 ms | 149 to 151 ms | 154 ms | 0 |
+| Four photos, GPU 100% busy, memory about half used, before the shape change | 70 | 132 to 143 ms | 297 to 357 ms | 357 ms | 0 |
+| Four photos, GPU 100% busy, memory nearly full, before the shape change | 65 | 364 to 486 ms | 667 to 778 ms | **778 ms** | **23** |
+
+**The 500.5 ms miss is real and can be repeated.** It is not fixed. In that last case about a third of the samples miss the limit. It affects only batches of four, which the app never uses.
+
+**Where the time goes.** A kernel trace of the last case shows that every wait of 450 ms or more in the image model was at a stop point, waiting for the GPU to finish one layer. None was in preparation, upload or session work. Such a layer took 560 to 900 ms. The longest waits in the text model were 485 ms for four photos and 129 ms for one.
+
+**Why a layer takes so long.** Other programs use the GPU at the same time, and GPU memory is nearly full at 11.7 of 12 GB. A batch of four needs 2.6 GB and then took about 12 s. With the GPU just as busy but 6.6 GB in use, the same batch took 5.2 s and Stop never passed 357 ms. One photo needs 0.9 GB and stayed at 127 ms or less in both cases. This points to a shortage of GPU memory, with Windows moving data in and out. It is not proven: the other programs also used larger batches in the slow case. The check that separates the two did not run.
+
+More stop points would not help, because the wait is already a single layer. Keep one photo at a time.
+
 ### Under competing GPU load
 
 Measured December 23 with 0.1.24. A second program recognized photos on the same GPU in batches of four. One run each, with the engine only.
@@ -73,10 +122,10 @@ Accuracy did not change. The second program was not busy for the whole run, so a
 
 | Target | Result |
 | --- | --- |
-| Less than 1 s per photo on the GPU | Mostly met after the first photo of a session, which takes 1.4 to 2.8 s. One of 14 later photos took 1.05 s and another 1.02 s. Missed when another program uses the GPU heavily, at up to 1.4 s |
+| Less than 1 s per photo on the GPU | Met on a quiet PC after the first photo of a session: 0.46 s for common formats and 0.9 s for rare ones, without decoding. Missed when another program uses the GPU heavily, at 1.4 to 1.9 s |
 | Stretch: 250 ms per photo | Missed. The best result was 396 ms |
-| Stop in less than 500 ms | Met for one photo at a time, which is what the app does, also on a busy GPU. A batch of four once took 500.5 ms on a busy GPU |
-| 10,000 photos in less than 3 hours | Not run. 0.46 to 1.05 s per photo works out to 1.3 to 2.9 hours for recognition alone, without decoding, file checks, OCR or People |
+| Stop in less than 500 ms | Met for one photo at a time, which is what the app does, also on a busy GPU. Missed for a batch of four when GPU memory is nearly full, at up to 778 ms |
+| 10,000 photos in less than 3 hours | Not run. 0.46 s per photo works out to 1.3 hours for recognition alone, and 0.54 s with decoding to 1.5 hours, for common formats. File checks, OCR and People come on top |
 
 ## Is the GPU doing the work?
 
@@ -120,7 +169,7 @@ Offer **Automatic** and **CPU only**, which already exist. The one addition wort
 | Performance | Batching saves about 5% for up to 2.6 GiB of GPU memory. Not worth a setting |
 | Balanced | One photo at a time is already within 5% of the fastest result |
 
-Grouping photos by shape could save more than batching, because a changed shape roughly doubles the time. That is an idea, not a tested change.
+Grouping photos by shape is no longer useful, because common formats now share one input size.
 
 ## CUDA
 
@@ -135,6 +184,7 @@ The better long-term option to evaluate is Windows ML. Microsoft has moved new d
 
 ## Not tested
 
+- After the shape change of December 24: the provider traces, the fallback to CPU, the app session with its memory release, and Stop on a PC with a busy processor. The planned run was stopped because the PC ran low on memory. The results for these in this document are from before that change.
 - Other GPUs, PCs without a supported GPU, and low GPU memory. See #127.
 - A real driver reset or removed device.
 - Long runs and real photo libraries.
@@ -161,8 +211,13 @@ The first command creates the reference file when it is missing. The other modes
 | --- | --- | --- |
 | Placement, accuracy, missing adapter, no retry after Stop | `text_provider_parity_and_fallback` in `tests/directml.rs` | `OPENPHOTO_TEXT_TRACE`, a new folder |
 | Image model trace and seven more shapes | `vision_provider_parity_and_fallback` | `OPENPHOTO_VISION_TRACE`, a new folder |
+| Stop at random moments of a run | `stop_latency_distribution` in `tests/gpu_benchmark.rs` | `OPENPHOTO_STOP_PLAN`, for example `1:same:200,1:new:200` |
+| Rare format as the first photo | `rare_first_shape_does_not_slow_down_later_photos` | Nothing |
+| CPU and wall time by step | `unseen_photo_cost_by_stage`, app built with `gpu-recognition` | Nothing |
 | App session, Stop, memory release and move to CPU | `app_session_uses_gpu_then_moves_to_cpu_once_and_releases_memory`, app built with `gpu-recognition` | Nothing |
+
+Add `-Load cpu` or `-Load gpu -LoadPrograms 2 -LoadBatch 2` to the script to measure beside a generated load. The script starts and ends it. For the app checks also pass the `gpu_benchmark` program as `-LoadBinary`. Two loads with batches of eight fill a 12 GB card.
 
 Use a release build for the app check. In a debug build, image preparation is slow enough to fail the Stop limit.
 
-Evidence on RYZEN5: `%LOCALAPPDATA%\OpenPhoto\audit-native\m11a-gpu-1223`, and `m11a-gpu-1224` for version 0.1.25.
+Evidence on RYZEN5: `%LOCALAPPDATA%\OpenPhoto\audit-native\m11a-gpu-1223`, `m11a-gpu-1224` for version 0.1.25, and `m11a-gpu-1224-swarm` for the shape change (`run1` before, `run2` after).

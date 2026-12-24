@@ -3,6 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
+    panic::{catch_unwind, AssertUnwindSafe},
     sync::{Arc, Mutex},
     time::{Duration, Instant, UNIX_EPOCH},
 };
@@ -43,6 +44,9 @@ struct Control {
     pace: HashMap<String, f64>,
     /// When the last full report finished, and how long it took.
     reported: Option<(Instant, Duration)>,
+    /// The last full report made while no worker ran: workspace, generation,
+    /// revision, and the work it found left and blocked.
+    idle: Option<(String, u64, u64, usize, usize)>,
     /// Checking the library or loading models, before the first item.
     preparing: bool,
     activity: Option<Activity>,
@@ -150,6 +154,14 @@ impl GenerationFence {
             .lock()
             .map_or(true, |c| c.generation != self.generation)
     }
+    /// False also while someone else holds the control lock. For use inside a queue
+    /// transaction, because Pause holds that lock while it waits for the queue.
+    fn admits(&self) -> bool {
+        self.state
+            .0
+            .try_lock()
+            .is_ok_and(|control| control.generation == self.generation)
+    }
     pub(crate) fn check(&self) -> Result<(), String> {
         if self.cancelled() {
             Err("AI indexing generation cancelled".into())
@@ -193,9 +205,33 @@ pub(crate) fn test_generation_fence() -> (GenerationFence, impl Fn() + Send + Sy
 #[cfg(test)]
 #[path = "recycle_indexing_tests.rs"]
 mod cleanup_tests;
+/// One scheduling step of a video, with the checks that the worker makes.
+#[cfg(test)]
+pub(crate) fn test_video_step(
+    worker: crate::video_semantic::IndexWorker,
+    root: &str,
+    path: &str,
+    modified: i64,
+    bytes: u64,
+) -> impl FnMut(&GenerationFence) -> Result<bool, String> {
+    let mut worker = Worker::Video(Box::new(worker));
+    let job = Job {
+        root: root.into(),
+        path: path.into(),
+        modified,
+        bytes,
+        service: "video".into(),
+        model: model("video"),
+        source_version: crate::source_version::capture(root, path).unwrap(),
+    };
+    move |fence| worker.process(&job, fence)
+}
+
 #[cfg(test)]
 #[path = "ai_generation_fence_tests.rs"]
 mod fence_tests;
+#[cfg(test)]
+mod run_tests;
 #[cfg(test)]
 #[path = "ai_scale_tests.rs"]
 mod scale_tests;
@@ -392,18 +428,68 @@ impl Fingerprint {
         (self.0.hash_one(&value), self.1.hash_one(&value))
     }
 }
-/// Bring the queue in line with the saved library. Most calls find nothing to
-/// do, so unchanged rows are only read, once and in storage order.
+/// Rows written at once. Pause and other writers can take a turn in between.
+const QUEUE_BATCH: usize = 20_000;
+/// Saved with a file that was in progress when the app closed. A file that keeps
+/// ending the app must not stop everything after it for good.
+const INTERRUPTED: [&str; 3] = [
+    "Open Photo closed during this step",
+    "Open Photo closed during this step twice",
+    "Open Photo closed three times while it worked on this file. Choose Retry file to try it again.",
+];
 fn reconcile(
     db: &mut Connection,
     workspace: &str,
     media: &[Media],
     excluded: &[String],
 ) -> Result<(), String> {
+    if reconcile_while(db, workspace, media, excluded, || true)? {
+        Ok(())
+    } else {
+        Err("The indexing queue changed during reconciliation. Try again.".into())
+    }
+}
+fn data_version(db: &Connection) -> rusqlite::Result<i64> {
+    db.query_row("PRAGMA data_version", [], |row| row.get(0))
+}
+/// Take the write lock first, so that another writer is waited for.
+fn write_queue(
+    db: &mut Connection,
+    admit: &impl Fn() -> bool,
+    scanned_version: Option<i64>,
+    write: impl FnOnce(&Connection) -> rusqlite::Result<()>,
+) -> Result<bool, String> {
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    if !admit() {
+        return Ok(false);
+    }
+    // Another connection can reuse a deleted rowid between batches. Check
+    // under the write lock. Our own commits do not change data_version.
+    if let Some(version) = scanned_version {
+        if data_version(&tx).map_err(|e| e.to_string())? != version {
+            return Ok(false);
+        }
+    }
+    write(&tx)
+        .and_then(|()| tx.commit())
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+/// Bring the queue in line with the saved library. Most calls find nothing to
+/// do, so unchanged rows are only read, once and in storage order.
+/// Retry on a refused write or when another writer invalidated the scan.
+fn reconcile_while(
+    db: &mut Connection,
+    workspace: &str,
+    media: &[Media],
+    excluded: &[String],
+    admit: impl Fn() -> bool,
+) -> Result<bool, String> {
     // Up to 64 MiB while this runs. The default suits single jobs.
     db.pragma_update(None, "cache_size", -65_536)
         .map_err(|e| e.to_string())?;
-    let tx = db.transaction().map_err(|e| e.to_string())?;
     let images = ["semantic", "ocr", "people"].map(|service| (service, model(service)));
     let videos = [("video", model("video"))];
     let services = |path: &str| {
@@ -425,8 +511,10 @@ fn reconcile(
         .collect();
     let mut current = HashSet::with_capacity(wanted.len() * 3);
     let mut removed: Vec<i64> = Vec::new();
+    let scanned_version = data_version(db).map_err(|e| e.to_string())?;
+    let mut unfinished = false;
     {
-        let mut statement = tx.prepare("SELECT rowid,root,path,modified,bytes,service,model,source_version FROM jobs WHERE +workspace=?1").map_err(|e| e.to_string())?;
+        let mut statement = db.prepare("SELECT rowid,root,path,modified,bytes,service,model,source_version,status FROM jobs WHERE +workspace=?1").map_err(|e| e.to_string())?;
         let mut rows = statement.query([workspace]).map_err(|e| e.to_string())?;
         while let Some(row) = rows.next().map_err(|e| e.to_string())? {
             let text = |index| -> Result<&str, String> {
@@ -436,6 +524,7 @@ fn reconcile(
             };
             let number = |index| row.get::<_, i64>(index).map_err(|e| e.to_string());
             let (root, path) = (text(1)?, text(2)?);
+            unfinished |= matches!(text(8)?, "running" | "blocked");
             if paths.contains(&fingerprint.of((root, path))) {
                 current.insert(fingerprint.of((
                     (root, path, number(3)?, number(4)?),
@@ -446,37 +535,61 @@ fn reconcile(
             }
         }
     }
-    {
-        let mut queue = tx.prepare("INSERT INTO jobs(workspace,root,path,modified,bytes,service,model,status,source_version) VALUES(?1,?2,?3,?4,?5,?6,?7,'pending',?8) ON CONFLICT(workspace,root,path,service) DO UPDATE SET modified=excluded.modified,bytes=excluded.bytes,model=excluded.model,source_version=excluded.source_version,status=CASE WHEN jobs.status='skipped' AND jobs.modified=excluded.modified AND jobs.bytes=excluded.bytes AND jobs.source_version=excluded.source_version THEN 'skipped' ELSE 'pending' END,error=NULL WHERE jobs.modified!=excluded.modified OR jobs.bytes!=excluded.bytes OR jobs.model!=excluded.model OR jobs.source_version!=excluded.source_version").map_err(|e|e.to_string())?;
-        for (root, path, modified, bytes, version) in wanted {
-            for (service, model) in services(path) {
-                let known = fingerprint.of((
-                    (root.as_str(), path.as_str(), *modified, *bytes as i64),
-                    (*service, model.as_str(), version.as_str()),
-                ));
-                if !current.contains(&known) {
-                    queue
-                        .execute(params![
-                            workspace, root, path, modified, bytes, service, model, version
-                        ])
-                        .map_err(|e| e.to_string())?;
-                }
+    let mut changed: Vec<(&Media, &str, &str)> = Vec::new();
+    for item in wanted {
+        let (root, path, modified, bytes, version) = item;
+        for (service, model) in services(path) {
+            let known = fingerprint.of((
+                (root.as_str(), path.as_str(), *modified, *bytes as i64),
+                (*service, model.as_str(), version.as_str()),
+            ));
+            if !current.contains(&known) {
+                changed.push((item, service, model));
             }
         }
-        // Removing/excluding a folder removes queue ownership, never source media or shared indexes.
-        let mut remove = tx
-            .prepare("DELETE FROM jobs WHERE rowid=?1")
-            .map_err(|e| e.to_string())?;
-        for row in removed {
-            remove.execute([row]).map_err(|e| e.to_string())?;
+    }
+    for batch in changed.chunks(QUEUE_BATCH) {
+        let admitted = write_queue(db, &admit, None, |tx| {
+            let mut queue = tx.prepare("INSERT INTO jobs(workspace,root,path,modified,bytes,service,model,status,source_version) VALUES(?1,?2,?3,?4,?5,?6,?7,'pending',?8) ON CONFLICT(workspace,root,path,service) DO UPDATE SET modified=excluded.modified,bytes=excluded.bytes,model=excluded.model,source_version=excluded.source_version,status=CASE WHEN jobs.status='skipped' AND jobs.modified=excluded.modified AND jobs.bytes=excluded.bytes AND jobs.source_version=excluded.source_version THEN 'skipped' ELSE 'pending' END,error=NULL WHERE jobs.modified!=excluded.modified OR jobs.bytes!=excluded.bytes OR jobs.model!=excluded.model OR jobs.source_version!=excluded.source_version")?;
+            for ((root, path, modified, bytes, version), service, model) in batch {
+                queue.execute(params![
+                    workspace, root, path, modified, bytes, service, model, version
+                ])?;
+            }
+            Ok(())
+        })?;
+        if !admitted {
+            return Ok(false);
         }
     }
-    tx.execute(
-        "UPDATE jobs SET status='pending' WHERE workspace=?1 AND status IN ('running','blocked')",
-        [workspace],
-    )
-    .map_err(|e| e.to_string())?;
-    tx.commit().map_err(|e| e.to_string())
+    // Removing/excluding a folder removes queue ownership, never source media or shared indexes.
+    for batch in removed.chunks(QUEUE_BATCH) {
+        let admitted = write_queue(db, &admit, Some(scanned_version), |tx| {
+            let mut remove = tx.prepare("DELETE FROM jobs WHERE rowid=?1 AND workspace=?2")?;
+            for row in batch {
+                remove.execute(params![row, workspace])?;
+            }
+            Ok(())
+        })?;
+        if !admitted {
+            return Ok(false);
+        }
+    }
+    if !unfinished {
+        return Ok(true);
+    }
+    // The worker gives a photo back when it stops, so a row that is still
+    // running belongs to an app run that ended without warning.
+    write_queue(db, &admit, None, |tx| {
+        tx.execute(
+            "UPDATE jobs SET
+                status=CASE WHEN status='running' AND error=?3 THEN 'failed' ELSE 'pending' END,
+                error=CASE WHEN status='blocked' THEN NULL WHEN error=?3 THEN ?4 WHEN error=?2 THEN ?3 ELSE ?2 END
+             WHERE workspace=?1 AND status IN ('running','blocked')",
+            params![workspace, INTERRUPTED[0], INTERRUPTED[1], INTERRUPTED[2]],
+        )
+        .map(|_| ())
+    })
 }
 fn media(workspace: &str) -> Result<Vec<Media>, String> {
     let mut all = vec![];
@@ -519,11 +632,17 @@ fn next(db: &Connection, workspace: &str) -> Result<Option<Job>, String> {
     use rusqlite::OptionalExtension;
     db.query_row(&format!("SELECT root,path,modified,bytes,service,model,source_version FROM jobs WHERE workspace=?1 AND status='pending' ORDER BY {SERVICE_ORDER},root,path LIMIT 1"),[workspace],|r|Ok(Job{root:r.get(0)?,path:r.get(1)?,modified:r.get(2)?,bytes:r.get(3)?,service:r.get(4)?,model:r.get(5)?,source_version:r.get(6)?})).optional().map_err(|e|e.to_string())
 }
+#[cfg(test)]
+type TestWorker = dyn FnMut(&Job, &GenerationFence) -> Result<bool, String> + Send;
+
 enum Worker {
     Semantic(Box<crate::ai_embeddings::IndexWorker>),
     Ocr(crate::ai_ocr::IndexWorker),
     People(crate::ai_faces::IndexWorker),
     Video(Box<crate::video_semantic::IndexWorker>),
+    /// Stands in for a model, so that tests can run the real worker loop.
+    #[cfg(test)]
+    Test(Box<TestWorker>),
 }
 /// Release the previous service before allocating its replacement. On failure,
 /// leave the slot empty; a stale worker must never stand in for the new service.
@@ -571,6 +690,8 @@ impl Worker {
             Self::Semantic(w) => Some(w.device()),
             Self::Video(w) => Some(w.device()),
             Self::Ocr(_) | Self::People(_) => None,
+            #[cfg(test)]
+            Self::Test(_) => None,
         }
     }
     fn process(&mut self, j: &Job, fence: &GenerationFence) -> Result<bool, String> {
@@ -580,17 +701,31 @@ impl Worker {
         if j.source_version.is_empty() {
             return Err("Sync the library to upgrade source identities before indexing".into());
         }
-        crate::source_version::verify(&j.root, &j.path, &j.source_version)?;
+        let verify = || {
+            crate::source_version::verify_until(&j.root, &j.path, &j.source_version, || {
+                fence.check()
+            })
+        };
+        let continues = matches!(self, Self::Video(w)
+            if w.continues(&j.root, &j.path, j.modified, j.bytes, &j.source_version));
+        if !continues {
+            verify()?;
+        }
         let result = match self {
             Self::Semantic(w) => w.process(&j.root, &j.path, j.modified, j.bytes, fence),
             Self::Ocr(w) => w.process(&j.root, &j.path, j.modified, j.bytes, fence),
             Self::People(w) => w.process(&j.root, &j.path, j.modified, j.bytes, fence),
             Self::Video(w) => w.process(&j.root, &j.path, j.modified, j.bytes, fence),
+            #[cfg(test)]
+            Self::Test(w) => w(j, fence),
         };
         if fence.cancelled() {
             return Ok(false);
         }
-        crate::source_version::verify(&j.root, &j.path, &j.source_version)?;
+        // Between two frames nothing was published, and the frame was checked.
+        if !matches!((&self, &result), (Self::Video(_), Ok(false))) {
+            verify()?;
+        }
         result
     }
 }
@@ -603,7 +738,8 @@ fn finish(
     result: Result<bool, String>,
 ) -> Result<(), String> {
     if control.generation != generation {
-        return Ok(());
+        // Nobody works on it any more. Cancel may already have skipped it.
+        return db.execute("UPDATE jobs SET status='pending' WHERE workspace=?1 AND root=?2 AND path=?3 AND service=?4 AND status='running'",params![workspace,job.root,job.path,job.service]).map(|_|()).map_err(|e|e.to_string());
     }
     let complete = matches!(result, Ok(true));
     let error = result
@@ -615,7 +751,21 @@ fn finish(
     }
     Ok(())
 }
+fn folder_available(root: &str) -> bool {
+    std::fs::metadata(root).is_ok_and(|m| m.is_dir())
+}
 fn run(state: AiIndexState) {
+    run_with(state, db, media, |job, config, fence| {
+        Worker::new(&job.service, &config.device, config.engine.clone(), fence)
+    });
+}
+/// The whole worker. Tests supply their own database, library and models.
+fn run_with(
+    state: AiIndexState,
+    db: impl Fn() -> Result<Connection, String>,
+    media: impl Fn(&str) -> Result<Vec<Media>, String>,
+    load: impl Fn(&Job, &Config, &GenerationFence) -> Result<Worker, String>,
+) {
     // Declared first so model destruction precedes residency release on exit.
     let mut residency = None;
     let mut worker: Option<Worker> = None;
@@ -642,29 +792,33 @@ fn run(state: AiIndexState) {
                 }
             }
         };
-        let step = (|| -> Result<bool, String> {
+        // A panic must not leave the worker marked as running, or indexing could
+        // not start again until the app restarts.
+        let step = catch_unwind(AssertUnwindSafe(|| -> Result<bool, String> {
             let mut database = db()?;
             if seen != generation {
                 worker = None;
                 residency = None;
                 service.clear();
-                reconcile(
-                    &mut database,
-                    &config.workspace,
-                    &media(&config.workspace)?,
-                    &exclusions(&config.workspace)?,
-                )?;
+                let excluded = exclusions_from(&database, &config.workspace)?;
+                let fence = GenerationFence::new(&state, generation);
+                let media = media(&config.workspace)?;
+                if !reconcile_while(&mut database, &config.workspace, &media, &excluded, || {
+                    fence.admits()
+                })? {
+                    return Ok(true);
+                }
                 seen = generation;
             }
             let Some(job) = next(&database, &config.workspace)? else {
                 return Ok(false);
             };
-            if !std::fs::metadata(&job.root).is_ok_and(|m| m.is_dir()) {
+            if !folder_available(&job.root) {
                 let mut control = state.0.lock().unwrap();
                 if control.generation != generation {
                     return Ok(true);
                 }
-                database.execute("UPDATE jobs SET status='blocked',error='Folder unavailable. Reconnect it and choose Retry failed / resume.' WHERE workspace=?1 AND root=?2 AND status='pending'",params![config.workspace,job.root]).map_err(|e|e.to_string())?;
+                database.execute("UPDATE jobs SET status='blocked',error='Folder unavailable. Reconnect it, then choose Try again.' WHERE workspace=?1 AND root=?2 AND status='pending'",params![config.workspace,job.root]).map_err(|e|e.to_string())?;
                 control.revision += 1;
                 return Ok(true);
             }
@@ -688,9 +842,7 @@ fn run(state: AiIndexState) {
             if service != job.service {
                 state.0.lock().unwrap().preparing = true;
                 let (loaded, device) = crate::ai_runtime::devices_used(|| {
-                    replace_worker(&mut worker, || {
-                        Worker::new(&job.service, &config.device, config.engine.clone(), &fence)
-                    })
+                    replace_worker(&mut worker, || load(&job, &config, &fence))
                 });
                 loaded?;
                 loaded_on = device;
@@ -700,15 +852,26 @@ fn run(state: AiIndexState) {
             if fence.commit(||database.execute("UPDATE jobs SET status='running' WHERE workspace=?1 AND root=?2 AND path=?3 AND service=?4",params![config.workspace,job.root,job.path,job.service]).map_err(|e|e.to_string()))?.is_none() {
                 return Ok(true);
             }
-            let worker = worker.as_mut().unwrap();
+            let loaded = worker.as_mut().ok_or("No recognition model is loaded")?;
             {
                 let mut control = state.0.lock().unwrap();
                 if control.generation == generation {
-                    control.set_activity(&service, worker.device().or(loaded_on));
+                    control.set_activity(&service, loaded.device().or(loaded_on));
                 }
             }
             let begun = Instant::now();
-            let result = worker.process(&job, &fence);
+            let result = catch_unwind(AssertUnwindSafe(|| loaded.process(&job, &fence)));
+            let result = result.unwrap_or_else(|_| {
+                // The model may be in any state now. Load it again for the next file.
+                worker = None;
+                service.clear();
+                Err("Recognition stopped unexpectedly on this file".into())
+            });
+            let result = match result {
+                // The file did not fail. The next round marks the folder unavailable.
+                Err(_) if !folder_available(&job.root) => Ok(false),
+                result => result,
+            };
             spent += begun.elapsed();
             let complete = matches!(result, Ok(true));
             let ended = complete || result.is_err();
@@ -729,7 +892,8 @@ fn run(state: AiIndexState) {
                 spent = Duration::ZERO;
             }
             Ok(true)
-        })();
+        }))
+        .unwrap_or_else(|_| Err("AI indexing stopped unexpectedly".into()));
         match step {
             Ok(true) => std::thread::sleep(Duration::from_millis(10)),
             result => {
@@ -785,16 +949,22 @@ pub fn configure_ai_index(
 }
 /// Start the worker if the configured workspace wants it and it is not running.
 fn start(state: &AiIndexState, control: &mut Control) {
+    if claim(control) {
+        let copy = state.clone();
+        tauri::async_runtime::spawn_blocking(move || run(copy));
+    }
+}
+/// True if the caller must now start the worker.
+fn claim(control: &mut Control) -> bool {
     if control.running || !control.config.as_ref().is_some_and(Config::active) {
-        return;
+        return false;
     }
     control.running = true;
     // Cleanup review must notice a run that starts and ends without finishing a file.
     control.revision += 1;
     control.preparing = true;
     control.error = None;
-    let copy = state.clone();
-    tauri::async_runtime::spawn_blocking(move || run(copy));
+    true
 }
 /// Save the pause first. If saving fails, nothing changes.
 fn apply_pause(
@@ -1159,6 +1329,19 @@ pub struct KnownReport {
 }
 
 impl KnownReport {
+    /// The state to send if nothing that the interface already shows has changed.
+    fn state(&self, control: &Control, workspace: &str) -> Option<&'static str> {
+        if self.current(control, workspace) {
+            return Some(control.run_state(workspace, 0, 0));
+        }
+        // Without a worker, saved results only change together with one of these.
+        let (known, generation, revision, left, blocked) = control.idle.as_ref()?;
+        let same = !control.running
+            && known == workspace
+            && [*generation, *revision] == [self.generation, self.revision]
+            && [*generation, *revision] == [control.generation, control.revision];
+        same.then(|| control.run_state(workspace, *left, *blocked))
+    }
     fn current(&self, control: &Control, workspace: &str) -> bool {
         control.running
             && control.generation == self.generation
@@ -1230,6 +1413,37 @@ fn only_the_same_active_worker_can_skip_a_full_report() {
     assert!(!known.current(&c, "one"));
 }
 
+#[test]
+fn an_idle_library_is_not_counted_again_until_something_changes() {
+    let mut control = Control {
+        config: Some(Config {
+            workspace: "one".into(),
+            enabled: true,
+            paused: false,
+            device: "cpu".into(),
+            engine: None,
+        }),
+        generation: 2,
+        revision: 5,
+        ..Default::default()
+    };
+    let known = KnownReport {
+        generation: 2,
+        revision: 5,
+    };
+    assert_eq!(known.state(&control, "one"), None, "not counted yet");
+    control.idle = Some(("one".into(), 2, 5, 3, 0));
+    assert_eq!(known.state(&control, "one"), Some("waiting"));
+    assert_eq!(known.state(&control, "two"), None);
+    control.config.as_mut().unwrap().paused = true;
+    assert_eq!(known.state(&control, "one"), Some("paused"));
+    control.revision += 1;
+    assert_eq!(known.state(&control, "one"), None);
+    control.revision -= 1;
+    control.generation += 1;
+    assert_eq!(known.state(&control, "one"), None);
+}
+
 #[tauri::command]
 pub async fn ai_index_report(
     state: tauri::State<'_, AiIndexState>,
@@ -1249,8 +1463,8 @@ pub async fn ai_index_report(
     let begun=Instant::now();
     let (cached,generation,revision,pace)={
         let c=copy.0.lock().map_err(|e|e.to_string())?;
-        if passive && known.is_some_and(|last|last.current(&c, &workspace_id)) {
-            return Ok(ReportUpdate::Unchanged{unchanged:true,media_active:crate::ai_work_gate::media_active(),state:c.run_state(&workspace_id,0,0),activity:c.activity.clone()});
+        if let Some(state)=known.filter(|_|passive).and_then(|last|last.state(&c, &workspace_id)) {
+            return Ok(ReportUpdate::Unchanged{unchanged:true,media_active:crate::ai_work_gate::media_active(),state,activity:c.activity.clone()});
         }
         (c.snapshot.as_ref().filter(|(w,_)|w==&workspace_id).map(|(_,f)|f.clone()),c.generation,c.revision,c.pace.clone())
     };
@@ -1268,6 +1482,7 @@ pub async fn ai_index_report(
     let current=control.config.as_ref().is_some_and(|c|c.workspace==workspace_id);
     let (left,blocked)=progress.iter().fold((0,0),|(left,blocked),p|(left+p.pending,blocked+p.blocked));
     let run_state=control.run_state(&workspace_id,left,blocked);
+    if passive{control.idle=(current&&!control.running&&control.revision==revision).then(||(workspace_id.clone(),generation,revision,left,blocked));}
     let activity=control.activity.clone().filter(|_|current);
     // Never stamp a snapshot with a revision published after its read began.
     // A racing completion must force the next poll to fetch fresh counts.

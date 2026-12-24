@@ -452,6 +452,17 @@ fn run_compact_vision(
     Ok(values.to_vec())
 }
 
+/// DirectML keeps the prepared kernels for the first input shape of a session and
+/// prepares every other shape again on each run, which costs about 0.4 s of CPU
+/// time a photo. So give both graphs one shape. This is the size of a 4:3 photo,
+/// and 3:2, 16:9, square and most phone formats need no more. Padding works as in
+/// the padded CPU path. Larger inputs keep their own shape.
+#[cfg(all(windows, feature = "directml"))]
+const GPU_TOKENS: usize = 266;
+/// The image tokens with the text around them, which takes four now.
+#[cfg(all(windows, feature = "directml"))]
+const GPU_TEXT: usize = GPU_TOKENS + 6;
+
 /// Successful registration and graph creation on the GPU, for reporting.
 #[cfg(all(windows, feature = "directml"))]
 #[derive(Clone, Debug, Default)]
@@ -465,6 +476,9 @@ pub struct GpuStatus {
 pub struct Session {
     #[cfg(all(windows, feature = "directml"))]
     gpu: GpuStatus,
+    /// The GPU has prepared both graphs for the shared shape.
+    #[cfg(all(windows, feature = "directml"))]
+    gpu_shape_ready: bool,
     text: ort::session::Session,
     vision: Option<ort::session::Session>,
     per_image_arena: bool,
@@ -738,6 +752,8 @@ impl Session {
         Ok(Self {
             #[cfg(all(windows, feature = "directml"))]
             gpu,
+            #[cfg(all(windows, feature = "directml"))]
+            gpu_shape_ready: false,
             text: text.value,
             vision: vision.value,
             per_image_arena: options.use_per_image_arena(),
@@ -817,6 +833,19 @@ impl Session {
         {
             return Err("Gemma image token/feature mismatch".into());
         }
+        let attention = vec![1i64; ids.len()];
+        #[cfg(all(windows, feature = "directml"))]
+        let (ids, attention, tokens, features) = if self.gpu.text {
+            // The mask hides the added text. No position refers to the added rows.
+            let (mut ids, mut attention, mut features) = (ids, attention, features);
+            ids.resize(ids.len().max(GPU_TEXT), 0);
+            attention.resize(ids.len(), 0);
+            let rows = tokens.max(GPU_TOKENS);
+            features.resize(batch * rows * 512, 0.0);
+            (ids, attention, rows, features)
+        } else {
+            (ids, attention, tokens, features)
+        };
         let tensor = |shape: Vec<usize>, values: Vec<f32>| {
             ort::value::Tensor::from_array((shape, values.into_boxed_slice()))
                 .map_err(|e| e.to_string())
@@ -828,7 +857,7 @@ impl Session {
         .map_err(|e| e.to_string())?;
         let attention = ort::value::Tensor::from_array((
             [batch, ids.len()],
-            vec![1i64; batch * ids.len()].into_boxed_slice(),
+            attention.repeat(batch).into_boxed_slice(),
         ))
         .map_err(|e| e.to_string())?;
         let inputs = ort::inputs![
@@ -899,6 +928,16 @@ impl Session {
         run: Option<&InferenceRun>,
         mut check: impl FnMut(Checkpoint) -> Result<(), String>,
     ) -> Result<Vec<f32>, String> {
+        self.encode_rgb(width, height, rgb, run, &mut check)
+    }
+    fn encode_rgb(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgb: impl AsRef<[u8]>,
+        run: Option<&InferenceRun>,
+        check: &mut dyn FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<Vec<f32>, String> {
         check(Checkpoint::PrepareImage)?;
         #[cfg(feature = "diagnostics")]
         let phase = std::time::Instant::now();
@@ -914,6 +953,20 @@ impl Session {
             let count = unpadded_patch_count(&positions, tokens)?;
             pixels.truncate(count * 768);
             positions.truncate(count * 2);
+            #[cfg(all(windows, feature = "directml"))]
+            let count = if self.gpu.vision {
+                if tokens > GPU_TOKENS && !self.gpu_shape_ready {
+                    // The first shape is the one that stays prepared, and it must
+                    // not be a rare one. Costs about a second, once per session.
+                    self.encode_rgb(64, 64, [0; 64 * 64 * 3], run, check)?;
+                }
+                let padded = count.max(GPU_TOKENS * 9);
+                pixels.resize(padded * 768, 0.0);
+                positions.resize(padded * 2, -1);
+                padded
+            } else {
+                count
+            };
             count
         } else {
             MAX_PATCHES
@@ -964,6 +1017,10 @@ impl Session {
             run,
         )?;
         check(Checkpoint::ImageFinished)?;
+        #[cfg(all(windows, feature = "directml"))]
+        {
+            self.gpu_shape_ready = true;
+        }
         #[cfg(feature = "diagnostics")]
         {
             self.image_profile = Some(ImageProfile {
@@ -990,12 +1047,19 @@ impl Session {
             return Err("Gemma image batches need one patch count".into());
         }
         check(Checkpoint::Vision)?;
-        let mut pixels = Vec::with_capacity(batch * patches * 768);
-        let mut positions = Vec::with_capacity(batch * patches * 2);
-        for image in images {
+        let (mut pixels, mut positions) = (Vec::new(), Vec::new());
+        let padded = if self.gpu.vision {
+            patches.max(GPU_TOKENS * 9)
+        } else {
+            patches
+        };
+        for (index, image) in images.iter().enumerate() {
             pixels.extend_from_slice(&image.pixels);
+            pixels.resize((index + 1) * padded * 768, 0.0);
             positions.extend_from_slice(&image.positions);
+            positions.resize((index + 1) * padded * 2, -1);
         }
+        let patches = padded;
         let pixels =
             ort::value::Tensor::from_array(([batch, patches, 768], pixels.into_boxed_slice()))
                 .map_err(|e| e.to_string())?;

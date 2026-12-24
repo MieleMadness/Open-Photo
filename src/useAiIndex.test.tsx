@@ -86,6 +86,34 @@ it("reuses counts during long encodes, updates playback status and bounds the re
   hook.unmount();
  }finally{vi.restoreAllMocks();vi.useRealTimers();}
 });
+it("does not count an idle library again until something changes or two minutes pass",async()=>{
+ vi.useFakeTimers();
+ try{
+  let now=0,revision=1;
+  const full=vi.fn(),cheap=vi.fn();
+  vi.spyOn(performance,"now").mockImplementation(()=>now);
+  vi.mocked(invoke).mockImplementation(async(cmd,args)=>{
+   if(cmd!=="ai_index_report")return;
+   if(args&&"known" in args&&(args.known as {revision:number}).revision===revision){cheap();return {unchanged:true,media_active:false,state:"paused",activity:null};}
+   full();return {...report,state:"paused",revision};
+  });
+  const advance=async(time:number)=>{now+=time;await act(async()=>{await vi.advanceTimersByTimeAsync(time);});};
+  const hook=renderHook(()=>useAiIndex(initial));
+  await advance(0);
+  expect(full).toHaveBeenCalledOnce();
+  await advance(60000);
+  expect(full).toHaveBeenCalledOnce();
+  expect(cheap.mock.calls.length).toBeGreaterThan(5);
+  expect(hook.result.current.report?.state).toBe("paused");
+  revision=2;
+  await advance(8000);
+  expect(full).toHaveBeenCalledTimes(2);
+  expect(hook.result.current.report?.revision).toBe(2);
+  await advance(136000);
+  expect(full).toHaveBeenCalledTimes(3);
+  hook.unmount();
+ }finally{vi.restoreAllMocks();vi.useRealTimers();}
+});
 
 it("skips hidden editor polls without pausing AI and catches up immediately on return",async()=>{
   vi.useFakeTimers();

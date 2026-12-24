@@ -7,6 +7,7 @@ What was written:
 - Steps 1 to 5 of the [implementation order](#implementation-order). The panel is in `src/AiProgressPanel.tsx`, its wording in `src/aiProgress.ts`.
 - `set_ai_index_paused`, `cancel_ai_index_remaining` and `queue_skipped_ai_index` in `ai_index.rs`. Pause is saved for each workspace in `ai-work.sqlite`.
 - The report returns one `state`, and the active service with its device after any CPU fallback.
+- The integration branch checks for changes every eight seconds while idle. It reuses an unchanged report for up to two minutes while idle or twelve seconds while running. A worker start changes the revision. A manual refresh always requests a full report.
 
 What differs from the proposal below:
 

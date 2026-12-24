@@ -193,6 +193,24 @@ impl IndexWorker {
     pub(crate) fn device(&self) -> &'static str {
         self.session.device()
     }
+    /// True while this video is between two frames and its file looks the same.
+    /// Reading a large video again for every frame would take hours.
+    pub(crate) fn continues(
+        &self,
+        root: &str,
+        path: &str,
+        modified: i64,
+        bytes: u64,
+        version: &str,
+    ) -> bool {
+        self.plan.as_ref().is_some_and(|p| {
+            p.root == root
+                && p.path == path
+                && p.modified == modified
+                && p.bytes == bytes
+                && p.version == version
+        }) && crate::source_version::same_stamp(root, path, version).unwrap_or(false)
+    }
     /// One frame is a scheduling unit; returning false yields the inference slot before the next.
     pub(crate) fn process(
         &mut self,
@@ -205,7 +223,11 @@ impl IndexWorker {
         fence.check()?;
         let cancel = || fence.cancelled();
         crate::ai_index::verify_source(root, path, modified, bytes)?;
-        let version = crate::source_version::capture(root, path)?;
+        let known = self.plan.as_ref().map(|plan| plan.version.clone());
+        let version = match known {
+            Some(version) if self.continues(root, path, modified, bytes, &version) => version,
+            _ => crate::source_version::capture_until(root, path, || fence.check())?,
+        };
         fence.check()?;
         let model = key();
         let publication = VideoPublication {
@@ -263,7 +285,9 @@ impl IndexWorker {
             .map_or(0, |i| i + 1);
         let plan = self.plan.as_ref().unwrap();
         if next >= plan.positions.len() {
-            return publication.stage(&mut self.db)?.commit_if_current(fence);
+            let done = publication.stage(&mut self.db)?.commit_if_current(fence)?;
+            self.plan = None;
+            return Ok(done);
         }
         let seconds = plan.positions[next];
         let source = crate::media_stream::validated_video(root, path)?;
@@ -317,7 +341,10 @@ impl IndexWorker {
         };
         fence.check()?;
         crate::ai_index::verify_source(root, path, modified, bytes)?;
-        crate::source_version::verify(root, path, &version)?;
+        // Staged frames stay invisible. Publishing reads the whole file again.
+        if !crate::source_version::same_stamp(root, path, &version)? {
+            return Err("Source changed; Sync the library before retrying AI indexing".into());
+        }
         fence.check()?;
         if !publication
             .stage_frame(&mut self.db, next, seconds, sig, vector)?
@@ -326,7 +353,9 @@ impl IndexWorker {
             return Ok(false);
         }
         if next + 1 == plan.positions.len() {
-            publication.stage(&mut self.db)?.commit_if_current(fence)
+            let done = publication.stage(&mut self.db)?.commit_if_current(fence)?;
+            self.plan = None;
+            Ok(done)
         } else {
             Ok(false)
         }
@@ -621,6 +650,53 @@ mod tests {
         std::fs::remove_file(source).unwrap();
         std::fs::remove_file(database).unwrap();
         std::fs::remove_dir(folder).unwrap();
+    }
+    #[test]
+    #[ignore = "prepared local model CPU acceptance; run explicitly"]
+    fn a_video_is_read_in_full_only_when_it_starts_and_when_it_is_published() {
+        let bundle = std::env::var_os("OPENPHOTO_AI_BUNDLE_DIRECTORY").unwrap();
+        crate::ai_models::configure_bundled_directory(bundle.into());
+        let (engine, folder, source) = fixture();
+        let meta = source.metadata().unwrap();
+        let modified = meta.modified().unwrap();
+        let modified = modified.duration_since(std::time::UNIX_EPOCH).unwrap();
+        let db = Connection::open(folder.join("frames.sqlite")).unwrap();
+        initialize(&db).unwrap();
+        let worker = IndexWorker {
+            db,
+            session: ai_inference::semantic_image_session(Some("cpu")).unwrap(),
+            engine,
+            plan: None,
+        };
+        let mut step = crate::ai_index::test_video_step(
+            worker,
+            folder.to_str().unwrap(),
+            source.to_str().unwrap(),
+            modified.as_secs() as i64,
+            meta.len(),
+        );
+        let (fence, _invalidate) = crate::ai_index::test_generation_fence();
+        let reads = &crate::source_version::READS;
+        let mut each = Vec::new();
+        loop {
+            reads.set(0);
+            let done = step(&fence).unwrap();
+            each.push(reads.get());
+            if done {
+                break;
+            }
+        }
+        println!(
+            "VIDEO full reads for each of {} frames: {each:?}",
+            each.len()
+        );
+        // Reopened and unchanged.
+        reads.set(0);
+        assert!(step(&fence).unwrap());
+        println!("VIDEO full reads when unchanged: {}", reads.get());
+        drop(step);
+        std::fs::remove_dir_all(folder).unwrap();
+        assert_eq!(each, [2, 0, 2]);
     }
     #[test]
     fn short_real_frames_reach_each_scene_preserve_sources_and_cancel_cleanly() {

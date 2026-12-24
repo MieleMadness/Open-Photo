@@ -4,6 +4,19 @@ December 24, 2026 · [Issue #160](https://github.com/MieleMadness/Open-Photo/iss
 
 With 100,000 indexed photos, a photo search now takes 236 ms instead of 19 s and covers the whole library. Before, it found only 9 of 20 test photos at that size. Unchanged photos are never recognized again after a restart.
 
+## Integration check, December 24
+
+One release-mode run on `codex/roadmap-integration-1224` used generated media and disposable databases. The CPU model encoded two photos before closing and three when indexing resumed. It encoded none on an unchanged restart and two after one edit and one addition.
+
+| Check | Local result |
+| --- | --- |
+| Pause while queuing 60,000 photos | 98 ms, down from 1.26 s before batching |
+| Indexed vector search, 100,000 photos | 219 ms median, 222 ms at the 95th percentile, 20 of 20 exact matches first |
+| Three video frames, full reads per frame | 2, 0, 2, down from 4, 4, 5. An unchanged video still took three reads |
+| Reopen, resume and fail with a simulated worker | 206 handles at 20, 120 and 220 cycles. Private memory rose from 27.8 to 28.8 MiB |
+
+Search used recently written data and excluded query encoding. The final video digest can still delay Pause on large files. These checks do not measure a cold boot, a real library or the installed application.
+
 ## Results
 
 Generated vectors and paths in disposable databases, one run for each size, on one PC (Ryzen 5 5600G, databases on drive C:). No photo was recognized in these runs, so they measure the queue, storage and search only.
@@ -60,6 +73,9 @@ These rows were in memory instead of on disk, so real searches will be slower. A
 | Text, People and video search stopped after 50,000 rows | Read every row in storage order, then check only the matches against the library |
 | Sync wrote every file again, also when nothing changed | Compare with the saved rows first and write only the differences |
 | Progress showed files only, and no time left | The report adds totals and measured speed for each service, and `eta_seconds` |
+| Pause could wait for the whole queue to be written | Check for Pause between transactions of at most 20,000 job inserts or removals. Rescan before removing jobs if another writer committed after the scan |
+| Video indexing read the whole source repeatedly for each frame | Check size and modification time between frames. Keep partial results hidden and verify the full digest before publication |
+| Idle dashboards counted the whole library every eight seconds | Check the report revision first and reuse unchanged counts for up to two minutes |
 
 The two new indexes are created when the app next opens its databases. They hold no new information and older versions ignore them. No vector or queue row is rewritten.
 

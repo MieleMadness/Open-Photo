@@ -63,7 +63,7 @@ fn modified_unix(source: &Path) -> Result<i64, String> {
         .map(|duration| duration.as_secs() as i64)
 }
 
-fn embedding_is_current(
+pub(crate) fn embedding_is_current(
     db: &Connection,
     root: &str,
     path: &str,

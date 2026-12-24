@@ -2,6 +2,12 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use std::{fs::File, io::Read, path::Path, time::UNIX_EPOCH};
 
+#[cfg(test)]
+thread_local! {
+    /// Files this thread has read in full.
+    pub(crate) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Stream content with bounded scratch memory; timestamps alone are not identity.
 pub(crate) fn read(path: &Path) -> Result<String, String> {
     read_limited(path, u64::MAX)
@@ -32,6 +38,8 @@ pub(crate) fn read_file_limited_cancellable(
     mut check: impl FnMut() -> Result<(), String>,
 ) -> Result<String, String> {
     check()?;
+    #[cfg(test)]
+    READS.set(READS.get() + 1);
     let before = file.metadata().map_err(|e| e.to_string())?;
     if before.len() > limit {
         return Err("Source exceeds this review's read budget".into());
@@ -84,8 +92,47 @@ pub(crate) fn capture(root: &str, path: &str) -> Result<String, String> {
     read(&crate::safe_media_path(root, path)?)
 }
 
+/// As `verify`, but Pause does not have to wait until a large file is read.
+pub(crate) fn verify_until(
+    root: &str,
+    path: &str,
+    expected: &str,
+    check: impl FnMut() -> Result<(), String>,
+) -> Result<(), String> {
+    require_same(&capture_until(root, path, check)?, expected)
+}
+pub(crate) fn capture_until(
+    root: &str,
+    path: &str,
+    check: impl FnMut() -> Result<(), String>,
+) -> Result<String, String> {
+    read_limited_cancellable(&crate::safe_media_path(root, path)?, u64::MAX, check)
+}
+
+/// The size and exact time of a file match a version, without reading the file.
+/// This is a quick check between two full ones and never enough to publish.
+pub(crate) fn same_stamp(root: &str, path: &str, version: &str) -> Result<bool, String> {
+    let meta = crate::safe_media_path(root, path)?
+        .metadata()
+        .map_err(|e| e.to_string())?;
+    let time = meta
+        .modified()
+        .map_err(|e| e.to_string())?
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?;
+    Ok(version.starts_with(&format!(
+        "source-v1:{}:{}:{}:",
+        meta.len(),
+        time.as_secs(),
+        time.subsec_nanos()
+    )))
+}
+
 pub(crate) fn verify(root: &str, path: &str, expected: &str) -> Result<(), String> {
-    if capture(root, path)? != expected {
+    require_same(&capture(root, path)?, expected)
+}
+fn require_same(current: &str, expected: &str) -> Result<(), String> {
+    if current != expected {
         return Err("Source changed; Sync the library before retrying AI indexing".into());
     }
     Ok(())
@@ -215,6 +262,33 @@ mod tests {
             .unwrap();
         assert_ne!(replacement, read(&path).unwrap());
         std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn a_stamp_matches_until_the_size_or_time_changes() {
+        let folder =
+            std::env::temp_dir().join(format!("openphoto-stamp-{}", crate::video_project::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("clip.mp4");
+        std::fs::write(&file, b"first").unwrap();
+        let (root, path) = (folder.to_str().unwrap(), file.to_str().unwrap());
+        let version = capture(root, path).unwrap();
+        let same = || same_stamp(root, path, &version).unwrap();
+        READS.set(0);
+        assert!(same());
+        assert_eq!(READS.get(), 0);
+        let handle = File::options().write(true).open(&file).unwrap();
+        let time = handle.metadata().unwrap().modified().unwrap();
+        handle
+            .set_modified(time + std::time::Duration::from_millis(5))
+            .unwrap();
+        assert!(!same(), "a change within the same second counts");
+        handle.set_len(9).unwrap();
+        handle.set_modified(time).unwrap();
+        assert!(!same());
+        drop(handle);
+        let error = verify_until(root, path, &version, || Err("stopped".into()));
+        assert_eq!(error.unwrap_err(), "stopped");
+        std::fs::remove_dir_all(folder).unwrap();
     }
     #[test]
     fn legacy_records_never_count_as_current() {

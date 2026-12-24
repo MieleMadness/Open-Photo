@@ -167,7 +167,9 @@ fn vision_provider_parity_and_fallback() {
                 assert_eq!(args["provider"], "DmlExecutionProvider");
                 let inputs = &args["input_type_shape"];
                 let rows = |i: usize| inputs[i]["float"][1].as_u64().unwrap();
-                assert!(rows(0) > 0 && rows(0) <= 840);
+                // Up to 266 tokens every photo has one shape, which DirectML
+                // prepares only once. A larger one keeps its own.
+                assert!((798..=840).contains(&rows(0)));
                 assert_eq!(rows(0) * 3, rows(1));
                 assert_eq!(rows(1), rows(2));
                 groups += 1;

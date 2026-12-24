@@ -14,6 +14,62 @@ impl Drop for Disposable {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+/// Private bytes and working set now.
+#[cfg(windows)]
+pub(super) fn memory() -> (usize, usize) {
+    use windows_sys::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+    };
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+    let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    counters.cb = size;
+    // SAFETY: the pseudo handle is this process, and the buffer has the given size.
+    let read = unsafe {
+        GetProcessMemoryInfo(
+            -1isize as _,
+            (&mut counters as *mut PROCESS_MEMORY_COUNTERS_EX).cast::<PROCESS_MEMORY_COUNTERS>(),
+            size,
+        )
+    };
+    assert_ne!(read, 0);
+    (counters.PrivateUsage, counters.WorkingSetSize)
+}
+#[cfg(windows)]
+pub(super) fn handles() -> u32 {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
+    let mut count = 0;
+    // SAFETY: the pseudo handle is this process, and count is a live output value.
+    let read = unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) };
+    assert_ne!(read, 0);
+    count
+}
+#[cfg(not(windows))]
+pub(super) fn memory() -> (usize, usize) {
+    (0, 0)
+}
+/// The most private memory and working set used above the start, in MiB. Search
+/// maps the vector file, which counts as working set but not as private memory.
+fn peak(work: impl FnOnce()) -> [f64; 2] {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let start = memory();
+    let done = AtomicBool::new(false);
+    let mib = |now: usize, before: usize| now.saturating_sub(before) as f64 / 1048576.0;
+    std::thread::scope(|scope| {
+        let watch = scope.spawn(|| {
+            let mut most = start;
+            while !done.load(Ordering::Relaxed) {
+                let now = memory();
+                most = (most.0.max(now.0), most.1.max(now.1));
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            most
+        });
+        work();
+        done.store(true, Ordering::Relaxed);
+        let most = watch.join().unwrap();
+        [mib(most.0, start.0), mib(most.1, start.1)]
+    })
+}
 fn open(path: &Path) -> Connection {
     let db = Connection::open(path).unwrap();
     let page: i64 = db.query_row("PRAGMA page_size", [], |r| r.get(0)).unwrap();
@@ -200,6 +256,19 @@ fn library_scale_storage_and_search() {
     })
     .unwrap();
     let stop = ms(stopped.get().unwrap());
+    // Separate passes, so that sampling does not slow down the times above.
+    let reopen_memory = peak(|| {
+        let mut db = open(&queue);
+        initialize(&db).unwrap();
+        reconcile(&mut db, "w", &changed, &[]).unwrap();
+    });
+    let report_memory = peak(|| {
+        let db = open(&queue);
+        service_progress(&db, "w", &HashMap::new()).unwrap();
+        let states = super::states(&db, "w").unwrap();
+        report_counts(&states, &changed, &[]);
+    });
+    let search_memory = peak(|| drop(search(count / 3)));
     let size = |path: &Path| path.metadata().unwrap().len() as f64 / 1048576.0;
     println!(
         "SCALE {}",
@@ -210,6 +279,9 @@ fn library_scale_storage_and_search() {
             "progressReportMs": report, "storeVectorsMs": stored,
             "firstSearchMs": first_search,
             "searchMedianMs": percentile(&mut searches, 0.5), "searchP95Ms": percentile(&mut searches, 0.95),
+            "reopenPeakPrivateAndWorkingMiB": reopen_memory,
+            "reportPeakPrivateAndWorkingMiB": report_memory,
+            "searchPeakPrivateAndWorkingMiB": search_memory,
             "exactPhotoFirst": format!("{found}/20"), "searchStopMs": stop,
             "queueMiB": size(&queue), "vectorsMiB": size(&vectors), "libraryMiB": size(&media),
         })

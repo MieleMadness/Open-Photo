@@ -245,8 +245,11 @@ fn direct_and_search_requests_share_fifo_admission() {
 
 #[test]
 fn direct_commands_validate_and_queue_without_premature_work() {
-    let active = global().mutex.clone().try_lock_owned().unwrap();
     runtime().block_on(async {
+        // The indexing tests can be using the same process-wide gate.
+        let _active = tokio::time::timeout(Duration::from_secs(10), global().mutex.lock())
+            .await
+            .expect("the active indexing step should release the gate");
         tokio::time::timeout(Duration::from_secs(2), async {
             assert!(crate::ai_embeddings::ai_index_semantic_batch(
                 "unused".into(),
@@ -378,7 +381,6 @@ fn direct_commands_validate_and_queue_without_premature_work() {
         drop(search);
         assert_eq!(global().waiting.load(Ordering::SeqCst), 0);
     });
-    drop(active);
 }
 
 #[test]
