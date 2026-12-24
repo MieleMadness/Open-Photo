@@ -31,7 +31,7 @@ beforeEach(()=>{vi.spyOn(HTMLMediaElement.prototype,"pause").mockImplementation(
   vi.mocked(invoke).mockImplementation(fallback);
 });
 afterEach(async()=>{cleanup();await act(async()=>{});vi.resetAllMocks();vi.restoreAllMocks();vi.unstubAllGlobals();});
-function openFolders(){fireEvent.click(screen.getByRole("button",{name:"Folders"}));}
+function openFolders(){fireEvent.click(screen.getByRole("button",{name:"Folders & workspaces"}));}
 it("opens the library without rewriting versioned smart-filter rules",async()=>{
   const original=JSON.stringify({schemaVersion:1,value:[{id:"s",workspaceId:"library",name:"Rated",minRating:1,type:"all",minMB:0}]});localStorage.setItem("openphoto.smartRules",original);
   render(<App/>);await screen.findByText("alpha-0.jpg");await act(async()=>{});expect(localStorage.getItem("openphoto.smartRules")).toBe(original);
@@ -96,7 +96,7 @@ it("loads video motion only after hovering a Library video tile",async()=>{
 });
 it("keeps section labels consistent while navigating the main pages",async()=>{
   const {container}=render(<App/>);await screen.findByText("alpha-0.jpg");
-  for(const [page,label] of [["Library","YOUR COLLECTION"],["Folders","LIBRARY ORGANIZATION"],["Map","PHOTO LOCATIONS"],["Collections","VIRTUAL ORGANIZATION"],["By date","BY CAPTURE DATE"],["Memories","ON THIS DAY"],["People","LOCAL PEOPLE INDEX"],["Tags","PORTABLE METADATA"],["Settings","PREFERENCES"]]){
+  for(const [page,label] of [["Library","YOUR COLLECTION"],["Folders & workspaces","LIBRARY ORGANIZATION"],["Map","PHOTO LOCATIONS"],["Collections","VIRTUAL ORGANIZATION"],["By date","BY CAPTURE DATE"],["People","LOCAL PEOPLE INDEX"],["Tags","PORTABLE METADATA"],["Settings","PREFERENCES"]]){
     fireEvent.click(screen.getByRole("button",{name:page}));expect(container.querySelector(".page-heading .eyebrow")?.textContent).toBe(label);
   }
 });

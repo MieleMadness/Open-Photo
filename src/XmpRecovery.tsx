@@ -85,6 +85,8 @@ export function XmpRecovery({workspace,refresh,onChanged}:{workspace:string;refr
     }catch(cause){if(token===generation.current){setError(String(cause));setSnapshot(null)}}
     finally{if(token===generation.current){setBusy(false);setCheckingStages(false)}}
   }
+  /** A first save that stopped before publishing left nothing to restore or keep. It can be applied again or cancelled. */
+  const unpublished=selected?.state==="applying"&&record?.original===null&&!record.backup_name&&snapshot?.observation==="missing";
   return <section ref={section} className="xmp-recovery" aria-labelledby="xmp-recovery-title">
     <h2 id="xmp-recovery-title" ref={heading} tabIndex={-1}>XMP changes to review</h2>
     <p>Compare the current sidecar with the proposed version before applying. Open-Photo keeps the previous version and refuses to overwrite a competing file.</p>
@@ -141,15 +143,16 @@ export function XmpRecovery({workspace,refresh,onChanged}:{workspace:string;refr
         <ul>{stageInspection.entries.map(entry=><li key={entry.name}><span className="break-anywhere">{entry.name}</span> · {inspectionLabels[entry.status]}<p className="results-note">{intentLabels[entry.intent]}</p>{entry.error&&<p className="break-anywhere">{entry.error}</p>}</li>)}</ul>
       </section>}
       {snapshot&&<>
-        {pending(selected)&&<>
+        {unpublished&&<p>The save stopped before a sidecar was created. Apply the proposed version again or cancel it.</p>}
+        {(pending(selected)||unpublished)&&<>
           {snapshot.can_apply&&!record?.integrity_error&&<><label><input type="checkbox" checked={confirmed} disabled={busy} onChange={event=>setConfirmed(event.target.checked)}/> I reviewed the current and proposed versions.</label><div><button className="primary-button" disabled={busy||!confirmed} onClick={()=>void apply()}>Apply reviewed changes</button></div></>}
-          <div className="feedback-actions"><button className="secondary-button" disabled={busy||!snapshot.fingerprint} onClick={()=>void decide(selected,"kept_external")}>Keep external version</button></div>
+          {!unpublished&&<div className="feedback-actions"><button className="secondary-button" disabled={busy||!snapshot.fingerprint} onClick={()=>void decide(selected,"kept_external")}>Keep external version</button></div>}
         </>}
-        {interrupted(selected)&&<><p>The save was interrupted. Keeping the current version records your choice and retains every recovery snapshot and file.</p><button className="secondary-button" disabled={busy||!snapshot.fingerprint||snapshot.current===null} onClick={()=>void decide(selected,"kept_external")}>Keep current version</button></>}
-        {snapshot.can_restore&&interrupted(selected)&&<><p>The sidecar path is empty. You can explicitly restore the verified original; any file created there in the meantime will be kept instead.</p><label><input type="checkbox" checked={confirmed} disabled={busy} onChange={event=>setConfirmed(event.target.checked)}/> I reviewed the saved original and want to restore it.</label><div><button className="primary-button" disabled={busy||!confirmed} onClick={()=>void restore()}>Restore saved original</button></div></>}
+        {interrupted(selected)&&!unpublished&&<><p>The save was interrupted. Keeping the current version records your choice and retains every recovery snapshot and file.</p><button className="secondary-button" disabled={busy||!snapshot.fingerprint||snapshot.current===null} onClick={()=>void decide(selected,"kept_external")}>Keep current version</button></>}
+        {snapshot.can_restore&&(interrupted(selected)||selected.state==="applied")&&<><p>The sidecar path is empty. You can explicitly restore the verified original; any file created there in the meantime will be kept instead.</p><label><input type="checkbox" checked={confirmed} disabled={busy} onChange={event=>setConfirmed(event.target.checked)}/> I reviewed the saved original and want to restore it.</label><div><button className="primary-button" disabled={busy||!confirmed} onClick={()=>void restore()}>Restore saved original</button></div></>}
       </>}
       {!snapshot&&!busy&&<button className="secondary-button" onClick={()=>void inspect(selected)}>{record?"Read current version again":"Read saved versions again"}</button>}
-      {pending(selected)&&<button className="secondary-button" disabled={busy} onClick={()=>void decide(selected,"cancelled")}>Cancel proposed change</button>}
+      {(pending(selected)||unpublished)&&<button className="secondary-button" disabled={busy} onClick={()=>void decide(selected,"cancelled")}>Cancel proposed change</button>}
       <button className="secondary-button" disabled={busy} onClick={()=>{keepFocus();generation.current++;setStageInspection(null);setCheckingStages(false);setSelected(null);setRecord(null);setSnapshot(null);setConfirmed(false)}}>Close review</button>
     </div>}
   </section>

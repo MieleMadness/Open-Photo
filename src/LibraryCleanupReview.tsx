@@ -67,6 +67,6 @@ function CleanupDialog({workspaceId,selection,onClose}:{workspaceId:string;selec
       <details><summary>Review limits and source safety</summary><ul>{task.value.limitations.map((limit,i)=><li key={i}>{limit}</li>)}</ul></details>
       <details><summary>Unchecked references and inventory limits</summary><ul>{task.value.impact.limitations.map((limit,i)=><li key={i}>{limit}</li>)}</ul></details>
     </>}
-    <p className="results-note">If originals changed or are missing, close this review, check the folders, use Folders → Sync now, and select the files again. Refresh review only repeats these checks; it does not Sync the library.</p>
+    <p className="results-note">If originals changed or are missing, close this review, check the folders, use Folders & workspaces → Sync now, and select the files again. Refresh review only repeats these checks; it does not Sync the library.</p>
   </Modal>;
 }

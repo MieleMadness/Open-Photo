@@ -190,7 +190,33 @@ it("returns keyboard focus to the review heading when a review closes or is deci
  press(screen.getByText("Close review"));expect(document.activeElement).toBe(heading);
  press(await screen.findByText("Review external changes"));await screen.findByText("<xmp>external</xmp>");
  press(screen.getByText("Keep external version"));await screen.findByText(/Current sidecar kept/);expect(document.activeElement).toBe(heading);
+ // The decision reloads the list. A row from the old list must not be used.
+ await waitFor(()=>expect(vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==="xmp_review_page")).toHaveLength(2));
  // A decision that finishes after the user has moved on must not pull focus back.
  press(await screen.findByText("Cancel proposed change"));screen.getByText("Elsewhere").focus();
  await screen.findByText(/Proposal cancelled/);expect(document.activeElement).toBe(screen.getByText("Elsewhere"));
+});
+const firstSave={...row,state:"applying",original:null as unknown as string,original_hash:null as unknown as string,backup_name:null};
+it("lets an interrupted first save be applied again after review",async()=>{
+ mockBackend(async(cmd)=>cmd==="xmp_review_page"?[firstSave]:cmd==="xmp_review_snapshot"?{...view,current:null,observation:"missing",operation_state:"applying"}:{state:"applied",backup_name:null});
+ render(<XmpRecovery workspace="w" refresh={0}/>);fireEvent.click(await screen.findByText("Inspect saved versions"));await screen.findByText(/stopped before a sidecar was created/);
+ expect(screen.queryByText("Keep current version")).toBeNull();expect(screen.queryByText("Keep external version")).toBeNull();
+ fireEvent.click(screen.getByLabelText("I reviewed the current and proposed versions."));fireEvent.click(screen.getByText("Apply reviewed changes"));
+ await waitFor(()=>expect(invoke).toHaveBeenCalledWith("xmp_review_apply",{workspace:"w",id:7,fingerprint:"fresh",candidateHash:"b"}));expect(await screen.findByText(/Reviewed sidecar created/)).toBeTruthy();
+});
+it("lets an interrupted first save be cancelled when the photo has changed",async()=>{
+ mockBackend(async(cmd)=>cmd==="xmp_review_page"?[firstSave]:cmd==="xmp_review_snapshot"?{...view,current:null,can_apply:false,reason:"The original media contents changed",observation:"missing"}:null);
+ render(<XmpRecovery workspace="w" refresh={0}/>);fireEvent.click(await screen.findByText("Inspect saved versions"));fireEvent.click(await screen.findByText("Cancel proposed change"));
+ expect(screen.queryByText("Apply reviewed changes")).toBeNull();await waitFor(()=>expect(invoke).toHaveBeenCalledWith("xmp_review_decide",{workspace:"w",id:7,decision:"cancelled",fingerprint:"b"}));
+});
+it("offers only Keep once an interrupted first save has a sidecar",async()=>{
+ mockBackend(async(cmd)=>cmd==="xmp_review_page"?[firstSave]:{...view,current:firstSave.candidate,can_apply:false,observation:"matches_saved"});
+ render(<XmpRecovery workspace="w" refresh={0}/>);fireEvent.click(await screen.findByText("Inspect saved versions"));await screen.findByText("Keep current version");
+ expect(screen.queryByText("Cancel proposed change")).toBeNull();expect(screen.queryByText("Apply reviewed changes")).toBeNull();
+});
+it("offers the verified original when a completed save has lost its sidecar",async()=>{
+ mockBackend(async(cmd,args)=>cmd==="xmp_review_page"?(args as {history:boolean}).history?[{...row,state:"applied"}]:[]:cmd==="xmp_review_snapshot"?{...view,current:null,can_apply:false,can_restore:true,recovery_original:{name:"original.bak",status:"verified",error:null},observation:"missing"}:{state:"restored"});
+ render(<XmpRecovery workspace="w" refresh={0}/>);await screen.findByText("No pending XMP changes.");fireEvent.click(screen.getByLabelText("Show completed saves and decisions"));fireEvent.click(await screen.findByText("Inspect saved versions"));
+ fireEvent.click(await screen.findByLabelText("I reviewed the saved original and want to restore it."));expect(screen.queryByText("Keep current version")).toBeNull();fireEvent.click(screen.getByText("Restore saved original"));
+ await waitFor(()=>expect(invoke).toHaveBeenCalledWith("xmp_review_restore",{workspace:"w",id:7,fingerprint:"fresh",candidateHash:"b"}));
 });

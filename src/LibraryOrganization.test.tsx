@@ -66,7 +66,7 @@ it("keeps its place when rating a photo removes it from the open view",async()=>
 
 it("does not jump to the first library item from a photo outside the current view",async()=>{
   await start();choose("Organization filter","rated");
-  go("Folders");native.find_workspace_duplicates=()=>[{paths:[`${HOME}\\two.gif`,`${EXTRA}\\extra.gif`],bytes:100}];
+  go("Folders & workspaces");native.find_workspace_duplicates=()=>[{paths:[`${HOME}\\two.gif`,`${EXTRA}\\extra.gif`],bytes:100}];
   press("Find Exact Duplicates");fireEvent.click((await screen.findAllByRole("button",{name:"Preview"}))[0]);
   const dialog=screen.getByRole("dialog",{name:"File details"});
   fireEvent.click(within(dialog).getByRole("button",{name:"Rate 5 stars"}));
@@ -78,13 +78,13 @@ it("does not jump to the first library item from a photo outside the current vie
 
 // Folders and roots
 it.each([["Find Exact Duplicates","No identical files found."],["Find Similar Photos","No visually similar photos found."]])("says when %s finds nothing",async(action,message)=>{
-  await start();go("Folders");expect(screen.queryByText(message)).toBeNull();
+  await start();go("Folders & workspaces");expect(screen.queryByText(message)).toBeNull();
   press(action);expect(await screen.findByText(message)).toBeTruthy();
 });
 
 it("lets a preferred copy be unmarked",async()=>{
   const paths=[`${HOME}\\one.gif`,`${EXTRA}\\extra.gif`];native.find_workspace_duplicates=()=>[{paths,bytes:100}];
-  await start();go("Folders");press("Find Exact Duplicates");
+  await start();go("Folders & workspaces");press("Find Exact Duplicates");
   const keep=(await screen.findAllByRole("button",{name:"Mark to keep"}))[0];
   fireEvent.click(keep);expect(saved("duplicateReview")).toEqual({[paths.join("|")]:paths[0]});
   fireEvent.click(keep);expect(saved("duplicateReview")).toEqual({});
@@ -93,7 +93,7 @@ it("lets a preferred copy be unmarked",async()=>{
 
 it("names the file for each duplicate review action",async()=>{
   const paths=[`${HOME}\\one.gif`,`${EXTRA}\\extra.gif`];native.find_workspace_duplicates=()=>[{paths,bytes:100}];
-  await start();go("Folders");press("Find Exact Duplicates");
+  await start();go("Folders & workspaces");press("Find Exact Duplicates");
   for(const name of ["Preview","Mark to keep"])expect((await screen.findAllByRole("button",{name})).map(button=>button.getAttribute("aria-description"))).toEqual(paths);
 });
 
@@ -113,7 +113,7 @@ it("explains a library that stopped at the file limit",async()=>{
 
 it("clears an old folder error when the last folder is removed",async()=>{
   native.saved_library=()=>{throw Error("Drive is offline");};
-  render(<App/>);go("Folders");await screen.findByText(/Drive is offline/);
+  render(<App/>);go("Folders & workspaces");await screen.findByText(/Drive is offline/);
   press(`Remove ${HOME} from library`);await screen.findByText(/Drive is offline/);
   press(`Remove ${EXTRA} from library`);
   await screen.findByText(/No folders added/);
@@ -147,7 +147,7 @@ it("asks before removing a smart collection rule",async()=>{
   expect(screen.getByRole("button",{name:/Big clips/})).toBeTruthy();expect(saved("smartRules")).toHaveLength(1);
 });
 
-it.each([["Collections",/No rules yet/],["Collections",/No manual collections yet/],["By date",/No dates to show yet/],["Folders",/Add and sync a folder to look for duplicate/]])("explains an empty list in %s: %s",async(view,message)=>{
+it.each([["Collections",/No rules yet/],["Collections",/No manual collections yet/],["By date",/No dates to show yet/],["Folders & workspaces",/Add and sync a folder to look for duplicate/]])("explains an empty list in %s: %s",async(view,message)=>{
   await start();choose("Active workspace","empty");await act(async()=>{});
   go(view);expect(screen.getByText(message)).toBeTruthy();
 });
@@ -157,7 +157,7 @@ it.each<[string,string,()=>HTMLElement]>([
   ["opening a collection","Collections",()=>screen.getByRole("button",{name:/Best/})],
   ["removing a collection","Collections",()=>screen.getByTitle("Remove Best without deleting media")],
   ["removing a rule","Collections",()=>screen.getByTitle("Remove this smart collection rule")],
-  ["removing a folder","Folders",()=>screen.getByRole("button",{name:`Remove ${EXTRA} from library`})],
+  ["removing a folder","Folders & workspaces",()=>screen.getByRole("button",{name:`Remove ${EXTRA} from library`})],
 ])("moves focus to the page title after %s",async(_,view,control)=>{
   localStorage.setItem("openphoto.collections",JSON.stringify([{id:"best",workspaceId:"home",name:"Best",paths:[`${HOME}\\one.gif`]}]));
   localStorage.setItem("openphoto.smartRules",JSON.stringify([{id:"r",workspaceId:"home",name:"Big clips",type:"video",minRating:3,minMB:20}]));

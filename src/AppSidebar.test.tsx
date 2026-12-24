@@ -1,4 +1,4 @@
-import {cleanup,fireEvent,render,screen} from "@testing-library/react";
+import {cleanup,fireEvent,render,screen,within} from "@testing-library/react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {Images,Settings} from "lucide-react";
 import {AppSidebar} from "./AppSidebar";
@@ -32,4 +32,15 @@ it("opens one vault entry after three version clicks and supports keyboard acces
 it("offers the workspace placeholder only as a label, since choosing it did nothing",()=>{
  const onWorkspace=vi.fn();render(<AppSidebar items={[]} view="library" onNavigate={()=>{}} workspaces={[{id:"a",name:"Family",root:"A"}]} workspace="a" onWorkspace={onWorkspace} onCreateWorkspace={()=>{}} theme="light" onTheme={()=>{}} version="0.56.89"/>);
  expect((screen.getByRole("option",{name:"Select a workspace"}) as HTMLOptionElement).disabled).toBe(true);
+});
+
+const grouped=[{id:"library",title:"Library",icon:Images,group:"Browse"},{id:"tags",title:"Tags",icon:Images,group:"Organize"},{id:"map",title:"Map",icon:Images,group:"Browse"},{id:"settings",title:"Settings",icon:Settings}];
+const sidebar=(view:string)=><AppSidebar items={grouped} view={view} onNavigate={()=>{}} workspaces={[]} workspace="" onWorkspace={()=>{}} onCreateWorkspace={()=>{}} theme="light" onTheme={()=>{}} version="0.56.89"/>;
+it.each([["expanded",false],["collapsed",true]])("groups entries by name and keeps the rest at the bottom when %s",(_,collapse)=>{
+ render(sidebar("map"));if(collapse)fireEvent.click(screen.getByRole("button",{name:"Collapse menu"}));
+ const nav=within(screen.getByRole("navigation",{name:"Main navigation"}));
+ const titles=(group:string)=>within(nav.getByRole("group",{name:group})).getAllByRole("button").map(button=>button.title);
+ expect(titles("Browse")).toEqual(["Library","Map"]);expect(titles("Organize")).toEqual(["Tags"]);expect(titles("Folders and settings")).toEqual(["Settings"]);
+ expect(nav.getAllByRole("button").map(button=>button.title)).toEqual(["Library","Map","Tags","Settings"]);
+ expect(nav.getAllByRole("button").filter(button=>button.getAttribute("aria-current")==="page").map(button=>button.title)).toEqual(["Map"]);
 });
