@@ -29,6 +29,12 @@ it("opens one vault entry after three version clicks and supports keyboard acces
  const entry=screen.getByRole("button",{name:"Open-Photo version; press Enter for private vault"});fireEvent.click(entry);fireEvent.click(entry);expect(onVault).not.toHaveBeenCalled();fireEvent.click(entry);expect(onVault).toHaveBeenCalledOnce();fireEvent.keyDown(entry,{key:"Enter"});expect(onVault).toHaveBeenCalledTimes(2);fireEvent.click(screen.getByRole("button",{name:"Collapse menu"}));fireEvent.keyDown(screen.getByRole("button",{name:"Open-Photo version; press Enter for private vault"}),{key:" "});expect(onVault).toHaveBeenCalledTimes(3);
 });
 
+it("shows a plain version without a vault entry when the vault is not offered",()=>{
+ render(<AppSidebar items={[]} view="library" onNavigate={()=>{}} workspaces={[]} workspace="" onWorkspace={()=>{}} onCreateWorkspace={()=>{}} theme="light" onTheme={()=>{}} version="0.56.89"/>);
+ expect(screen.getByText("v0.56.89 preview")).toBeTruthy();expect(screen.queryByRole("button",{name:/vault/i})).toBeNull();expect(document.body.innerHTML).not.toMatch(/private vault/i);
+ fireEvent.click(screen.getByRole("button",{name:"Collapse menu"}));expect(screen.getByRole("img",{name:"Open-Photo v0.56.89 preview"})).toBeTruthy();expect(document.body.innerHTML).not.toMatch(/private vault/i);
+});
+
 it("offers the workspace placeholder only as a label, since choosing it did nothing",()=>{
  const onWorkspace=vi.fn();render(<AppSidebar items={[]} view="library" onNavigate={()=>{}} workspaces={[{id:"a",name:"Family",root:"A"}]} workspace="a" onWorkspace={onWorkspace} onCreateWorkspace={()=>{}} theme="light" onTheme={()=>{}} version="0.56.89"/>);
  expect((screen.getByRole("option",{name:"Select a workspace"}) as HTMLOptionElement).disabled).toBe(true);

@@ -45,6 +45,31 @@ impl Drop for Object {
 pub(super) struct Catalog {
     pub version: u32,
     pub items: Vec<Object>,
+    /// Names a partial backup left out. Written only when there are any, so a complete
+    /// catalog keeps its original encoding.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub omitted: Vec<String>,
+}
+impl Drop for Catalog {
+    fn drop(&mut self) {
+        self.omitted.iter_mut().for_each(Zeroize::zeroize);
+    }
+}
+/// Items whose removal was confirmed, sealed with the master key. It proves that this vault
+/// owned an unreferenced object, so an interrupted removal can be finished.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Removals {
+    version: u32,
+    ids: Vec<String>,
+}
+const STATE: &str = "state.opv";
+const STATE_COPY: &str = "state-copy.opv";
+const REMOVALS: &str = "removals.opv";
+const MAX_REMOVALS: usize = 1000;
+pub(super) enum Health {
+    Ready(Header),
+    Damaged,
 }
 /// Only the native vault store can construct a target for encrypted object publication.
 pub(crate) struct CiphertextTarget {
@@ -141,9 +166,154 @@ impl Storage {
         })
     }
     pub fn state(&self) -> Result<(Header, Vec<u8>), String> {
-        let data = read_bounded(&self.path.join("state.opv"), MAX_HEADER)?;
+        let data = read_bounded(&self.path.join(STATE), MAX_HEADER)?;
         let header = parse_header(&data)?;
         Ok((header, data))
+    }
+    /// Separate damaged state from state that is only unavailable or from a newer version.
+    /// Only damage may lead to recovery; everything else stays an error.
+    pub fn health(&self) -> Result<Health, String> {
+        let path = self.path.join(STATE);
+        if matches!(fs::symlink_metadata(&path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Ok(Health::Damaged);
+        }
+        let data = match read_bounded(&path, MAX_HEADER) {
+            Ok(data) => data,
+            Err(_) => {
+                // A busy or linked file fails to open again here and stays an error.
+                drop(regular(&path, false)?);
+                match read_bounded(&path, MAX_HEADER) {
+                    Ok(data) => data,
+                    Err(_) => return Ok(Health::Damaged),
+                }
+            }
+        };
+        match parse_header(&data) {
+            Ok(header) => Ok(Health::Ready(header)),
+            Err(error) => {
+                #[derive(Deserialize)]
+                struct Version {
+                    version: u64,
+                }
+                if serde_json::from_slice::<Version>(&data).is_ok_and(|v| v.version != 1) {
+                    Err(error)
+                } else {
+                    Ok(Health::Damaged)
+                }
+            }
+        }
+    }
+    /// The second copy of the state, when it is present and complete.
+    pub fn state_copy(&self) -> Option<(Header, Vec<u8>)> {
+        let data = read_bounded(&self.path.join(STATE_COPY), MAX_HEADER).ok()?;
+        Some((parse_header(&data).ok()?, data))
+    }
+    /// Callers pass only state that was just published or fully authenticated.
+    pub fn sync_copy(&self, data: &[u8]) -> Result<(), String> {
+        replace(&self.path.join(STATE_COPY), data)
+    }
+    /// Bring the second copy up to date. An empty vault without a copy does not need one.
+    pub fn keep_copy(&self, data: &[u8], items: usize) -> Result<(), String> {
+        let path = self.path.join(STATE_COPY);
+        let absent = matches!(fs::symlink_metadata(&path), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+        if (absent && items == 0)
+            || (!absent && read_bounded(&path, MAX_HEADER).is_ok_and(|copy| copy == data))
+        {
+            return Ok(());
+        }
+        self.sync_copy(data)
+    }
+    pub fn copy_is_current(&self, items: usize) -> bool {
+        let path = self.path.join(STATE_COPY);
+        if matches!(fs::symlink_metadata(&path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return items == 0;
+        }
+        match (
+            read_bounded(&path, MAX_HEADER),
+            read_bounded(&self.path.join(STATE), MAX_HEADER),
+        ) {
+            (Ok(copy), Ok(state)) => copy == state,
+            _ => false,
+        }
+    }
+    /// A PIN change removes the copy first, so no copy ever holds a different key wrapper
+    /// than the state unless one of them is damaged.
+    pub fn drop_copy(&self) -> Result<bool, String> {
+        let path = self.path.join(STATE_COPY);
+        if matches!(fs::symlink_metadata(&path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Ok(false);
+        }
+        remove_retrying(&path).map_err(err)?;
+        Ok(true)
+    }
+    /// Replace damaged state after renaming it to a new name. The damaged bytes are kept.
+    pub fn recover_state(&self, data: &[u8], cancel: impl Fn() -> bool) -> Result<(), String> {
+        let path = self.path.join(STATE);
+        {
+            let _guard = METADATA_GATE.lock().map_err(poisoned)?;
+            if fs::symlink_metadata(&path).is_ok() {
+                let kept = self
+                    .path
+                    .join(format!("state-damaged-{}.opv", crypto::id()?));
+                atomic_until(&cancel, || crate::safe_output::publish(&path, &kept)).map_err(err)?;
+            }
+        }
+        #[cfg(test)]
+        tests::crash::point("recover-evidence-kept");
+        replace_until(&path, data, cancel)
+    }
+    pub fn removals(&self, vault: &str, master: &[u8]) -> Vec<String> {
+        read_bounded(&self.path.join(REMOVALS), 128 * 1024)
+            .and_then(|data| crypto::open(master, &context(vault, "removals"), &data))
+            .ok()
+            .and_then(|plain| serde_json::from_slice::<Removals>(&plain).ok())
+            .filter(|r| r.version == 1 && r.ids.iter().all(|id| valid_id(id)))
+            .map_or_else(Vec::new, |r| r.ids)
+    }
+    pub fn set_removals(&self, vault: &str, master: &[u8], ids: &[String]) -> Result<(), String> {
+        let path = self.path.join(REMOVALS);
+        if ids.is_empty() {
+            return remove_retrying(&path).map_err(err);
+        }
+        let plain = serde_json::to_vec(&Removals {
+            version: 1,
+            ids: ids[ids.len().saturating_sub(MAX_REMOVALS)..].to_vec(),
+        })
+        .map_err(err)?;
+        replace(
+            &path,
+            &crypto::seal(master, &context(vault, "removals"), &plain)?,
+        )
+    }
+    /// The caller has proved ownership and that the current catalog does not list the object.
+    pub fn delete_object(&self, id: &str) -> Result<(), String> {
+        let path = self.object_path(id)?;
+        if matches!(fs::symlink_metadata(&path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Ok(());
+        }
+        drop(regular(&path, false)?);
+        remove_retrying(&path).map_err(err)
+    }
+    /// Encrypted objects on disk that this catalog does not list.
+    pub fn unlisted(&self, catalog: &Catalog) -> Result<usize, String> {
+        let listed: std::collections::HashSet<&str> =
+            catalog.items.iter().map(|o| o.id.as_str()).collect();
+        let mut count = 0;
+        for entry in fs::read_dir(&self.path).map_err(err)? {
+            let name = entry.map_err(err)?.file_name();
+            if name
+                .to_str()
+                .and_then(|n| n.strip_suffix(".opv"))
+                .is_some_and(|id| valid_id(id) && !listed.contains(id))
+            {
+                count += 1;
+            }
+        }
+        Ok(count)
     }
     pub fn publish(
         &self,
@@ -151,14 +321,16 @@ impl Storage {
         header: &Header,
         cancel: impl Fn() -> bool,
     ) -> Result<(), String> {
-        if read_bounded(&self.path.join("state.opv"), MAX_HEADER)? != old {
+        if read_bounded(&self.path.join(STATE), MAX_HEADER)? != old {
             return Err("Vault state changed. Lock and reopen it before continuing.".into());
         }
-        replace_until(
-            &self.path.join("state.opv"),
-            &serde_json::to_vec(header).map_err(err)?,
-            cancel,
-        )
+        let data = serde_json::to_vec(header).map_err(err)?;
+        replace_until(&self.path.join(STATE), &data, cancel)?;
+        #[cfg(test)]
+        tests::crash::point("import-copy-pending");
+        // The state is already saved. A stale copy is reported and retried at the next unlock.
+        let _ = self.sync_copy(&data);
+        Ok(())
     }
     pub(super) fn ciphertext_target(&self, id: &str) -> Result<CiphertextTarget, String> {
         Ok(CiphertextTarget {
@@ -171,6 +343,13 @@ impl Storage {
         }
         Ok(self.path.join(format!("{id}.opv")))
     }
+}
+/// Remove one named file, tolerating a file that is already gone.
+pub(super) fn remove_retrying(path: &Path) -> std::io::Result<()> {
+    atomic_until(&|| false, || match fs::remove_file(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    })
 }
 pub(super) fn valid_id(id: &str) -> bool {
     id.len() == 32
@@ -250,17 +429,27 @@ pub(super) fn unwrap(header: &Header, pin: &str) -> Result<Zeroizing<Vec<u8>>, S
     }
     Ok(master)
 }
-pub(super) fn catalog(header: &Header, master: &[u8]) -> Result<Catalog, String> {
-    let bytes = crypto::open(
+/// Authenticate the catalog without interpreting it. Failure here means damage; an
+/// authentic catalog that is not understood does not.
+pub(super) fn open_catalog(header: &Header, master: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
+    crypto::open(
         master,
         &context(&header.id, "catalog"),
         &decode(&header.catalog)?,
-    )?;
+    )
+}
+pub(super) fn catalog(header: &Header, master: &[u8]) -> Result<Catalog, String> {
+    let bytes = open_catalog(header, master)?;
     let catalog: Catalog =
         serde_json::from_slice(&bytes).map_err(|_| "Vault catalog could not be verified")?;
     let mut ids = std::collections::HashSet::new();
     if catalog.version != 1
         || catalog.items.len() > 500
+        || catalog.omitted.len() > 500
+        || catalog
+            .omitted
+            .iter()
+            .any(|n| n.is_empty() || n.len() > 512)
         || catalog.items.iter().any(|o| {
             !valid_id(&o.id)
                 || !ids.insert(&o.id)
@@ -472,11 +661,22 @@ pub(super) fn verify_object(
     object: &Object,
     cancel: &impl Fn() -> bool,
 ) -> Result<(), String> {
+    decrypt_object(file, vault, object, &mut |_| Ok(()), cancel)
+}
+/// Authenticate one stored object in order, passing each verified chunk to `sink`.
+/// The complete digest is checked last, so output is not trusted until this returns.
+pub(super) fn decrypt_object(
+    file: &mut File,
+    vault: &str,
+    object: &Object,
+    sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+    cancel: &impl Fn() -> bool,
+) -> Result<(), String> {
     if file.metadata().map_err(err)?.len() != cipher_len(object) {
         return Err("Vault media length failed verification".into());
     }
     file.seek(SeekFrom::Start(0)).map_err(err)?;
-    verify_object_stream(file, vault, object, cancel)
+    decrypt_object_stream(file, vault, object, sink, cancel)
 }
 /// Authenticate one sequential encrypted object, including its complete plaintext digest.
 /// The enclosing file/archive reader owns the exact-length and EOF checks.
@@ -484,6 +684,15 @@ pub(super) fn verify_object_stream(
     source: &mut impl Read,
     vault: &str,
     object: &Object,
+    cancel: &impl Fn() -> bool,
+) -> Result<(), String> {
+    decrypt_object_stream(source, vault, object, &mut |_| Ok(()), cancel)
+}
+fn decrypt_object_stream(
+    source: &mut impl Read,
+    vault: &str,
+    object: &Object,
+    sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
     cancel: &impl Fn() -> bool,
 ) -> Result<(), String> {
     if cancel() {
@@ -510,6 +719,7 @@ pub(super) fn verify_object_stream(
             &cipher[..count],
         )?;
         hash.update(&*plain);
+        sink(&plain)?;
     }
     if cancel() {
         return Err("Vault verification cancelled or locked".into());

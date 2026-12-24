@@ -1,5 +1,7 @@
 //! Account-bound local vault. Native authorization is required for every operation and byte range.
 mod crypto;
+mod items;
+mod recovery;
 mod storage;
 mod transfer;
 use base64::Engine;
@@ -10,7 +12,7 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -20,6 +22,14 @@ use storage::*;
 pub(crate) use transfer::protocol as transfer_protocol;
 use zeroize::{Zeroize, Zeroizing};
 const IDLE: Duration = Duration::from_secs(300);
+/// The longest wait after wrong PINs, also after the Windows clock is moved back.
+const MAX_WAIT: u64 = 300;
+const DAMAGED: &str = "The main vault list is damaged. Nothing was changed. Check the recovery options before continuing.";
+/// Ignores the coarse resolution of the two system timers that measure sleep.
+const SLEPT: u64 = 1000;
+/// The watchdog runs twice a second. A gap this long means the app was suspended, which also
+/// covers standby modes that Windows does not count as sleep.
+const SUSPENDED: Duration = Duration::from_secs(10);
 const LOCKED: &str = "The vault is locked. Unlock it to continue.";
 fn poisoned<T>(_: std::sync::PoisonError<T>) -> String {
     "The vault stopped unexpectedly. Restart Open-Photo before continuing.".into()
@@ -73,6 +83,8 @@ struct Session {
     master: Zeroizing<Vec<u8>>,
     workspace: String,
     last_activity: Instant,
+    /// Total time asleep when access was granted. Any further sleep ends the session.
+    asleep: u64,
     epoch: u64,
 }
 struct Lease {
@@ -80,6 +92,7 @@ struct Lease {
     workspace: String,
     epoch: u64,
     work_epoch: u64,
+    asleep: u64,
 }
 pub struct VaultState {
     root: PathBuf,
@@ -91,14 +104,16 @@ pub struct VaultState {
     authority: Box<dyn Fn() -> Result<String, String> + Send + Sync>,
     screen: Box<dyn Fn() -> bool + Send + Sync>,
     clock: Box<dyn Fn() -> u64 + Send + Sync>,
+    sleep: Box<dyn Fn() -> u64 + Send + Sync>,
+    /// When the watchdog last ran, and the total time asleep that it saw.
+    checked: Mutex<Option<(Instant, u64)>>,
+    /// Set when a correct PIN shows damage that reading the file alone cannot show.
+    damaged: AtomicBool,
     pub(crate) stream_gate: Arc<tokio::sync::Semaphore>,
 }
 impl Default for VaultState {
     fn default() -> Self {
-        let root = dirs::data_local_dir()
-            .filter(|p| p.is_absolute())
-            .map(|p| p.join("Open-Photo/private-vault-v1"))
-            .unwrap_or_default();
+        let root = default_root().unwrap_or_default();
         Self::new(
             root,
             Box::new(|| {
@@ -119,6 +134,8 @@ pub struct Status {
     configured: bool,
     retry_after_seconds: u64,
     reason: Option<&'static str>,
+    damaged: bool,
+    recovery_copy: bool,
 }
 #[derive(Serialize)]
 pub struct Item {
@@ -137,10 +154,13 @@ pub struct Grant {
     token: String,
     epoch: u64,
     items: Vec<Item>,
+    /// Names left out by the partial backup this vault was restored from.
+    omitted: Vec<String>,
 }
 impl Drop for Grant {
     fn drop(&mut self) {
         self.token.zeroize();
+        self.omitted.iter_mut().for_each(Zeroize::zeroize);
     }
 }
 #[derive(Clone, Copy, Serialize)]
@@ -157,6 +177,15 @@ pub struct Reply {
     grant: Option<Grant>,
     #[serde(skip_serializing_if = "Option::is_none")]
     items: Option<Vec<Item>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    available: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    damaged: Option<Vec<items::DamagedItem>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery: Option<recovery::Recovery>,
+    /// False when the second copy of the vault list is missing or behind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    second_copy: Option<bool>,
 }
 #[derive(Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -164,6 +193,13 @@ struct Attempts {
     version: u32,
     failures: u32,
     until: u64,
+}
+fn wait_after(failures: u32) -> u64 {
+    if failures >= 5 {
+        2u64.pow((failures - 5).min(9)).min(MAX_WAIT)
+    } else {
+        0
+    }
 }
 fn summaries(catalog: &Catalog) -> Vec<Item> {
     catalog
@@ -193,8 +229,14 @@ impl VaultState {
             authority,
             screen: Box::new(screen),
             clock: Box::new(now),
+            sleep: Box::new(crypto::time_asleep),
+            checked: Mutex::new(None),
+            damaged: AtomicBool::new(false),
             stream_gate: Arc::new(tokio::sync::Semaphore::new(2)),
         }
+    }
+    fn slept_since(&self, asleep: u64) -> bool {
+        (self.sleep)() >= asleep.saturating_add(SLEPT)
     }
     fn time(&self) -> u64 {
         (self.clock)()
@@ -210,21 +252,28 @@ impl VaultState {
         }
     }
     fn verify_pin(&self, header: &Header, pin: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+        self.verify_any(&[header], pin).map(|(_, master)| master)
+    }
+    /// Try one PIN on every header as a single counted attempt.
+    fn verify_any(
+        &self,
+        headers: &[&Header],
+        pin: &str,
+    ) -> Result<(usize, Zeroizing<Vec<u8>>), String> {
         self.begin_attempt()?;
-        match unwrap(header, pin) {
-            Ok(master) => Ok(master),
-            Err(error) => {
-                let mut attempts = self.attempts()?;
-                let delay = if attempts.failures >= 5 {
-                    2u64.pow((attempts.failures - 5).min(9)).min(300)
-                } else {
-                    0
-                };
-                attempts.until = self.time() + delay;
-                self.write_attempts(&attempts)?;
-                Err(error)
+        let mut failure = None;
+        for (index, header) in headers.iter().enumerate() {
+            match unwrap(header, pin) {
+                Ok(master) => return Ok((index, master)),
+                Err(error) => {
+                    failure.get_or_insert(error);
+                }
             }
         }
+        let mut attempts = self.attempts()?;
+        attempts.until = self.time() + wait_after(attempts.failures);
+        self.write_attempts(&attempts)?;
+        Err(failure.unwrap_or_else(|| LOCKED.into()))
     }
     fn parent(&self) -> Result<&Path, String> {
         self.root
@@ -271,8 +320,19 @@ impl VaultState {
             &serde_json::to_vec(value).map_err(io_error)?,
         )
     }
-    fn begin_attempt(&self) -> Result<(), String> {
+    /// Shorten a wait that a clock change made longer than the maximum, and save it so that it
+    /// counts down. The failure count is kept. The caller holds the operation lock.
+    fn bounded_attempts(&self) -> Result<Attempts, String> {
         let mut attempts = self.attempts()?;
+        let latest = self.time().saturating_add(MAX_WAIT);
+        if attempts.until > latest {
+            attempts.until = latest;
+            self.write_attempts(&attempts)?;
+        }
+        Ok(attempts)
+    }
+    fn begin_attempt(&self) -> Result<(), String> {
+        let mut attempts = self.bounded_attempts()?;
         if attempts.until > self.time() {
             return Err(format!(
                 "Wait {} seconds before trying the vault again.",
@@ -280,12 +340,7 @@ impl VaultState {
             ));
         }
         attempts.failures = attempts.failures.saturating_add(1).min(1_000_000);
-        let delay = if attempts.failures >= 5 {
-            2u64.pow((attempts.failures - 5).min(9)).min(300)
-        } else {
-            0
-        };
-        attempts.until = self.time() + delay;
+        attempts.until = self.time() + wait_after(attempts.failures);
         self.write_attempts(&attempts)
     }
     fn success(&self) -> Result<(), String> {
@@ -359,6 +414,7 @@ impl VaultState {
             return Err(LOCKED.into());
         };
         if session.last_activity.elapsed() >= IDLE
+            || self.slept_since(session.asleep)
             || session.workspace != workspace
             || session.epoch != self.epoch.load(Ordering::SeqCst)
         {
@@ -382,6 +438,7 @@ impl VaultState {
             master: Zeroizing::new(session.master.to_vec()),
             workspace: session.workspace.clone(),
             epoch: session.epoch,
+            asleep: session.asleep,
             work_epoch: self.work_epoch.load(Ordering::SeqCst),
         })
     }
@@ -398,9 +455,11 @@ impl VaultState {
         let Ok(slot) = self.session.lock() else {
             return false;
         };
-        let current = slot
-            .as_ref()
-            .is_some_and(|s| s.epoch == lease.epoch && s.last_activity.elapsed() < IDLE);
+        let current = slot.as_ref().is_some_and(|s| {
+            s.epoch == lease.epoch
+                && s.last_activity.elapsed() < IDLE
+                && !self.slept_since(s.asleep)
+        });
         drop(slot);
         if !current {
             self.revoke_if(lease.epoch);
@@ -446,23 +505,36 @@ impl VaultState {
             master,
             workspace,
             last_activity: Instant::now(),
+            asleep: (self.sleep)(),
             epoch: expected_epoch + 1,
         });
         Ok(Grant {
             epoch: expected_epoch + 1,
             token,
             items: summaries(catalog),
+            omitted: catalog.omitted.clone(),
         })
     }
     fn status(&self) -> Result<Status, String> {
         let configured = self.configured()?;
+        let (mut damaged, mut recovery_copy) = (false, false);
         if configured {
-            self.store()?.state()?;
+            let store = self.store()?;
+            damaged =
+                matches!(store.health()?, Health::Damaged) || self.damaged.load(Ordering::SeqCst);
+            recovery_copy = damaged && store.state_copy().is_some();
         }
+        // Never write attempt tracking beside a running operation; only report it then.
+        let attempts = match self.operation.try_lock() {
+            Ok(_operation) => self.bounded_attempts()?,
+            Err(_) => self.attempts()?,
+        };
         Ok(Status {
             available: available(),
             configured,
-            retry_after_seconds: self.attempts()?.until.saturating_sub(self.time()),
+            retry_after_seconds: attempts.until.saturating_sub(self.time()).min(MAX_WAIT),
+            damaged,
+            recovery_copy,
             reason: if available() {
                 None
             } else {
@@ -501,6 +573,7 @@ impl VaultState {
         let catalog = Catalog {
             version: 1,
             items: vec![],
+            omitted: vec![],
         };
         set_catalog(&mut header, &master, &catalog)?;
         let staged = staged_directory(self.parent()?)?;
@@ -530,10 +603,25 @@ impl VaultState {
         }
         let workspace = (self.authority)()?;
         self.admission(epoch, &workspace)?;
-        let (header, _) = self.store()?.state()?;
-        let master = self.verify_pin(&header, pin)?;
+        let store = self.store()?;
+        let (header, raw) = store.state()?;
+        // The copy always has the same key wrapper, so a difference means that one is damaged.
+        let copy = store.state_copy().map(|(copy, _)| copy).filter(|copy| {
+            copy.id != header.id || copy.salt != header.salt || copy.wrapped != header.wrapped
+        });
+        let mut headers = vec![&header];
+        headers.extend(copy.as_ref());
+        let (opened, master) = self.verify_any(&headers, pin)?;
+        if opened != 0 || open_catalog(&header, &master).is_err() {
+            self.success()?;
+            self.damaged.store(true, Ordering::SeqCst);
+            return Err(DAMAGED.into());
+        }
         let catalog = catalog(&header, &master)?;
         self.success()?;
+        self.damaged.store(false, Ordering::SeqCst);
+        self.finish_removals(&store, &header.id, &master, &catalog);
+        let _ = store.keep_copy(&raw, catalog.items.len());
         self.grant(master, &catalog, workspace, epoch)
     }
     fn list(&self, token: &str) -> Result<Vec<Item>, String> {
@@ -569,9 +657,15 @@ impl VaultState {
         if !self.current(&lease, true) {
             return Err(LOCKED.into());
         }
+        let had_copy = store.drop_copy()?;
         #[cfg(test)]
         tests::crash::point("pin-before-publish");
-        store.publish(&old, &header, || !self.current(&lease, true))?;
+        if let Err(error) = store.publish(&old, &header, || !self.current(&lease, true)) {
+            if had_copy {
+                let _ = store.sync_copy(&old);
+            }
+            return Err(error);
+        }
         #[cfg(test)]
         tests::crash::point("pin-after-publish");
         self.success()?;
@@ -607,12 +701,14 @@ impl VaultState {
             master,
             workspace: lease.workspace.clone(),
             last_activity: Instant::now(),
+            asleep: lease.asleep,
             epoch: lease.epoch + 1,
         });
         Ok(Grant {
             epoch: lease.epoch + 1,
             token,
             items: summaries(&catalog),
+            omitted: catalog.omitted.clone(),
         })
     }
 
@@ -742,12 +838,26 @@ impl VaultState {
     fn watchdog(&self) -> bool {
         self.watchdog_notice().is_some()
     }
+    /// True when the computer slept or the app was suspended since the last check.
+    fn resumed(&self) -> bool {
+        let asleep = (self.sleep)();
+        let mut checked = self.checked.lock().unwrap_or_else(|p| p.into_inner());
+        checked
+            .replace((Instant::now(), asleep))
+            .is_some_and(|(at, before)| {
+                at.elapsed() >= SUSPENDED || asleep >= before.saturating_add(SLEPT)
+            })
+    }
     pub(crate) fn watchdog_notice(&self) -> Option<LockNotice> {
+        // Also cancels an unlock that was still running when the computer went to sleep.
+        if self.resumed() {
+            return Some(self.lock_notice());
+        }
         let expired = match self.session.lock() {
             Ok(slot) => slot.as_ref().map(|s| {
                 (
                     s.epoch,
-                    s.last_activity.elapsed() >= IDLE,
+                    s.last_activity.elapsed() >= IDLE || self.slept_since(s.asleep),
                     s.workspace.clone(),
                 )
             }),
@@ -804,6 +914,25 @@ pub enum Action {
     Backup {
         token: String,
         destination: String,
+        /// Damaged items the user explicitly agreed to leave out.
+        #[serde(default)]
+        omit: Vec<String>,
+    },
+    Availability,
+    Export {
+        token: String,
+        id: String,
+        destination: String,
+    },
+    Remove {
+        token: String,
+        id: String,
+    },
+    InspectRecovery {
+        credential: Credential,
+    },
+    Recover {
+        credential: Credential,
     },
     Restore {
         path: String,
@@ -837,6 +966,13 @@ pub async fn vault_command(
             ..Default::default()
         });
     }
+    if matches!(action, Action::Availability) {
+        // Answers from the build alone, without opening or leasing vault storage.
+        return Ok(Reply {
+            available: Some(available()),
+            ..Default::default()
+        });
+    }
     // Capture before entering the blocking/operation queues. Lock cancels queued authentication too.
     let request_epoch = state.epoch.load(Ordering::SeqCst);
     let failed_state = state.clone();
@@ -845,7 +981,7 @@ pub async fn vault_command(
         let mut reply = Reply::default();
         match action {
             Action::Status => reply.status = Some(state.status()?),
-            Action::Lock|Action::Revoke{..} => unreachable!(),
+            Action::Lock|Action::Revoke{..}|Action::Availability => unreachable!(),
             action => {
                 require_available()?;
                 match action {
@@ -883,26 +1019,56 @@ pub async fn vault_command(
                             &confirmation.0,
                         )?)
                     }
-                    Action::Backup { token, destination } => {
-                        state.backup(&token, Path::new(&destination))?
+                    Action::Backup { token, destination, omit } => {
+                        let damaged = state.backup_omitting(&token, Path::new(&destination), &omit)?;
+                        if !damaged.is_empty() {
+                            reply.damaged = Some(damaged);
+                        }
+                    }
+                    Action::Export { token, id, destination } => {
+                        state.export(&token, &id, Path::new(&destination))?
+                    }
+                    Action::Remove { token, id } => reply.items = Some(state.remove(&token, &id)?),
+                    Action::InspectRecovery { credential } => {
+                        reply.recovery = Some(state.inspect_recovery_at(&credential.0, request_epoch)?)
+                    }
+                    Action::Recover { credential } => {
+                        reply.grant = Some(state.recover_at(&credential.0, request_epoch)?)
                     }
                     Action::Restore { path, credential } => {
                         reply.grant = Some(state.restore_at(Path::new(&path), &credential.0,request_epoch)?)
                     }
-                    Action::Status | Action::Lock|Action::Revoke{..} => unreachable!(),
+                    Action::Status | Action::Lock|Action::Revoke{..}|Action::Availability => unreachable!(),
                 }
             }
+        }
+        let count = reply
+            .grant
+            .as_ref()
+            .map(|grant| grant.items.len())
+            .or_else(|| reply.items.as_ref().map(Vec::len));
+        if let Some(count) = count {
+            reply.second_copy = Some(state.store().is_ok_and(|s| s.copy_is_current(count)));
         }
         Ok(reply)
     })
     .await
     .map_err(move |_| {let notice=failed_state.lock_notice();use tauri::Emitter;let _=failed_app.emit("vault-locked",notice);"The vault worker stopped unexpectedly and access was revoked. Restart Open-Photo before continuing.".to_string()})?
 }
+fn default_root() -> Option<PathBuf> {
+    dirs::data_local_dir()
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join("Open-Photo/private-vault-v1"))
+}
+/// Ordinary scans, media commands and output writers must stay out of the vault. When the
+/// local data folder is unknown nothing can be shown to be outside it, so refuse.
 pub(crate) fn excluded_path(path: &Path) -> bool {
-    let Some(base) = dirs::data_local_dir() else {
-        return false;
+    excluded_from(path, default_root())
+}
+fn excluded_from(path: &Path, root: Option<PathBuf>) -> bool {
+    let Some(root) = root else {
+        return true;
     };
-    let root = base.join("Open-Photo/private-vault-v1");
     let absolute = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let root = fs::canonicalize(&root).unwrap_or(root);
     absolute.starts_with(root)

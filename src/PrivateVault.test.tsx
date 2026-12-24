@@ -4,7 +4,7 @@ import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/reac
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {PrivateVault} from "./PrivateVault";
 import {vaultRequest} from "./vault";
-import {open} from "@tauri-apps/plugin-dialog";
+import {open,save} from "@tauri-apps/plugin-dialog";
 import {type VaultReply} from "./vault";
 let locked=(_epoch=2)=>{};
 vi.mock("./vault",async()=>({...await vi.importActual<typeof import("./vault")>("./vault"),vaultRequest:vi.fn(),vaultMedia:(t:string,id:string)=>`vault://localhost/${t}/${id}`,credentialError:(p:string)=>p.length<6?"Use at least six digits.":""}));
@@ -28,3 +28,38 @@ it("unsubscribes obsolete native listeners under StrictMode and releases the act
 it("ignores delayed lock notices for earlier generations and clears the current generation",async()=>{render(<PrivateVault onClose={()=>{}}/>);await unlock();await act(async()=>locked(1));expect(screen.getByRole("img",{name:"Private fixture.png"})).toBeTruthy();await act(async()=>locked(2));await screen.findByRole("button",{name:"Unlock vault"});expect(screen.queryByRole("img")).toBeNull();});
 
 it("does not adopt an authentication response covered by a native revocation",async()=>{let finish!:(reply:VaultReply)=>void;const fallback=vi.mocked(vaultRequest).getMockImplementation()!;vi.mocked(vaultRequest).mockImplementation(async action=>action.type==="unlock"?new Promise(resolve=>{finish=resolve;}):fallback(action));render(<PrivateVault onClose={()=>{}}/>);fireEvent.change(await screen.findByLabelText("PIN or passphrase"),{target:{value:"123456"}});fireEvent.click(screen.getByRole("button",{name:"Unlock vault"}));await waitFor(()=>expect(finish).toBeTypeOf("function"));await act(async()=>locked(2));await act(async()=>finish({grant:{token,epoch:2,items:[item]}}));await screen.findByRole("alert");expect(screen.queryByRole("img")).toBeNull();});
+
+const second={...item,id:"d".repeat(32),name:"Second fixture.mp4",mime:"video/mp4"};
+/** Answer some actions and keep the standard replies for the rest. */
+function answer(replies:Partial<Record<string,(action:never)=>unknown>>){const fallback=vi.mocked(vaultRequest).getMockImplementation()!;vi.mocked(vaultRequest).mockImplementation(async(action,current)=>{const reply=replies[action.type];return reply?await reply(action as never) as VaultReply:fallback(action,current);});}
+const sent=(type:string)=>vi.mocked(vaultRequest).mock.calls.map(call=>call[0]).filter(action=>action.type===type);
+const press=(name:string)=>fireEvent.click(screen.getByRole("button",{name}));
+it("saves a decrypted copy under the original name and does nothing when the picker is cancelled",async()=>{
+ render(<PrivateVault onClose={()=>{}}/>);await unlock();vi.mocked(save).mockResolvedValueOnce(null);press("Save a copy…");await waitFor(()=>expect(save).toHaveBeenCalledWith(expect.objectContaining({defaultPath:"Private fixture.png",filters:[{name:"Original file type",extensions:["png"]}]})));await waitFor(()=>expect((screen.getByRole("button",{name:"Save a copy…"}) as HTMLButtonElement).disabled).toBe(false));expect(sent("export")).toEqual([]);
+ vi.mocked(save).mockResolvedValueOnce("C:/Fixture/copy.png");press("Save a copy…");await screen.findByText(/It is not encrypted/);expect(sent("export")).toEqual([{type:"export",token,id:item.id,destination:"C:/Fixture/copy.png"}]);
+});
+it("does not start an export when the vault locks while the picker is open",async()=>{
+ let choose!:(path:string)=>void;vi.mocked(save).mockImplementationOnce(()=>new Promise(resolve=>{choose=resolve;}));render(<PrivateVault onClose={()=>{}}/>);await unlock();press("Save a copy…");await waitFor(()=>expect(choose).toBeTypeOf("function"));await act(async()=>locked());await act(async()=>choose("C:/Fixture/copy.png"));expect(sent("export")).toEqual([]);
+});
+it("names the item, warns that removal is permanent and removes it only after confirmation",async()=>{
+ answer({remove:()=>({items:[second],second_copy:false}),unlock:()=>({grant:{token,epoch:2,items:[item,second]}})});render(<PrivateVault onClose={()=>{}}/>);await unlock();press("Remove…");
+ const panel=screen.getByRole("group",{name:"Confirm removal"});expect(panel.textContent).toContain("Private fixture.png");expect(panel.textContent).toMatch(/cannot be undone.*save a copy first/);expect(screen.getByRole("button",{name:"Save a copy first…"})).toBeTruthy();
+ press("Keep item");expect(screen.queryByRole("group",{name:"Confirm removal"})).toBeNull();expect(sent("remove")).toEqual([]);
+ press("Remove…");press("Remove permanently");await screen.findByRole("heading",{name:"Second fixture.mp4"});expect(sent("remove")).toEqual([{type:"remove",token,id:item.id}]);expect(screen.queryByText("Private fixture.png")).toBeNull();expect(screen.getByRole("alert").textContent).toMatch(/second copy of the vault list could not be updated/);
+});
+it("names damaged items and omits them only after an explicit partial backup",async()=>{
+ answer({unlock:()=>({grant:{token,epoch:2,items:[item,second]}}),backup:(action:{omit?:string[]})=>action.omit?{}:{damaged:[{id:second.id,missing:true}]}});vi.mocked(save).mockResolvedValue("C:/Fixture/a.opvault");render(<PrivateVault onClose={()=>{}}/>);await unlock();press("Encrypted backup…");
+ const panel=await screen.findByRole("group",{name:"Damaged vault items"});expect(panel.textContent).toContain("Second fixture.mp4 (encrypted file missing)");expect(screen.queryByText(/backup saved/i)).toBeNull();expect(sent("backup")).toEqual([{type:"backup",token,destination:"C:/Fixture/a.opvault"}]);
+ await waitFor(()=>expect((screen.getByRole("button",{name:"Save partial backup…"}) as HTMLButtonElement).disabled).toBe(false));press("Save partial backup…");await screen.findByText(/Partial encrypted backup saved without 1 damaged item\./);expect(sent("backup")[1]).toEqual({type:"backup",token,destination:"C:/Fixture/a.opvault",omit:[second.id]});
+});
+it("clears a confirmation that names a private item when the vault locks",async()=>{render(<PrivateVault onClose={()=>{}}/>);await unlock();press("Remove…");await act(async()=>locked());await screen.findByRole("button",{name:"Unlock vault"});expect(document.body.textContent).not.toContain("Private fixture.png");});
+it("shows what a partial backup left out, and the limits of locking and PIN changes",async()=>{
+ answer({unlock:()=>({grant:{token,epoch:2,items:[item],omitted:["Lost fixture.png"]}})});render(<PrivateVault onClose={()=>{}}/>);await unlock();expect(screen.getByText("Lost fixture.png")).toBeTruthy();expect(screen.getByText(/Previews and search indexes made from an original stay in the normal library/)).toBeTruthy();press("Change PIN");expect(screen.getByText(/backups you saved earlier do not change/)).toBeTruthy();
+});
+it("checks the second copy before offering recovery and says what may be missing",async()=>{
+ answer({status:()=>({status:{available:true,configured:true,retry_after_seconds:0,reason:null,damaged:true,recovery_copy:true}}),inspect_recovery:()=>({recovery:{items:3,missing:1,unlisted:2,complete:false}}),recover:()=>({grant:{token,epoch:3,items:[item]},second_copy:true})});
+ render(<PrivateVault onClose={()=>{}}/>);await screen.findByRole("heading",{name:"The main vault list is damaged"});expect(screen.queryByRole("button",{name:"Unlock vault"})).toBeNull();expect(screen.queryByRole("button",{name:"Use second copy"})).toBeNull();
+ fireEvent.change(screen.getByLabelText("PIN or passphrase"),{target:{value:"123456"}});press("Check second copy");await screen.findByRole("button",{name:"Use second copy"});const text=document.body.textContent!;for(const part of [/lists 3 items/,/most recent change may be missing/,/1 listed item has/,/2 encrypted files are/,/damaged list is kept/])expect(text).toMatch(part);expect(sent("recover")).toEqual([]);
+ await waitFor(()=>expect((screen.getByRole("button",{name:"Use second copy"}) as HTMLButtonElement).disabled).toBe(false));press("Use second copy");await screen.findByRole("heading",{name:"Private fixture.png"});expect(sent("recover")).toEqual([{type:"recover",credential:"123456"}]);expect(screen.getByText(/Vault list recovered/)).toBeTruthy();
+});
+it("gives backup steps and no reset when the second copy is unusable too",async()=>{answer({status:()=>({status:{available:true,configured:true,retry_after_seconds:0,reason:null,damaged:true,recovery_copy:false}})});render(<PrivateVault onClose={()=>{}}/>);await screen.findByText(/no usable second copy/);expect(screen.getByText(/Do not delete it/)).toBeTruthy();expect(screen.queryByLabelText("PIN or passphrase")).toBeNull();expect(screen.queryByRole("button",{name:/Create vault|Unlock vault/})).toBeNull();});
