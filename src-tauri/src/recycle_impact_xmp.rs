@@ -183,13 +183,13 @@ impl Scan<'_> {
                         .keys
                         .iter()
                         .enumerate()
-                        .filter_map(|(index, key)| (key == &path_key).then_some(index))
+                        .filter_map(|(index, key)| key.is(&path_key).then_some(index))
                         .collect(),
                 },
             );
             for selected in 0..self.keys.len() {
                 (self.check)()?;
-                if self.keys[selected] == path_key {
+                if self.keys[selected].is(&path_key) {
                     self.add(
                         selected,
                         Reference {
@@ -699,6 +699,7 @@ mod tests {
     }
     fn verified(hash: &str) -> Vec<Option<ContentIdentity>> {
         vec![Some(ContentIdentity {
+            spellings: vec![],
             recorded_xmp_identity: None,
             recorded_root_identity: None,
             bytes: 42,
@@ -820,6 +821,7 @@ mod tests {
         let mut content = verified(&"a".repeat(64));
         content.extend([
             Some(ContentIdentity {
+                spellings: vec![],
                 recorded_xmp_identity: None,
                 recorded_root_identity: None,
                 bytes: 99,

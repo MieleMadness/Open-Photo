@@ -53,7 +53,7 @@ impl Scan<'_> {
             )?;
             for selected in 0..self.keys.len() {
                 (self.check)()?;
-                if within(&self.keys[selected], &root_key) {
+                if self.keys[selected].inside(&root_key) {
                     self.add(
                         selected,
                         Reference {
@@ -122,6 +122,7 @@ mod tests {
     }
     fn observed(identity: Option<&str>) -> Vec<Option<ContentIdentity>> {
         vec![Some(ContentIdentity {
+            spellings: vec![],
             bytes: 42,
             sha256: "a".repeat(64),
             recorded_xmp_identity: None,

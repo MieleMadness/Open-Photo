@@ -126,7 +126,7 @@ impl Scan<'_> {
             );
             for index in 0..self.keys.len() {
                 (self.check)()?;
-                if self.keys[index] == path_key {
+                if self.keys[index].is(&path_key) {
                     self.add(
                         index,
                         Reference {
@@ -172,7 +172,7 @@ impl Scan<'_> {
             self.record(&serde_json::to_vec(&(&workspace, &folder)).map_err(|e| e.to_string())?)?;
             for index in 0..self.keys.len() {
                 (self.check)()?;
-                if within(&self.keys[index], &folder_key) {
+                if self.keys[index].inside(&folder_key) {
                     self.add(
                         index,
                         Reference {

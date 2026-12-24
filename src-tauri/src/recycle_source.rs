@@ -6,6 +6,9 @@ pub(crate) use folder::FolderObservation;
 #[path = "recycle_parents.rs"]
 mod parents;
 pub(crate) use parents::ParentObservations;
+#[path = "recycle_names.rs"]
+mod names;
+pub(crate) use names::spellings;
 
 #[derive(Debug, PartialEq, Eq)]
 struct Identity {
@@ -31,6 +34,14 @@ impl Observation {
         {
             None
         }
+    }
+    /// Every name of this file, including the selected one.
+    pub(crate) fn hard_links(
+        &self,
+        path: &Path,
+        check: &dyn Fn() -> Result<(), String>,
+    ) -> Result<Vec<std::path::PathBuf>, String> {
+        names::hard_links(path, &self.identity, check)
     }
     pub(crate) fn same_file(&self, other: &Self) -> bool {
         self.identity.volume == other.identity.volume && self.identity.file == other.identity.file

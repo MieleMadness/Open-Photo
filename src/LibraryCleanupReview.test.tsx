@@ -228,9 +228,11 @@ it.each(["changed","unavailable","unverified"] as const)("rejects selected alias
 });
 
 it("shows unresolved hard-link warnings without expanding the selection or allowing removal",async()=>{
-  const value=report();value.items[0].notes=["Original has multiple hard links; alias locations and their references remain unchecked"];
+  const value=report();value.items[0].notes=["Original has multiple hard links. The other names keep the content; saved references to them were not checked"];
+  value.items[0].related=[{path:"D:/Other/one-link.jpg",kind:"hard_link"}];
   nativeReview.mockResolvedValue(value);render(<LibraryCleanupReview {...props}/>);open();check();
   await screen.findByText(value.items[0].notes[0]);
+  expect(screen.getByText("Another name for the same file (hard link)")).toBeTruthy();
   expect(screen.getByText("Matches saved snapshot")).toBeTruthy();
   expect(screen.getByText("Impact inventory is incomplete.")).toBeTruthy();
   expect(screen.queryByRole("button",{name:/recycle|delete|undo/i})).toBeNull();

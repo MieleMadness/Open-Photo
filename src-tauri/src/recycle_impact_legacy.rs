@@ -189,7 +189,7 @@ impl Scan<'_> {
                 }
                 let candidate = key(&format!("{root}/{path}"))?;
                 for selected in 0..self.keys.len() {
-                    if candidate == self.keys[selected] && matched.insert(selected) {
+                    if self.keys[selected].is(&candidate) && matched.insert(selected) {
                         self.add(
                             selected,
                             Reference {

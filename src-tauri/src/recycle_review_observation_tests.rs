@@ -888,6 +888,54 @@ fn absent_optional_stores_are_limits_but_unreadable_stores_block_the_evidence() 
 }
 #[cfg(windows)]
 #[test]
+fn complete_review_refuses_running_work_and_changes_nothing() {
+    let f = Fixture::new();
+    let directory = data_directory(&f);
+    let files = || {
+        let mut found: Vec<_> = fs::read_dir(&directory)
+            .unwrap()
+            .chain(fs::read_dir(&f.selection.root).unwrap())
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.is_file())
+            .map(|path| (path.clone(), fs::read(&path).unwrap()))
+            .collect();
+        found.sort();
+        found
+    };
+    let before = files();
+    let work = crate::render_work::Work::default();
+    let indexing = crate::ai_index::AiIndexState::default();
+    let run = |check: &dyn Fn() -> Result<(), String>| {
+        review_when_idle(
+            &directory,
+            "one",
+            std::slice::from_ref(&f.selection),
+            &work,
+            &indexing,
+            check,
+        )
+    };
+    let report = run(&|| Ok(())).unwrap();
+    assert!(report.read_only && !report.blocked);
+    let active = work.begin().unwrap();
+    assert!(run(&|| Ok(())).unwrap_err().contains("is running"));
+    drop(active);
+    // An export that starts and ends while the review reads the stores.
+    let checks = std::cell::Cell::new(0);
+    let error = run(&|| {
+        checks.set(checks.get() + 1);
+        if checks.get() == 5 {
+            drop(work.begin()?);
+        }
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(error.contains("changed during cleanup review"), "{error}");
+    assert_eq!(run(&|| Err("cancelled".into())).unwrap_err(), "cancelled");
+    assert_eq!(before, files());
+}
+#[cfg(windows)]
+#[test]
 fn every_optional_store_reports_its_own_blocker() {
     let f = Fixture::new();
     let directory = data_directory(&f);

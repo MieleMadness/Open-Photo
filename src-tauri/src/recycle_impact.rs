@@ -82,6 +82,8 @@ pub(crate) struct ContentIdentity {
     pub(crate) sha256: String,
     pub(crate) recorded_xmp_identity: Option<String>,
     pub(crate) recorded_root_identity: Option<String>,
+    /// Other spellings of the selected path, such as its short name.
+    pub(crate) spellings: Vec<String>,
 }
 impl ContentIdentity {
     pub(crate) fn verified_version(value: &str) -> Option<Self> {
@@ -100,6 +102,7 @@ impl ContentIdentity {
             sha256: fields[4].to_ascii_lowercase(),
             recorded_xmp_identity: None,
             recorded_root_identity: None,
+            spellings: vec![],
         })
     }
 }
@@ -115,7 +118,7 @@ struct Scan<'a> {
     names: BTreeMap<String, String>,
     stamp: Sha256,
     report: Impact,
-    keys: Vec<String>,
+    keys: Vec<PathKeys>,
     content: Vec<Option<ContentIdentity>>,
     xmp_paths: BTreeMap<i64, XmpJournalPath>,
     check: &'a dyn Fn() -> Result<(), String>,
@@ -143,12 +146,48 @@ struct Collection {
     paths: Vec<String>,
 }
 
+/// One selected original under every spelling the review resolved.
+struct PathKeys(Vec<String>);
+impl PathKeys {
+    fn new(path: &str, spellings: &[String]) -> Result<Self, String> {
+        let mut keys = vec![key(path)?];
+        for spelling in spellings {
+            let next = key(spelling)?;
+            if !keys.contains(&next) {
+                keys.push(next);
+            }
+        }
+        Ok(Self(keys))
+    }
+    fn is(&self, path_key: &str) -> bool {
+        self.0.iter().any(|key| key == path_key)
+    }
+    fn inside(&self, root_key: &str) -> bool {
+        self.0.iter().any(|key| within(key, root_key))
+    }
+}
+/// Windows compares names without case one character at a time, accented letters included.
+fn fold(letter: char) -> char {
+    if letter.is_ascii() {
+        return letter.to_ascii_lowercase();
+    }
+    let single =
+        |mut letters: std::char::ToUppercase| letters.next().filter(|_| letters.next().is_none());
+    // Letters that would expand or become plain ASCII are different names to Windows.
+    single(letter.to_uppercase())
+        .filter(|upper| !upper.is_ascii())
+        .unwrap_or(letter)
+}
 /// No filesystem traversal: these are lexical saved-path candidates only.
-fn key(path: &str) -> Result<String, String> {
+pub(crate) fn key(path: &str) -> Result<String, String> {
     if path.len() > 4096 || path.contains('\0') || !std::path::Path::new(path).is_absolute() {
         return Err("Saved reference contains an invalid absolute path".into());
     }
-    let normalized = path.replace('\\', "/").to_ascii_lowercase();
+    let normalized = path
+        .replace('\\', "/")
+        .chars()
+        .map(fold)
+        .collect::<String>();
     let normalized = if let Some(unc) = normalized.strip_prefix("//?/unc/") {
         format!("//{unc}")
     } else {
@@ -399,7 +438,7 @@ impl Scan<'_> {
                 }
                 let root_key = key(&root)?;
                 for selected in 0..self.keys.len() {
-                    if within(&self.keys[selected], &root_key) {
+                    if self.keys[selected].inside(&root_key) {
                         self.add(
                             selected,
                             Reference {
@@ -449,7 +488,7 @@ impl Scan<'_> {
                 }
                 let candidate = key(&path)?;
                 for selected in 0..self.keys.len() {
-                    if candidate == self.keys[selected] && matched.insert(selected) {
+                    if self.keys[selected].is(&candidate) && matched.insert(selected) {
                         self.add(
                             selected,
                             Reference {
@@ -606,7 +645,7 @@ impl Scan<'_> {
                     }
                     let candidate = key(&format!("{root}/{path}"))?;
                     for selected in 0..self.keys.len() {
-                        if candidate == self.keys[selected] && matched.insert(selected) {
+                        if self.keys[selected].is(&candidate) && matched.insert(selected) {
                             self.add(
                                 selected,
                                 Reference {
@@ -714,8 +753,8 @@ pub(crate) fn scan_with_stores(
     if selection.is_empty() || selection.len() > 20 {
         return Err("Review 1–20 selected library files".into());
     }
-    let mut scan=Scan{remaining:MAX_BYTES,references:0,documents:0,library_rows:0,library_bytes:0,roots:0,paths:0,workspaces:0,names:BTreeMap::new(),stamp:Sha256::new(),content:content.to_vec(),xmp_paths:BTreeMap::new(),keys:selection.iter().map(|s|key(&s.path)).collect::<Result<_,_>>()?,check,report:Impact{complete:false,items:selection.iter().map(|s|Item{root:s.root.clone(),path:s.path.clone(),references:vec![]}).collect(),limitations:vec![
-        "Saved paths are lexical candidates; hard-link, symlink, short-name and non-ASCII case aliases are not resolved".into(),
+    let mut scan=Scan{remaining:MAX_BYTES,references:0,documents:0,library_rows:0,library_bytes:0,roots:0,paths:0,workspaces:0,names:BTreeMap::new(),stamp:Sha256::new(),content:content.to_vec(),xmp_paths:BTreeMap::new(),keys:selection.iter().zip(content).map(|(s,c)|PathKeys::new(&s.path,c.as_ref().map_or(&[],|c|c.spellings.as_slice()))).collect::<Result<_,_>>()?,check,report:Impact{complete:false,items:selection.iter().map(|s|Item{root:s.root.clone(),path:s.path.clone(),references:vec![]}).collect(),limitations:vec![
+        "Saved paths are compared by name, including the short name and resolved location of each verified original; symbolic links, references saved through another mapped drive and partly shortened paths are not resolved".into(),
         "Unsaved editor/organizational changes and unindexed companions are not inventoried".into(),
         "These references do not prove a complete impact inventory or permission to remove originals".into(),
     ]}};
@@ -983,6 +1022,18 @@ mod tests {
             key(r"\\?\UNC\server\share\one.jpg").unwrap()
         );
         assert!(!within("c:/media-old/one.jpg", "c:/media"));
+        assert_eq!(
+            key(r"C:\Média\ÉTÉ.jpg").unwrap(),
+            key(r"c:\mÉdia\été.jpg").unwrap()
+        );
+        assert_ne!(
+            key(r"C:\Media\straße.jpg").unwrap(),
+            key(r"C:\Media\strasse.jpg").unwrap()
+        );
+        assert_ne!(
+            key(r"C:\Media\ı.jpg").unwrap(),
+            key(r"C:\Media\i.jpg").unwrap()
+        );
         assert!(key(r"C:\Media\..\one.jpg").is_err());
     }
     #[test]
@@ -1031,6 +1082,26 @@ mod tests {
         assert!(scan(&settings, Some(&db), &selection(), &|| Ok(()))
             .unwrap_err()
             .contains("256"));
+    }
+    #[test]
+    fn references_saved_under_another_spelling_of_the_original_are_found() {
+        let settings = settings();
+        settings.execute("INSERT INTO user_data VALUES('openphoto.collections',?1)",[serde_json::json!([{"id":"short","workspaceId":"one","name":"Album","paths":["C:/MEDIA~1/ONE~1.JPG"]}]).to_string()]).unwrap();
+        let album = |content: Option<ContentIdentity>| {
+            scan_with_ai_work(&settings, None, None, &selection(), &[content], &|| Ok(()))
+                .unwrap()
+                .0
+                .items[0]
+                .references
+                .iter()
+                .any(|reference| reference.kind == "collection")
+        };
+        assert!(!album(None));
+        let mut content =
+            ContentIdentity::verified_version(&format!("source-v1:1:1:0:{}", "a".repeat(64)))
+                .unwrap();
+        content.spellings = vec![r"C:\MEDIA~1\ONE~1.JPG".into()];
+        assert!(album(Some(content)));
     }
     #[test]
     fn cancellation_returns_no_partial_inventory() {

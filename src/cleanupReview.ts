@@ -10,7 +10,7 @@ export type CleanupItem = {
 };
 /** Codes are stable for callers; messages are plain text for people. */
 export type CleanupBlocker = {code:string;message:string};
-const relatedKinds = ["xmp_candidate","xmp_shared_candidate","live_asset_id_match","live_stem_match","raw_jpeg_match","aae_sidecar"] as const;
+const relatedKinds = ["xmp_candidate","xmp_shared_candidate","live_asset_id_match","live_stem_match","raw_jpeg_match","aae_sidecar","hard_link"] as const;
 export type RelatedKind = typeof relatedKinds[number];
 export type SavedReference={kind:"ai_cache"|"ai_job"|"ai_exclusion"|"global_rating"|"global_rating_history"|"global_keep"|"global_keep_history"|"global_comparison"|"global_comparison_history"|"xmp_stage_creation"|"xmp_folder_identity"|"xmp_source_identity"|"xmp_source_hash"|"xmp_folder_binding"|"xmp_operation"|"workspace_folder"|"collection"|"project"|"project_history"|"legacy_project"|"legacy_project_history"|"legacy_sequence"|"legacy_sequence_history"|"workspace_history"|"collection_history"|"transition_base"|"transition_draft"|"transition_revision";workspace_id:string|null;workspace_name:string|null;name:string;id:string;revision:number|null;history_id:number|null;source_snapshot?:string|null};
 export type CleanupImpact={complete:false;items:{root:string;path:string;references:SavedReference[]}[];limitations:string[]};

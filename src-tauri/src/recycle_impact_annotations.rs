@@ -118,7 +118,7 @@ impl Scan<'_> {
                     let id = format!("{:x}", Sha256::digest(path.as_bytes()));
                     for index in 0..self.keys.len() {
                         (self.check)()?;
-                        if self.keys[index] == path_key {
+                        if self.keys[index].is(&path_key) {
                             let label = if rating == 0 {
                                 "Cleared rating".into()
                             } else {
@@ -158,8 +158,8 @@ impl Scan<'_> {
                     let id = format!("{:x}", Sha256::digest(group.as_bytes()));
                     for index in 0..self.keys.len() {
                         (self.check)()?;
-                        if paths.contains(&self.keys[index]) {
-                            let chosen = self.keys[index] == preferred;
+                        if paths.iter().any(|path| self.keys[index].is(path)) {
+                            let chosen = self.keys[index].is(&preferred);
                             let kind = match (chosen, history.is_some()) {
                                 (true, false) => "global_keep",
                                 (true, true) => "global_keep_history",

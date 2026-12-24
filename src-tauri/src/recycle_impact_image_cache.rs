@@ -47,7 +47,7 @@ impl Scan<'_> {
         let id = format!("{:x}", Sha256::digest(encoded));
         for index in 0..self.keys.len() {
             (self.check)()?;
-            if self.keys[index] == path_key {
+            if self.keys[index].is(&path_key) {
                 self.add(
                     index,
                     Reference {
@@ -428,7 +428,7 @@ mod tests {
             stamp: Sha256::new(),
             content: vec![None],
             xmp_paths: BTreeMap::new(),
-            keys: vec![key(&selection()[0].path).unwrap()],
+            keys: vec![PathKeys::new(&selection()[0].path, &[]).unwrap()],
             check: &|| Ok(()),
             report: Impact {
                 complete: false,

@@ -46,6 +46,11 @@ const SOURCE_NOT_CURRENT: Blocker = Blocker {
     message: "A selected original was not verified against the saved library snapshot",
 };
 
+const HARD_LINKS_INCOMPLETE: Blocker = Blocker {
+    code: "hard_links_incomplete",
+    message: "Other names of a selected original could not all be listed",
+};
+
 #[derive(Debug, Serialize)]
 struct Related {
     path: String,
@@ -257,9 +262,6 @@ fn inspect_observed_checked(
         match content {
             Ok(actual) if Some(actual.version.as_str()) == version.as_deref() => {
                 item.status = Status::Current;
-                if actual.links > 1 {
-                    item.notes.push("Original has multiple hard links; alias locations and their references remain unchecked".into());
-                }
                 observed = Some(actual);
             }
             Ok(_) => {
@@ -543,10 +545,39 @@ mod tests {
         assert_eq!(f.index.total_changes(), changes);
         assert_eq!(fs::read(&alias).unwrap(), b"synthetic original");
         assert_eq!(fs::read(&f.selection.path).unwrap(), b"synthetic original");
+        let listed: Vec<_> = result.items[0]
+            .related
+            .iter()
+            .filter(|related| related.kind == "hard_link")
+            .collect();
+        #[cfg(windows)]
+        {
+            assert_eq!(listed.len(), 1);
+            assert_eq!(
+                fs::canonicalize(&listed[0].path).unwrap(),
+                fs::canonicalize(&alias).unwrap()
+            );
+            assert!(!result.blockers.contains(&HARD_LINKS_INCOMPLETE));
+        }
+        #[cfg(not(windows))]
+        {
+            assert!(listed.is_empty());
+            assert!(result.blockers.contains(&HARD_LINKS_INCOMPLETE));
+        }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn too_many_hard_links_block_the_review_instead_of_a_partial_list() {
+        let f = Fixture::new();
+        for number in 0..64 {
+            fs::hard_link(&f.selection.path, f.root.join(format!("link-{number}.jpg"))).unwrap();
+        }
+        let result = f.review();
+        assert!(result.blocked && result.blockers.contains(&HARD_LINKS_INCOMPLETE));
         assert!(result.items[0]
             .related
             .iter()
-            .all(|related| related.path != alias.to_string_lossy()));
+            .all(|related| related.kind != "hard_link"));
     }
     fn alias_selection(f: &Fixture, name: &str, linked: bool) -> Selection {
         let path = f.root.join(name);
@@ -844,6 +875,7 @@ impl ObservedReview {
                     .ok_or("Current source has no selected-folder observation")?
                     .as_ref()
                     .and_then(|folder| folder.recorded_xmp_identity());
+                content.spellings = crate::recycle_source::spellings(Path::new(&selected.path))?;
             }
         }
         Ok(content)
@@ -917,6 +949,33 @@ fn review_observed_checked(
         .iter()
         .map(|s| inspect_observed_checked(index, s, &mut budget, check))
         .collect::<Result<Vec<_>, _>>()?;
+    let chosen = selection
+        .iter()
+        .map(|selected| crate::recycle_impact::key(&selected.path))
+        .collect::<Result<HashSet<_>, _>>()?;
+    for ((item, observed), selected) in inspected.iter_mut().zip(&selection) {
+        let Some(observed) = observed.as_ref().filter(|observed| observed.links > 1) else {
+            continue;
+        };
+        let names = observed.hard_links(Path::new(&selected.path), check);
+        check()?;
+        let Ok(names) = names else {
+            item.blockers.push(HARD_LINKS_INCOMPLETE);
+            item.notes
+                .push("Original has multiple hard links that could not all be listed".into());
+            continue;
+        };
+        for name in names {
+            let path = name.to_string_lossy().into_owned();
+            if !chosen.contains(&crate::recycle_impact::key(&path)?) {
+                item.related.push(Related {
+                    path,
+                    kind: "hard_link",
+                });
+            }
+        }
+        item.notes.push("Original has multiple hard links. The other names keep the content; saved references to them were not checked".into());
+    }
     let companions = companions::observe(
         index,
         &roots,
@@ -1000,7 +1059,7 @@ fn review_observed_checked(
             "Saved-path reference candidates are advisory; see the incomplete impact inventory",
             "XMP candidates are preserved; ownership is not inferred from names",
             "Same-folder companions are matched by file name only: Live Photo pairs, RAW and JPEG pairs, AAE edits and XMP sidecars; renamed companions and companions in other folders are not found",
-            "Alias groups cover current verified selected paths only; other aliases and their references remain unchecked",
+            "Alias groups cover current verified selected paths only; other hard links are listed, but their saved references are not checked",
             "Selected Windows parent paths have bounded metadata observations; names and contents are not locked and may change after a check",
             "Parent observation limits are 20 selected paths, 64 parent directories per path and 128 retained directory handles including selected roots",
             "Windows Recycle Bin execution and undo are not enabled",
@@ -1090,6 +1149,25 @@ fn review_stores(
     Ok(observed.report)
 }
 
+/// The complete review: this app's own workers must be idle before and after it.
+fn review_when_idle(
+    directory: &Path,
+    workspace_id: &str,
+    selection: &[Selection],
+    render_work: &crate::render_work::Work,
+    indexing: &crate::ai_index::AiIndexState,
+    check: &dyn Fn() -> Result<(), String>,
+) -> Result<Review, String> {
+    check()?;
+    let render_stamp = render_work.idle_stamp()?;
+    let indexing_stamp = indexing.idle_stamp()?;
+    let report = review_stores(directory, workspace_id, selection, check)?;
+    render_work.recheck(render_stamp)?;
+    indexing.recheck_idle(&indexing_stamp)?;
+    check()?;
+    Ok(report)
+}
+
 #[tauri::command]
 pub async fn review_library_recycle(
     jobs: tauri::State<'_, crate::recycle_review_jobs::ReviewJobs>,
@@ -1105,17 +1183,17 @@ pub async fn review_library_recycle(
     let render_work = previews.render_work.clone();
     let indexing = indexing.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        lease.check()?;
-        let render_stamp = render_work.idle_stamp()?;
-        let indexing_stamp = indexing.idle_stamp()?;
         let directory = dirs::data_local_dir()
             .ok_or("Local data directory unavailable")?
             .join("Open-Photo");
-        let report = review_stores(&directory, &workspace_id, &selection, &|| lease.check())?;
-        render_work.recheck(render_stamp)?;
-        indexing.recheck_idle(&indexing_stamp)?;
-        lease.check()?;
-        Ok(report)
+        review_when_idle(
+            &directory,
+            &workspace_id,
+            &selection,
+            &render_work,
+            &indexing,
+            &|| lease.check(),
+        )
     })
     .await
     .map_err(|e| e.to_string())?

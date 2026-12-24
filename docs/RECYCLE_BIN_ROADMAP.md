@@ -6,7 +6,21 @@ Same-folder companions are listed by file name: Live Photo pairs under the Libra
 
 Preview cache pruning now removes only files with generated names. Old video-preview folders are removed only when all their contents are recognised and the process that made them has ended.
 
-Row limits, worker gating, unselected aliases and cross-process exclusion stay outstanding; recycling and undo remain disabled.
+Libraries of normal size can now be reviewed; see the scan bounds under Stage 2. A review is refused while this app runs a preview, export, vault import or AI indexing.
+
+A selected original is matched under its given path, its resolved location (which replaces a substituted or mapped drive) and its short name. Letter case is ignored for accented letters too. Other hard links are listed as related files. Recycling one name leaves the others working, so references to them are not checked. If the list cannot be proved complete, the review is blocked with `hard_links_incomplete`. This includes network folders and files with more than 64 links.
+
+### Limits that remain
+
+- Nothing locks other processes. A second Open Photo process, a sync client or another editor can change a file or a store after the check. Two scans and held file handles detect many changes during a review, never after it.
+- References saved through a different mapped drive than the selected path, and partly shortened paths, are not resolved.
+- Hard-link names are listed once. A rename of another link later in the same review is not detected.
+
+### Receipts
+
+A review returns no receipt, and its job ID gives no right to change a file. An execution step (#131) must issue its own. Such a receipt must name each file with its content hash, size, file identity and link count, the library snapshot it was checked against, and the files the person confirmed. It must expire after a short time, work once, be valid only in the process that issued it, and never be saved. Every check must be repeated with the file held open directly before the move. Any blocker or difference ends the operation without moving anything.
+
+Recycling and undo remain disabled.
 
 ## Native render admission observation — local 0.56.140
 
