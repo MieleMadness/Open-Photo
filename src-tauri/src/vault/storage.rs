@@ -68,7 +68,7 @@ const STATE_COPY: &str = "state-copy.opv";
 const REMOVALS: &str = "removals.opv";
 const MAX_REMOVALS: usize = 1000;
 pub(super) enum Health {
-    Ready(Header, Vec<u8>),
+    Ready(Header),
     Damaged,
 }
 /// Only the native vault store can construct a target for encrypted object publication.
@@ -190,7 +190,7 @@ impl Storage {
             }
         };
         match parse_header(&data) {
-            Ok(header) => Ok(Health::Ready(header, data)),
+            Ok(header) => Ok(Health::Ready(header)),
             Err(error) => {
                 #[derive(Deserialize)]
                 struct Version {

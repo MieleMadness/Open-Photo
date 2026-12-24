@@ -142,7 +142,7 @@ The v1 format is unchanged. Source copy and archive authentication remain two st
 
 ## Recovery and item management
 
-Status: implemented in source on `claude/133-vault-recovery`. The frontend checks pass. The native code and its tests have been formatted but not compiled or run, so they are not verification evidence yet. The release gate is unchanged.
+Status: implemented in source on `claude/133-vault-recovery`. The frontend checks, the full native suite and Clippy pass. The installed acceptance checks have not been run. The release gate is unchanged.
 
 ### Save a copy
 

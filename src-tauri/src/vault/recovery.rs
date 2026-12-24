@@ -26,7 +26,7 @@ impl VaultState {
             return Err("Enter your vault PIN or passphrase".into());
         }
         let state = match store.health()? {
-            Health::Ready(header, _) if self.damaged.load(Ordering::SeqCst) => Some(header),
+            Health::Ready(header) if self.damaged.load(Ordering::SeqCst) => Some(header),
             Health::Ready(..) => {
                 return Err("The main vault list is readable. Unlock the vault instead.".into())
             }
