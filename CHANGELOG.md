@@ -2,7 +2,7 @@
 
 - Show indexing progress, time left and the active processing device in Settings. Pause stays in effect until Resume, also after a restart. **Cancel remaining** skips unfinished files, which can be queued again later. See [the dashboard](docs/INDEXING_DASHBOARD_PROPOSAL.md).
 
-- Read up to 250,000 photos and videos in one library folder, up from 40,000 files. Search all recognized text, named People and video frames instead of the first 50,000 rows of each.
+- Read up to 250,000 photos and videos in one library folder, up from 40,000 files. Search all recognized text, named People and video frames instead of the first 50,000 rows of each. Sync writes only changed files to the library.
 
 - Let Stop take effect while the GPU works on a photo, in private library 0.1.25. The GPU build remains off by default.
 

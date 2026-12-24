@@ -1,14 +1,14 @@
 # GPU photo recognition (Milestone 11A)
 
-December 23, 2026 · [Issue #159](https://github.com/MieleMadness/Open-Photo/issues/159) · Branch `claude/159-gpu-acceleration`, based on `d4ddebc`
+December 23, 2026, updated December 24 · [Issue #159](https://github.com/MieleMadness/Open-Photo/issues/159) · Branch `claude/159-160-combined`
 
-On an RTX 3060, DirectML recognizes a photo for search in 0.44 to 0.93 seconds after the first photo. The app's current CPU setting takes about 13 seconds. The vectors match the CPU result within 4.6 × 10⁻⁷, against a limit of 10⁻⁵.
+On an RTX 3060, DirectML recognizes a photo for search in 0.46 to 1.05 seconds after the first photo. The app's current CPU setting takes about 13 seconds. The vectors match the CPU result within 4.6 × 10⁻⁷, against a limit of 10⁻⁵.
 
 GPU recognition is behind a build feature that is off by default. Ordinary builds still use the CPU.
 
 ## Results
 
-Each figure comes from generated photos on one PC. The runs covered eight shapes, including rotated photos and one of 25 megapixels. No native build was running.
+The tables here and under Batches were measured December 23 with private library 0.1.24. Version 0.1.25 is slightly slower, see [Stop](#stop). Each figure comes from generated photos on one PC. The runs covered eight shapes, including rotated photos and one of 25 megapixels. No native build was running.
 
 | Setting | Runs | First photo | Same shape as the photo before | Different shape | Peak dedicated GPU memory |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -37,44 +37,54 @@ One run each. Four photos at a time save about 5% and need nearly three times th
 
 ### Stop
 
-> **Change of December 24, not measured yet.** A trace shows why Stop took 860 ms. The runtime queues the whole image model on the GPU in about 180 ms and then waits for it in one step of about 345 ms, longer when the GPU is shared. Stop only acts between steps. Private library 0.1.25 leaves one small reshape on the CPU after every second layer, seven in total. Each one waits for the queued GPU work, so Stop should wait for about two layers instead of the whole model. The 500 ms limit is unchanged, and the Stop test now reports every sample before it fails. The numbers below are for version 0.1.24. Speed, accuracy and Stop must be measured again.
+Pause interrupts a model that is already running. This applies to CPU builds too, where one photo can take 13 seconds. The same session gives correct results afterwards.
 
-| Session | Longest wait after Stop |
-| --- | ---: |
-| App session, CPU, three stops | 137 ms |
-| App session, GPU, three stops | 161 ms |
-| Engine only, GPU, batches of one and four, twelve stops | 346 ms |
+Measured December 24 with private library 0.1.25. The app recognizes one photo at a time.
 
-Pause now interrupts a model that is already running. This applies to CPU builds too, where one photo can take 13 seconds. The same session gave correct results afterwards.
+| Longest wait after Stop | GPU to itself | GPU shared with two other programs |
+| --- | ---: | ---: |
+| One photo, 0.1.24 | 353 ms | not completed; 860 ms on the third sample |
+| One photo, 0.1.25 | 18 ms | 60 ms |
+| Four photos at once, 0.1.24 | 1,320 ms | not measured |
+| Four photos at once, 0.1.25 | 33 ms | **500.5 ms in one of 24 samples**, otherwise up to 199 ms |
+| App session, GPU, 0.1.25 | 45 ms | not measured |
+| App session, CPU, 0.1.25 | 117 ms | not applicable |
+
+The GPU was 93% busy on average in the shared runs. The 860 ms came from a lighter load, one other program. The 0.1.24 figures with the GPU to itself come from a graph that behaved the same. An earlier version of this document gave 346 ms as the worst case. Its test did not try delays long enough to find the 1,320 ms.
+
+**Cause.** The runtime queues the whole image model on the GPU in about 180 ms, then waits for all of it in one step. Stop only acts between steps, so it had to wait for the rest of the photo.
+
+**Fix.** After each of the first 15 layers, one number goes through a step that DirectML does not have. That step runs on the CPU and must wait for the GPU first. Zero times its result is added back, so the vectors do not change. The trace shows 15 such steps per photo. The first attempt left seven reshapes unchanged to force them onto the CPU. They still ran on DirectML, and Stop did not improve.
+
+**Cost.** Two runs of eight photos took 0.46 to 0.47 s for a repeated shape and 0.87 to 1.05 s for a different one, against 0.44 to 0.45 s and 0.81 to 0.93 s before. The largest difference from the CPU vectors is still 4.6 × 10⁻⁷. GPU memory was not measured again in the benchmark; the app session used 915 MiB as before.
 
 ### Under competing GPU load
 
-A second program recognized photos on the same GPU in batches of four. One run each, with the engine only.
+Measured December 23 with 0.1.24. A second program recognized photos on the same GPU in batches of four. One run each, with the engine only.
 
 | | GPU to itself | Shared GPU |
 | --- | ---: | ---: |
 | Same shape as the photo before | 0.43–0.44 s | 0.46–1.02 s |
 | Different shape | 0.81–0.85 s | 1.37–1.44 s |
-| Stop | See above | **860 ms, over the 500 ms limit** |
 
-Accuracy did not change. The Stop test ends at its first miss, so 860 ms is not a known maximum. A Stop waits for GPU work that has already been submitted, and another program can hold that up. The second program was not busy for the whole run, so a game or video export could slow recognition more.
+Accuracy did not change. The second program was not busy for the whole run, so a game or video export could slow recognition more.
 
 ## Targets
 
 | Target | Result |
 | --- | --- |
-| Less than 1 s per photo on the GPU | Met after the first photo of a session, which takes 1.4 to 2.8 s. Missed when another program uses the GPU heavily, at up to 1.4 s |
+| Less than 1 s per photo on the GPU | Mostly met after the first photo of a session, which takes 1.4 to 2.8 s. One of 14 later photos took 1.05 s and another 1.02 s. Missed when another program uses the GPU heavily, at up to 1.4 s |
 | Stretch: 250 ms per photo | Missed. The best result was 396 ms |
-| Stop in less than 500 ms | Met with the GPU to itself. Missed on a busy GPU, at 860 ms |
-| 10,000 photos in less than 3 hours | Not run. 0.44 to 0.93 s per photo works out to 1.2 to 2.6 hours for recognition alone, without decoding, file checks, OCR or People |
+| Stop in less than 500 ms | Met for one photo at a time, which is what the app does, also on a busy GPU. A batch of four once took 500.5 ms on a busy GPU |
+| 10,000 photos in less than 3 hours | Not run. 0.46 to 1.05 s per photo works out to 1.3 to 2.9 hours for recognition alone, without decoding, file checks, OCR or People |
 
 ## Is the GPU doing the work?
 
 Yes. An ONNX Runtime trace shows every matrix multiplication in both models on `DmlExecutionProvider`, along with attention and the activations. The CPU handles small shape operations and the packed embedding lookups.
 
-DirectML needed two edits to the models. Both are made in memory and checked against pinned digests, so model files and their verification are unchanged.
+DirectML needed two edits to the models, and Stop needs a third. All are made in memory and checked against pinned digests, so model files and their verification are unchanged.
 
-- 128 image model reshapes use an attribute that DirectML rejects. The shapes never contain zero, so clearing it changes nothing.
+- 128 image model reshapes use an attribute that DirectML rejects. The shapes never contain zero, so clearing it changes nothing. In a test on December 24, seven of them ran on DirectML with the attribute in place, so this edit may no longer be needed.
 - 48 activations in the text model ran on the CPU. They now use their equivalent sigmoid formula.
 
 The saved index key is the same on CPU and GPU. An existing index stays valid, and photos are not recognized again after a switch.
@@ -155,4 +165,4 @@ The first command creates the reference file when it is missing. The other modes
 
 Use a release build for the app check. In a debug build, image preparation is slow enough to fail the Stop limit.
 
-Evidence on RYZEN5: `%LOCALAPPDATA%\OpenPhoto\audit-native\m11a-gpu-1223`.
+Evidence on RYZEN5: `%LOCALAPPDATA%\OpenPhoto\audit-native\m11a-gpu-1223`, and `m11a-gpu-1224` for version 0.1.25.

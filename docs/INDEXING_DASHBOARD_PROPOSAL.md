@@ -1,6 +1,6 @@
 # Indexing dashboard (Milestone 11B, #160)
 
-**Status: written on `claude/159-160-combined`, December 24, 2026.** Philip approved this proposal, including Cancel. The interface tests pass and the panel was checked in a browser with generated data. The Rust commands behind it are not compiled or tested yet, because the shared build folder is full.
+**Status: written on `claude/159-160-combined`, December 24, 2026.** Philip approved this proposal, including Cancel. All interface and Rust tests pass, and the panel was checked in a browser with generated data. It was not tried in the running app.
 
 What was written:
 
