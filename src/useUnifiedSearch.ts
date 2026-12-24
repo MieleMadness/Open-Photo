@@ -8,23 +8,28 @@ export function useUnifiedSearch({photos,root,workspace,query,tags,ratings,aiEna
   const parsed=useMemo(()=>parseSearch(query),[query]),context=JSON.stringify([workspace,root,aiEnabled,device]);
   const [submitted,setSubmitted]=useState<{query:string;context:string;nonce:number}|null>(null);
   const [pending,setPending]=useState(false);
+  // The index revision being searched. Progress during a search must not restart it, or
+  // slow searches never finish while indexing runs. The next revision follows afterwards.
+  const [searching,setSearching]=useState(refresh);
   const [completed,setCompleted]=useState<{context:string;photos:SearchMedia[]|undefined;query:string;evidence:SearchEvidence[];warnings:string[];refresh:number;indexing:boolean}|null>(null);
   useEffect(()=>{
     if(!photos||parsed.error||!query.trim()){setPending(false);if(!query.trim())setCompleted(null);return;}
     setPending(true);
     let active=true;const requestId=crypto.randomUUID();
-    const finish=(evidence:SearchEvidence[],warnings:string[])=>{if(active){setCompleted({context,photos,query,evidence:projectLiveEvidence(photos,root,livePairs,evidence),warnings,refresh,indexing});setPending(false);}};
+    const finish=(evidence:SearchEvidence[],warnings:string[])=>{if(active){setCompleted({context,photos,query,evidence:projectLiveEvidence(photos,root,livePairs,evidence),warnings,refresh:searching,indexing});setPending(false);}};
     const timer=setTimeout(()=>{void(async()=>{
       if(!desktop||!workspace||!aiEnabled||indexing||(!parsed.text&&!parsed.person)){finish([],indexing?["Content indexes are being updated."]:[]);return;}
       try{
         await flushSettings(["openphoto.workspaces"]);if(!active)return;
         const result=await invoke<NativeResponse>("search_workspace_evidence",{request:{requestId,workspaceId:workspace,query:parsed.text,terms:parsed.terms,personQuery:parsed.person,includeAi:true,includeSemantic:!!parsed.text,device}});
         if(!result||!Array.isArray(result.evidence)||!Array.isArray(result.warnings))throw Error("The search response was incomplete.");
-        if(!result.cancelled)finish(result.evidence,result.warnings);
+        if(result.cancelled)finish([],["The search was interrupted. Choose Search to try again."]);
+        else finish(result.evidence,result.warnings);
       }catch(error){finish([],[`Indexed content could not be searched: ${String(error)}`]);}
     })();},submitted?.query===query&&submitted.context===context?0:400);
     return()=>{active=false;clearTimeout(timer);if(desktop)void invoke("cancel_workspace_search",{requestId}).catch(()=>{});};
-  },[query,context,photos,desktop,workspace,aiEnabled,indexing,refresh,parsed,submitted,device,livePairs,root]);
+  },[query,context,photos,desktop,workspace,aiEnabled,indexing,searching,parsed,submitted,device,livePairs,root]);
+  useEffect(()=>{if(!pending)setSearching(refresh);},[pending,refresh]);
   const current=completed?.context===context&&completed.photos===photos?completed:null;
   const displayQuery=query.trim()?current?.query||"":"",displayParsed=useMemo(()=>parseSearch(displayQuery),[displayQuery]);
   const results=useMemo(()=>displayQuery?rankSearch(photos||[],root,displayParsed,tags,ratings,current?.evidence||[]):[],[photos,root,displayQuery,displayParsed,tags,ratings,current]);

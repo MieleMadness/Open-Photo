@@ -22,7 +22,7 @@ export function XmpRecovery({workspace,refresh,onChanged}:{workspace:string;refr
   const generation=useRef(0);
   const setReviewPending=useEditorDraft();
   useLayoutEffect(()=>{setReviewPending(selected!==null);},[selected,setReviewPending]);
-  const heading=useRef<HTMLHeadingElement>(null),focusPage=useRef<string|null>(null);
+  const section=useRef<HTMLElement>(null),heading=useRef<HTMLHeadingElement>(null),focusPage=useRef<string|null>(null);
   const scope=JSON.stringify([workspace,refresh,revision,history]);
   const [paging,setPaging]=useState<{scope:string;cursors:(number|null)[]}>({scope:"",cursors:[null]});
   const cursors=paging.scope===scope?paging.cursors:[null],before=cursors[cursors.length-1];
@@ -34,6 +34,8 @@ export function XmpRecovery({workspace,refresh,onChanged}:{workspace:string;refr
     return()=>{generation.current++};
   },[workspace,refresh,revision,history,before]);
   useEffect(()=>{if(!loading&&focusPage.current){if(focusPage.current===scope)heading.current?.focus();focusPage.current=null}},[loading,scope]);
+  /** Finishing a review removes its buttons. Keep keyboard focus here unless the user has moved on. */
+  function keepFocus(){if(document.activeElement===document.body||section.current?.contains(document.activeElement))heading.current?.focus();}
   function turnPage(older:boolean){
     if(busy||loading||(older?nextBefore===null:cursors.length===1))return;
     focusPage.current=scope;setPaging({scope,cursors:older?[...cursors,nextBefore]:cursors.slice(0,-1)});
@@ -58,21 +60,21 @@ export function XmpRecovery({workspace,refresh,onChanged}:{workspace:string;refr
     const token=generation.current;setBusy(true);setError("");
     try{await recoveryRequest("xmp_review_decide",{workspace,id:row.id,decision,fingerprint:decision==="cancelled"?row.candidate_hash:snapshot!.fingerprint});if(token===generation.current){setMessage(decision==="cancelled"?"Proposal cancelled. All files and saved snapshots were kept.":"Current sidecar kept. Saved snapshots were retained.");setRevision(n=>n+1);if(decision==="kept_external")onChanged?.()}}
     catch(cause){if(token===generation.current){setError(String(cause));setSnapshot(null);setConfirmed(false)}}
-    finally{if(token===generation.current)setBusy(false)}
+    finally{if(token===generation.current){setBusy(false);keepFocus()}}
   }
   async function apply(){
     if(!selected||!snapshot?.can_apply||!confirmed||busy)return;
     const token=generation.current;setBusy(true);setError("");
     try{const value=await recoveryRequest<{state:string;backup_name:string|null}>("xmp_review_apply",{workspace,id:selected.id,fingerprint:snapshot.fingerprint,candidateHash:selected.candidate_hash});if(token===generation.current){setMessage(value.backup_name?"Reviewed changes applied. The previous sidecar was kept as a recovery original.":"Reviewed sidecar created. No existing file was overwritten.");setRevision(n=>n+1);onChanged?.()}}
     catch(cause){if(token===generation.current){setError(String(cause));setSnapshot(null);setConfirmed(false)}}
-    finally{if(token===generation.current)setBusy(false)}
+    finally{if(token===generation.current){setBusy(false);keepFocus()}}
   }
   async function restore(){
     if(!selected||!snapshot?.can_restore||!confirmed||busy)return;
     const token=generation.current;setBusy(true);setError("");
     try{await recoveryRequest("xmp_review_restore",{workspace,id:selected.id,fingerprint:snapshot.fingerprint,candidateHash:selected.candidate_hash});if(token===generation.current){setMessage("Saved original restored. Both versions remain in saved history.");setRevision(n=>n+1);onChanged?.()}}
     catch(cause){if(token===generation.current){setError(String(cause));setSnapshot(null);setConfirmed(false)}}
-    finally{if(token===generation.current)setBusy(false)}
+    finally{if(token===generation.current){setBusy(false);keepFocus()}}
   }
   async function inspectStages(){
     if(!record||busy)return;
@@ -83,7 +85,7 @@ export function XmpRecovery({workspace,refresh,onChanged}:{workspace:string;refr
     }catch(cause){if(token===generation.current){setError(String(cause));setSnapshot(null)}}
     finally{if(token===generation.current){setBusy(false);setCheckingStages(false)}}
   }
-  return <section className="xmp-recovery" aria-labelledby="xmp-recovery-title">
+  return <section ref={section} className="xmp-recovery" aria-labelledby="xmp-recovery-title">
     <h2 id="xmp-recovery-title" ref={heading} tabIndex={-1}>XMP changes to review</h2>
     <p>Compare the current sidecar with the proposed version before applying. Open-Photo keeps the previous version and refuses to overwrite a competing file.</p>
     <label><input type="checkbox" checked={history} disabled={busy} onChange={event=>setHistory(event.target.checked)}/> Show completed saves and decisions</label>
@@ -148,7 +150,7 @@ export function XmpRecovery({workspace,refresh,onChanged}:{workspace:string;refr
       </>}
       {!snapshot&&!busy&&<button className="secondary-button" onClick={()=>void inspect(selected)}>{record?"Read current version again":"Read saved versions again"}</button>}
       {pending(selected)&&<button className="secondary-button" disabled={busy} onClick={()=>void decide(selected,"cancelled")}>Cancel proposed change</button>}
-      <button className="secondary-button" disabled={busy} onClick={()=>{generation.current++;setStageInspection(null);setCheckingStages(false);setSelected(null);setRecord(null);setSnapshot(null);setConfirmed(false)}}>Close review</button>
+      <button className="secondary-button" disabled={busy} onClick={()=>{keepFocus();generation.current++;setStageInspection(null);setCheckingStages(false);setSelected(null);setRecord(null);setSnapshot(null);setConfirmed(false)}}>Close review</button>
     </div>}
   </section>
 }

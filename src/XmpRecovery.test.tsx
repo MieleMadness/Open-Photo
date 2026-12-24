@@ -182,3 +182,15 @@ it("does not imply staging files were checked when no observation is available",
  mockBackend(async(cmd)=>cmd==="xmp_review_page"?[row]:{...view,staging:null});
  render(<XmpRecovery workspace="w" refresh={0}/>);fireEvent.click(await screen.findByText("Review external changes"));await screen.findByText("Apply reviewed changes");expect(screen.queryByText("Possible staging files")).toBeNull();
 });
+it("returns keyboard focus to the review heading when a review closes or is decided",async()=>{
+ mockBackend(async(cmd)=>cmd==="xmp_review_page"?[row]:view);
+ render(<><button>Elsewhere</button><XmpRecovery workspace="w" refresh={0}/></>);
+ const heading=screen.getByRole("heading",{name:"XMP changes to review"}),press=(element:HTMLElement)=>{element.focus();fireEvent.click(element);};
+ press(await screen.findByText("Review external changes"));await screen.findByText("<xmp>external</xmp>");
+ press(screen.getByText("Close review"));expect(document.activeElement).toBe(heading);
+ press(await screen.findByText("Review external changes"));await screen.findByText("<xmp>external</xmp>");
+ press(screen.getByText("Keep external version"));await screen.findByText(/Current sidecar kept/);expect(document.activeElement).toBe(heading);
+ // A decision that finishes after the user has moved on must not pull focus back.
+ press(await screen.findByText("Cancel proposed change"));screen.getByText("Elsewhere").focus();
+ await screen.findByText(/Proposal cancelled/);expect(document.activeElement).toBe(screen.getByText("Elsewhere"));
+});

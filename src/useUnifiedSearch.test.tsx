@@ -60,3 +60,22 @@ it("keeps the library visible until results arrive and clears stale matches on r
  expect(result.current.showingMatches).toBe(false);
  expect(result.current.busy).toBe(true);
 });
+
+it("finishes a search while indexing keeps reporting progress, then reads the newer index once",async()=>{
+ const replies:((value:unknown)=>void)[]=[];vi.mocked(invoke).mockImplementation(async command=>command==="search_workspace_evidence"?new Promise(resolve=>{replies.push(resolve);}):undefined);
+ const {result,rerender}=renderHook(props=>useUnifiedSearch(props),{initialProps:initial});await waitFor(()=>expect(replies).toHaveLength(1));
+ rerender({...initial,refresh:1});rerender({...initial,refresh:2});
+ expect(vi.mocked(invoke).mock.calls.some(([command])=>command==="cancel_workspace_search")).toBe(false);
+ await act(async()=>replies[0]({evidence:[hit("burger receipt")],warnings:[],cancelled:false}));
+ expect(result.current.results).toHaveLength(1);expect(result.current.busy).toBe(true);
+ await waitFor(()=>expect(replies).toHaveLength(2));
+ await act(async()=>replies[1]({evidence:[],warnings:[],cancelled:false}));
+ expect(result.current.busy).toBe(false);expect(result.current.results).toHaveLength(0);
+ await act(async()=>{await new Promise(resolve=>setTimeout(resolve,450));});expect(replies).toHaveLength(2);
+});
+it("stops waiting and offers a retry when the current search is interrupted",async()=>{
+ vi.mocked(invoke).mockResolvedValue({evidence:[],warnings:[],cancelled:true});
+ const {result}=renderHook(()=>useUnifiedSearch({...initial,query:"one"}));
+ await waitFor(()=>expect(result.current.busy).toBe(false));
+ expect(result.current.results).toHaveLength(1);expect(result.current.warnings.join(" ")).toContain("interrupted");
+});
