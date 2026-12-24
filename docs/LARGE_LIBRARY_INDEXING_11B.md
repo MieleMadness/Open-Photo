@@ -6,7 +6,7 @@ With 100,000 indexed photos, a photo search now takes 236 ms instead of 19 s and
 
 ## Results
 
-Generated vectors and paths in disposable databases, one run for each size, on one PC (Ryzen 5 5600G, NVMe C: drive). No photo was recognized in these runs, so they measure the queue, storage and search only.
+Generated vectors and paths in disposable databases, one run for each size, on one PC (Ryzen 5 5600G, databases on drive C:). No photo was recognized in these runs, so they measure the queue, storage and search only.
 
 | Before → after | 1,000 photos | 10,000 | 50,000 | 100,000 |
 | --- | ---: | ---: | ---: | ---: |
@@ -21,6 +21,8 @@ Generated vectors and paths in disposable databases, one run for each size, on o
 | Count progress | 5.2 ms → 3.0 ms | 125 ms → 32 ms | 1.3 s → 167 ms | 3.1 s → 527 ms |
 | Queue file | 1.3 MiB → 1.5 MiB | 13 MiB → 15 MiB | 67 MiB → 78 MiB | 133 MiB → 157 MiB |
 | Vector file | 4.4 MiB → 4.4 MiB | 43 MiB → 44 MiB | 216 MiB → 220 MiB | 433 MiB → 441 MiB |
+
+The database files had just been written, so Windows still had them in memory. A first search after starting the PC will be slower and was not measured. Peak memory was not measured either.
 
 "Exact photo first" searches with the stored vector of 20 photos spread over the whole library. Search opens a new connection each time, as the app does, and includes the checks for deleted, changed and excluded photos. It does not include turning the typed text into a vector, which takes about 60 ms on CPU.
 
