@@ -647,7 +647,7 @@ fn phase3_saved_crossfade_keeps_frame_numbers_and_linked_tones_in_preview_and_ex
     let tones = [500.0, 2000.0];
     let (fixture, source) = phase3_numbered_clips(tones);
     assert!(phase3_folder_bytes(&fixture.0) < MAX_BYTES);
-    let snapshot = crate::video_workspace::transitions::saved_render_fixture(
+    let snapshot = crate::video_workspace::transitions::tests::saved_render_fixture(
         &fixture.0,
         &source.project,
         &source.roots,
