@@ -152,6 +152,27 @@ mod tests {
     use std::io::Write;
 
     #[test]
+    fn preparing_an_export_preserves_unowned_staging_lookalikes() {
+        let directory = std::env::temp_dir().join(format!(
+            "openphoto-unowned-output-{}",
+            crate::video_project::id()
+        ));
+        fs::create_dir(&directory).unwrap();
+        // A filename, timestamp and obsolete process ID cannot prove ownership.
+        let unrelated = directory.join(".openphoto-12345-1798000000000000000-1.tmp");
+        let mut file = File::create_new(&unrelated).unwrap();
+        file.write_all(b"other application").unwrap();
+        file.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000))
+            .unwrap();
+        drop(file);
+        let destination = directory.join("export.png");
+        drop(StagedOutput::prepare(&destination, false, |_| false).unwrap());
+        assert_eq!(fs::read(&unrelated).unwrap(), b"other application");
+        fs::remove_file(unrelated).unwrap();
+        fs::remove_dir(directory).unwrap();
+    }
+
+    #[test]
     fn cancelled_or_failed_outputs_never_publish_and_racing_destinations_survive() {
         let directory = std::env::temp_dir().join(format!(
             "openphoto-output-{}-{}",
