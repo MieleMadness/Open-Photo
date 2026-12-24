@@ -1,3 +1,13 @@
+## Blocked evidence, companions and cache ownership — local, unreleased
+
+Cleanup now separates evidence it could not collect from its standing limits. Each review has a `blocked` field and a list of `blockers` with a stable code and a plain message, such as `people_store_unreadable`. An optional store that does not exist is only a limit. One that is locked, damaged, empty or unreadable is a blocker. A missing or unreadable settings store or library index still stops the review, with a message that says which case applies.
+
+Same-folder companions are listed by file name: Live Photo pairs under the Library's own pairing rule, RAW and JPEG pairs, AAE files, and an XMP sidecar whose owner is unclear because several files share its name. One pass examines at most 50,000 directory entries; a larger inventory is a blocker. Companions are never opened for reading, selected or changed. Before returning, the review checks the companions and its media-index rows again, and any change requires a new review.
+
+Preview cache pruning now removes only files with generated names. Old video-preview folders are removed only when all their contents are recognised and the process that made them has ended.
+
+Row limits, worker gating, unselected aliases and cross-process exclusion stay outstanding; recycling and undo remain disabled.
+
 ## Native render admission observation — local 0.56.140
 
 Cleanup now observes preview/export admission before validation, workspace/database reads and worker registration. Transition-export tokens follow blocking reads and remain held through worker handoff, including when callers disappear.

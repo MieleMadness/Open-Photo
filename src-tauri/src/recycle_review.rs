@@ -7,6 +7,11 @@ use std::{
     path::{Component, Path},
 };
 
+#[path = "recycle_companions.rs"]
+mod companions;
+#[path = "recycle_stores.rs"]
+mod stores;
+
 const MAX_SELECTION: usize = 20;
 const HASH_BUDGET: u64 = 256 * 1024 * 1024;
 const MAX_COMPANIONS: usize = 100;
@@ -28,6 +33,18 @@ enum Status {
     Unverified,
 }
 
+/// Evidence that could not be collected this time. Codes are a stable interface;
+/// standing limits of the review belong in `limitations` instead.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+struct Blocker {
+    code: &'static str,
+    message: &'static str,
+}
+const SOURCE_NOT_CURRENT: Blocker = Blocker {
+    code: "source_not_current",
+    message: "A selected original was not verified against the saved library snapshot",
+};
+
 #[derive(Debug, Serialize)]
 struct Related {
     path: String,
@@ -41,6 +58,12 @@ struct Item {
     status: Status,
     notes: Vec<String>,
     related: Vec<Related>,
+    /// Merged into the review; never repeated per item in the response.
+    #[serde(skip)]
+    blockers: Vec<Blocker>,
+    /// The path passed admission, so its own folder may be listed.
+    #[serde(skip)]
+    admitted: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -55,7 +78,20 @@ pub struct Review {
     selected_aliases: Vec<Vec<AliasPath>>,
     impact: crate::recycle_impact::Impact,
     items: Vec<Item>,
+    /// True exactly when `blockers` is not empty. False never means safe to remove.
+    blocked: bool,
+    blockers: Vec<Blocker>,
     limitations: Vec<&'static str>,
+}
+impl Review {
+    fn block(&mut self, blockers: impl IntoIterator<Item = Blocker>) {
+        for blocker in blockers {
+            if !self.blockers.contains(&blocker) {
+                self.blockers.push(blocker);
+            }
+        }
+        self.blocked = !self.blockers.is_empty();
+    }
 }
 
 fn readonly(path: &Path) -> Result<Connection, String> {
@@ -105,6 +141,40 @@ pub(crate) fn ordinary_checked(
     check()
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct SavedRow {
+    bytes: u64,
+    source_version: Option<String>,
+    live_asset_id: Option<String>,
+}
+fn saved_row(db: &Connection, selected: &Selection) -> Result<Option<SavedRow>, String> {
+    db.query_row(
+        "SELECT bytes,source_version,live_asset_id FROM media WHERE root=?1 AND path=?2",
+        params![selected.root, selected.path],
+        |r| {
+            Ok(SavedRow {
+                bytes: r.get(0)?,
+                source_version: r.get(1)?,
+                live_asset_id: r.get(2)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(|e| format!("Saved media snapshot needs repair: {e}"))
+}
+/// One more than the display limit, so an incomplete list is detectable.
+fn live_matches(db: &Connection, selected: &Selection, live: &str) -> Result<Vec<String>, String> {
+    let mut statement = db.prepare("SELECT path FROM media WHERE root=?1 AND live_asset_id=?2 AND path!=?3 ORDER BY path LIMIT 101").map_err(|e| e.to_string())?;
+    let paths = statement
+        .query_map(params![selected.root, live, selected.path], |r| {
+            r.get::<_, String>(0)
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(paths)
+}
+
 #[cfg(test)]
 fn inspect(db: &Connection, selected: &Selection, budget: &mut u64) -> Result<Item, String> {
     inspect_checked(db, selected, budget, &|| Ok(()))
@@ -127,22 +197,20 @@ fn inspect_observed_checked(
     check: &dyn Fn() -> Result<(), String>,
 ) -> Result<(Item, Option<crate::recycle_source::Observation>), String> {
     check()?;
-    let saved: Option<(u64, Option<String>, Option<String>)> = db
-        .query_row(
-            "SELECT bytes,source_version,live_asset_id FROM media WHERE root=?1 AND path=?2",
-            params![selected.root, selected.path],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
-        .map_err(|e| format!("Saved media snapshot needs repair: {e}"))?;
-    let (bytes, version, live) =
-        saved.ok_or("Selection is not in the saved library snapshot; Sync and select it again")?;
+    let SavedRow {
+        bytes,
+        source_version: version,
+        live_asset_id: live,
+    } = saved_row(db, selected)?
+        .ok_or("Selection is not in the saved library snapshot; Sync and select it again")?;
     let mut item = Item {
         root: selected.root.clone(),
         path: selected.path.clone(),
         status: Status::Unverified,
         notes: vec![],
         related: vec![],
+        blockers: vec![],
+        admitted: false,
     };
     let mut observed = None;
     if version.as_deref().is_none_or(str::is_empty) || selected.expected_source_version.is_empty() {
@@ -208,19 +276,15 @@ fn inspect_observed_checked(
         item.status = Status::Unavailable;
         item.notes.push(e);
         observed = None;
+    } else {
+        item.admitted = true;
     }
     check()?;
     // Related files are reported, never auto-selected, read, renamed or removed.
     if let Some(live) = live.filter(|id| !id.is_empty()) {
-        let mut statement = db.prepare("SELECT path FROM media WHERE root=?1 AND live_asset_id=?2 AND path!=?3 ORDER BY path LIMIT 101").map_err(|e| e.to_string())?;
-        let paths = statement
-            .query_map(params![selected.root, live, selected.path], |r| {
-                r.get::<_, String>(0)
-            })
-            .map_err(|e| e.to_string())?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
+        let paths = live_matches(db, selected, &live)?;
         if paths.len() > MAX_COMPANIONS {
+            item.blockers.push(companions::INCOMPLETE);
             item.notes
                 .push("Live-image companion list is incomplete; separate review required".into());
         }
@@ -247,6 +311,7 @@ fn inspect_observed_checked(
                 // Canonical identity deduplicates case aliases; linked candidates remain warnings.
                 let regular = ordinary(&path, true).is_ok();
                 if !regular {
+                    item.blockers.push(companions::UNREADABLE);
                     item.notes.push("An XMP candidate is linked or not a regular file; separate review required".into());
                 }
                 let identity = if regular {
@@ -262,9 +327,13 @@ fn inspect_observed_checked(
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(_) => item.notes.push(
-                "An XMP candidate could not be inspected; sidecar inventory is incomplete".into(),
-            ),
+            Err(_) => {
+                item.blockers.push(companions::UNREADABLE);
+                item.notes.push(
+                    "An XMP candidate could not be inspected; sidecar inventory is incomplete"
+                        .into(),
+                );
+            }
         }
     }
     Ok((item, observed))
@@ -734,6 +803,7 @@ struct ObservedReview {
     observations: Vec<Option<crate::recycle_source::Observation>>,
     folders: std::collections::BTreeMap<String, Option<crate::recycle_source::FolderObservation>>,
     parents: crate::recycle_source::ParentObservations,
+    companions: companions::Evidence,
 }
 impl ObservedReview {
     fn recheck_with_waveform(
@@ -808,6 +878,7 @@ impl ObservedReview {
                 observed.recheck(Path::new(&selected.path))?;
             }
         }
+        self.companions.recheck(selection, check)?;
         check()
     }
 }
@@ -839,10 +910,17 @@ fn review_observed_checked(
         }
     }
     let mut budget = HASH_BUDGET;
-    let inspected = selection
+    let mut inspected = selection
         .iter()
         .map(|s| inspect_observed_checked(index, s, &mut budget, check))
         .collect::<Result<Vec<_>, _>>()?;
+    let companions = companions::observe(
+        index,
+        &roots,
+        &selection,
+        inspected.iter_mut().map(|(item, _)| item).collect(),
+        check,
+    )?;
     // Keep every verified original handle alive together: IDs cannot be compared
     // safely across independently released observations when files may disappear.
     let mut groups: Vec<Vec<usize>> = vec![];
@@ -897,18 +975,28 @@ fn review_observed_checked(
         folders.keys().map(Path::new),
         check,
     )?;
-    let (items, observations) = inspected.into_iter().unzip();
+    let (items, observations): (Vec<Item>, Vec<_>) = inspected.into_iter().unzip();
+    let mut blockers: Vec<Blocker> = vec![];
+    for item in &items {
+        blockers.extend(&item.blockers);
+        if item.status != Status::Current {
+            blockers.push(SOURCE_NOT_CURRENT);
+        }
+    }
     check()?;
-    let observed = ObservedReview { observations, folders, parents, report: Review {
+    let mut observed = ObservedReview { observations, folders, parents, companions, report: Review {
         read_only: true,
         selected_aliases,
         impact: crate::recycle_impact::Impact::default(),
         items,
+        blocked: false,
+        blockers: vec![],
         limitations: vec![
             "No files or index records were moved, deleted or changed",
             "This report is not authorization to recycle; all checks must be repeated at execution",
             "Saved-path reference candidates are advisory; see the incomplete impact inventory",
             "XMP candidates are preserved; ownership is not inferred from names",
+            "Same-folder companions are matched by file name only: Live Photo pairs, RAW and JPEG pairs, AAE edits and XMP sidecars; renamed companions and companions in other folders are not found",
             "Alias groups cover current verified selected paths only; other aliases and their references remain unchecked",
             "Selected Windows parent paths have bounded metadata observations; names and contents are not locked and may change after a check",
             "Parent observation limits are 20 selected paths, 64 parent directories per path and 128 retained directory handles including selected roots",
@@ -916,6 +1004,7 @@ fn review_observed_checked(
             "Preview/export worker idleness is checked at native review endpoints; later work and other processes are not locked",
         ],
     }};
+    observed.report.block(blockers);
     observed.recheck(&selection, check)?;
     Ok(observed)
 }
@@ -941,6 +1030,63 @@ fn verified_content(
         .collect()
 }
 
+/// Review one selection against the stores in `directory`, opened read-only.
+fn review_stores(
+    directory: &Path,
+    workspace_id: &str,
+    selection: &[Selection],
+    check: &dyn Fn() -> Result<(), String>,
+) -> Result<Review, String> {
+    const SETTINGS: &str = "Saved settings store";
+    const INDEX: &str = "Saved library index";
+    let settings_path = directory.join("user-data.sqlite");
+    let index_path = directory.join("media-index.sqlite");
+    // Open existing stores read-only: review cannot create, migrate or reconcile them.
+    let settings = stores::required(&settings_path, SETTINGS)?;
+    let index = stores::required(&index_path, INDEX)?;
+    let before = crate::user_data::workspace_roots_from(&settings, workspace_id)?;
+    let tx = index.unchecked_transaction().map_err(|e| e.to_string())?;
+    let mut observed =
+        review_observed_checked(&settings, &tx, workspace_id, selection.to_vec(), check)?;
+    // End the snapshot here: while it is open a Sync cannot commit, so the final
+    // index check could never see the change it is looking for.
+    drop(tx);
+    let content = observed.content(selection)?;
+    let waveform =
+        crate::waveform_cache::observation::observe(&directory.join("audio-waveforms-v1"), check)?;
+    let saved = stores::OptionalStores::open(directory, check)?;
+    let (impact, stamp) = crate::recycle_impact::scan_with_stores(
+        &settings,
+        saved.connections(),
+        selection,
+        &content,
+        check,
+    )?;
+    let fresh = stores::required(&settings_path, SETTINGS)?;
+    if before != crate::user_data::workspace_roots_from(&fresh, workspace_id)? {
+        return Err("Workspace folders changed during review; retry".into());
+    }
+    let fresh_saved = stores::OptionalStores::open(directory, check)?;
+    let (_, fresh_stamp) = crate::recycle_impact::scan_with_stores(
+        &fresh,
+        fresh_saved.connections(),
+        selection,
+        &content,
+        check,
+    )?;
+    if stamp != fresh_stamp {
+        return Err("Saved reference inventory changed during review; refresh it".into());
+    }
+    let fresh_index = stores::required(&index_path, INDEX)?;
+    observed
+        .companions
+        .recheck_index(&fresh_index, &before, selection, check)?;
+    observed.recheck_with_waveform(selection, &waveform, check)?;
+    observed.report.block(saved.blockers());
+    observed.report.impact = impact;
+    Ok(observed.report)
+}
+
 #[tauri::command]
 pub async fn review_library_recycle(
     jobs: tauri::State<'_, crate::recycle_review_jobs::ReviewJobs>,
@@ -959,72 +1105,10 @@ pub async fn review_library_recycle(
         let directory = dirs::data_local_dir()
             .ok_or("Local data directory unavailable")?
             .join("Open-Photo");
-        // Open existing stores read-only: review cannot create, migrate or reconcile them.
-        let settings = readonly(&directory.join("user-data.sqlite"))?;
-        let index = readonly(&directory.join("media-index.sqlite"))?;
-        let before = crate::user_data::workspace_roots_from(&settings, &workspace_id)?;
-        let tx = index.unchecked_transaction().map_err(|e| e.to_string())?;
-        let mut observed =
-            review_observed_checked(&settings, &tx, &workspace_id, selection.clone(), &|| {
-                lease.check()
-            })?;
-        let content = observed.content(&selection)?;
-        let waveform = crate::waveform_cache::observation::observe(
-            &directory.join("audio-waveforms-v1"),
-            &|| lease.check(),
-        )?;
-        let projects = readonly(&directory.join("video-projects.sqlite")).ok();
-        let ai_work = readonly(&directory.join("ai-work.sqlite")).ok();
-        let image_cache = readonly(&directory.join("ai-embeddings.sqlite")).ok();
-        let gemma_cache = readonly(&directory.join("ai-embeddings-gemma2.sqlite")).ok();
-        let ocr_cache = readonly(&directory.join("ai-ocr.sqlite")).ok();
-        let people_cache = readonly(&directory.join("ai-faces.sqlite")).ok();
-        let (impact, stamp) = crate::recycle_impact::scan_with_stores(
-            &settings,
-            crate::recycle_impact::Stores {
-                projects: projects.as_ref(),
-                ai_work: ai_work.as_ref(),
-                image_cache: image_cache.as_ref(),
-                gemma_cache: gemma_cache.as_ref(),
-                ocr_cache: ocr_cache.as_ref(),
-                people_cache: people_cache.as_ref(),
-            },
-            &selection,
-            &content,
-            &|| lease.check(),
-        )?;
-        let fresh = readonly(&directory.join("user-data.sqlite"))?;
-        if before != crate::user_data::workspace_roots_from(&fresh, &workspace_id)? {
-            return Err("Workspace folders changed during review; retry".into());
-        }
-        let fresh_projects = readonly(&directory.join("video-projects.sqlite")).ok();
-        let fresh_ai_work = readonly(&directory.join("ai-work.sqlite")).ok();
-        let fresh_image_cache = readonly(&directory.join("ai-embeddings.sqlite")).ok();
-        let fresh_gemma_cache = readonly(&directory.join("ai-embeddings-gemma2.sqlite")).ok();
-        let fresh_ocr_cache = readonly(&directory.join("ai-ocr.sqlite")).ok();
-        let fresh_people_cache = readonly(&directory.join("ai-faces.sqlite")).ok();
-        let (_, fresh_stamp) = crate::recycle_impact::scan_with_stores(
-            &fresh,
-            crate::recycle_impact::Stores {
-                projects: fresh_projects.as_ref(),
-                ai_work: fresh_ai_work.as_ref(),
-                image_cache: fresh_image_cache.as_ref(),
-                gemma_cache: fresh_gemma_cache.as_ref(),
-                ocr_cache: fresh_ocr_cache.as_ref(),
-                people_cache: fresh_people_cache.as_ref(),
-            },
-            &selection,
-            &content,
-            &|| lease.check(),
-        )?;
-        if stamp != fresh_stamp {
-            return Err("Saved reference inventory changed during review; refresh it".into());
-        }
-        observed.recheck_with_waveform(&selection, &waveform, &|| lease.check())?;
-        observed.report.impact = impact;
+        let report = review_stores(&directory, &workspace_id, &selection, &|| lease.check())?;
         render_work.recheck(render_stamp)?;
         lease.check()?;
-        Ok(observed.report)
+        Ok(report)
     })
     .await
     .map_err(|e| e.to_string())?

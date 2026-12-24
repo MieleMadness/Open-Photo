@@ -23,7 +23,7 @@ async function fallback(name:string,args:unknown){
   if(name==="saved_library")return scan((args as {root:string}).root);
   if(name==="preview_image")return "data:image/png;base64,preview";
   if(name==="start_library_recycle_review")return "tag-review";
-  if(name==="review_library_recycle"){const items=(args as {selection:{root:string;path:string}[]}).selection;return {read_only:true,selected_aliases:[],items:items.map(item=>({...item,status:"current",notes:[],related:[]})),impact:{complete:false,items:items.map(item=>({...item,references:[]})),limitations:["Incomplete"]},limitations:[]};}
+  if(name==="review_library_recycle"){const items=(args as {selection:{root:string;path:string}[]}).selection;return {read_only:true,blocked:false,blockers:[],selected_aliases:[],items:items.map(item=>({...item,status:"current",notes:[],related:[]})),impact:{complete:false,items:items.map(item=>({...item,references:[]})),limitations:["Incomplete"]},limitations:[]};}
   if(name==="bulk_create_tags")return outcome;
   if(name==="ai_model_status")return [];
   if(name==="ai_runtime_status")return {directml_compiled:true,directml_available:false,cpu_fallback:true,automatic_policy:"CPU fallback"};

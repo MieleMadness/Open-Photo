@@ -44,6 +44,45 @@ impl Observation {
     }
 }
 
+/// Continuity for companions that are reported but never read. The handle asks only
+/// for attributes, so cloud files stay online-only and other programs are not blocked.
+pub(crate) struct UnreadObservation {
+    identity: Identity,
+    held: File,
+}
+impl UnreadObservation {
+    pub(crate) fn observe(path: &Path) -> Result<Self, String> {
+        let held = open_unread(path)?;
+        let identity = identity(&held)?;
+        Ok(Self { identity, held })
+    }
+    pub(crate) fn recheck(&self, path: &Path) -> Result<(), String> {
+        if identity(&self.held)? != self.identity || identity(&open_unread(path)?)? != self.identity
+        {
+            return Err("Companion identity changed during review; check again".into());
+        }
+        Ok(())
+    }
+}
+#[cfg(windows)]
+fn open_unread(path: &Path) -> Result<File, String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE,
+    };
+    std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|e| e.to_string())
+}
+#[cfg(not(windows))]
+fn open_unread(path: &Path) -> Result<File, String> {
+    File::open(path).map_err(|e| e.to_string())
+}
+
 /// Compare two live file handles without exposing a reusable file ID.
 #[cfg(windows)]
 pub(crate) fn same_open_file(left: &File, right: &File) -> bool {

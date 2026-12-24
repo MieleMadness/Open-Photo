@@ -11,7 +11,7 @@ import {reviewCleanup,type CleanupReview} from "./cleanupReview";
 
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
 const selected=[{root:"C:\\Pictures",path:"C:\\Pictures\\photo.jpg",expected_source_version:"source-v1:fixture"}];
-const report=():CleanupReview=>({read_only:true,selected_aliases:[],items:selected.map(item=>({...item,status:"current",notes:[],related:[]})),impact:{complete:false,items:selected.map(item=>({...item,references:[]})),limitations:["Incomplete"]},limitations:["Advisory"]});
+const report=():CleanupReview=>({read_only:true,blocked:false,blockers:[],selected_aliases:[],items:selected.map(item=>({...item,status:"current",notes:[],related:[]})),impact:{complete:false,items:selected.map(item=>({...item,references:[]})),limitations:["Incomplete"]},limitations:["Advisory"]});
 function fixture():SequenceProject{return {
   schema_version:3,id:"project",title:"Project",frame_rate:30,output:{width:96,height:64,fit:"fit"},
   assets:[{id:"photo",relative_path:"photo.jpg",bytes:100,sha256:"0".repeat(64),media:{kind:"photo",width:96,height:64}}],

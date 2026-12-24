@@ -127,25 +127,147 @@ fn new_id() -> String {
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     )
 }
+const ABANDONED_AFTER: Duration = Duration::from_secs(86400);
+
+fn digits(value: &str, count: usize) -> bool {
+    value.len() == count && value.bytes().all(|b| b.is_ascii_digit())
+}
+/// `new_id` and `video_project::id` share a process, time and sequence layout.
+fn generated_id(value: &str) -> Option<u32> {
+    let parts: Vec<_> = value.split('-').collect();
+    if parts.len() != 3
+        || parts.iter().any(|part| {
+            part.is_empty() || !part.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+    {
+        return None;
+    }
+    u32::from_str_radix(parts[0], 16).ok()
+}
+fn generated_preview_file(name: &str) -> bool {
+    matches!(
+        name,
+        "preview.mp4" | "edited-preview.mp4" | "sequence-preview.mp4"
+    ) || name
+        .strip_prefix("frame-")
+        .and_then(|rest| rest.strip_suffix(".jpg"))
+        .is_some_and(|index| digits(index, 1))
+}
+// Names written by video_sequence_render and sequence_crossfade_render.
+fn generated_part_file(name: &str) -> bool {
+    let numbered = |prefix: &str, suffix: &str| {
+        name.strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+    };
+    name == "sequence.ffconcat"
+        || numbered("photo-", ".png").is_some_and(|index| digits(index, 4))
+        || ["clip-", "body-", "blend-", "incoming-", "outgoing-"]
+            .iter()
+            .any(|prefix| numbered(prefix, ".mkv").is_some_and(|index| digits(index, 4)))
+        || ["title-", "body-title-", "blend-title-"]
+            .iter()
+            .any(|prefix| {
+                numbered(prefix, ".txt")
+                    .and_then(|index| index.split_once('-'))
+                    .is_some_and(|(clip, title)| digits(clip, 4) && digits(title, 3))
+            })
+}
+/// List a folder's files only when every entry is an ordinary generated file.
+/// `parts` collects the one permitted level of generated render subfolders.
+fn generated_files(
+    directory: &Path,
+    expected: fn(&str) -> bool,
+    mut parts: Option<&mut Vec<PathBuf>>,
+) -> Option<Vec<PathBuf>> {
+    let mut files = vec![];
+    for entry in fs::read_dir(directory).ok()? {
+        let entry = entry.ok()?;
+        let name = entry.file_name();
+        let name = name.to_str()?;
+        let kind = entry.file_type().ok()?;
+        if kind.is_file() && expected(name) {
+            files.push(entry.path());
+        } else if kind.is_dir()
+            && name
+                .strip_prefix(".openphoto-parts-")
+                .and_then(generated_id)
+                .is_some()
+        {
+            parts.as_mut()?.push(entry.path());
+        } else {
+            return None;
+        }
+    }
+    Some(files)
+}
+/// Inspect everything first: a folder with unknown content is left untouched.
+/// Directories are removed only when empty, so later additions also survive.
+fn remove_generated_preview(directory: &Path) -> Option<()> {
+    let mut parts = vec![];
+    let mut files = generated_files(directory, generated_preview_file, Some(&mut parts))?;
+    for part in &parts {
+        files.extend(generated_files(part, generated_part_file, None)?);
+    }
+    for file in files {
+        fs::remove_file(file).ok()?;
+    }
+    for part in parts {
+        fs::remove_dir(part).ok()?;
+    }
+    fs::remove_dir(directory).ok()
+}
+/// Uncertain answers count as running. A reused process ID only delays removal.
+#[cfg(windows)]
+fn process_running(pid: u32) -> bool {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, WAIT_OBJECT_0},
+        System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
+    };
+    // SAFETY: no pointers are passed; a returned handle is owned here and closed once.
+    unsafe {
+        let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if process.is_null() {
+            return GetLastError() != ERROR_INVALID_PARAMETER;
+        }
+        let ended = WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
+        CloseHandle(process);
+        !ended
+    }
+}
+// Development platforms without a process filesystem keep the age rule alone.
+#[cfg(not(windows))]
+fn process_running(pid: u32) -> bool {
+    Path::new("/proc").join(pid.to_string()).exists()
+}
 // Remove only our old derivative folders. Recent folders may belong to another app instance.
 fn prune_abandoned(root: &Path) {
-    if let Ok(entries) = fs::read_dir(root) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with("preview-")
-                && name[8..].chars().all(|c| c.is_ascii_hexdigit() || c == '-')
-                && entry
-                    .file_type()
-                    .is_ok_and(|t| t.is_dir() && !t.is_symlink())
-                && entry
-                    .metadata()
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|m| m.elapsed().ok())
-                    .is_some_and(|age| age > Duration::from_secs(86400))
-            {
-                let _ = fs::remove_dir_all(entry.path());
-            }
+    prune_older_than(root, ABANDONED_AFTER);
+}
+fn prune_older_than(root: &Path, minimum_age: Duration) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix("preview-"))
+            .and_then(generated_id)
+        else {
+            continue;
+        };
+        if entry
+            .file_type()
+            .is_ok_and(|t| t.is_dir() && !t.is_symlink())
+            && entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|m| m.elapsed().ok())
+                .is_some_and(|age| age > minimum_age)
+            && !process_running(pid)
+        {
+            let _ = remove_generated_preview(&entry.path());
         }
     }
 }
@@ -625,6 +747,92 @@ mod tests {
                 assert!(u64::from(total) * 125 * seconds <= MAX_PROXY_BYTES * 8 / 10);
                 assert_eq!(w * 9, h * 16);
             }
+        }
+    }
+
+    // Process IDs are far below this value, so no running owner can be found.
+    const ENDED_OWNER: &str = "fffffffc";
+    #[test]
+    fn abandoned_pruning_removes_generated_folders_and_keeps_unknown_content() {
+        let f = DisposalFixture::new();
+        let cache = f.root.join("video-preview-v1");
+        let folder = |name: String, files: &[&str]| {
+            let path = cache.join(name);
+            fs::create_dir_all(&path).unwrap();
+            for file in files {
+                fs::write(path.join(file), b"x").unwrap();
+            }
+            path
+        };
+        let complete = folder(
+            format!("preview-{ENDED_OWNER}-1-0"),
+            &["preview.mp4", "frame-0.jpg", "frame-5.jpg"],
+        );
+        let sequence = folder(
+            format!("preview-{ENDED_OWNER}-1-1"),
+            &["sequence-preview.mp4"],
+        );
+        let parts = sequence.join(format!(".openphoto-parts-{ENDED_OWNER}-1-0"));
+        fs::create_dir(&parts).unwrap();
+        for file in [
+            "clip-0000.mkv",
+            "photo-0001.png",
+            "title-0000-001.txt",
+            "blend-title-0001-000.txt",
+            "sequence.ffconcat",
+        ] {
+            fs::write(parts.join(file), b"x").unwrap();
+        }
+        let empty = folder(format!("preview-{ENDED_OWNER}-1-2"), &[]);
+        let unknown = folder(
+            format!("preview-{ENDED_OWNER}-1-3"),
+            &["preview.mp4", "holiday.mp4"],
+        );
+        let nested = folder(format!("preview-{ENDED_OWNER}-1-4"), &["preview.mp4"]);
+        let nested_parts = nested.join(format!(".openphoto-parts-{ENDED_OWNER}-1-0"));
+        fs::create_dir(&nested_parts).unwrap();
+        fs::write(nested_parts.join("notes.txt"), b"mine").unwrap();
+        let running = folder(
+            format!("preview-{:x}-1-5", std::process::id()),
+            &["preview.mp4"],
+        );
+        let other = folder("preview-abc".into(), &["preview.mp4"]);
+
+        // The ordinary age limit keeps every recent folder.
+        prune_abandoned(&cache);
+        assert!([&complete, &sequence, &empty].iter().all(|p| p.is_dir()));
+
+        std::thread::sleep(Duration::from_millis(50));
+        prune_older_than(&cache, Duration::ZERO);
+        assert!([&complete, &sequence, &empty].iter().all(|p| !p.exists()));
+        assert_eq!(fs::read(unknown.join("holiday.mp4")).unwrap(), b"x");
+        assert!(unknown.join("preview.mp4").is_file());
+        assert_eq!(fs::read(nested_parts.join("notes.txt")).unwrap(), b"mine");
+        assert!(nested.join("preview.mp4").is_file());
+        assert!(running.join("preview.mp4").is_file());
+        assert!(other.join("preview.mp4").is_file());
+        f.assert_originals();
+    }
+    #[test]
+    fn generated_preview_names_are_exact() {
+        assert!(generated_id(&new_id()["preview-".len()..]).is_some());
+        assert!(generated_id(&crate::video_project::id()).is_some());
+        for id in ["", "1-2", "1-2-3-4", "1--3", "G-1-2", "1ffffffff-1-2"] {
+            assert!(generated_id(id).is_none());
+        }
+        for name in ["frame-.jpg", "frame-10.jpg", "Preview.mp4", "clip-0000.mkv"] {
+            assert!(!generated_preview_file(name));
+        }
+        for name in [
+            "clip-1.mkv",
+            "title-0000.txt",
+            "photo-0000.jpg",
+            "notes.txt",
+        ] {
+            assert!(!generated_part_file(name));
+        }
+        for name in ["incoming-0001.mkv", "body-title-0002-019.txt"] {
+            assert!(generated_part_file(name));
         }
     }
 
