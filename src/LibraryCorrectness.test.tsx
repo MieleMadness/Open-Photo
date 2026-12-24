@@ -32,7 +32,7 @@ beforeEach(()=>{vi.spyOn(HTMLMediaElement.prototype,"pause").mockImplementation(
   vi.mocked(invoke).mockImplementation(fallback);
 });
 afterEach(async()=>{cleanup();await act(async()=>{});vi.resetAllMocks();vi.restoreAllMocks();vi.unstubAllGlobals();});
-function openFolders(){fireEvent.click(screen.getByRole("button",{name:"Folders"}));}
+function openFolders(){fireEvent.click(screen.getByRole("button",{name:"Folders & workspaces"}));}
 function createWorkspaceFromFolders(name:string){openFolders();fireEvent.change(screen.getByRole("combobox",{name:"Active workspace"}),{target:{value:"__new__"}});fireEvent.change(screen.getByLabelText("Workspace name"),{target:{value:name}});fireEvent.click(screen.getByRole("button",{name:"Create"}));}
 
 it("keeps late similarity results and indexing errors out of the next photo", async () => {

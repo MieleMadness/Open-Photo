@@ -63,8 +63,8 @@ async function startAtItem12(){await start();scrollTo(12*ROW+40);}
 
 const filters:[string,()=>void|Promise<unknown>,()=>void][]=[
   ["month",()=>{go("By date");press(/2022/);},()=>press("Show all months")],
-  ["year",()=>{go("Memories");press(/2022 · 20 items/);},()=>press("Show all years")],
-  ["folder",()=>{go("Folders");press(/Second/);},()=>press("Show all folders")],
+  ["year",()=>{go("By date");press("Memories");press(/2022 · 20 items/);},()=>press("Show all years")],
+  ["folder",()=>{go("Folders & workspaces");press(/Second/);},()=>press("Show all folders")],
   ["tag",async()=>{go("Tags");fireEvent.click(await screen.findByRole("button",{name:/Trips/}));},()=>press("Show all tags")],
   ["collection",()=>{go("Collections");press(/Best/);},()=>press("Show all media")],
   ["rule",()=>{go("Collections");press(/Any photo/);},()=>press("Show all media")],
@@ -84,7 +84,7 @@ it("keeps the first place through a chain of filters",async()=>{
   await startAtItem12();
   go("By date");press(/2022/);scrollTo(500);
   choose("Media type","video");
-  go("Folders");press(/First/);scrollTo(300);
+  go("Folders & workspaces");press(/First/);scrollTo(300);
   choose("Search library","home");
   press("Show all folders");
   expect(grid().scrollTop).toBe(0);

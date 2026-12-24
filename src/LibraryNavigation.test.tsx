@@ -53,10 +53,10 @@ async function start(){render(<App/>);await screen.findByText("beach.jpg");}
 
 it("opens a year with every item it counted after a folder and media filter",async()=>{
   await start();
-  go("Folders");press(/Trips/);
+  go("Folders & workspaces");press(/Trips/);
   expect(shown()).toEqual(["beach.jpg"]);
   choose("Media type","photo");
-  go("Memories");press(/2023 · 2 items/);
+  go("By date");press("Memories");press(/2023 · 2 items/);
   expect(shown()).toEqual(["dog.jpg","clip.mp4"]);
   expect(screen.queryByText(/^Folder:/)).toBeNull();
 });
@@ -65,7 +65,7 @@ it("opens a folder without the month chosen before it",async()=>{
   await start();
   go("By date");press(/2021/);
   expect(shown()).toEqual(["beach.jpg","cat.jpg"]);
-  go("Folders");press(/Pets/);
+  go("Folders & workspaces");press(/Pets/);
   expect(shown()).toEqual(["cat.jpg","dog.jpg","clip.mp4"]);
   expect(screen.queryByText(/^Timeline month:/)).toBeNull();
 });
@@ -108,7 +108,7 @@ it("returns to the same place in the library but starts new views at the top",as
   choose("Sort media","oldest");
   expect(grid().scrollTop).toBe(0);
   grid().scrollTop=90;fireEvent.scroll(grid());
-  go("Folders");press(/Pets/);
+  go("Folders & workspaces");press(/Pets/);
   expect(grid().scrollTop).toBe(0);
 });
 
@@ -156,4 +156,37 @@ it("names the file in the library when its player fails after the viewer moved o
   await act(async()=>{fail("No player is installed");});
   expect(viewer().queryByText(/No player is installed/)).toBeNull();
   expect(screen.getByText("clip.mp4 could not open in the Windows player: No player is installed")).toBeTruthy();
+});
+
+const nav=()=>within(screen.getByRole("navigation",{name:"Main navigation"}));
+const current=()=>nav().getAllByRole("button").filter(button=>button.getAttribute("aria-current")==="page").map(button=>button.title);
+const dates=()=>within(screen.getByRole("group",{name:"Date view"}));
+const pressed=()=>dates().getAllByRole("button").filter(button=>button.getAttribute("aria-pressed")==="true").map(button=>button.textContent?.trim());
+
+it("groups the sidebar by task and names each page after its entry",async()=>{
+  await start();
+  const groups=nav().getAllByRole("group").map(group=>within(group).getAllByRole("button").map(button=>button.title));
+  expect(groups).toEqual([["Library","By date","Map"],["Collections","People","Tags"],["Edits"],["Folders & workspaces","Settings"]]);
+  for(const name of ["Browse","Organize","Create"])expect(nav().getByRole("group",{name})).toBeTruthy();
+  for(const name of ["By date","Map","Collections","People","Tags","Folders & workspaces","Settings"]){
+    go(name);expect(screen.getByRole("heading",{level:1}).textContent).toBe(name);expect(current()).toEqual([name]);
+  }
+});
+it("shows months and memories on the By date page and keeps focus on the switch",async()=>{
+  await start();
+  go("By date");expect(pressed()).toEqual(["Months"]);
+  const memories=dates().getByRole("button",{name:"Memories"});memories.focus();fireEvent.click(memories);
+  expect(document.activeElement).toBe(memories);expect(pressed()).toEqual(["Memories"]);expect(current()).toEqual(["By date"]);
+  expect(screen.getByText("ON THIS DAY")).toBeTruthy();expect(screen.getByRole("heading",{name:"All years"})).toBeTruthy();
+  expect(screen.queryByRole("button",{name:/June 2021/})).toBeNull();
+  fireEvent.click(dates().getByRole("button",{name:"Months"}));
+  expect(screen.getByText("BY CAPTURE DATE")).toBeTruthy();expect(screen.getByRole("button",{name:/June 2021/})).toBeTruthy();
+});
+it("opens a memory year in the library and returns to memories from By date",async()=>{
+  await start();
+  go("By date");press("Memories");press(/2023 · 2 items/);
+  expect(shown()).toEqual(["dog.jpg","clip.mp4"]);expect(current()).toEqual(["Library"]);
+  press("Show all years");expect(shown()).toHaveLength(4);
+  go("By date");expect(pressed()).toEqual(["Memories"]);
+  press("This month in past years");expect(screen.getByText("Smart collection: This month in past years")).toBeTruthy();
 });
