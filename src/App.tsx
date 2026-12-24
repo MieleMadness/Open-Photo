@@ -5,10 +5,12 @@ import {PhotoEditor} from "./PhotoEditor";
 import {readStructuredSetting,type Collection,type SmartRule} from "./settingsRepository";
 import {mapCaptureYears} from "./mapDiscovery";
 import {virtualRows} from "./virtualRows";
+import {useBrowsePosition} from "./useBrowsePosition";
+import {parseSearch} from "./unifiedSearch";
 import {LibraryThumbnail as PhotoThumb} from "./LibraryThumbnail";
 import {useScopedTask} from "./useScopedTask";
 import {libraryFolderChoices,matchesLibraryFolder,folderIdentity,folderLabel,type FolderSelection} from "./libraryFolderSelection";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type UIEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type CSSProperties } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {PrivateVault} from "./PrivateVault";
@@ -67,19 +69,20 @@ type ScanResult = { photos: Photo[]; scanned_files: number; truncated: boolean; 
 type PersonFace = {root:string;path:string;face_index:number;x:number;y:number;width:number;height:number;score:number};
 type PersonGroup = {id:string;name?:string;legacy_id?:string;members:PersonFace[]};
 type FaceIndexStatus = {indexed_images:number;faces:number};
+type LibraryHealth = {indexed:number;available:number;missing:number;inaccessible:number;modified:number};
 type AiModelInfo = {kind:string;installed:boolean;bytes:number;sha256:string|null;expected_sha256:string;compatible:boolean};
 type AiBundleReadiness = {ready:boolean;missing:string[];incompatible:string[]};
 type AiValidationReport = {semantic:AiBundleReadiness;people:AiBundleReadiness;ocr:AiBundleReadiness;directml_available:boolean;cpu_fallback:boolean;core_implementation_complete:boolean;real_world_validation_required:boolean};
-const NAV: {id: View; title: string; icon: typeof Images}[] = [
-  { id: "library", title: "Library", icon: Images },
-  { id: "folders", title: "Folders", icon: FolderOpen },
-  { id: "editor", title: "Edits", icon: Clapperboard },
-  { id: "map", title: "Map", icon: MapPin },
-  { id: "collections", title: "Collections", icon: Library },
-  { id: "timeline", title: "By date", icon: CalendarDays },
-  { id: "memories", title: "Memories", icon: Heart },
-  { id: "people", title: "People", icon: Users },
-  { id: "tags", title: "Tags", icon: Tags },
+/** Memories is part of the By date page, so it has no entry of its own. */
+const NAV: {id: View; title: string; icon: typeof Images; group?: string}[] = [
+  { id: "library", title: "Library", icon: Images, group: "Browse" },
+  { id: "timeline", title: "By date", icon: CalendarDays, group: "Browse" },
+  { id: "map", title: "Map", icon: MapPin, group: "Browse" },
+  { id: "collections", title: "Collections", icon: Library, group: "Organize" },
+  { id: "people", title: "People", icon: Users, group: "Organize" },
+  { id: "tags", title: "Tags", icon: Tags, group: "Organize" },
+  { id: "editor", title: "Edits", icon: Clapperboard, group: "Create" },
+  { id: "folders", title: "Folders & workspaces", icon: FolderOpen },
   { id: "settings", title: "Settings", icon: Settings2 }
 ];
 const isDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -87,6 +90,8 @@ const TILE_CAPTION_HEIGHT=58,TILE_ROW_GAP=18;
 const EDITABLE_IMAGE_EXTENSIONS = new Set(["jpg","jpeg","png","webp","tif","tiff","bmp","avif"]);
 
 
+/** The control that failed can be far below the message. */
+const revealError=(node:HTMLElement|null)=>{node?.scrollIntoView?.({block:"nearest"});};
 function photoDate(photo:Photo):Date {
   if(photo.capture_local){
     const captured=new Date(photo.capture_local);
@@ -115,10 +120,13 @@ export default function App() {
   const [vaultOpen,setVaultOpen]=useState(false),[vaultReady,setVaultReady]=useState(false);
   useEffect(()=>{let current=true;void vaultOffered().then(ready=>{if(current)setVaultReady(ready);});return()=>{current=false;};},[]);
   const [view, setView] = useState<View>("library");
+  // By date reopens on the part used last, so browsing several memory years needs no extra step.
+  const dateView=useRef<"timeline"|"memories">("timeline");
+  if(view==="timeline"||view==="memories")dateView.current=view;
   const [editorInitial,setEditorInitial]=useState<LoadedSequence|null>(null);
   const [editorBusy,setEditorBusy]=useState(false),[editorError,setEditorError]=useState("");
   const editorWorkspace=useRef("");
-  const mainPane=useRef<HTMLDivElement>(null);
+  const mainPane=useRef<HTMLDivElement>(null),lastFocus=useRef<Element|null>(null);
   useLayoutEffect(()=>{if(mainPane.current)mainPane.current.scrollTop=0;},[view]);
   const [noticeHost,setNoticeHost]=useState<HTMLDivElement|null>(null);
   const [form,setForm]=useState<"workspace"|"collection"|"smart"|null>(null);
@@ -175,7 +183,7 @@ export default function App() {
   useEffect(()=>{saveSetting("openphoto.autosync","false");if(isDesktop)void invoke("set_watched_folders",{roots:[]}).catch(e=>setError(String(e)));},[]);
   const [lastSync,setLastSync]=useState("");
   const libraryTaskScope=JSON.stringify([activeWorkspace,workspaceFolders(workspaces.find(item=>item.id===activeWorkspace)),syncGeneration.current]);
-  const healthTask=useScopedTask<{indexed:number;available:number;missing:number;inaccessible:number;modified:number}>(libraryTaskScope);
+  const healthTask=useScopedTask<LibraryHealth&{folders:number;failed:string[]}>(libraryTaskScope);
   const healthReport=healthTask.value,healthError=healthTask.error,healthBusy=healthTask.busy;
   const [syncChanges,setSyncChanges]=useState<{added:number;updated:number;unchanged:number;removed:number;incomplete:boolean}|null>(null);
   const duplicateTask=useScopedTask<{paths:string[];bytes:number}[]>(libraryTaskScope);
@@ -188,6 +196,7 @@ export default function App() {
   const [organizeFilter,setOrganizeFilter] = useState<"all"|"favorites"|"rated">("all");
   const [photoRatings,setPhotoRatings]=useState(()=>readStructuredSetting("ratings"));
   useEffect(()=>saveSetting("openphoto.ratings",JSON.stringify(photoRatings)),[photoRatings]);
+  const toggleKeep=(group:string,path:string)=>setDuplicateReview(previous=>{const {[group]:kept,...rest}=previous;return kept===path?rest:{...rest,[group]:path};});
   const ratePhoto=(path:string,rating:number)=>setPhotoRatings(previous=>({...previous,[path]:previous[path]===rating?0:rating}));
   const [theme, setTheme] = useState<Theme>(() => (readSetting("openphoto.theme") as Theme) || "system");
   const [accent,setAccent]=useState<Accent>(()=>{const value=readSetting("openphoto.accent") as Accent|null;return ACCENTS.some(item=>item.id===value)?value!:"purple";});
@@ -206,7 +215,7 @@ export default function App() {
   const [smartRules,setSmartRules]=useSmartRules();
   const [photoView, setPhotoView] = useState<PhotoView>("grid");
   const [sortBy, setSortBy] = useState<SortBy>("newest");
-  const browsingSort=useRef<SortBy>("newest");
+  const browsingSort=useRef<SortBy>("newest"),sortChosen=useRef(false);
   const [tileSize, setTileSize] = useState(180);
   const [selection, setSelection] = useState<string[]>([]);
   const [tagText, setTagText] = useState("");
@@ -230,15 +239,18 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [storageError,setStorageError]=useState("");
-  const [backupMessage,setBackupMessage]=useState("");
+  const [backupMessage,setBackupMessage]=useState(""),[backupError,setBackupError]=useState("");
+  const [backupBusy,setBackupBusy]=useState(false);
   const exportMetadataBackup=async()=>{
+    if(backupBusy)return;
+    setBackupBusy(true);setBackupMessage("");setBackupError("");
     try{
       await retrySettings();
       const destination=await save({title:"Export library metadata backup",defaultPath:"open-photo-metadata.json",filters:[{name:"Metadata backup",extensions:["json"]}]});
       if(!destination)return;
       await invoke("export_user_data",{destination});
       setBackupMessage("Library metadata backup saved. Original media files are not included.");
-    }catch(error){setBackupMessage(String(error))}
+    }catch(error){setBackupError(`The backup was not saved. ${String(error)}`)}finally{setBackupBusy(false)}
   };
 
   useEffect(()=>{
@@ -252,6 +264,18 @@ export default function App() {
   const [showViewerFilmstrip,setShowViewerFilmstrip]=useState(()=>readSetting("openphoto.viewerFilmstrip")!=="false");
   useEffect(()=>saveSetting("openphoto.viewerFilmstrip",String(showViewerFilmstrip)),[showViewerFilmstrip]);
   const [livePlaying,setLivePlaying]=useState(false);
+  // Viewer failures belong to the open photo and appear inside its dialog.
+  const [viewerError,setViewerError]=useState<{path:string;title:string;error:string}|null>(null),viewedPath=useRef<string|undefined>(undefined);
+  viewedPath.current=selected?.path;
+  useEffect(()=>setViewerError(null),[selected?.path]);
+  const openInPlayer=(path:string)=>{
+    if(!selected)return;
+    const photo=selected,workspaceAtStart=activeWorkspace;setViewerError(null);
+    void invoke("open_video",{root:photo.libraryRoot||root,path}).catch(cause=>{
+      if(viewedPath.current===photo.path)setViewerError({path:photo.path,title:"The video could not open in the Windows player",error:String(cause)});
+      else if(editorWorkspace.current===workspaceAtStart)setError(`${photo.name} could not open in the Windows player: ${String(cause)}`);
+    });
+  };
   const [videoStartAt,setVideoStartAt]=useState(0);
   useEffect(()=>{const time=selected?discovery.match(selected)?.reasons.find(reason=>reason.kind==="video_semantic")?.timestamp_seconds:undefined;setVideoStartAt(time||0);setLivePlaying(time!==undefined&&!!selected&&liveVideoByImage.has(selected.path));},[selected?.path]);
   useEffect(()=>{if(!selected){setFullScreenPreview(false);}},[selected?.path]);
@@ -278,7 +302,7 @@ export default function App() {
   const exportWorkspace=()=>{
     const workspace=workspaces.find(w=>w.id===activeWorkspace);
     if(!workspace)return;
-    const data={format:"open-photo-workspace",schemaVersion:1,exportedAt:new Date().toISOString(),workspace,collections:collections.filter(c=>c.workspaceId===activeWorkspace)};
+    const data={format:"open-photo-workspace",schemaVersion:1,exportedAt:new Date().toISOString(),workspace,collections:collections.filter(c=>c.workspaceId===activeWorkspace),smartRules:smartRules.filter(rule=>rule.workspaceId===activeWorkspace)};
     const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
     const url=URL.createObjectURL(blob);
     const link=document.createElement("a");link.href=url;link.download="open-photo-workspace-backup.json";link.click();
@@ -288,6 +312,15 @@ export default function App() {
     if(!result)return;
     await duplicateTask.run(()=>invoke("find_workspace_duplicates",{roots,paths:result.photos.map(p=>p.path)}));
   };
+  /** Check every folder. One unavailable drive must not hide the others' results. */
+  const inspectHealth=()=>healthTask.run(async()=>{
+    const checks=await Promise.allSettled(roots.map(path=>invoke<LibraryHealth>("library_health",{root:path})));
+    const failed=checks.flatMap((check,index)=>check.status==="rejected"?[`${roots[index]}: ${String(check.reason)}`]:[]);
+    const total={indexed:0,available:0,missing:0,inaccessible:0,modified:0};
+    for(const check of checks)if(check.status==="fulfilled")for(const key of Object.keys(total) as (keyof LibraryHealth)[])total[key]+=check.value[key];
+    if(failed.length===checks.length)throw `Could not check: ${failed.join("; ")}`;
+    return {...total,folders:checks.length-failed.length,failed};
+  });
   const inspectSimilar=async()=>{
     if(!result)return;
     await similarTask.run(()=>invoke("find_similar_photos",{roots,paths:result.photos.map(p=>p.path)}));
@@ -298,12 +331,20 @@ export default function App() {
   const backToLibrary=useCallback(()=>setView("library"),[]);
   const [searchRevision,setSearchRevision]=useState(0);
 
-  function updateSearch(value:string){if(!query.trim()&&value.trim()){browsingSort.current=sortBy==="relevance"?"newest":sortBy;setSortBy("relevance");}else if(query.trim()&&!value.trim()&&sortBy==="relevance")setSortBy(browsingSort.current);setQuery(value);}
+  /** Relevance needs words to compare. Matches for filters alone all score the same, so they keep the browsing order. */
+  function updateSearch(value:string){
+    const compared=parseSearch(query).terms.length>0,compares=parseSearch(value).terms.length>0;
+    if(!value.trim())sortChosen.current=false;
+    if(compares&&!compared&&!sortChosen.current){browsingSort.current=sortBy==="relevance"?"newest":sortBy;setSortBy("relevance");}
+    else if(!compares&&sortBy==="relevance")setSortBy(browsingSort.current);
+    setQuery(value);
+  }
+  function chooseSort(value:SortBy){sortChosen.current=!!query.trim()&&value!=="relevance";setSortBy(value);}
 
   const peopleWork=usePeopleWork<PersonGroup,FaceIndexStatus>({
     scope:JSON.stringify([activeWorkspace,syncGeneration.current,roots,aiOptIn,isDesktop]),workspaceId:activeWorkspace,generation:syncGeneration,roots,desktop:isDesktop,enabled:aiOptIn,names:peopleNames,
     onGroups:(groups,status)=>{setPeopleGroups(groups);setPeopleStatus(status);setSearchRevision(value=>value+1);},
-    onNames:setPeopleNames,onNamed:(id,name)=>setPeopleGroups(previous=>previous.map(group=>group.id===id?{...group,name}:group)),onError:setPeopleMessage
+    onNames:setPeopleNames,onNamed:(id,name)=>{setPeopleGroups(previous=>previous.map(group=>group.id===id?{...group,name}:group));setSearchRevision(value=>value+1);},onError:setPeopleMessage
   });
   const refreshPeople=peopleWork.refresh;
   const aiIndex=useAiIndex({workspace:activeWorkspace,enabled:aiOptIn,device:aiDevice,snapshot:result,desktop:isDesktop,deferReports:view==="editor"&&!selected,onProgress:()=>{setSearchRevision(value=>value+1);if(view==="people")void refreshPeople();}});
@@ -331,6 +372,7 @@ export default function App() {
       for(const scan of success)for(const photo of scan.value.photos)merged.set(photo.path,photo);
       if(generation!==syncGeneration.current)return;
       setResult({photos:[...merged.values()],scanned_files:success.reduce((n,s)=>n+s.value.scanned_files,0),truncated:success.some(s=>s.value.truncated),incomplete:failures.length>0||success.some(s=>s.value.incomplete),errors:success.flatMap(s=>s.value.errors||[])});
+      setSelection(current=>current.every(path=>merged.has(path))?current:current.filter(path=>merged.has(path)));
       const scanErrors=[...failures.map(x=>String(x.reason)),...success.flatMap(s=>s.value.errors||[])];
       if(scanErrors.length)setError(scanErrors.slice(0,10).join("; "));
       if(!restore)setSyncChanges(success.reduce<{added:number;updated:number;unchanged:number;removed:number;incomplete:boolean}>((summary,entry)=>({added:summary.added+entry.value.changes.added,updated:summary.updated+entry.value.changes.updated,unchanged:summary.unchanged+entry.value.changes.unchanged,removed:summary.removed+entry.value.changes.removed,incomplete:summary.incomplete||entry.value.changes.incomplete}),{added:0,updated:0,unchanged:0,removed:0,incomplete:false}));else setSyncChanges(null);
@@ -355,8 +397,9 @@ export default function App() {
     syncGeneration.current+=1;
     healthTask.reset();
     aiCancelRequested.current=true;aiEpoch.current+=1;
-    setEditorInitial(null);setEditorError("");setView("library");setActiveWorkspace(item.id);setRoot(item.root);setSelection([]);setSelected(null);setResult(null);setFolderFilter(null);setSelectedTag("");setPeopleGroups([]);setCollectionFilter("");setSelectedSmartRule("");setPeopleStatus(null);
-    duplicateTask.reset();similarTask.reset();setLastSync("");setSyncChanges(null);setError("");
+    setEditorInitial(null);setEditorError("");setView("library");setActiveWorkspace(item.id);setRoot(item.root);setSelection([]);setSelected(null);setResult(null);setPeopleGroups([]);setPeopleStatus(null);
+    clearLibraryFilters();setMapMediaFilter("all");setMapYearFilter("all");
+    duplicateTask.reset();similarTask.reset();setLastSync("");setSyncChanges(null);setError("");setTagMessage("");setPeopleMessage("");
     const folders=workspaceFolders(item);
     if(folders.length)await syncFolders(folders,true);else setBusy(false);
   };
@@ -379,13 +422,13 @@ export default function App() {
     const remaining=roots.filter(folder=>folder!==path);
     syncGeneration.current+=1;
     aiCancelRequested.current=true;aiEpoch.current+=1;
-    setLastSync("");setSyncChanges(null);
+    setLastSync("");setSyncChanges(null);setError("");
     setWorkspaces(old=>old.map(item=>item.id===activeWorkspace?{...item,root:remaining[0]||"",roots:remaining}:item));
     setRoot(remaining[0]||"");setResult(null);setSelection([]);setSelected(null);setFolderFilter(null);setSelectedTag("");setCollectionFilter("");setSelectedSmartRule("");setPeopleGroups([]);setPeopleStatus(null);duplicateTask.reset();similarTask.reset();
     if(remaining.length)void syncFolders(remaining,true);else setBusy(false);
   }
   useEffect(()=>{
-    if(view!=="map"||!result){setGeoPoints(current=>current.length?[]:current);return;}
+    if(view!=="map"||!result){setGeoPoints(current=>current.length?[]:current);setGeoBusy(false);return;}
     let active=true;
     setGeoBusy(true);
     void readMetadataBatches((result.photos).filter(photo=>["jpg","jpeg","tif","tiff","heic","heif","mov","mp4"].includes(photo.extension)),root,1000,
@@ -561,14 +604,21 @@ export default function App() {
     });
   }, [result, library, root, discovery.showingMatches, discovery.results, sortBy, folderFilter, mediaType, smartFilter, smartRules, selectedSmartRule, activeWorkspace, organizeFilter, photoRatings, collectionPaths, hiddenLiveVideos, timelineMonth, memoryYear, selectedTag, managedTags]);
   const selectedIndex=useMemo(()=>selected?visible.findIndex(photo=>photo.path===selected.path):-1,[selected,visible]);
-  const scrollFrame=useRef<number|null>(null);
-  useLayoutEffect(() => {if(scrollFrame.current!==null){cancelAnimationFrame(scrollFrame.current);scrollFrame.current=null;}if(gridHost)gridHost.scrollTop=0;setScrollTop(0);}, [gridHost,query,sortBy,photoView,tileSize,root,folderFilter,mediaType,organizeFilter,smartFilter,timelineMonth,memoryYear,selectedTag]);
-  const handleLibraryScroll=(event:UIEvent<HTMLDivElement>)=>{
-    const next=event.currentTarget.scrollTop;
-    if(scrollFrame.current!==null)cancelAnimationFrame(scrollFrame.current);
-    scrollFrame.current=requestAnimationFrame(()=>{scrollFrame.current=null;setScrollTop(next);});
-  };
-  useEffect(()=>()=>{if(scrollFrame.current!==null)cancelAnimationFrame(scrollFrame.current);},[]);
+  // Rating a photo can remove it from the open view ("Media not yet rated").
+  // Previous and Next then continue from the place it had.
+  const viewerPlace=useRef({path:"",index:-1});
+  if(!selected)viewerPlace.current={path:"",index:-1};
+  else if(selectedIndex>=0)viewerPlace.current={path:selected.path,index:selectedIndex};
+  const leftPlace=selected&&selectedIndex<0&&viewerPlace.current.path===selected.path?viewerPlace.current.index:-1;
+  const previousPhoto=visible[(selectedIndex>=0?selectedIndex:leftPlace)-1];
+  const nextPhoto=selectedIndex>=0?visible[selectedIndex+1]:visible[leftPlace];
+  const browseKey=JSON.stringify([activeWorkspace,root,query.trim(),sortBy,photoView,tileSize,folderFilter,collectionFilter,mediaType,organizeFilter,smartFilter,selectedSmartRule,timelineMonth,memoryYear,selectedTag]);
+  // Opening a view or removing a row can remove the control that had focus.
+  // Continue from the page title instead of leaving keyboard users nowhere.
+  useLayoutEffect(()=>{
+    if(document.activeElement!==document.body||!lastFocus.current||lastFocus.current.isConnected)return;
+    lastFocus.current=null;mainPane.current?.querySelector<HTMLElement>("h1")?.focus({preventScroll:true});
+  },[view,browseKey,roots,collections,smartRules]);
   const gridGap = 14;
   const columns = Math.max(1, Math.floor((gridWidth - 48 + gridGap) / (tileSize + gridGap)));
   const rowHeight = Math.max(tileSize, (gridWidth - 48) / columns - gridGap) + TILE_CAPTION_HEIGHT + TILE_ROW_GAP;
@@ -576,6 +626,9 @@ export default function App() {
   const {start:windowStart,end:windowEnd}=virtualRows(rowCount,rowHeight,scrollTop,gridHeight,2,6);
   const listRowHeight = 64;
   const {start:listStart,end:listEnd}=virtualRows(visible.length,listRowHeight,scrollTop,gridHeight,3,8);
+  const filtered=!!(query.trim()||folderFilter||currentCollection||mediaType!=="all"||organizeFilter!=="all"||smartFilter||selectedSmartRule||timelineMonth||memoryYear!==null||selectedTag);
+  const handleLibraryScroll=useBrowsePosition({host:gridHost,scope:activeWorkspace,viewKey:browseKey,filtered,items:visible,
+    columns:photoView==="grid"?columns:1,rowHeight:photoView==="grid"?rowHeight:listRowHeight,onPosition:setScrollTop});
   useEffect(()=>{
     if(!selected)return;
     const handle=(event:KeyboardEvent)=>{
@@ -583,13 +636,12 @@ export default function App() {
       if(event.key==="Escape"){browsePhoto(null);return;}
       if(event.key!=="ArrowLeft"&&event.key!=="ArrowRight")return;
       if((event.target as HTMLElement)?.closest("input,select,textarea,.video-player,.video-workspace"))return;
-      const index=selectedIndex;
-      const next=index+(event.key==="ArrowRight"?1:-1);
-      if(next>=0&&next<visible.length){event.preventDefault();browsePhoto(visible[next]);}
+      const next=event.key==="ArrowRight"?nextPhoto:previousPhoto;
+      if(next){event.preventDefault();browsePhoto(next);}
     };
     window.addEventListener("keydown",handle);
     return ()=>window.removeEventListener("keydown",handle);
-  },[selected,visible,selectedIndex]);
+  },[selected,previousPhoto,nextPhoto]);
   const applyTags = async () => {
     if (tagWriting.current || !root || !selection.length || !tagText.trim()) return;
     const tags = uniqueTags(tagText);
@@ -613,10 +665,16 @@ export default function App() {
   };
   const cleanupSelection=useMemo(()=>{return selection.length<=20?selection.map(path=>{const photo=byPath.get(path);return {root:photo?.libraryRoot||root,path,expected_source_version:photo?.source_version||""};}):[];},[byPath,selection,root]);
   function clearLibraryFilters(){updateSearch("");setFolderFilter(null);setCollectionFilter("");setMediaType("all");setOrganizeFilter("all");setSmartFilter("");setSelectedSmartRule("");setTimelineMonth("");setMemoryYear(null);setSelectedTag("");}
+  /** Open one folder, collection, date or tag. Filters left from an earlier view must not hide its items. */
+  function browseLibrary(choose:()=>void,newestFirst=false){clearLibraryFilters();if(newestFirst)setSortBy("newest");choose();setView("library");}
   async function openSelectedVideoEditor(){
-    if(!selected)return;const workspaceAtStart=activeWorkspace;setEditorError("");setEditorBusy(true);
-    try{const value=await workspaceProject(activeWorkspace,{type:"open_source",path:selected.path});if(editorWorkspace.current===workspaceAtStart){setEditorInitial(value);setSelected(null);setView("editor");}}
-    catch(cause){if(editorWorkspace.current===workspaceAtStart)setEditorError(String(cause));}
+    if(!selected)return;const photo=selected,workspaceAtStart=activeWorkspace;setEditorError("");setViewerError(null);setEditorBusy(true);
+    try{const value=await workspaceProject(activeWorkspace,{type:"open_source",path:photo.path});if(editorWorkspace.current===workspaceAtStart){setEditorInitial(value);setSelected(null);setView("editor");}}
+    catch(cause){
+      if(editorWorkspace.current!==workspaceAtStart)return;
+      if(viewedPath.current===photo.path)setViewerError({path:photo.path,title:"The editor could not open",error:String(cause)});
+      else setEditorError(`${photo.name}: ${String(cause)}`);
+    }
     finally{setEditorBusy(false);}
   }
   async function openSequenceEditor(){
@@ -670,10 +728,10 @@ export default function App() {
     {storageError&&<NoticeSurface><ErrorNotice title="Your latest changes could not be saved" error={storageError}><button className="secondary-button" onClick={()=>void retrySettings().then(()=>setStorageError("")).catch(e=>setStorageError(String(e)))}>Retry saving</button></ErrorNotice></NoticeSurface>}
     </div><div className="app-shell">
 
-    <AppSidebar items={NAV} view={view} onNavigate={next=>{if(next==="editor"){setEditorInitial(null);setEditorError("");}setView(next);}} workspaces={workspaces} workspace={activeWorkspace} onWorkspace={id=>{void openWorkspace(id);}} onCreateWorkspace={createWorkspace} theme={theme} onTheme={setTheme} version={appUpdater.currentVersion} onVault={vaultReady?()=>setVaultOpen(true):undefined}/>{vaultOpen&&<PrivateVault key={activeWorkspace} onClose={()=>setVaultOpen(false)}/>}
+    <AppSidebar items={NAV} view={view==="memories"?"timeline":view} onNavigate={next=>{if(next==="editor"){setEditorInitial(null);setEditorError("");}setView(next==="timeline"?dateView.current:next);}} workspaces={workspaces} workspace={activeWorkspace} onWorkspace={id=>{void openWorkspace(id);}} onCreateWorkspace={createWorkspace} theme={theme} onTheme={setTheme} version={appUpdater.currentVersion} onVault={vaultReady?()=>setVaultOpen(true):undefined}/>{vaultOpen&&<PrivateVault key={activeWorkspace} onClose={()=>setVaultOpen(false)}/>}
 
 
-    <div className="main" ref={mainPane}>
+    <div className="main" ref={mainPane} onFocus={event=>{lastFocus.current=event.target;}}>
       <main className={view==="editor"?"page page-editor":"page"}>
         {view === "library" && <>
           <PageHeading eyebrow="YOUR COLLECTION" title="Media library" description={<>Browse, search, sort, and edit the media in your current workspace.</>} className="library-heading" actions={<><button className="primary-button" onClick={()=>setView("folders")}><FolderOpen size={18}/>Manage folders</button></>}/>
@@ -687,7 +745,7 @@ export default function App() {
                 <button className={photoView === "list" ? "active" : ""} title="List view" aria-label="List view" aria-pressed={photoView === "list"} onClick={()=>setPhotoView("list")}><List size={18}/></button>
               </div>
               <LibraryFilters><label className="sort-control">Rating <select aria-label="Organization filter" value={organizeFilter} onChange={e=>setOrganizeFilter(e.target.value as "all"|"favorites"|"rated")}><option value="all">All ratings</option><option value="favorites">Favorites</option><option value="rated">Rated</option></select></label><label className="sort-control">Media <select aria-label="Media type" value={mediaType} onChange={e=>setMediaType(e.target.value as "all"|"photo"|"video")}><option value="all">All media</option><option value="photo">Photos</option><option value="video">Videos</option></select></label>
-              <label className="sort-control"><ArrowUpDown size={16}/><span>Sort:</span><select value={sortBy} aria-label="Sort media" onChange={e=>setSortBy(e.target.value as SortBy)}><option value="relevance" disabled={!query.trim()}>Relevance</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="name">Name A–Z</option><option value="largest">Largest first</option><option value="smallest">Smallest first</option></select></label></LibraryFilters><button className="secondary-button" disabled={!result||!visible.length||discovery.busy||!!discovery.parsed.error} onClick={()=>setSelection(visible.map(p=>p.path))}>Select matching</button>
+              <label className="sort-control"><ArrowUpDown size={16}/><span>Sort:</span><select value={sortBy} aria-label="Sort media" onChange={e=>chooseSort(e.target.value as SortBy)}><option value="relevance" disabled={!discovery.parsed.terms.length}>Relevance</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="name">Name A–Z</option><option value="largest">Largest first</option><option value="smallest">Smallest first</option></select></label></LibraryFilters><button className="secondary-button" disabled={!result||!visible.length||discovery.busy||!!discovery.parsed.error} onClick={()=>setSelection(visible.map(p=>p.path))}>Select matching</button>
 <form className="search-box library-search" role="search" aria-label="Workspace media search" onSubmit={event=>{event.preventDefault();discovery.submit();}}><Search size={17}/><input aria-label="Search library" placeholder="Names, tags, people or content…" maxLength={500} value={query} onChange={e=>updateSearch(e.target.value)} disabled={!result}/>{query&&<button className="icon-button" type="button" aria-label="Clear search" title="Clear search" onClick={()=>updateSearch("")}><X size={16}/></button>}<button className="secondary-button" disabled={!result||!query.trim()||!!discovery.parsed.error} type="submit">Search</button></form>
               <button className="secondary-button" disabled={!roots.length||busy} onClick={()=>void syncFolders(roots)}>{busy?"Syncing…":"Sync"}</button>
             </div>
@@ -695,9 +753,11 @@ export default function App() {
             {result && livePhotoPairs>0 && <p className="results-note">{livePhotoPairs} iPhone Live Photo pair{livePhotoPairs===1?"":"s"} found · {livePhotoPairing.metadataPairs} matched by Apple asset ID · {livePhotoPairing.fallbackPairs} matched by filename fallback. Original image and video files remain separate.</p>}
             {tagMessage&&<div><p role="status" className="results-note">{tagMessage}</p><button className="secondary-button" onClick={()=>setView("tags")}>Review saved XMP changes</button></div>}
             {error && <ErrorNotice title="The library could not finish this action" error={error}/>}
+            {!busy&&result?.truncated&&<p role="status" className="results-note">Some files are missing from this list. A folder has more files than one Sync can read. Add its subfolders as separate folders to include them.</p>}
             {busy && <div className="empty"><div className="empty-symbol"><Images size={28}/></div><h3>Scanning your folder</h3><p>Reading file names and sizes. No photos are being changed.</p></div>}
             {!busy && !result && <div className="empty"><div className="empty-symbol"><ImageOff size={32}/></div><h3>Your library starts here</h3><p>Choose a folder containing photos or videos. Open-Photo keeps them in place and shows local previews.</p><button className="secondary-button" onClick={chooseFolder}><FolderOpen size={16}/> Add media folder</button></div>}
             {(smartFilter || selectedSmartRule) && view==="library" && <div className="selection-toolbar"><strong>Smart collection: {selectedSmartRule ? smartRules.find(rule=>rule.id===selectedSmartRule)?.name : smartFilter==="recent"?"Last 30 days":smartFilter==="thisDay"?"On this day":smartFilter==="thisMonth"?"This month in past years":smartFilter==="unrated"?"Unrated media":"Large media"}</strong><button className="secondary-button" onClick={()=>{setSmartFilter("");setSelectedSmartRule("")}}>Show all media</button></div>}
+            {currentCollection && view==="library" && <div className="selection-toolbar"><strong>Collection: {currentCollection.name}</strong><button className="secondary-button" onClick={()=>setCollectionFilter("")}>Show all media</button></div>}
             {timelineMonth && view==="library" && <div className="selection-toolbar"><strong>Timeline month: {new Date(Number(timelineMonth.slice(0,4)),Number(timelineMonth.slice(5,7))-1,1).toLocaleDateString(undefined,{year:"numeric",month:"long"})}</strong><button className="secondary-button" onClick={()=>setTimelineMonth("")}>Show all months</button></div>}
             {memoryYear!==null && view==="library" && <div className="selection-toolbar"><strong>Memory year: {memoryYear}</strong><button className="secondary-button" onClick={()=>setMemoryYear(null)}>Show all years</button></div>}
             {folderFilter&&view==="library"&&<div className="selection-toolbar"><strong>Folder: {folderLabel(folderFilter,roots.length>1)}</strong><span>Files directly in this folder</span><button className="secondary-button" onClick={()=>setFolderFilter(null)}>Show all folders</button></div>}
@@ -710,17 +770,18 @@ export default function App() {
           </section>
         </>}
         {view === "editor" && videoEditor}
-        {view === "folders" && <><PageHeading eyebrow="LIBRARY ORGANIZATION" title="Folders & Workspaces" description={<>Choose a workspace, manage its source folders, and review indexing status in one place.</>}/><section className="folder-management-card"><div className="sync-toolbar"><strong>{roots.length} source folder{roots.length===1?"":"s"}</strong><button className="primary-button" onClick={chooseFolder} disabled={busy}>{busy?"Scanning…":"+ Add folder"}</button><button className="secondary-button" disabled={!roots.length||busy} onClick={()=>syncFolders(roots)}>{busy?"Scanning…":"Sync now"}</button>{lastSync&&<small>Last synced: {lastSync}</small>}{syncChanges&&<small>{`Changes: +${syncChanges.added} added, ${syncChanges.updated} updated, ${syncChanges.unchanged} unchanged, ${syncChanges.removed} removed${syncChanges.incomplete?" (partial scan)":""}`}</small>}</div><LibraryFolders roots={roots} onRemove={removeLibraryFolder}/></section>{(error||analysisError)&&<ErrorNotice title="The folder action could not finish" error={error||analysisError}/>}<h2>Library cleanup</h2>{result && <div className="duplicate-bar"><button className="secondary-button" disabled={duplicateBusy||!result||!roots.length} onClick={inspectDuplicates}>Find Exact Duplicates</button><button className="secondary-button" disabled={duplicateBusy||!result||!roots.length} onClick={inspectSimilar}>Find Similar Photos</button>{duplicateBusy&&<span>Analyzing local files…</span>}{duplicates.length>0&&<span>{duplicates.length} identical-file groups</span>}{similarGroups.length>0&&<span>{similarGroups.length} visually similar groups</span>}{[...duplicates.map(group=>({paths:group.paths,label:"Identical files"})),...similarGroups.map(group=>({paths:group.paths,label:"Visually similar photos"}))].map((group,i)=><div className="duplicate-group" key={i}><strong>{group.label} · {group.paths.length} files</strong><p>Inspect each candidate and optionally mark one to keep. This review never deletes or moves a file.</p>{group.paths.map(path=><div key={path} className="collection-row"><small className="break-anywhere">{duplicateReview[group.paths.join("|")]===path?"✓ Preferred copy · ":""}{path}</small><button className="secondary-button" onClick={()=>{const candidate=byPath.get(path);if(candidate)setSelected(candidate);else setError("This file is not in the current library view.")}}>Preview</button><button className="secondary-button" aria-pressed={duplicateReview[group.paths.join("|")]===path} onClick={()=>setDuplicateReview(previous=>({...previous,[group.paths.join("|")]:path}))}>Mark to keep</button></div>)}</div>)}</div>}<div className="browse-heading"><h2>Browse folders</h2><BrowseView label="Folder view" value={folderView} onChange={setFolderView}/></div><p>Choose a folder to show its files directly. Nested folders are listed separately; no files are moved.</p><div className={`folder-list browse-items ${folderView}`}>{folders.map(folder=><button key={folderIdentity(folder)} className="folder-item" title={folder.root+(folder.directory?"/"+folder.directory:"")} onClick={()=>{setFolderFilter(folder);setView("library")}}><FolderOpen size={20}/>{folderLabel(folder,roots.length>1)}<ChevronRight size={16}/></button>)}{folders.length===0&&<p>Open a workspace folder to browse its subfolders.</p>}</div></>}
+        {view === "folders" && <><PageHeading eyebrow="LIBRARY ORGANIZATION" title="Folders & workspaces" description={<>Choose a workspace, manage its source folders, and review indexing status in one place.</>}/><section className="folder-management-card"><div className="sync-toolbar"><strong>{roots.length} source folder{roots.length===1?"":"s"}</strong><button className="primary-button" onClick={chooseFolder} disabled={busy}>{busy?"Scanning…":"+ Add folder"}</button><button className="secondary-button" disabled={!roots.length||busy} onClick={()=>syncFolders(roots)}>{busy?"Scanning…":"Sync now"}</button>{lastSync&&<small>Last synced: {lastSync}</small>}{syncChanges&&<small>{`Changes: +${syncChanges.added} added, ${syncChanges.updated} updated, ${syncChanges.unchanged} unchanged, ${syncChanges.removed} removed${syncChanges.incomplete?" (partial scan)":""}`}</small>}</div><LibraryFolders roots={roots} onRemove={removeLibraryFolder}/></section>{(error||analysisError)&&<ErrorNotice title="The folder action could not finish" error={error||analysisError}/>}<h2>Library cleanup</h2>{!result&&<p>Add and sync a folder to look for duplicate or similar files.</p>}{result && <div className="duplicate-bar"><button className="secondary-button" disabled={duplicateBusy||!result||!roots.length} onClick={inspectDuplicates}>Find Exact Duplicates</button><button className="secondary-button" disabled={duplicateBusy||!result||!roots.length} onClick={inspectSimilar}>Find Similar Photos</button>{duplicateBusy&&<span role="status">Analyzing local files…</span>}{duplicateTask.value?.length===0&&<span role="status">No identical files found.</span>}{similarTask.value?.length===0&&<span role="status">No visually similar photos found.</span>}{duplicates.length>0&&<span>{duplicates.length} identical-file groups</span>}{similarGroups.length>0&&<span>{similarGroups.length} visually similar groups</span>}{[...duplicates.map(group=>({paths:group.paths,label:"Identical files"})),...similarGroups.map(group=>({paths:group.paths,label:"Visually similar photos"}))].map((group,i)=><div className="duplicate-group" key={i}><strong>{group.label} · {group.paths.length} files</strong><p>Inspect each candidate and optionally mark one to keep. This review never deletes or moves a file.</p>{group.paths.map(path=><div key={path} className="collection-row"><small className="break-anywhere">{duplicateReview[group.paths.join("|")]===path?"✓ Preferred copy · ":""}{path}</small><button className="secondary-button" aria-description={path} onClick={()=>{const candidate=byPath.get(path);if(candidate)setSelected(candidate);else setError("This file is not in the current library view.")}}>Preview</button><button className="secondary-button" aria-description={path} aria-pressed={duplicateReview[group.paths.join("|")]===path} onClick={()=>toggleKeep(group.paths.join("|"),path)}>Mark to keep</button></div>)}</div>)}</div>}<div className="browse-heading"><h2>Browse folders</h2><BrowseView label="Folder view" value={folderView} onChange={setFolderView}/></div><p>Choose a folder to show its files directly. Nested folders are listed separately; no files are moved.</p><div className={`folder-list browse-items ${folderView}`}>{folders.map(folder=><button key={folderIdentity(folder)} className="folder-item" title={folder.root+(folder.directory?"/"+folder.directory:"")} onClick={()=>browseLibrary(()=>setFolderFilter(folder))}><FolderOpen size={20}/>{folderLabel(folder,roots.length>1)}<ChevronRight size={16}/></button>)}{folders.length===0&&<p>Open a workspace folder to browse its subfolders.</p>}</div></>}
         {view === "map" && <><PageHeading eyebrow="PHOTO LOCATIONS" title="Map" description={<>Zoom and explore GPS-tagged photos and videos from your current workspace. Select a marker to preview the media.</>}/>{error&&<div role="alert" className="error">{error}</div>}{geoBusy?<div className="results-note" role="status">Reading embedded GPS locations…</div>:<div className="results-note">{geoPoints.length} media location{geoPoints.length===1?"":"s"} found · JPEG/TIFF/HEIC and MOV/MP4 GPS metadata is supported where present.</div>}{root&&result&&!geoBusy&&geoPoints.length>0&&<div className="map-filter-bar" aria-label="Map filters" style={{display:"flex",gap:12,flexWrap:"wrap",marginBottom:12}}><label>Media <select aria-label="Map media type" value={mapMediaFilter} onChange={event=>setMapMediaFilter(event.target.value as "all"|"photo"|"video")}><option value="all">All media</option><option value="photo">Photos</option><option value="video">Videos</option></select></label><label>Capture year <select aria-label="Map capture year" value={mapYearFilter} onChange={event=>setMapYearFilter(event.target.value)}><option value="all">All years</option>{mapYears.map(year=><option key={year} value={year}>{year}</option>)}</select></label><span role="status">{mapMedia.length} matching location{mapMedia.length===1?"":"s"}</span></div>}{root&&result&&!geoBusy&&mapMedia.length>0?<PhotoMap points={mapMedia} onChoose={path=>{const photo=byPath.get(path);if(photo)setSelected(photo)}}/>:<div className="placeholder-panel"><div className="empty-symbol"><MapPin size={30}/></div><h2>{root&&result?(geoBusy?"Finding media locations…":geoPoints.length?"No locations match your filters":"No GPS locations found"):"No map data yet"}</h2><p>{root&&result?"Only media with embedded GPS coordinates appears on the map. Some files may not contain location metadata.":"Open a workspace and scan a media folder to discover GPS-tagged photos and videos."}</p></div>}</>}
         {view === "collections" && <PageHeading eyebrow="VIRTUAL ORGANIZATION" title="Collections" description={<>Group and filter media without moving or duplicating the original files.</>} actions={<BrowseView label="Collection view" value={collectionView} onChange={setCollectionView}/>}/>}
-        {view === "collections" && <><h2>Smart collections</h2><p>Dynamic, read-only views prefer embedded capture dates when available and fall back to file modified dates. Nothing is moved or duplicated.</p><div className={`folder-list browse-items ${collectionView}`}>{([{id:"recent",name:"Captured in the last 30 days"},{id:"thisDay",name:"On this day in previous years"},{id:"large",name:"Large media (50 MB or more)"},{id:"unrated",name:"Media not yet rated"},{id:"thisMonth",name:"This month in previous years"}] as const).map(item=><button className="folder-item" key={item.id} onClick={()=>{setSelectedTag("");setMemoryYear(null);setTimelineMonth("");setSmartFilter(item.id);setSelectedSmartRule("");setCollectionFilter("");setQuery("");setView("library")}}><Images size={18}/>{item.name}<ChevronRight size={16}/></button>)}</div></>}
-        {view === "collections" && <><h2>Your rules</h2><p>Create a reusable, read-only filter. Each rule belongs to this workspace.</p><button className="secondary-button" disabled={!activeWorkspace} onClick={()=>setForm("smart")}>Create smart collection</button><div className={`folder-list browse-items ${collectionView}`}>{smartRules.filter(rule=>rule.workspaceId===activeWorkspace).map(rule=><div key={rule.id} className="collection-row"><button className="folder-item" onClick={()=>{setSelectedTag("");setMemoryYear(null);setTimelineMonth("");setSmartFilter("");setSelectedSmartRule(rule.id);setCollectionFilter("");setView("library")}}><Images size={18}/>{rule.name} · {rule.type} · {rule.minRating}+ stars · {rule.minMB}+ MB</button><button className="destructive-button" title="Remove this smart collection rule" onClick={()=>{setSmartRules(old=>old.filter(item=>item.id!==rule.id));if(selectedSmartRule===rule.id)setSelectedSmartRule("")}}>Remove</button></div>)}</div></>}
-        {view === "collections" && <><h2>Manual collections</h2><p>Save a reusable group from the media you select in Media library.</p><button className="primary-button" disabled={!activeWorkspace} onClick={()=>setForm("collection")}>Create collection {selection.length? `with ${selection.length} selected` : ""}</button><div className={`folder-list browse-items ${collectionView}`}>{collections.filter(c=>c.workspaceId===activeWorkspace).map(c=><div key={c.id} className="collection-row"><button className="folder-item" onClick={()=>{setSelectedTag("");setMemoryYear(null);setTimelineMonth("");setCollectionFilter(c.id);setView("library")}}><Images size={18}/>{c.name} · {c.paths.length} items</button><button className="destructive-button" title="Remove this collection without deleting media" onClick={()=>setCollections(old=>old.filter(x=>x.id!==c.id))}>Remove</button></div>)}</div></>}
-        {view === "timeline" && <><PageHeading eyebrow="BY CAPTURE DATE" title="By date" description={<>Select a month to open only media from that capture month. EXIF still-image dates and QuickTime MOV/MP4/M4V dates are preferred; file modified time is the fallback.</>}/><div className="folder-list">{timelineMonths.map(monthKey=>{const [year,month]=monthKey.split("-").map(Number);const label=new Date(year,month-1,1).toLocaleDateString(undefined,{year:"numeric",month:"long"});return <button className="folder-item" key={monthKey} onClick={()=>{setSelectedTag("");setMemoryYear(null);setTimelineMonth(monthKey);setSmartFilter("");setSelectedSmartRule("");setCollectionFilter("");setQuery("");setSortBy("newest");setView("library")}}>{label}</button>})}</div></>}
-        {view === "memories" && <><PageHeading eyebrow="ON THIS DAY" title="Memories" description={<>Revisit photos and videos captured on {new Date().toLocaleDateString(undefined,{month:"long",day:"numeric"})} in previous years. Embedded EXIF and QuickTime dates are preferred, with file modified time used only as a fallback.</>}/><div className="selection-toolbar"><strong>{onThisDayMemories.reduce((count,group)=>count+group.photos.length,0)} memories across {onThisDayMemories.length} past years</strong><button className="primary-button" disabled={!onThisDayMemories.length} onClick={()=>{setSelectedTag("");setMemoryYear(null);setTimelineMonth("");setSmartFilter("thisDay");setSelectedSmartRule("");setCollectionFilter("");setQuery("");setSortBy("newest");setView("library")}}>Open all On This Day</button><button className="secondary-button" onClick={()=>{setSelectedTag("");setMemoryYear(null);setTimelineMonth("");setSmartFilter("thisMonth");setSelectedSmartRule("");setCollectionFilter("");setQuery("");setSortBy("newest");setView("library")}}>This month in past years</button></div>{onThisDayMemories.length===0?<div className="placeholder-panel"><div className="empty-symbol"><Images size={30}/></div><h2>No memories for today yet</h2><p>Open-Photo will show past-year matches here when your indexed library contains media captured on today’s month and day.</p></div>:<div className="folder-list">{onThisDayMemories.map(group=><div className="settings-card" key={group.year}><div><h2>{new Date().getFullYear()-group.year} years ago · {group.year}</h2><p>{group.photos.length} item{group.photos.length===1?"":"s"} from this day.</p><button className="secondary-button" onClick={()=>{setMemoryYear(group.year);setTimelineMonth("");setSmartFilter("");setSelectedSmartRule("");setCollectionFilter("");setQuery("");setSortBy("newest");setView("library")}}>Browse all media from {group.year}</button></div><div className="folder-list">{group.photos.slice(0,12).map(photo=><button className="folder-item" key={photo.path} onClick={()=>setSelected(photo)}><Images size={18}/>{photo.name} · {photoDate(photo).toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"})}</button>)}</div>{group.photos.length>12&&<small>Showing the first 12 of {group.photos.length} memories from {group.year}.</small>}</div>)}</div>}<h2>All years</h2><p>Jump into any capture year in the current workspace, even when there are no On This Day matches.</p><div className="folder-list">{memoryYears.map(item=><button className="folder-item" key={item.year} onClick={()=>{setMemoryYear(item.year);setTimelineMonth("");setSmartFilter("");setSelectedSmartRule("");setCollectionFilter("");setQuery("");setSortBy("newest");setView("library")}}><Images size={18}/><span>{item.year} · {item.count.toLocaleString()} item{item.count===1?"":"s"}<small>{item.exif.toLocaleString()} EXIF · {item.quicktime.toLocaleString()} QuickTime · {item.fallback.toLocaleString()} modified fallback</small></span><ChevronRight size={16}/></button>)}{memoryYears.length===0&&<p>Open a workspace and scan media to browse memories by year.</p>}</div></>}
+        {view === "collections" && <><h2>Smart collections</h2><p>Dynamic, read-only views prefer embedded capture dates when available and fall back to file modified dates. Nothing is moved or duplicated.</p><div className={`folder-list browse-items ${collectionView}`}>{([{id:"recent",name:"Captured in the last 30 days"},{id:"thisDay",name:"On this day in previous years"},{id:"large",name:"Large media (50 MB or more)"},{id:"unrated",name:"Media not yet rated"},{id:"thisMonth",name:"This month in previous years"}] as const).map(item=><button className="folder-item" key={item.id} onClick={()=>browseLibrary(()=>setSmartFilter(item.id))}><Images size={18}/>{item.name}<ChevronRight size={16}/></button>)}</div></>}
+        {view === "collections" && <><h2>Your rules</h2><p>Create a reusable, read-only filter. Each rule belongs to this workspace.</p><button className="secondary-button" disabled={!activeWorkspace} onClick={()=>setForm("smart")}>Create smart collection</button><div className={`folder-list browse-items ${collectionView}`}>{smartRules.filter(rule=>rule.workspaceId===activeWorkspace).map(rule=><div key={rule.id} className="collection-row"><button className="folder-item" onClick={()=>browseLibrary(()=>setSelectedSmartRule(rule.id))}><Images size={18}/>{rule.name} · {rule.type} · {rule.minRating}+ stars · {rule.minMB}+ MB</button><button className="destructive-button" title="Remove this smart collection rule" aria-description={`Remove the rule ${rule.name}`} onClick={()=>{if(!window.confirm(`Remove the rule "${rule.name}"? Your photos and videos stay where they are.`))return;setSmartRules(old=>old.filter(item=>item.id!==rule.id));if(selectedSmartRule===rule.id)setSelectedSmartRule("")}}>Remove</button></div>)}{!smartRules.some(rule=>rule.workspaceId===activeWorkspace)&&<p>{activeWorkspace?"No rules yet.":"Create a workspace before adding rules."}</p>}</div></>}
+        {view === "collections" && <><h2>Manual collections</h2><p>Save a reusable group from the media you select in Media library.</p><button className="primary-button" disabled={!activeWorkspace} onClick={()=>setForm("collection")}>Create collection {selection.length? `with ${selection.length} selected` : ""}</button><div className={`folder-list browse-items ${collectionView}`}>{collections.filter(c=>c.workspaceId===activeWorkspace).map(c=><div key={c.id} className="collection-row"><button className="folder-item" onClick={()=>browseLibrary(()=>setCollectionFilter(c.id))}><Images size={18}/>{c.name} · {c.paths.length} items</button><button className="destructive-button" title={`Remove ${c.name} without deleting media`} onClick={()=>{if(window.confirm(`Remove the collection "${c.name}"? Its list of ${c.paths.length} item${c.paths.length===1?"":"s"} cannot be restored. Your photos and videos stay where they are.`))setCollections(old=>old.filter(x=>x.id!==c.id));}}>Remove</button></div>)}{!collections.some(c=>c.workspaceId===activeWorkspace)&&<p>{activeWorkspace?"No manual collections yet. Select media in Library, then create one here.":"Create a workspace before adding collections."}</p>}</div></>}
+        {(view === "timeline" || view === "memories") && <PageHeading eyebrow={view==="memories"?"ON THIS DAY":"BY CAPTURE DATE"} title="By date" description={view==="memories"?<>Revisit photos and videos captured on {new Date().toLocaleDateString(undefined,{month:"long",day:"numeric"})} in previous years. Embedded EXIF and QuickTime dates are preferred, with file modified time used only as a fallback.</>:<>Select a month to open only media from that capture month. EXIF still-image dates and QuickTime MOV/MP4/M4V dates are preferred; file modified time is the fallback.</>} actions={<div className="view-switch browse-view date-view" role="group" aria-label="Date view">{([["timeline","Months",CalendarDays],["memories","Memories",Heart]] as const).map(([id,label,Icon])=><button key={id} aria-pressed={view===id} className={view===id?"active":""} onClick={()=>setView(id)}><Icon size={16}/> {label}</button>)}</div>}/>}
+        {view === "timeline" && <><div className="folder-list">{timelineMonths.map(monthKey=>{const [year,month]=monthKey.split("-").map(Number);const label=new Date(year,month-1,1).toLocaleDateString(undefined,{year:"numeric",month:"long"});return <button className="folder-item" key={monthKey} onClick={()=>browseLibrary(()=>setTimelineMonth(monthKey),true)}>{label}</button>})}{timelineMonths.length===0&&<p role="status">{busy?"Reading your library…":"No dates to show yet. Add a folder and sync it to browse by month."}</p>}</div></>}
+        {view === "memories" && <><div className="selection-toolbar"><strong>{onThisDayMemories.reduce((count,group)=>count+group.photos.length,0)} memories across {onThisDayMemories.length} past years</strong><button className="primary-button" disabled={!onThisDayMemories.length} onClick={()=>browseLibrary(()=>setSmartFilter("thisDay"),true)}>Open all On This Day</button><button className="secondary-button" onClick={()=>browseLibrary(()=>setSmartFilter("thisMonth"),true)}>This month in past years</button></div>{onThisDayMemories.length===0?<div className="placeholder-panel"><div className="empty-symbol"><Images size={30}/></div><h2>No memories for today yet</h2><p>Open-Photo will show past-year matches here when your indexed library contains media captured on today’s month and day.</p></div>:<div className="folder-list">{onThisDayMemories.map(group=><div className="settings-card" key={group.year}><div><h2>{new Date().getFullYear()-group.year} years ago · {group.year}</h2><p>{group.photos.length} item{group.photos.length===1?"":"s"} from this day.</p><button className="secondary-button" onClick={()=>browseLibrary(()=>setMemoryYear(group.year),true)}>Browse all media from {group.year}</button></div><div className="folder-list">{group.photos.slice(0,12).map(photo=><button className="folder-item" key={photo.path} onClick={()=>setSelected(photo)}><Images size={18}/>{photo.name} · {photoDate(photo).toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"})}</button>)}</div>{group.photos.length>12&&<small>Showing the first 12 of {group.photos.length} memories from {group.year}.</small>}</div>)}</div>}<h2>All years</h2><p>Jump into any capture year in the current workspace, even when there are no On This Day matches.</p><div className="folder-list">{memoryYears.map(item=><button className="folder-item" key={item.year} onClick={()=>browseLibrary(()=>setMemoryYear(item.year),true)}><Images size={18}/><span>{item.year} · {item.count.toLocaleString()} item{item.count===1?"":"s"}<small>{item.exif.toLocaleString()} EXIF · {item.quicktime.toLocaleString()} QuickTime · {item.fallback.toLocaleString()} modified fallback</small></span><ChevronRight size={16}/></button>)}{memoryYears.length===0&&<p>Open a workspace and scan media to browse memories by year.</p>}</div></>}
         {view === "people" && <PeopleView aiOptIn={aiOptIn} ready={peopleReady} status={peopleStatus} busy={!!aiIndex.report?.running} hasLibrary={!!result} message={peopleMessage} groups={peopleGroups.map(group=>({...group,members:group.members.filter(member=>!isAiExcluded(member.path,aiIndex.report?.folders))})).filter(group=>group.members.length>0)} names={peopleNames} onOpenSettings={()=>setView("settings")} onIndex={()=>void indexPeopleWorkspace()} onRefresh={()=>void refreshPeople()} onName={peopleWork.name} onOpenPhoto={path=>{const candidate=byPath.get(path);if(candidate)setSelected(candidate)}}/>}
-        {view === "tags" && <><PageHeading eyebrow="PORTABLE METADATA" title="Tags" description={<>Browse keywords stored in Open-Photo-managed XMP sidecars. Use / to build hierarchy, for example People/Family/Marc or Places/Florida/Tampa.</>}/><XmpRecovery key={activeWorkspace} workspace={activeWorkspace} refresh={tagRefreshKey} onChanged={()=>setTagRefreshKey(value=>value+1)}/>{tagIndexBusy&&<div className="results-note" role="status">Reading managed XMP sidecars…</div>}{tagIndexError&&<div role="alert" className="error">{tagIndexError}</div>}<div className="selection-toolbar"><strong>{tagBranches.length} tag branch{tagBranches.length===1?"":"es"}</strong><button className="secondary-button" disabled={!result||tagIndexBusy} onClick={()=>setTagRefreshKey(value=>value+1)}>Refresh tags</button></div><div className="folder-list">{tagBranches.map(item=><button className="folder-item" key={item.tag} style={{paddingLeft:Math.min(48,12+(item.depth-1)*18)}} onClick={()=>{setSelectedTag(item.tag);setMemoryYear(null);setTimelineMonth("");setSmartFilter("");setSelectedSmartRule("");setCollectionFilter("");setQuery("");setView("library")}}><Tags size={18}/><span>{item.tag.split("/").at(-1)}<small>{item.tag} · {item.count} item{item.count===1?"":"s"}</small></span><ChevronRight size={16}/></button>)}{!tagIndexBusy&&tagBranches.length===0&&<div className="placeholder-panel"><div className="empty-symbol"><Tags size={30}/></div><h2>No Open-Photo tags yet</h2><p>Select media in the Library and use Add / merge XMP tags. Hierarchical tags use / between levels.</p></div>}</div></>}
-        {view === "settings" && <div className="settings-view"><PageHeading eyebrow="PREFERENCES" title="Settings" description={<>Manage appearance, local AI, backups, updates, and library health.</>}/><div className="settings-card"><div><h2>Accent color</h2><p>Choose the app accent used for selected items, buttons, focus states, and highlights.</p></div><div className="accent-picker" role="group" aria-label="Accent color">{ACCENTS.map(item=><button key={item.id} className={accent===item.id?"accent-swatch selected":"accent-swatch"} aria-label={item.label+" accent"} aria-pressed={accent===item.id} title={item.label} onClick={()=>setAccent(item.id)}><span style={{background:item.color}}/><small>{item.label}</small></button>)}</div></div><UpdateSettingsCard updater={appUpdater}/><div className="settings-card"><div><h2>Library metadata backup</h2><p>Save ratings, collections, workspace settings, and saved person names to a separate JSON backup.</p></div><div><button className="secondary-button" onClick={()=>void exportMetadataBackup()}>Export metadata backup</button>{backupMessage&&<p className="results-note" role="status">{backupMessage}</p>}</div></div><LocalAiSettings enabled={aiOptIn} onChange={setAiEnabled} models={aiModels} busy={aiModelBusy} message={aiModelMessage} onRefresh={()=>void refreshModels()} onCheck={()=>void runAiSelfCheck()} checking={aiValidationBusy} runtime={aiRuntime} device={aiDevice} onDeviceChange={setAiDevice}/><AiDashboard key={activeWorkspace} report={aiIndex.report} error={aiIndex.error} enabled={aiOptIn} onExclude={aiIndex.exclude} onRetry={aiIndex.retry} onFailures={aiIndex.failures}/><div className="settings-card"><div><h2>Workspace backup</h2><p>Export selected workspace settings, folder references and virtual collections to JSON. Photo and video files are not copied.</p></div><button className="secondary-button" disabled={!activeWorkspace} onClick={exportWorkspace}>Export Workspace JSON</button></div><div className="settings-card"><div><h2>Library health check</h2><p>Inspect indexed files for missing, inaccessible, or modified items. This is read-only and never removes your media or index records.</p>{healthReport&&<p>Checked folder: {root}<br/>{healthReport.indexed} indexed · {healthReport.available} available · {healthReport.missing} missing · {healthReport.inaccessible} inaccessible · {healthReport.modified} changed since indexing</p>}{healthError&&<p role="alert" className="error">{healthError}</p>}</div><button className="secondary-button" disabled={healthBusy||!root} onClick={()=>void healthTask.run(()=>invoke("library_health",{root}))}>{healthBusy?"Checking…":"Check library health"}</button></div><div className="settings-card"><div><h2>File safety</h2><p>Original media stays read-only. Adding tags creates new sidecars or saves proposed changes for review. Existing sidecars are never replaced automatically. Foreign sidecars are skipped. Edits and exports save separate copies; original photos and videos are never deleted or overwritten.</p></div><span className="safety-pill">Protected</span></div></div>}
+        {view === "tags" && <><PageHeading eyebrow="PORTABLE METADATA" title="Tags" description={<>Browse keywords stored in Open-Photo-managed XMP sidecars. Use / to build hierarchy, for example People/Family/Marc or Places/Florida/Tampa.</>}/><XmpRecovery key={activeWorkspace} workspace={activeWorkspace} refresh={tagRefreshKey} onChanged={()=>setTagRefreshKey(value=>value+1)}/>{tagIndexBusy&&<div className="results-note" role="status">Reading managed XMP sidecars…</div>}{tagIndexError&&<div role="alert" className="error">{tagIndexError}</div>}<div className="selection-toolbar"><strong>{tagBranches.length} tag branch{tagBranches.length===1?"":"es"}</strong><button className="secondary-button" disabled={!result||tagIndexBusy} onClick={()=>setTagRefreshKey(value=>value+1)}>Refresh tags</button></div><div className="folder-list">{tagBranches.map(item=><button className="folder-item" key={item.tag} style={{paddingLeft:Math.min(48,12+(item.depth-1)*18)}} onClick={()=>browseLibrary(()=>setSelectedTag(item.tag))}><Tags size={18}/><span>{item.tag.split("/").at(-1)}<small>{item.tag} · {item.count} item{item.count===1?"":"s"}</small></span><ChevronRight size={16}/></button>)}{!tagIndexBusy&&tagBranches.length===0&&<div className="placeholder-panel"><div className="empty-symbol"><Tags size={30}/></div><h2>No Open-Photo tags yet</h2><p>Select media in the Library and use Add / merge XMP tags. Hierarchical tags use / between levels.</p></div>}</div></>}
+        {view === "settings" && <div className="settings-view"><PageHeading eyebrow="PREFERENCES" title="Settings" description={<>Manage appearance, local AI, backups, updates, and library health.</>}/><div className="settings-card"><div><h2>Accent color</h2><p>Choose the app accent used for selected items, buttons, focus states, and highlights.</p></div><div className="accent-picker" role="group" aria-label="Accent color">{ACCENTS.map(item=><button key={item.id} className={accent===item.id?"accent-swatch selected":"accent-swatch"} aria-label={item.label+" accent"} aria-pressed={accent===item.id} title={item.label} onClick={()=>setAccent(item.id)}><span style={{background:item.color}}/><small>{item.label}</small></button>)}</div></div><UpdateSettingsCard updater={appUpdater}/><div className="settings-card"><div><h2>Library metadata backup</h2><p>Save ratings, collections, workspace settings, and saved person names to a separate JSON backup.</p></div><div><button className="secondary-button" aria-disabled={backupBusy} onClick={()=>void exportMetadataBackup()}>{backupBusy?"Exporting…":"Export metadata backup"}</button>{backupError&&<p role="alert" className="error">{backupError}</p>}{backupMessage&&<p className="results-note" role="status">{backupMessage}</p>}</div></div><LocalAiSettings enabled={aiOptIn} onChange={setAiEnabled} models={aiModels} busy={aiModelBusy} message={aiModelMessage} onRefresh={()=>{setAiModelMessage("");void refreshModels();}} onCheck={()=>void runAiSelfCheck()} checking={aiValidationBusy} runtime={aiRuntime} device={aiDevice} onDeviceChange={setAiDevice}/><AiDashboard key={activeWorkspace} report={aiIndex.report} error={aiIndex.error} enabled={aiOptIn} onExclude={aiIndex.exclude} onRetry={aiIndex.retry} onFailures={aiIndex.failures}/><div className="settings-card"><div><h2>Workspace backup</h2><p>Export selected workspace settings, folder references, collections and smart collection rules to JSON. Photo and video files are not copied.</p></div><button className="secondary-button" disabled={!activeWorkspace} onClick={exportWorkspace}>Export Workspace JSON</button></div><div className="settings-card"><div><h2>Library health check</h2><p>Inspect indexed files for missing, inaccessible, or modified items. This is read-only and never removes your media or index records.</p>{healthReport&&<p>{roots.length===1?`Checked folder: ${root}`:`Checked ${healthReport.folders} of ${roots.length} folders`}<br/>{healthReport.indexed} indexed · {healthReport.available} available · {healthReport.missing} missing · {healthReport.inaccessible} inaccessible · {healthReport.modified} changed since indexing</p>}{!!healthReport?.failed.length&&<p role="alert" className="error">Could not check: {healthReport.failed.join("; ")}</p>}{healthError&&<p role="alert" className="error">{healthError}</p>}</div><button className="secondary-button" disabled={healthBusy||!roots.length} onClick={()=>void inspectHealth()}>{healthBusy?"Checking…":"Check library health"}</button></div><div className="settings-card"><div><h2>File safety</h2><p>Original media stays read-only. Adding tags creates new sidecars or saves proposed changes for review. Existing sidecars are never replaced automatically. Foreign sidecars are skipped. Edits and exports save separate copies; original photos and videos are never deleted or overwritten.</p></div><span className="safety-pill">Protected</span></div></div>}
       </main>
     </div>
     {form&&<TaskForm title={form==="workspace"?"Create workspace":form==="smart"?"Create smart collection":"Create collection"} submitLabel="Create" onClose={()=>setForm(null)} fields={form==="smart"?[
@@ -730,23 +791,23 @@ export default function App() {
       else if(form==="collection")setCollections(old=>[...old,{id:crypto.randomUUID(),workspaceId:activeWorkspace,name:values.name,paths:[...selection]}]);
       else {const minRating=Number(values.rating),minMB=Number(values.size);if(!Number.isInteger(minRating)||minRating<0||minRating>5||!Number.isFinite(minMB)||minMB<0)throw Error("Choose a rating from 0 to 5 and a file size of zero or greater.");setSmartRules(old=>[...old,{id:crypto.randomUUID(),workspaceId:activeWorkspace,name:values.name,type:values.type as "all"|"photo"|"video",minRating,minMB}]);}
     }}/>}
-    {selected && <Modal label="File details" onClose={()=>{browsePhoto(null);}} className={fullScreenPreview?"details details-fullscreen":"details"}>{editorError&&<ErrorNotice title="The editor could not open" error={editorError}/>}<MediaDetailsHeader filmstripVisible={fullScreenPreview?showViewerFilmstrip:undefined} onToggleFilmstrip={()=>setShowViewerFilmstrip(value=>!value)} video={["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension.toLowerCase())} editing={editorBusy} fullscreen={fullScreenPreview} canPrevious={selectedIndex>0} canNext={selectedIndex>=0&&selectedIndex<visible.length-1} onEdit={()=>void openSelectedVideoEditor()} onFullscreen={()=>setFullScreenPreview(value=>!value)} onPrevious={()=>{const index=selectedIndex;if(index>0)browsePhoto(visible[index-1]);}} onNext={()=>{const index=selectedIndex;if(index>=0&&index<visible.length-1)browsePhoto(visible[index+1]);}} onClose={()=>browsePhoto(null)}/>{discovery.showingMatches&&discovery.match(selected)&&<div className="search-match-details"><strong>Why this matched</strong><ul>{discovery.match(selected)!.reasons.map(reason=><li key={reason.kind}>{reason.label}{reason.timestamp_seconds!==undefined&&<button className="secondary-button" onClick={()=>{setVideoStartAt(reason.timestamp_seconds!);if(liveVideoByImage.has(selected.path))setLivePlaying(true);}}>Play near {Math.floor(reason.timestamp_seconds/60)}:{String(Math.floor(reason.timestamp_seconds%60)).padStart(2,"0")}</button>}</li>)}</ul></div>}<div className="file-summary"><strong>{selected.name}</strong><span>{selected.extension.toUpperCase()} · {formatBytes(selected.bytes)}</span><span>{photoDate(selected).toLocaleString()} · {photoDateSource(selected)}</span></div>
+    {selected && <Modal label="File details" onClose={()=>{browsePhoto(null);}} className={fullScreenPreview?"details details-fullscreen":"details"}>{viewerError?.path===selected.path&&<div className="viewer-error" ref={revealError}><ErrorNotice title={viewerError.title} error={viewerError.error}/></div>}<MediaDetailsHeader filmstripVisible={fullScreenPreview?showViewerFilmstrip:undefined} onToggleFilmstrip={()=>setShowViewerFilmstrip(value=>!value)} video={["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension.toLowerCase())} editing={editorBusy} fullscreen={fullScreenPreview} canPrevious={!!previousPhoto} canNext={!!nextPhoto} onEdit={()=>void openSelectedVideoEditor()} onFullscreen={()=>setFullScreenPreview(value=>!value)} onPrevious={()=>{if(previousPhoto)browsePhoto(previousPhoto);}} onNext={()=>{if(nextPhoto)browsePhoto(nextPhoto);}} onClose={()=>browsePhoto(null)}/>{discovery.showingMatches&&discovery.match(selected)&&<div className="search-match-details"><strong>Why this matched</strong><ul>{discovery.match(selected)!.reasons.map(reason=><li key={reason.kind}>{reason.label}{reason.timestamp_seconds!==undefined&&<button className="secondary-button" onClick={()=>{setVideoStartAt(reason.timestamp_seconds!);if(liveVideoByImage.has(selected.path))setLivePlaying(true);}}>Play near {Math.floor(reason.timestamp_seconds/60)}:{String(Math.floor(reason.timestamp_seconds%60)).padStart(2,"0")}</button>}</li>)}</ul></div>}<div className="file-summary"><strong>{selected.name}</strong><span>{selected.extension.toUpperCase()} · {formatBytes(selected.bytes)}</span><span>{photoDate(selected).toLocaleString()} · {photoDateSource(selected)}</span></div>
       {isDesktop&&EDITABLE_IMAGE_EXTENSIONS.has(selectedExtension)?
         <PhotoEditor key={JSON.stringify([activeWorkspace,selected.libraryRoot||root,selected.path,selected.source_version,selected.modified_unix])}
           root={selected.libraryRoot||root} path={selected.path} name={selected.name} guard={photoGuard}
-          motion={livePlaying&&liveVideoByImage.has(selected.path)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode root={selected.libraryRoot||root} path={liveVideoByImage.get(selected.path)!.path} onOpenExternal={()=>void invoke("open_video",{root:selected.libraryRoot||root,path:liveVideoByImage.get(selected.path)!.path}).catch(e=>setError(String(e)))}/>:null}
+          motion={livePlaying&&liveVideoByImage.has(selected.path)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode root={selected.libraryRoot||root} path={liveVideoByImage.get(selected.path)!.path} onOpenExternal={()=>openInPlayer(liveVideoByImage.get(selected.path)!.path)}/>:null}
           liveButton={liveVideoByImage.has(selected.path)&&<button className="secondary-button live-image-play" onClick={()=>setLivePlaying(value=>!value)}><Play size={16}/>{livePlaying?"Show still image":"Play Live image"}</button>}>
           <PhotoThumb root={selected.libraryRoot||root} photo={selected} maxEdge={1600}/>
         </PhotoEditor>:
         <div className={`detail-preview edit-preview-shell${["mov","mp4","m4v","avi","mkv","webm"].includes(selectedExtension)||livePlaying?" detail-preview-video":""}`}>
           {["mov","mp4","m4v","avi","mkv","webm"].includes(selectedExtension)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode
             cachedPoster={libraryPreviews.peek({root:selected.libraryRoot||root,path:selected.path,sourceVersion:selected.source_version,bytes:selected.bytes,modified:selected.modified_unix,maxEdge:photoView==="grid"?Math.max(360,tileSize*2):96,kind:"video"})}
-            root={selected.libraryRoot||root} path={selected.path} onOpenExternal={()=>void invoke("open_video",{root:selected.libraryRoot||root,path:selected.path}).catch(e=>setError(String(e)))}/>:
-            livePlaying&&liveVideoByImage.has(selected.path)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode root={selected.libraryRoot||root} path={liveVideoByImage.get(selected.path)!.path} onOpenExternal={()=>void invoke("open_video",{root:selected.libraryRoot||root,path:liveVideoByImage.get(selected.path)!.path}).catch(e=>setError(String(e)))}/>:
+            root={selected.libraryRoot||root} path={selected.path} onOpenExternal={()=>openInPlayer(selected.path)}/>:
+            livePlaying&&liveVideoByImage.has(selected.path)?<IPhoneMotion startAt={videoStartAt} autoLoad viewerMode root={selected.libraryRoot||root} path={liveVideoByImage.get(selected.path)!.path} onOpenExternal={()=>openInPlayer(liveVideoByImage.get(selected.path)!.path)}/>:
             <ImageViewport identity={selected.path}><PhotoThumb root={selected.libraryRoot||root} photo={selected} maxEdge={1600}/></ImageViewport>}
           {liveVideoByImage.has(selected.path)&&<button className="secondary-button live-image-play" onClick={()=>setLivePlaying(value=>!value)}><Play size={16}/>{livePlaying?"Show still image":"Play Live image"}</button>}
         </div>}
-      {["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension)&&<button className="primary-button" onClick={()=>invoke("open_video",{root:selected.libraryRoot||root,path:selected.path}).catch(e=>setError(String(e)))}>Open in Windows player</button>}{aiOptIn&&<div className="rating-control"><strong>Local AI</strong>
+      {["mov","mp4","m4v","avi","mkv","webm"].includes(selected.extension)&&<button className="primary-button" onClick={()=>openInPlayer(selected.path)}>Open in Windows player</button>}{aiOptIn&&<div className="rating-control"><strong>Local AI</strong>
       <PhotoAiActions
         key={JSON.stringify([libraryTaskScope, selected.libraryRoot || root, selected.path, selected.source_version, semanticReady, aiIndex.report?.folders.filter(folder => folder.excluded).map(folder => folder.path)])}
         root={selected.libraryRoot || root}
@@ -762,11 +823,17 @@ export default function App() {
   </div></div></NoticeTarget.Provider></NoticeHostSetter.Provider>;
 }
 
+function PersonCard({name,members,onRename,onOpenPhoto}:{name:string;members:PersonFace[];onRename:()=>void;onOpenPhoto:(path:string)=>void}) {
+  const [limit,setLimit]=useState(12),heading=useId(),list=useRef<HTMLDivElement>(null),focusFrom=useRef<number|null>(null);
+  // Showing more can remove the button that had focus. Continue from the first new face.
+  useEffect(()=>{if(focusFrom.current===null)return;list.current?.querySelectorAll("button")[focusFrom.current]?.focus();focusFrom.current=null;},[limit]);
+  return <div className="settings-card"><div><h2 id={heading}>{name}</h2><p>{members.length} face{members.length===1?"":"s"} in this local group.</p></div><div><button className="secondary-button" aria-describedby={heading} onClick={onRename}>Name person</button><div className="folder-list" ref={list}>{members.slice(0,limit).map(member=><button className="folder-item" key={`${member.path}:${member.face_index}`} onClick={()=>onOpenPhoto(member.path)}><Users size={16}/>{member.path.split(/[\\/]/).pop()} · {Math.round(member.score*100)}% face confidence</button>)}</div>{members.length>limit&&<div><small>Showing {limit} of {members.length} faces.</small> <button className="secondary-button" aria-describedby={heading} onClick={()=>{focusFrom.current=limit;setLimit(limit+48);}}>Show more faces</button></div>}</div></div>;
+}
 function PeopleView({aiOptIn,ready,status,busy,hasLibrary,message,groups,names,onOpenSettings,onIndex,onRefresh,onName,onOpenPhoto}:{aiOptIn:boolean;ready:boolean;status:FaceIndexStatus|null;busy:boolean;hasLibrary:boolean;message:string;groups:PersonGroup[];names:Record<string,string>;onOpenSettings:()=>void;onIndex:()=>void;onRefresh:()=>void;onName:(id:string,name:string)=>Promise<void>;onOpenPhoto:(path:string)=>void}) {
   const [naming,setNaming]=useState<PersonGroup|null>(null);
   if(!aiOptIn)return <><PageHeading eyebrow="LOCAL PEOPLE INDEX" title="People" description={<>Organize familiar faces without sending photos to a cloud recognition service.</>}/><div className="placeholder-panel"><h2>Local AI is off</h2><p>Enable Local AI in Settings before indexing faces.</p><button className="secondary-button" onClick={onOpenSettings}>Open AI settings</button></div></>;
   if(!ready)return <><PageHeading eyebrow="LOCAL PEOPLE INDEX" title="People" description={<>Find faces and organize suggested groups locally.</>}/><div className="placeholder-panel"><h2>People models are not ready</h2><p>Check the included AI files in Settings. Repair or reinstall Open-Photo if files are missing.</p><button className="secondary-button" onClick={onOpenSettings}>Open AI settings</button></div></>;
-  return <><PageHeading eyebrow="LOCAL PEOPLE INDEX" title="People" description={<>Find faces and organize suggested groups locally. Suggested groups stay on this computer and original photos remain read-only.</>}/><div className="selection-toolbar"><strong>{status?`${status.faces} faces across ${status.indexed_images} indexed photos`:"People index not loaded"}</strong><button className="primary-button" disabled={busy||!hasLibrary} onClick={onIndex}>{busy?"Indexing faces…":"Index People"}</button><button className="secondary-button" disabled={busy} onClick={onRefresh}>Refresh groups</button></div>{message&&<div className="results-note" role="status">{message}</div>}{groups.length===0&&!busy&&<div className="placeholder-panel"><div className="empty-symbol"><Users size={30}/></div><h2>No suggested people groups yet</h2><p>Turn on Local AI in Settings, then choose Index People. The models are included with the app.</p></div>}<div className="folder-list">{groups.map((group,index)=><div className="settings-card" key={group.id}><div><h2>{group.name||names[group.id]||names[group.legacy_id||""]||`Suggested person ${index+1}`}</h2><p>{group.members.length} face{group.members.length===1?"":"s"} in this local group.</p></div><div><button className="secondary-button" onClick={()=>setNaming(group)}>Name person</button><div className="folder-list">{group.members.slice(0,12).map(member=><button className="folder-item" key={`${member.path}:${member.face_index}`} onClick={()=>onOpenPhoto(member.path)}><Users size={16}/>{member.path.split(/[\\/]/).pop()} · {Math.round(member.score*100)}% face confidence</button>)}</div>{group.members.length>12&&<small>Showing the first 12 of {group.members.length} faces.</small>}</div></div>)}</div>{naming&&<TaskForm title="Name person" submitLabel="Save name" fields={[{name:"name",label:"Person name (leave blank to remove)",required:false,value:naming.name||names[naming.id]||names[naming.legacy_id||""]||""}]} onClose={()=>setNaming(null)} onSubmit={values=>onName(naming.id,values.name)}/>}</>;
+  return <><PageHeading eyebrow="LOCAL PEOPLE INDEX" title="People" description={<>Find faces and organize suggested groups locally. Suggested groups stay on this computer and original photos remain read-only.</>}/><div className="selection-toolbar"><strong>{status?`${status.faces} faces across ${status.indexed_images} indexed photos`:"People index not loaded"}</strong><button className="primary-button" disabled={busy||!hasLibrary} onClick={onIndex}>{busy?"Indexing faces…":"Index People"}</button><button className="secondary-button" disabled={busy} onClick={onRefresh}>Refresh groups</button></div>{message&&<div className="results-note" role="status">{message}</div>}{groups.length===0&&!busy&&<div className="placeholder-panel"><div className="empty-symbol"><Users size={30}/></div><h2>No suggested people groups yet</h2><p>{hasLibrary?"Choose Index People to look for faces in this workspace.":"Add a media folder to this workspace, then choose Index People."} The models are included with the app.</p></div>}<div className="folder-list">{groups.map((group,index)=><PersonCard key={group.id} name={group.name||names[group.id]||names[group.legacy_id||""]||`Suggested person ${index+1}`} members={group.members} onRename={()=>setNaming(group)} onOpenPhoto={onOpenPhoto}/>)}</div>{naming&&<TaskForm title="Name person" submitLabel="Save name" fields={[{name:"name",label:"Person name (leave blank to remove)",required:false,value:naming.name||names[naming.id]||names[naming.legacy_id||""]||""}]} onClose={()=>setNaming(null)} onSubmit={values=>onName(naming.id,values.name)}/>}</>;
 }
 
 function Placeholder({title,subtitle,icon:Icon,description}:{title:string;subtitle:string;icon:typeof Images;description:string}) {

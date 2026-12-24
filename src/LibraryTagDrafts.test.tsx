@@ -88,7 +88,7 @@ it("keeps a confirmed metadata batch observed after App unmount releases its tex
 it("preserves a new workspace selection while an old workspace's confirmed write exits",async()=>{
   const reply=deferred();vi.mocked(invoke).mockImplementation((name,args)=>name==="bulk_create_tags"?reply.promise:fallback(name,args));
   await start();type("Family");apply();await waitFor(()=>expect(count("bulk_create_tags")).toBeGreaterThan(0));
-  fireEvent.click(screen.getByRole("button",{name:"Folders"}));fireEvent.change(screen.getByRole("combobox",{name:"Active workspace"}),{target:{value:"other"}});await screen.findByText("gamma.jpg");
+  fireEvent.click(screen.getByRole("button",{name:"Folders & workspaces"}));fireEvent.change(screen.getByRole("combobox",{name:"Active workspace"}),{target:{value:"other"}});await screen.findByText("gamma.jpg");
   fireEvent.click(screen.getByRole("button",{name:"Select matching"}));clear();expect(projectSaveState().pending).toBe(true);
   await act(async()=>{reply.resolve({...outcome,created:0,errors:["Old workspace failure"]});});await waitFor(()=>expect(projectSaveState().pending).toBe(false));
   expect(screen.getByText(/1 selected ·/)).toBeTruthy();expect((input() as HTMLInputElement).value).toBe("");
