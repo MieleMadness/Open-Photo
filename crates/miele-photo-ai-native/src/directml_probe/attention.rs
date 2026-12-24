@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 
 const GROUPS: u8 = 3;
 const LAYERS: usize = 16;
-const TILED: &str = "b3e2aa7bf6bf85fbfa1225be2c4f884ac89a507cf7fd752b645ec42cfae5bca1";
+const TILED: &str = "ccbdb432324421fb28f8c80622b3bf1b8347106f476dfe732c4183850061cbf3";
 
 use crate::graph::{attention, field, integer, node, pinned_gelu};
 
@@ -36,6 +36,25 @@ pub(super) fn emit_gelu(bytes: &mut Vec<u8>, layer: usize, x: &str, out: &str) {
     let arg = emit("Mul", &[&sum, "g_twice"], "arg");
     let gate = emit("Sigmoid", &[&arg], "sigmoid");
     bytes.extend(node("Mul", &[x, &gate], &[out], &[]));
+}
+
+/// The runtime can only stop between graph nodes. DirectML nodes return as soon
+/// as their work is queued, so the whole encoder is queued in a moment and Stop
+/// then waits for all of it. A node on the CPU needs its input back first, which
+/// waits for the queued work.
+fn stops_after(layer: usize) -> bool {
+    layer != LAYERS - 1
+}
+
+/// Pass `x` on unchanged, but only after the GPU has finished it. DirectML has no
+/// Gelu(tanh), so that node runs on the CPU. It gets one number, and zero times
+/// its result is added to `x`.
+fn emit_stop_point(bytes: &mut Vec<u8>, layer: usize, x: &str, out: &str) {
+    let [peak, host, none] = ["peak", "host", "none"].map(|part| format!("stop_{part}_{layer}"));
+    bytes.extend(node("ReduceMax", &[x], &[&peak], &[]));
+    bytes.extend(pinned_gelu(&peak, &host));
+    bytes.extend(node("Mul", &[&host, "stop_zero"], &[&none], &[]));
+    bytes.extend(node("Add", &[x, &none], &[out], &[]));
 }
 
 fn take_node<'a>(rest: &'a [u8], expected: &[u8], dest: &mut Vec<u8>) -> Result<&'a [u8], String> {
@@ -83,7 +102,16 @@ fn replace_layers(mut rest: &[u8]) -> Result<Vec<u8>, String> {
             format!("gelu_{layer}")
         };
         rest = take_node(rest, &pinned_gelu(&x, &activation), &mut rewritten)?;
-        emit_gelu(&mut rewritten, layer, &x, &activation);
+        if layer == 0 {
+            rewritten.extend(scalar("stop_zero", 0.0));
+        }
+        if stops_after(layer) {
+            let full = format!("full_{activation}");
+            emit_gelu(&mut rewritten, layer, &x, &full);
+            emit_stop_point(&mut rewritten, layer, &full, &activation);
+        } else {
+            emit_gelu(&mut rewritten, layer, &x, &activation);
+        }
     }
     rewritten.extend_from_slice(rest);
     Ok(rewritten)
@@ -134,8 +162,10 @@ fn rejects_missing_layers_and_modified_model() {
         ("Split", 16),
         ("Concat", 16),
         ("Sigmoid", 16),
-        ("Constant", 2),
-        ("Gelu", 0),
+        ("Constant", 3),
+        // One stop point after every layer except the last.
+        ("Gelu", 15),
+        ("ReduceMax", 15),
     ] {
         let tag = field(34, op.as_bytes());
         assert_eq!(

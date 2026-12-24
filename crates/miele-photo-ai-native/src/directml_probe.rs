@@ -17,18 +17,7 @@ use std::{
 const NAME: &str = "vision_encoder_quantized.onnx";
 const SIZE: usize = 162_495;
 const ORIGINAL: &str = "bb0de2df53a2448a32dc7908a187c168c8afd514d4d6f674f7f46024875fa4e3";
-const COMPATIBLE: &str = "0c7df5b8f4a241a17826555e2e2203ae222a674a4d8a8598a04c822bd1a60618";
-
-/// The runtime can only stop between graph nodes. DirectML nodes return as soon
-/// as their work is queued, so the whole encoder is queued in a moment and Stop
-/// then waits for all of it. A node on the CPU needs its input back first, which
-/// waits for the queued work. The last reshape of a layer's attention carries
-/// one small tensor, so leave it on the CPU after every second layer.
-fn stays_on_cpu(reshape: usize) -> bool {
-    const PER_LAYER: usize = 8;
-    let layer = reshape / PER_LAYER;
-    reshape % PER_LAYER == PER_LAYER - 1 && layer % 2 == 1 && layer != 15
-}
+const COMPATIBLE: &str = "6cf9e367c240b6969c0ca1da0cf15bde7c8881337cf97192d6b520997845524a";
 
 pub(super) fn verified_graph(root: &Path) -> Result<Vec<u8>, String> {
     let path = root.join("onnx").join(NAME);
@@ -50,8 +39,7 @@ fn prepare(graph: &mut [u8]) -> Result<(), String> {
     // DirectML rejects Reshape allowzero=1. All 128 affected nodes in this
     // exact graph use val_18, val_225, val_271 or val_287. Their shapes contain
     // positive batch and patch counts, positive constants or inferred -1, never
-    // zero. Both modes therefore produce the same shapes, and the few nodes left
-    // unchanged as stop points give the same result on the CPU. Match the complete
+    // zero. Both modes therefore produce the same shapes. Match the complete
     // serialized attribute and pin the transformed bytes independently.
     const ATTRIBUTE: &[u8] = b"\n\x09allowzero\x18\x01\xa0\x01\x02";
     let offsets: Vec<_> = graph
@@ -63,10 +51,8 @@ fn prepare(graph: &mut [u8]) -> Result<(), String> {
     if offsets.len() != 128 {
         return Err("Unexpected vision reshape attributes".into());
     }
-    for (reshape, i) in offsets.into_iter().enumerate() {
-        if !stays_on_cpu(reshape) {
-            graph[i] = 0;
-        }
+    for i in offsets {
+        graph[i] = 0;
     }
     if format!("{:x}", Sha256::digest(&*graph)) != COMPATIBLE {
         return Err("Unexpected DirectML vision graph".into());
@@ -109,12 +95,6 @@ pub(super) fn load(
         builder = builder.with_profiling(path).map_err(|e| e.to_string())?;
     }
     builder.commit_from_memory(graph).map_err(|e| e.to_string())
-}
-
-#[test]
-fn stop_points_are_two_layers_apart() {
-    let kept: Vec<_> = (0..128).filter(|&i| stays_on_cpu(i)).collect();
-    assert_eq!(kept, [15, 31, 47, 63, 79, 95, 111]);
 }
 
 #[test]

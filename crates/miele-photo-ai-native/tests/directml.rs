@@ -134,13 +134,16 @@ fn vision_provider_parity_and_fallback() {
             for event in vision.as_array().unwrap() {
                 let args = &event["args"];
                 match args["op_name"].as_str() {
-                    Some("Gelu" | "FastGelu") => panic!("Unexpected vision activation"),
-                    Some("Reshape")
-                        if args["provider"] == "CPUExecutionProvider"
-                            && args["input_type_shape"][0]["float"][2] == 768 =>
-                    {
+                    Some("Gelu") => {
+                        // Only one number may take this way.
+                        assert_eq!(args["provider"], "CPUExecutionProvider");
+                        assert_eq!(
+                            args["input_type_shape"][0]["float"],
+                            serde_json::json!([1, 1, 1])
+                        );
                         stop_points += 1;
                     }
+                    Some("FastGelu") => panic!("Unexpected vision activation"),
                     Some("Sigmoid") => {
                         assert_eq!(args["provider"], "DmlExecutionProvider");
                         activations += 1;
@@ -170,7 +173,7 @@ fn vision_provider_parity_and_fallback() {
                 groups += 1;
             }
             println!("DirectML attention groups {groups}, GPU activations {activations}, copy bytes {copied_bytes}, stop points {stop_points}");
-            assert_eq!(stop_points, shapes.len() * 7);
+            assert_eq!(stop_points, shapes.len() * 15);
             assert_eq!(activations, shapes.len() * 16);
             assert_eq!(groups, shapes.len() * 16 * 3);
         }
