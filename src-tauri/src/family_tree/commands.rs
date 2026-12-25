@@ -184,8 +184,13 @@ pub async fn family_tree_photos(
 ) -> Reply<Photos> {
     let requested = workspace.clone();
     deliver(workspace, live, move |store| {
-        let excluded = crate::ai_index::exclusions(&requested)?;
-        store.photos(&excluded, &dataset, &owner, archived, offset)
+        store.photos(
+            || crate::ai_index::exclusions(&requested),
+            &dataset,
+            &owner,
+            archived,
+            offset,
+        )
     })
     .await
 }
@@ -199,8 +204,11 @@ pub async fn family_tree_portraits(
 ) -> Reply<Vec<Portrait>> {
     let requested = workspace.clone();
     deliver(workspace, live, move |store| {
-        let excluded = crate::ai_index::exclusions(&requested)?;
-        store.portraits(&excluded, &dataset, &people)
+        store.portraits(
+            || crate::ai_index::exclusions(&requested),
+            &dataset,
+            &people,
+        )
     })
     .await
 }
@@ -214,9 +222,11 @@ pub async fn family_tree_photo_people(
 ) -> Reply<Vec<Shown>> {
     let requested = workspace.clone();
     deliver(workspace, live, move |store| {
-        let excluded = crate::ai_index::exclusions(&requested)?;
         let file = std::path::Path::new(&root).join(&path);
-        store.people_in(&excluded, &file.to_string_lossy())
+        store.people_in(
+            || crate::ai_index::exclusions(&requested),
+            &file.to_string_lossy(),
+        )
     })
     .await
 }
@@ -231,8 +241,12 @@ pub async fn family_tree_link_photo(
 ) -> Reply<String> {
     let requested = workspace.clone();
     deliver(workspace, live, move |store| {
-        let excluded = crate::ai_index::exclusions(&requested)?;
-        store.link_photo(&excluded, &dataset, &owner, &file)
+        store.link_photo(
+            || crate::ai_index::exclusions(&requested),
+            &dataset,
+            &owner,
+            &file,
+        )
     })
     .await
 }
@@ -247,8 +261,12 @@ pub async fn family_tree_relink_photos(
 ) -> Reply<Moved> {
     let requested = workspace.clone();
     deliver(workspace, live, move |store| {
-        let excluded = crate::ai_index::exclusions(&requested)?;
-        store.relink_photos(&excluded, &dataset, &file, &to)
+        store.relink_photos(
+            || crate::ai_index::exclusions(&requested),
+            &dataset,
+            &file,
+            &to,
+        )
     })
     .await
 }

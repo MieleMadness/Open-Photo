@@ -38,6 +38,10 @@ pub struct Delivery<T> {
     pub(super) value: T,
 }
 
+/// Reads the excluded folders of the admitted workspace when they are needed.
+pub(super) trait Excluded: FnOnce() -> Result<Vec<String>, String> {}
+impl<F: FnOnce() -> Result<Vec<String>, String>> Excluded for F {}
+
 pub(super) struct Store<'a> {
     root: &'a Path,
     settings: &'a Connection,
@@ -186,20 +190,36 @@ impl<'a> Store<'a> {
         query: impl FnOnce(&Connection) -> rusqlite::Result<T>,
     ) -> Result<Option<Delivery<T>>, Error> {
         let scope = self.admit()?;
-        let Some(mut db) = self.open(&scope)? else {
+        self.look(&scope, query)?
+            .map(|value| self.answer(&scope, value))
+            .transpose()
+    }
+
+    /// The last workspace check. Everything an answer needs must be read before it.
+    fn answer<T>(&self, scope: &WorkspaceScope, value: T) -> Result<Delivery<T>, Error> {
+        scope
+            .publish_checked(|| Ok(value))
+            .map(|value| self.deliver(value))
+    }
+
+    /// Reads for a caller that still has to use `answer`.
+    fn look<T>(
+        &self,
+        scope: &WorkspaceScope,
+        query: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    ) -> Result<Option<T>, Error> {
+        let Some(mut db) = self.open(scope)? else {
             return Ok(None);
         };
         db.pragma_update(None, "query_only", true)?;
         let tx = db.transaction()?;
-        check_store(&tx, &scope)?;
+        check_store(&tx, scope)?;
         let value = query(&tx)?;
         // A writer may hold the settings lock while waiting for tree readers
         // to leave. Release our read-only snapshot before acquiring that lock.
         // The answer still passes the workspace check before delivery.
         tx.commit()?;
-        scope
-            .publish_checked(|| Ok(value))
-            .map(|value| Some(self.deliver(value)))
+        Ok(Some(value))
     }
 
     pub(super) fn add_dataset(&self, name: &str) -> Result<Delivery<String>, Error> {
@@ -230,15 +250,16 @@ impl<'a> Store<'a> {
             .map(|id| self.deliver(id))
     }
 
-    fn media(&self, excluded: &[String]) -> Result<photos::Scope, Error> {
+    /// `excluded` finds the folders that this workspace leaves out. Only call this after
+    /// admission, so that a folder excluded later refuses the request.
+    fn media(&self, excluded: impl Excluded) -> Result<photos::Scope, Error> {
         let folders = crate::user_data::workspace_roots_from(self.settings, self.workspace)?;
-        Ok(photos::Scope::new(folders, excluded))
+        Ok(photos::Scope::new(folders, &excluded()?))
     }
 
-    /// `excluded` lists the folders that this workspace leaves out.
     pub(super) fn link_photo(
         &self,
-        excluded: &[String],
+        excluded: impl Excluded,
         dataset: &str,
         owner: &photos::Owner,
         file: &str,
@@ -251,7 +272,7 @@ impl<'a> Store<'a> {
 
     pub(super) fn relink_photos(
         &self,
-        excluded: &[String],
+        excluded: impl Excluded,
         dataset: &str,
         file: &str,
         to: &str,
@@ -264,38 +285,47 @@ impl<'a> Store<'a> {
 
     pub(super) fn photos(
         &self,
-        excluded: &[String],
+        excluded: impl Excluded,
         dataset: &str,
         owner: &photos::Owner,
         archived: bool,
         offset: usize,
     ) -> Result<Delivery<photos::Photos>, Error> {
-        let mut found = self.query(|db| photos::photos(db, dataset, owner, archived, offset))?;
-        photos::resolve(&mut found.value.photos, &self.media(excluded)?);
-        Ok(found)
+        let scope = self.admit()?;
+        let mut found = self
+            .look(&scope, |db| {
+                photos::photos(db, dataset, owner, archived, offset)
+            })?
+            .ok_or(NO_TREE)?;
+        photos::resolve(&mut found.photos, &self.media(excluded)?);
+        self.answer(&scope, found)
     }
 
     /// Without a family tree there is nobody to show, which is not an error here.
     pub(super) fn people_in(
         &self,
-        excluded: &[String],
+        excluded: impl Excluded,
         file: &str,
     ) -> Result<Delivery<Vec<photos::Shown>>, Error> {
+        let scope = self.admit()?;
         let media = self.media(excluded)?;
-        let found = self.read(|db| photos::people_in(db, &media, file))?;
-        Ok(found.unwrap_or_else(|| self.deliver(Vec::new())))
+        let found = self.look(&scope, |db| photos::people_in(db, &media, file))?;
+        self.answer(&scope, found.unwrap_or_default())
     }
 
     pub(super) fn portraits(
         &self,
-        excluded: &[String],
+        excluded: impl Excluded,
         dataset: &str,
         people: &[String],
     ) -> Result<Delivery<Vec<photos::Portrait>>, Error> {
-        let mut found = self.query(|db| photos::portraits(db, dataset, people))?;
-        let all = found.value.iter_mut().map(|portrait| &mut portrait.photo);
+        let scope = self.admit()?;
+        let mut found = self
+            .look(&scope, |db| photos::portraits(db, dataset, people))?
+            .ok_or(NO_TREE)?;
+        let all = found.iter_mut().map(|portrait| &mut portrait.photo);
         photos::resolve(all, &self.media(excluded)?);
-        Ok(found)
+        self.answer(&scope, found)
     }
 
     /// Reads the chosen file and saves nothing.

@@ -25,14 +25,14 @@ impl Album {
         album.folders(&["Pictures", "More"]);
         album
     }
-    fn at(&self, path: &str) -> PathBuf {
+    pub(super) fn at(&self, path: &str) -> PathBuf {
         path.split('/')
             .fold(self.family.fixture.0.clone(), |all, part| all.join(part))
     }
     fn text(&self, path: &str) -> String {
         self.at(path).to_str().unwrap().into()
     }
-    fn folders(&self, folders: &[&str]) {
+    pub(super) fn folders(&self, folders: &[&str]) {
         let roots: Vec<_> = folders.iter().map(|folder| self.text(folder)).collect();
         let saved = serde_json::json!([{"id":"one","roots":roots},{"id":"two"}]).to_string();
         self.family
@@ -62,10 +62,10 @@ impl Album {
         file: &str,
     ) -> Result<String, Error> {
         self.family
-            .with(|store| store.link_photo(&self.excluded, dataset, owner, file))
+            .with(|store| store.link_photo(|| Ok(self.excluded.clone()), dataset, owner, file))
             .map(|id| id.value)
     }
-    fn link(&self, person: &str, file: &str) -> String {
+    pub(super) fn link(&self, person: &str, file: &str) -> String {
         self.try_link(&self.family.dataset, person, file).unwrap()
     }
     fn page(&self, person: &str, archived: bool, offset: usize) -> Photos {
@@ -75,7 +75,7 @@ impl Album {
         self.family
             .with(|store| {
                 store.photos(
-                    &self.excluded,
+                    || Ok(self.excluded.clone()),
                     &self.family.dataset,
                     owner,
                     archived,
@@ -88,13 +88,15 @@ impl Album {
     fn portraits(&self, people: &[&String]) -> Vec<Portrait> {
         let people: Vec<String> = people.iter().map(|id| (*id).clone()).collect();
         self.family
-            .with(|store| store.portraits(&self.excluded, &self.family.dataset, &people))
+            .with(|store| {
+                store.portraits(|| Ok(self.excluded.clone()), &self.family.dataset, &people)
+            })
             .unwrap()
             .value
     }
     fn relink(&self, dataset: &str, file: &str, to: &str) -> Result<Moved, Error> {
         self.family
-            .with(|store| store.relink_photos(&self.excluded, dataset, file, to))
+            .with(|store| store.relink_photos(|| Ok(self.excluded.clone()), dataset, file, to))
             .map(|all| all.value)
     }
     fn states(&self, person: &str) -> Vec<State> {
@@ -290,7 +292,13 @@ fn long_lists_are_paged_and_snapshots_keep_links() {
     assert_eq!(store.query(dump).unwrap().value, album.family.dump());
     // Without the folder, a restored link is kept and shown as unresolved.
     let page = store
-        .photos(&[], &album.family.dataset, &Owner::Person(avery), false, 0)
+        .photos(
+            || Ok(Vec::new()),
+            &album.family.dataset,
+            &Owner::Person(avery),
+            false,
+            0,
+        )
         .unwrap()
         .value;
     assert!(page
@@ -320,7 +328,13 @@ fn version_three_trees_gain_photo_links() {
     .unwrap();
     drop(old);
     let page = store
-        .photos(&[], "original", &Owner::Person("kept-id".into()), false, 0)
+        .photos(
+            || Ok(Vec::new()),
+            "original",
+            &Owner::Person("kept-id".into()),
+            false,
+            0,
+        )
         .unwrap();
     assert_eq!(page.value.total, 0);
     let fresh = Family::new();
@@ -413,7 +427,7 @@ fn version_five_trees_gain_portraits() {
         .change("original", &serde_json::from_value(change).unwrap())
         .unwrap();
     let found = store
-        .portraits(&[], "original", &["kept-id".into()])
+        .portraits(|| Ok(Vec::new()), "original", &["kept-id".into()])
         .unwrap();
     assert_eq!(found.value[0].photo.state, State::FolderRemoved);
     let fresh = Family::new();
@@ -522,7 +536,7 @@ fn a_file_names_the_family_members_confirmed_in_it() {
     let shown = |album: &Album, file: &str| -> Vec<String> {
         let found: Vec<Shown> = album
             .family
-            .with(|store| store.people_in(&album.excluded, file))
+            .with(|store| store.people_in(|| Ok(album.excluded.clone()), file))
             .unwrap()
             .value;
         assert!(found.iter().all(|one| one.dataset == album.family.dataset));
@@ -555,7 +569,13 @@ fn a_workspace_without_a_tree_names_nobody() {
     let fixture = Fixture::new();
     let (settings, root) = (fixture.settings(), fixture.root());
     let store = Store::new(&root, &settings, "one");
-    assert_eq!(store.people_in(&[], "C:/any.jpg").unwrap().value, []);
+    assert_eq!(
+        store
+            .people_in(|| Ok(Vec::new()), "C:/any.jpg")
+            .unwrap()
+            .value,
+        []
+    );
     // Looking does not create one.
     assert!(!root.exists());
 }

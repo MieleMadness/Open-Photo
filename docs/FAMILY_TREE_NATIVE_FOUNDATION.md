@@ -111,7 +111,7 @@ Decisions for review:
 - **Page.** A refused save keeps the form and what was typed. Removed records, archived people and merges can be restored from the page. Cards show initials, because portraits need the photo links of F4.
 - **Shared form.** `TaskForm` in `Ui.tsx` gained optional multi-line fields, hints and length limits. Existing forms are unchanged.
 
-Before activation, in addition to the F1 list: add the sidebar entry behind an optional setting, open the page with the workspace ID as its `key`, and check it with a screen reader and in the installed app after a restart.
+Before activation, in addition to the F1 list: add the sidebar entry behind an optional setting, and check it with a screen reader and in the installed app after a restart.
 
 ## December 25, 2026 — how two people are related (first part of F7)
 
@@ -238,3 +238,19 @@ Codex's review found two gaps. The second confirmation sent only a path and a ye
 - **New trees** use the same path. The `family-tree-v1` folder is held while a tree is added, so it cannot be swapped for a link.
 - **Limits.** A backup can hold up to 1 GB, because the copy is made in memory and needs several times its size there. A power loss while a copy is staged can leave the temporary file. After publication the backup is an ordinary file that other programs can change. The check for recovery files beside the destination and the rename are two steps.
 - `rusqlite` has its `serialize` feature on. No dependency was added.
+
+## December 25, 2026 — independent gate check of F1 to F3 (#138, #139, #140)
+
+A separate check of command delivery, workspace switches, migration, settings and the view found four problems. All are fixed. **The module is still compiled for tests only and no command is registered.**
+
+- **Requests refused each other.** Every command opens the saved settings, and opening them wrote the version number again. SQLite counts that as a change, so a request was refused with `workspace_changed` whenever another command opened the settings during it. The page itself asks for the graph and the sources together. `user_data::open` now writes the number only when it differs. The test fixtures open the settings the same way as the app, which is what hid this before.
+- **Late answers about files.** Linked photos and portraits were checked on disk after the last workspace check. That check now comes last.
+- **Excluded folders.** They were read before the request was admitted, so a folder excluded in between could still be linked or shown. They are now read after admission, and an exclusion made meanwhile in the same app process refuses the request.
+- **Page.** `FamilyTreePage` starts afresh for another workspace by itself. It no longer depends on a `key` from its caller.
+
+New tests also cover an update of an older tree that cannot be finished, two app processes updating the same older tree, and that no request changes the saved settings. `contract.test.ts` compares every client call with the arguments of the native commands, and the registration list with all commands.
+
+Still true, and relevant before activation:
+
+- A setting that is really saved during a request, such as the volume or a rating, still refuses that request. The page then shows a message with Reload, and the File Details row says "Could not be read".
+- A folder excluded in a second app window is not noticed by a request that already read the list. Only the next request sees it.

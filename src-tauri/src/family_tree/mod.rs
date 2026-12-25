@@ -277,6 +277,8 @@ mod backup_integrity_tests;
 #[cfg(test)]
 mod command_tests;
 #[cfg(test)]
+mod delivery_tests;
+#[cfg(test)]
 mod event_tests;
 #[cfg(all(test, windows))]
 mod gedcom_save_tests;
