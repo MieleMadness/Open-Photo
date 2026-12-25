@@ -20,9 +20,10 @@ it("names markers, supports Enter and Space, and exposes all cluster members in 
   mocks.circleMarker.mockReturnValue({addTo:()=>({bindTooltip:vi.fn(),on:vi.fn(),getElement:()=>element})});
   mocks.map.mockReturnValue({fitBounds:vi.fn(),invalidateSize:vi.fn(),remove:vi.fn(),getZoom:()=>6,on:vi.fn(),off:vi.fn()});
   render(<PhotoMap points={[{path:"C:/Photos/one.jpg",lat:40,lon:-74},{path:"C:/Photos/two.jpg",lat:40,lon:-74}]} onChoose={choose}/>);
-  expect(element.getAttribute("tabindex")).toBe("0");expect(element.getAttribute("role")).toBe("button");expect(element.getAttribute("aria-label")).toContain("Browse 2");
+  expect(element.getAttribute("tabindex")).toBe("0");expect(element.getAttribute("role")).toBe("button");expect(element.getAttribute("aria-label")).toContain("Open 2");
   fireEvent.keyDown(element,{key:"Enter"});fireEvent.keyDown(element,{key:" "});
-  expect(choose).toHaveBeenNthCalledWith(1,"C:/Photos/one.jpg");expect(choose).toHaveBeenNthCalledWith(2,"C:/Photos/two.jpg");
+  const both=["C:/Photos/one.jpg","C:/Photos/two.jpg"];
+  expect(choose).toHaveBeenNthCalledWith(1,both[0],both);expect(choose).toHaveBeenNthCalledWith(2,both[0],both);
   fireEvent.click(screen.getByText("Browse locations (2)"));
   fireEvent.click(screen.getByRole("button",{name:/C:\/Photos\/two.jpg/}));expect(choose).toHaveBeenLastCalledWith("C:/Photos/two.jpg");
 });
@@ -39,5 +40,5 @@ it.each(["Family &copy;.jpg","<img src=x onerror=alert(1)>.jpg"])("renders filen
   expect(label).toBeInstanceOf(HTMLElement);
   expect(label.textContent).toBe(filename);
   expect(label.childElementCount).toBe(0);
-  act(()=>click());expect(choose).toHaveBeenCalledWith(path);
+  act(()=>click());expect(choose).toHaveBeenCalledWith(path,[path]);
 });

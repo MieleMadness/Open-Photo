@@ -4,7 +4,7 @@ import {clusterMapLocations} from "./mapZoomClusters";
 import {validMapLocations} from "./mapLocations";
 import "leaflet/dist/leaflet.css";
 export type PhotoLocation = {path:string;lat:number;lon:number};
-export default function PhotoMap({points,onChoose,compact=false}:{points:PhotoLocation[];onChoose:(path:string)=>void;compact?:boolean}) {
+export default function PhotoMap({points,onChoose,compact=false}:{points:PhotoLocation[];onChoose:(path:string,paths?:string[])=>void;compact?:boolean}) {
   const container = useRef<HTMLDivElement>(null);
   const [query,setQuery]=useState(""),[offset,setOffset]=useState(0);
   const locations=useMemo(()=>validMapLocations(points).filter(point=>point.path.toLowerCase().includes(query.toLowerCase())),[points,query]);
@@ -28,17 +28,16 @@ export default function PhotoMap({points,onChoose,compact=false}:{points:PhotoLo
       markers.clearLayers();
       for(const group of clusterMapLocations(points,map.getZoom())){
         const count=group.photos.length;
-        let nextPhoto=0;
         const marker=L.circleMarker([group.lat,group.lon],{radius:count>1?Math.min(19,9+Math.log2(count)*2):7,color:"var(--map-marker-border)",fillColor:"var(--map-marker-fill)",fillOpacity:.85,weight:2}).addTo(markers);
         const label=document.createElement("span");
-        label.textContent=count===1?(group.photos[0].path.split(/[\\/]/).pop()||"Media"):`${count} items · Click to browse`;
+        label.textContent=count===1?(group.photos[0].path.split(/[\\/]/).pop()||"Media"):`${count} items · Click to open`;
         marker.bindTooltip(label);
-        const activate=()=>{onChooseRef.current(group.photos[nextPhoto%count].path);nextPhoto++;};
+        const activate=()=>onChooseRef.current(group.photos[0].path,group.photos.map(photo=>photo.path));
         if(!compact)marker.on("click",activate);
         const element=marker.getElement?.();
         if(element&&!compact){
           element.setAttribute("tabindex","0");element.setAttribute("role","button");
-          element.setAttribute("aria-label",count===1?`Open ${label.textContent}`:`Browse ${count} media items at this location; activate again for the next item. All items are also in Browse locations.`);
+          element.setAttribute("aria-label",count===1?`Open ${label.textContent}`:`Open ${count} media items at this location. Previous and Next move through them. All items are also in Browse locations.`);
           (element as SVGElement).dataset.mediaPath=group.photos[0].path;
           element.addEventListener("keydown",event=>{const key=(event as KeyboardEvent).key;if(key==="Enter"||key===" "){event.preventDefault();event.stopPropagation();activate();}});
           if(focused&&group.photos.some(photo=>photo.path===focused))(element as SVGElement).focus();
