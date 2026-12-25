@@ -579,3 +579,6 @@ fn only_media_exports_are_recorded_and_other_writers_never_clean_up() {
         ["crossfade_publish.rs", "edit_export.rs", "video_export.rs"]
     );
 }
+
+#[path = "export_records_live_tests.rs"]
+mod live_tests;

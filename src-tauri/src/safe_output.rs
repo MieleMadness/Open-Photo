@@ -25,6 +25,10 @@ pub(crate) struct StagedOutput {
     destination: PathBuf,
     file: Option<File>,
     verified_closed: bool,
+    /// Set for exports on local NTFS drives. Only this file may then be published or removed.
+    #[cfg(windows)]
+    owned: Option<crate::export_records::Owned>,
+    /// Never set without `owned`.
     #[cfg(windows)]
     record: Option<crate::export_records::Record>,
 }
@@ -35,6 +39,7 @@ impl StagedOutput {
     }
     /// An output in a folder the user chose. A file abandoned by a crash is removed by a later
     /// export to that folder, but only when a creation record proves that the app made it.
+    /// Cancelling, failing and publishing also leave a file alone that took the staging name.
     #[cfg(windows)]
     pub(crate) fn new_export(destination: &Path) -> Result<Self, String> {
         Self::new_recorded(destination, crate::export_records::root())
@@ -45,13 +50,16 @@ impl StagedOutput {
     }
     #[cfg(windows)]
     pub(crate) fn new_recorded(destination: &Path, records: Option<&Path>) -> Result<Self, String> {
-        use crate::export_records::{recover, Record, QUIET};
+        use crate::export_records::{recover, Owned, Record, QUIET};
         let mut output = Self::new(destination)?;
+        output.owned = output.file.as_ref().and_then(Owned::hold);
         if let (Some(root), Some(folder), Some(file)) =
             (records, output.temporary.parent(), output.file.as_ref())
         {
             recover(root, folder, QUIET);
-            output.record = Record::create(root, folder, &output.temporary, file);
+            if output.owned.is_some() {
+                output.record = Record::create(root, folder, &output.temporary, file);
+            }
         }
         Ok(output)
     }
@@ -96,6 +104,8 @@ impl StagedOutput {
             file: Some(file),
             verified_closed: false,
             #[cfg(windows)]
+            owned: None,
+            #[cfg(windows)]
             record: None,
         })
     }
@@ -132,6 +142,11 @@ impl StagedOutput {
         if let Some(record) = self.record.take() {
             record.retire();
         }
+        #[cfg(windows)]
+        if let Some(owned) = self.owned.as_ref() {
+            owned.publish(&self.temporary, &self.destination)?;
+            return Ok(self.destination.clone());
+        }
         publish(&self.temporary, &self.destination).map_err(|e| e.to_string())?;
         Ok(self.destination.clone())
     }
@@ -140,16 +155,17 @@ impl StagedOutput {
 impl Drop for StagedOutput {
     fn drop(&mut self) {
         self.file.take();
-        let removed = fs::remove_file(&self.temporary);
-        // Keep the record when another program blocks removal, so a later export can retry.
         #[cfg(windows)]
-        if let Some(record) = self.record.take() {
-            if removed.map_or_else(|e| e.kind() == std::io::ErrorKind::NotFound, |()| true) {
-                record.retire();
+        if let Some(owned) = self.owned.take() {
+            // Keep the record when another program blocks removal, so a later export can retry.
+            if owned.remove(&self.temporary) {
+                if let Some(record) = self.record.take() {
+                    record.retire();
+                }
             }
+            return;
         }
-        #[cfg(not(windows))]
-        let _ = removed;
+        let _ = fs::remove_file(&self.temporary);
     }
 }
 

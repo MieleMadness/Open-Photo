@@ -9,29 +9,42 @@
 //!   handle with the record and notes when the file last changed. A later export deletes it
 //!   through such a handle if it stayed unchanged for a day. A path is never deleted.
 //! - Without a record, or with any difference, the file stays.
+//! - A live export follows the same rule: `Owned` pins the created file, so cancel, failure and
+//!   publication act only on that file and never on one that took its name.
 use serde::{Deserialize, Serialize};
 use std::{
+    ffi::OsStr,
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Read, Seek, Write},
     os::windows::{
+        ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
-        io::AsRawHandle,
+        io::{AsRawHandle, FromRawHandle},
     },
     path::{Path, PathBuf},
     sync::OnceLock,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use windows_sys::Wdk::Storage::FileSystem::{
+    FileRenameInformation, NtSetInformationFile, FILE_RENAME_INFORMATION,
+};
 use windows_sys::Win32::{
-    Foundation::{GetLastError, ERROR_INVALID_PARAMETER, GENERIC_READ, GENERIC_WRITE},
-    Storage::FileSystem::{
-        FileBasicInfo, FileDispositionInfo, FileRemoteProtocolInfo, GetFileInformationByHandleEx,
-        GetVolumeInformationByHandleW, SetFileInformationByHandle, DELETE,
-        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_READONLY,
-        FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO, FILE_DISPOSITION_INFO,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-        FILE_REMOTE_PROTOCOL_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    Foundation::{
+        GetLastError, RtlNtStatusToDosError, ERROR_INVALID_PARAMETER, GENERIC_READ, GENERIC_WRITE,
+        INVALID_HANDLE_VALUE,
     },
+    Storage::FileSystem::{
+        FileBasicInfo, FileDispositionInfo, FileDispositionInfoEx, FileRemoteProtocolInfo,
+        GetFileInformationByHandleEx, GetVolumeInformationByHandleW, ReOpenFile,
+        SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE,
+        FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+        FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO,
+        FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO,
+        FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_FLAG_WRITE_THROUGH, FILE_READ_ATTRIBUTES, FILE_REMOTE_PROTOCOL_INFO,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    },
+    System::IO::IO_STATUS_BLOCK,
 };
 
 /// How long an abandoned file must stay unchanged after it was first found.
@@ -75,6 +88,73 @@ struct Entry {
     folder: ObjectId,
     /// The file's change time when it was first found abandoned.
     found: Option<i64>,
+}
+
+/// The staging file of a live export, whatever name it has now. The handle comes from the one
+/// that created the file, never from a path. While it is open Windows cannot give the file's ID
+/// to another file. It asks for no data access, so it blocks no encoder, verifier or rename.
+pub(crate) struct Owned {
+    _pinned: File,
+    id: ObjectId,
+}
+impl Owned {
+    pub(crate) fn hold(created: &File) -> Option<Self> {
+        if !dependable(created) {
+            return None;
+        }
+        // SAFETY: the handle is live. A valid result is a new handle that only `File` owns.
+        let pinned = unsafe {
+            let handle = ReOpenFile(
+                created.as_raw_handle(),
+                FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                0,
+            );
+            if handle == INVALID_HANDLE_VALUE {
+                return None;
+            }
+            File::from_raw_handle(handle)
+        };
+        let (id, _) = object(&pinned, false)?;
+        Some(Self {
+            _pinned: pinned,
+            id,
+        })
+    }
+    /// Give the created file its final name in the same folder, without replacing anything.
+    /// The handle that proved the identity does the rename, so nothing can be swapped in between.
+    pub(crate) fn publish(&self, staging: &Path, destination: &Path) -> Result<(), String> {
+        let file = OpenOptions::new()
+            .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_WRITE_THROUGH)
+            .open(staging)
+            .map_err(|e| e.to_string())?;
+        if object(&file, false).map(|(id, _)| id) != Some(self.id) {
+            return Err("Another program replaced the unfinished export; nothing was saved".into());
+        }
+        let name = destination.file_name().ok_or("Choose an output filename")?;
+        rename(&file, name).map_err(|e| e.to_string())
+    }
+    /// Delete the created file if it still has its staging name. True when nothing is left there
+    /// that the app made, so its record has no further use.
+    pub(crate) fn remove(&self, staging: &Path) -> bool {
+        // Without delete sharing, the file cannot be renamed between the check and the deletion.
+        let file = match OpenOptions::new()
+            .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(staging)
+        {
+            Ok(file) => file,
+            Err(error) => return error.kind() == ErrorKind::NotFound,
+        };
+        match object(&file, false) {
+            Some((id, _)) if id == self.id => delete_now(&file),
+            Some(_) => true, // Another file took the name.
+            None => false,
+        }
+    }
 }
 
 /// The record of one export in progress, held open until the export ends.
@@ -354,6 +434,55 @@ fn delete(file: &File) -> bool {
             std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
         ) != 0
     }
+}
+/// As `delete`, but the name disappears at once even while a reader still has the file open.
+fn delete_now(file: &File) -> bool {
+    let disposition = FILE_DISPOSITION_INFO_EX {
+        Flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+    };
+    // SAFETY: the handle is live and the buffer has the exact documented type and size.
+    let deleted = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfoEx,
+            (&raw const disposition).cast(),
+            std::mem::size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+        ) != 0
+    };
+    deleted || delete(file)
+}
+/// Rename the object behind this handle within its own folder. An existing name is an error.
+fn rename(file: &File, name: &OsStr) -> std::io::Result<()> {
+    let name: Vec<u16> = name.encode_wide().collect();
+    let offset = std::mem::offset_of!(FILE_RENAME_INFORMATION, FileName);
+    let size = (offset + name.len() * 2).max(std::mem::size_of::<FILE_RENAME_INFORMATION>());
+    let mut buffer = vec![0u64; size.div_ceil(8)];
+    let mut status = IO_STATUS_BLOCK::default();
+    // SAFETY: the zeroed u64 storage is aligned and large enough for the structure and the whole
+    // name. Zero means no replacement and, with a bare name, the folder the file is in. The
+    // handle and both buffers live through this synchronous call.
+    let result = unsafe {
+        let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
+        (*info).FileNameLength = (name.len() * 2) as u32;
+        std::ptr::copy_nonoverlapping(
+            name.as_ptr(),
+            buffer.as_mut_ptr().cast::<u8>().add(offset).cast::<u16>(),
+            name.len(),
+        );
+        NtSetInformationFile(
+            file.as_raw_handle(),
+            &raw mut status,
+            info.cast(),
+            size as u32,
+            FileRenameInformation,
+        )
+    };
+    if result < 0 {
+        // SAFETY: this only translates a status code.
+        let code = unsafe { RtlNtStatusToDosError(result) };
+        return Err(std::io::Error::from_raw_os_error(code as i32));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
