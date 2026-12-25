@@ -838,7 +838,7 @@ impl Plan {
             };
             let moment = self.moment(index, node);
             // `MARR` can name a kind, such as a civil or church wedding.
-            let named = Some(moment.label.clone()).filter(|_| node.tag != "EVEN");
+            let named = (node.tag != "EVEN").then(|| moment.label.clone());
             let place = Some(moment.place)
                 .filter(|place| !place.is_empty())
                 .map(|place| format!("Place: {place}"));
