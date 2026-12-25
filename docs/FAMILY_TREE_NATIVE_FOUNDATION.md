@@ -141,3 +141,15 @@ Not covered yet: suggested face matches, choosing a portrait, and showing family
 ## December 25, 2026 — family in numbers (second part of F7)
 
 `src/familyTree/statistics.ts` counts people, couples, generations, children per parent and ages at death from the tree graph. Merged people count once. Ages use exact or "about" dates only, and the page says how many people were left out. Nothing here describes health or causes of death.
+
+## December 25, 2026 — events and timelines (F5)
+
+Schema version 5 adds events with participants, sources and photos. `events.rs` reads one event or a timeline, and `FamilyTimeline.tsx` shows both.
+
+- **Events.** A story, celebration, journey, milestone or other moment, with a title, partial dates, a place, text and a certainty. Births, homes, migration and marriages stay facts and partnerships, so nothing is recorded twice.
+- **People.** An event always has at least one participant. Everyone must belong to the same family. A merge moves nothing, and the timeline names each shown person once.
+- **Timeline.** Events, facts and partnerships together, earliest first, for one person or the whole family. Entries without a date come last. A date such as "before 1890" is placed at that year.
+- **Photos.** An event has its own links, with the same checks as links to a person. A photo of an event is not counted as a photo of its participants.
+- **Privacy.** There are no medical event types. The form warns that the text is stored and copied into snapshots without encryption.
+
+Not covered yet: suggesting a date or place from photo details, and a privacy review before an export, which belongs with F6.

@@ -37,7 +37,7 @@ impl Family {
             .unwrap()
             .value
     }
-    fn try_in(&self, dataset: &str, change: Value) -> Result<String, Error> {
+    pub(super) fn try_in(&self, dataset: &str, change: Value) -> Result<String, Error> {
         let change = serde_json::from_value(change).unwrap();
         self.with(|store| store.change(dataset, &change))
             .map(|id| id.value)
@@ -49,7 +49,7 @@ impl Family {
         self.attempt(change).unwrap()
     }
     /// The refused change must also leave every table as it was.
-    fn refused(&self, change: Value) -> Error {
+    pub(super) fn refused(&self, change: Value) -> Error {
         let before = self.dump();
         let error = self.attempt(change.clone()).expect_err(&change.to_string());
         assert_eq!(self.dump(), before, "{change}");
@@ -99,10 +99,17 @@ pub(super) fn dump(db: &Connection) -> rusqlite::Result<Vec<String>> {
 fn parent(parent: &str, child: &str, kind: &str) -> Value {
     json!({"change":"parent_link","parent":parent,"child":child,"kind":kind,"detail":"","certainty":"certain"})
 }
-fn couple(one: &str, other: &str, kind: &str, started: Value, ended: Value, ending: &str) -> Value {
+pub(super) fn couple(
+    one: &str,
+    other: &str,
+    kind: &str,
+    started: Value,
+    ended: Value,
+    ending: &str,
+) -> Value {
     json!({"change":"partnership","people":[one,other],"kind":kind,"started":started,"ended":ended,"ending":ending,"detail":"","certainty":"certain"})
 }
-fn exact(start: &str) -> Value {
+pub(super) fn exact(start: &str) -> Value {
     json!({"qualifier":"exact","start":start})
 }
 pub(super) fn merge(person: &str, into: &str) -> Value {

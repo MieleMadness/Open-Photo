@@ -1,5 +1,5 @@
 use super::{
-    photos::{Photos, State},
+    photos::{Owner, Photos, State},
     profile_tests::{archive, dump, merge, unmerge, Family},
     store::Store,
     store_tests::Fixture,
@@ -8,13 +8,13 @@ use super::{
 use std::{fs, path::PathBuf};
 
 /// A family beside two disposable library folders. The files only look like media.
-struct Album {
-    family: Family,
+pub(super) struct Album {
+    pub(super) family: Family,
     excluded: Vec<String>,
 }
 
 impl Album {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let album = Self {
             family: Family::new(),
             excluded: Vec::new(),
@@ -43,25 +43,41 @@ impl Album {
             )
             .unwrap();
     }
-    fn file(&self, path: &str, content: &str) -> String {
+    pub(super) fn file(&self, path: &str, content: &str) -> String {
         fs::write(self.at(path), content).unwrap();
         self.text(path)
     }
-    fn try_link(&self, dataset: &str, person: &str, file: &str) -> Result<String, Error> {
+    pub(super) fn try_link(
+        &self,
+        dataset: &str,
+        person: &str,
+        file: &str,
+    ) -> Result<String, Error> {
+        self.try_link_to(dataset, &Owner::Person(person.into()), file)
+    }
+    pub(super) fn try_link_to(
+        &self,
+        dataset: &str,
+        owner: &Owner,
+        file: &str,
+    ) -> Result<String, Error> {
         self.family
-            .with(|store| store.link_photo(&self.excluded, dataset, person, file))
+            .with(|store| store.link_photo(&self.excluded, dataset, owner, file))
             .map(|id| id.value)
     }
     fn link(&self, person: &str, file: &str) -> String {
         self.try_link(&self.family.dataset, person, file).unwrap()
     }
     fn page(&self, person: &str, archived: bool, offset: usize) -> Photos {
+        self.page_of(&Owner::Person(person.into()), archived, offset)
+    }
+    pub(super) fn page_of(&self, owner: &Owner, archived: bool, offset: usize) -> Photos {
         self.family
             .with(|store| {
                 store.photos(
                     &self.excluded,
                     &self.family.dataset,
-                    person,
+                    owner,
                     archived,
                     offset,
                 )
@@ -218,7 +234,7 @@ fn links_stay_with_their_person_through_a_merge_and_can_be_removed_and_restored(
         let photos = album.page(person, false, 0).photos;
         photos
             .into_iter()
-            .map(|photo| photo.person)
+            .map(|photo| photo.owner)
             .collect::<Vec<_>>()
     };
     assert_eq!(people(&avery), [avery.clone(), copy.clone()]);
@@ -262,7 +278,7 @@ fn long_lists_are_paged_and_snapshots_keep_links() {
     assert_eq!(store.query(dump).unwrap().value, album.family.dump());
     // Without the folder, a restored link is kept and shown as unresolved.
     let page = store
-        .photos(&[], &album.family.dataset, &avery, false, 0)
+        .photos(&[], &album.family.dataset, &Owner::Person(avery), false, 0)
         .unwrap()
         .value;
     assert!(page
@@ -291,7 +307,9 @@ fn version_three_trees_gain_photo_links() {
     )
     .unwrap();
     drop(old);
-    let page = store.photos(&[], "original", "kept-id", false, 0).unwrap();
+    let page = store
+        .photos(&[], "original", &Owner::Person("kept-id".into()), false, 0)
+        .unwrap();
     assert_eq!(page.value.total, 0);
     let fresh = Family::new();
     let structure = |db: &Connection| schema(db);

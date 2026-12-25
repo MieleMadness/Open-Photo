@@ -3,6 +3,7 @@
 export type Certainty="unknown"|"certain"|"probable"|"uncertain"|"disputed";
 export type NameKind="birth"|"married"|"nickname"|"religious"|"other";
 export type FactKind="birth"|"death"|"burial"|"residence"|"migration"|"occupation"|"education"|"other";
+export type EventKind="story"|"celebration"|"travel"|"milestone"|"other";
 export type ParentKind="biological"|"adoptive"|"guardian"|"step";
 export type PartnerKind="marriage"|"partnership";
 export type Ending="none"|"unknown"|"divorce"|"annulment"|"separation"|"death";
@@ -32,13 +33,23 @@ export type Graph={people:TreePerson[];parents:{parent:string;child:string;kind:
 
 /** `available` means that size and time still match. A preview checks the content. */
 export type PhotoState="available"|"changed"|"missing"|"excluded"|"folder_removed";
-/** `person` is who the link was made for, also after a merge. */
-export type LinkedPhoto=Saved&{person:string;folder:string;path:string;version:string;state:PhotoState};
+export type PhotoOwner={person:string}|{event:string};
+/** `owner` is the person or event the link was made for, also after a merge. */
+export type LinkedPhoto=Saved&{owner:string;folder:string;path:string;version:string;state:PhotoState};
 export type LinkedPhotos={total:number;photos:LinkedPhoto[]};
+
+/** `id` is the stored person, which a change repeats. `shown` is who they are now. */
+export type FamilyEvent=Saved&Period&{kind:EventKind;title:string;place:string;certainty:Certainty;people:{id:string;shown:Listed}[];citations:Citation[]};
+/** Only events have a title. */
+export type TimelineEntry={id:string;title:string;started:FamilyDate|null;ended:FamilyDate|null;place:string;people:Listed[]}
+  &({record:"fact";kind:FactKind}|{record:"partnership";kind:PartnerKind}|{record:"event";kind:EventKind});
+export type Timeline={total:number;entries:TimelineEntry[]};
 
 /** The record and revision a view is editing. Leave it out to add a record. */
 export type Edit={id:string;revision:number};
-export type RecordKind="person"|"name"|"fact"|"parent_link"|"partnership"|"source"|"citation"|"photo";
+export type RecordKind="person"|"name"|"fact"|"parent_link"|"partnership"|"source"|"citation"|"photo"|"event"|"event_citation"|"event_photo";
+/** Records that can name a source. */
+export type Cited="name"|"fact"|"parent_link"|"partnership"|"event";
 export type Change=
   |{change:"person";edit:Edit;name:string;biography:string}
   |{change:"name";edit?:Edit;person:string;kind:NameKind;value:string;certainty:Certainty}
@@ -46,7 +57,10 @@ export type Change=
   |{change:"parent_link";edit?:Edit;parent:string;child:string;kind:ParentKind;started:FamilyDate|null;ended:FamilyDate|null;detail:string;certainty:Certainty}
   |{change:"partnership";edit?:Edit;people:[string,string];kind:PartnerKind;started:FamilyDate|null;ended:FamilyDate|null;ending:Ending;detail:string;certainty:Certainty}
   |{change:"source";edit?:Edit;title:string;detail:string}
-  |{change:"citation";edit?:Edit;source:string;record:"name"|"fact"|"parent_link"|"partnership";target:string;detail:string}
+  |{change:"citation";edit?:Edit;source:string;record:Cited;target:string;detail:string}
+  /** `people` are the first participants of a new event. Leave it out of an edit. */
+  |{change:"event";edit?:Edit;kind:EventKind;title:string;started:FamilyDate|null;ended:FamilyDate|null;place:string;detail:string;certainty:Certainty;people?:string[]}
+  |{change:"participant";event:Edit;person:string;present:boolean}
   |{change:"archive";record:RecordKind;edit:Edit;archived:boolean}
   |{change:"merge";person:string;into:string}
   |{change:"unmerge";person:string};
@@ -73,7 +87,12 @@ export const isSources=(value:unknown):value is Source[]=>list(value,(item):item
 export const isPeople=(value:unknown):value is People=>record(value)&&Number.isSafeInteger(value.total)&&list(value.people,listed);
 const STATES:readonly unknown[]=["available","changed","missing","excluded","folder_removed"] satisfies PhotoState[];
 export const isPhotos=(value:unknown):value is LinkedPhotos=>record(value)&&Number.isSafeInteger(value.total)
-  &&list(value.photos,(item):item is LinkedPhoto=>saved(item,"person","folder","path","version")&&STATES.includes(item.state));
+  &&list(value.photos,(item):item is LinkedPhoto=>saved(item,"owner","folder","path","version")&&STATES.includes(item.state));
+export const isEvent=(value:unknown):value is FamilyEvent|null=>value===null||(saved(value,"kind","title","place","detail","certainty")&&date(value.started)&&date(value.ended)
+  &&list(value.people,(item):item is FamilyEvent["people"][number]=>texts(item,"id")&&listed(item.shown))&&list(value.citations,citation));
+const RECORDS:readonly unknown[]=["fact","partnership","event"] satisfies TimelineEntry["record"][];
+export const isTimeline=(value:unknown):value is Timeline=>record(value)&&Number.isSafeInteger(value.total)
+  &&list(value.entries,(item):item is TimelineEntry=>texts(item,"id","kind","title","place")&&RECORDS.includes(item.record)&&date(item.started)&&date(item.ended)&&list(item.people,listed));
 export const isGraph=(value:unknown):value is Graph=>record(value)
   &&list(value.people,(item):item is TreePerson=>texts(item,"id","name")&&date(item.born)&&date(item.died))
   &&list(value.parents,(item):item is Graph["parents"][number]=>texts(item,"parent","child","kind"))

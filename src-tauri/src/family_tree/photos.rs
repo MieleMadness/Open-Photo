@@ -1,11 +1,11 @@
-//! Links between people and library media.
+//! Links from people and events to library media.
 //!
 //! A link is made only when a person chooses a file. It keeps the workspace folder,
 //! the path in it and the content version that was confirmed. When the file no longer
 //! matches, the link says so and stays as it was. It never moves to another file.
 use super::{
     check_store,
-    profiles::{Editor, Merges},
+    profiles::{Editor, Merges, Record},
     Code, Error, WorkspaceScope,
 };
 use crate::ai_index::normalized;
@@ -24,6 +24,10 @@ const OUTSIDE: Error = Error::new(
 const EXCLUDED: Error = Error::new(
     Code::InvalidRecord,
     "This file is in an excluded folder, so it was not linked.",
+);
+const EVENT: Error = Error::new(
+    Code::InvalidRecord,
+    "Choose an event from this family tree that was not removed.",
 );
 const UNREAD: Error = Error::new(
     Code::InvalidRecord,
@@ -44,8 +48,9 @@ pub enum State {
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub struct Photo {
     pub(super) id: String,
-    /// The person the link was made for, who may be shown as someone else now.
-    pub(super) person: String,
+    /// The person or event the link was made for. That person may be shown as
+    /// someone else now.
+    pub(super) owner: String,
     pub(super) folder: String,
     pub(super) path: String,
     pub(super) version: String,
@@ -58,6 +63,23 @@ pub struct Photo {
 pub struct Photos {
     pub(super) total: usize,
     pub(super) photos: Vec<Photo>,
+}
+
+/// Whose photos these are.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Owner {
+    Person(String),
+    Event(String),
+}
+
+impl Owner {
+    fn table(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::Person(_) => ("photo_links", "person_id"),
+            Self::Event(_) => ("event_photos", "event_id"),
+        }
+    }
 }
 
 /// What this workspace may show at the moment.
@@ -133,7 +155,7 @@ pub(super) fn link(
     workspace: &WorkspaceScope,
     scope: &Scope,
     dataset: &str,
-    person: &str,
+    owner: &Owner,
     chosen: &str,
 ) -> Result<String, Error> {
     let (folder, path, file) = scope.locate(chosen)?;
@@ -141,38 +163,56 @@ pub(super) fn link(
     let version = crate::source_version::read(&file).map_err(|_| UNREAD)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     check_store(&tx, workspace)?;
-    Editor { tx: &tx, dataset }.require_person(&None, person)?;
+    let editor = Editor { tx: &tx, dataset };
+    let id = match owner {
+        Owner::Person(person) => {
+            editor.require_person(&None, person)?;
+            person
+        }
+        Owner::Event(event) if editor.is_open(Record::Event, event)? => event,
+        Owner::Event(_) => return Err(EVENT),
+    };
+    let (table, column) = owner.table();
     let id = tx.query_row(
-        "INSERT INTO main.photo_links(dataset_id,person_id,folder,path,version)
-         VALUES(?1,?2,?3,?4,?5)
-         ON CONFLICT(dataset_id,person_id,folder,path) DO UPDATE
-         SET version=excluded.version,archived=0,revision=revision+1 RETURNING id",
-        [dataset, person, &folder, &path, &version],
+        &format!(
+            "INSERT INTO main.{table}(dataset_id,{column},folder,path,version)
+             VALUES(?1,?2,?3,?4,?5)
+             ON CONFLICT(dataset_id,{column},folder,path) DO UPDATE
+             SET version=excluded.version,archived=0,revision=revision+1 RETURNING id"
+        ),
+        [dataset, id, &folder, &path, &version],
         |row| row.get(0),
     )?;
     workspace.publish(tx, id)
 }
 
-/// Links of a person and of everyone shown as them. States are filled in later.
+/// Links of an event, or of a person and everyone shown as them. States are filled in later.
 pub(super) fn photos(
     db: &Connection,
     dataset: &str,
-    person: &str,
+    owner: &Owner,
     archived: bool,
     offset: usize,
 ) -> rusqlite::Result<Photos> {
     let merges = Merges::load(db, dataset)?;
-    let members = serde_json::json!(merges.members(person)).to_string();
-    const FROM: &str = "FROM main.photo_links WHERE dataset_id=?1 AND archived=?3
-         AND person_id IN (SELECT value FROM json_each(?2))";
+    let members = match owner {
+        Owner::Person(person) => merges.members(person),
+        Owner::Event(event) => vec![event.as_str()],
+    };
+    let members = serde_json::json!(members).to_string();
+    let (table, column) = owner.table();
+    let from = format!(
+        "FROM main.{table} WHERE dataset_id=?1 AND archived=?3
+         AND {column} IN (SELECT value FROM json_each(?2))"
+    );
     let total: i64 = db.query_row(
-        &format!("SELECT COUNT(*) {FROM}"),
+        &format!("SELECT COUNT(*) {from}"),
         rusqlite::params![dataset, members, archived],
         |row| row.get(0),
     )?;
     let photos = db
         .prepare(&format!(
-            "SELECT id,person_id,folder,path,version,archived,revision {FROM}
+            "SELECT id,{column},folder,path,version,archived,revision {from}
              ORDER BY folder,path,id LIMIT ?4 OFFSET ?5"
         ))?
         .query_map(
@@ -186,7 +226,7 @@ pub(super) fn photos(
             |row| {
                 Ok(Photo {
                     id: row.get(0)?,
-                    person: row.get(1)?,
+                    owner: row.get(1)?,
                     folder: row.get(2)?,
                     path: row.get(3)?,
                     version: row.get(4)?,

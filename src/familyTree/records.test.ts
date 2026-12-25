@@ -1,11 +1,10 @@
 import {expect,it} from "vitest";
 import sample from "./records.sample.json";
 import schema from "../../src-tauri/src/family_tree/profiles.sql?raw";
-import {isDatasets,isPeople,isProfile,isSources,type Change} from "./records";
+import {isDatasets,isEvent,isPeople,isProfile,isSources,isTimeline,type Change} from "./records";
 
-it("accepts the profile that the native tests produce and refuses any missing field",()=>{
-  expect(isProfile(sample.profile)).toBe(true);
-  expect(isProfile(null)).toBe(true);
+it.each([["profile",isProfile,sample.profile,60],["event",isEvent,sample.event,15],["timeline",isTimeline,sample.timeline,15]] as const)("accepts the %s that the native tests produce and refuses any missing field",(_,valid,answer,fields)=>{
+  expect(valid(answer)).toBe(true);
   let checked=0;
   const drop=(node:unknown)=>{
     if(!node||typeof node!=="object")return;
@@ -14,13 +13,15 @@ it("accepts the profile that the native tests produce and refuses any missing fi
     for(const key of Object.keys(fields)){
       const value=fields[key];delete fields[key];
       // A date without an end is normal. Every other field is always sent.
-      if(key!=="end"){expect(isProfile(copy),key).toBe(false);checked++;}
+      if(key!=="end"){expect(valid(copy),key).toBe(false);checked++;}
       fields[key]=value;drop(value);
     }
   };
-  const copy=structuredClone(sample.profile);drop(copy);
-  expect(copy).toEqual(sample.profile);expect(checked).toBeGreaterThan(60);
+  const copy=structuredClone(answer);drop(copy);
+  expect(copy).toEqual(answer);expect(checked).toBeGreaterThan(fields);
 });
+
+it("accepts that a record is not there",()=>{expect(isProfile(null)).toBe(true);expect(isEvent(null)).toBe(true);expect(isTimeline(null)).toBe(false);});
 
 it("checks lists before a view uses them",()=>{
   expect(isDatasets([{id:"d",name:"Family"}])).toBe(true);

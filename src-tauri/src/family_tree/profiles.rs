@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 const PAGE: usize = 200;
 
-const STALE: Error = Error::new(
+pub(super) const STALE: Error = Error::new(
     Code::RecordChanged,
     "This record changed since it was opened. Nothing was saved. Reload it and try again.",
 );
@@ -21,7 +21,7 @@ const DATE: Error = Error::new(
     Code::InvalidRecord,
     "Use a year, a year and month, or a full date. The later date must follow the earlier one.",
 );
-const PERSON: Error = Error::new(
+pub(super) const PERSON: Error = Error::new(
     Code::InvalidRecord,
     "Choose a person from this family tree who is not archived or merged into someone else.",
 );
@@ -78,6 +78,7 @@ words!(Ending {
     None = "none", Unknown = "unknown", Divorce = "divorce", Annulment = "annulment",
     Separation = "separation", Death = "death",
 });
+words!(EventKind { Story = "story", Celebration = "celebration", Travel = "travel", Milestone = "milestone", Other = "other" });
 
 impl ParentKind {
     /// Guardians and step-parents are family history, not lines of descent.
@@ -98,6 +99,9 @@ pub enum Record {
     Source,
     Citation,
     Photo,
+    Event,
+    EventCitation,
+    EventPhoto,
 }
 
 impl Record {
@@ -111,6 +115,9 @@ impl Record {
             Self::Source => "sources",
             Self::Citation => "citations",
             Self::Photo => "photo_links",
+            Self::Event => "events",
+            Self::EventCitation => "event_citations",
+            Self::EventPhoto => "event_photos",
         }
     }
 }
@@ -179,6 +186,24 @@ pub enum Change {
         target: String,
         detail: String,
     },
+    /// `people` are the first participants of a new event. An edit leaves it empty.
+    Event {
+        edit: Option<Edit>,
+        kind: EventKind,
+        title: String,
+        started: Option<FamilyDate>,
+        ended: Option<FamilyDate>,
+        place: String,
+        detail: String,
+        certainty: Certainty,
+        #[serde(default)]
+        people: Vec<String>,
+    },
+    Participant {
+        event: Edit,
+        person: String,
+        present: bool,
+    },
     Archive {
         record: Record,
         edit: Edit,
@@ -194,7 +219,7 @@ pub enum Change {
     },
 }
 
-type Column<'a> = (&'static str, &'a dyn ToSql);
+pub(super) type Column<'a> = (&'static str, &'a dyn ToSql);
 
 pub(super) struct Editor<'a> {
     pub(super) tx: &'a Transaction<'a>,
@@ -346,6 +371,15 @@ impl Editor<'_> {
                 target,
                 detail,
             } => {
+                if *record == Record::Event {
+                    if edit.is_none()
+                        && !(self.is_open(Record::Source, source)?
+                            && self.is_open(Record::Event, target)?)
+                    {
+                        return Err(SOURCE);
+                    }
+                    return self.cite_event(edit.as_ref(), source, target, detail);
+                }
                 let column = match record {
                     Record::Name => "name_id",
                     Record::Fact => "fact_id",
@@ -365,6 +399,45 @@ impl Editor<'_> {
                     &[("detail", detail)],
                 )
             }
+            Change::Event {
+                edit,
+                kind,
+                title,
+                started,
+                ended,
+                place,
+                detail,
+                certainty,
+                people,
+            } => {
+                check_period(started, ended)?;
+                if edit.is_some() && !people.is_empty() {
+                    return Err(PERSON);
+                }
+                let id = self.save(
+                    Record::Event,
+                    edit.as_ref(),
+                    &[],
+                    &[
+                        ("kind", kind),
+                        ("title", &title.trim()),
+                        ("started", started),
+                        ("ended", ended),
+                        ("place", &place.trim()),
+                        ("detail", detail),
+                        ("certainty", certainty),
+                    ],
+                )?;
+                if edit.is_none() {
+                    self.add_people(&id, people)?;
+                }
+                Ok(id)
+            }
+            Change::Participant {
+                event,
+                person,
+                present,
+            } => self.participant(event, person, *present),
             Change::Archive {
                 record,
                 edit,
@@ -376,7 +449,7 @@ impl Editor<'_> {
     }
 
     /// `fixed` columns say what a record is about. An edit must repeat them.
-    fn save(
+    pub(super) fn save(
         &self,
         record: Record,
         edit: Option<&Edit>,
@@ -437,7 +510,7 @@ impl Editor<'_> {
         }
     }
 
-    fn is_open(&self, record: Record, id: &str) -> Result<bool, Error> {
+    pub(super) fn is_open(&self, record: Record, id: &str) -> Result<bool, Error> {
         Ok(self.tx.query_row(
             &format!(
                 "SELECT EXISTS(SELECT 1 FROM main.{} WHERE dataset_id=?1 AND id=?2 AND archived=0)",
@@ -685,6 +758,19 @@ pub struct Cited {
     pub(super) revision: i64,
 }
 
+impl Cited {
+    pub(super) fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            source: row.get(1)?,
+            title: row.get(2)?,
+            detail: row.get(3)?,
+            archived: row.get(4)?,
+            revision: row.get(5)?,
+        })
+    }
+}
+
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub struct Named {
     pub(super) id: String,
@@ -904,7 +990,7 @@ struct Reader<'a> {
 }
 
 /// Earliest first. Records without a date come last.
-fn by_date(date: &Option<FamilyDate>, id: &str) -> (bool, String, String) {
+pub(super) fn by_date(date: &Option<FamilyDate>, id: &str) -> (bool, String, String) {
     let start = date.as_ref().map(|date| date.start.clone());
     (start.is_none(), start.unwrap_or_default(), id.into())
 }
@@ -929,16 +1015,7 @@ impl Reader<'_> {
                    ON s.dataset_id=c.dataset_id AND s.id=c.source_id
                  WHERE c.dataset_id=?1 AND c.{column}=?2 ORDER BY s.title,c.id"
             ))?
-            .query_map([self.dataset, id], |row| {
-                Ok(Cited {
-                    id: row.get(0)?,
-                    source: row.get(1)?,
-                    title: row.get(2)?,
-                    detail: row.get(3)?,
-                    archived: row.get(4)?,
-                    revision: row.get(5)?,
-                })
-            })?
+            .query_map([self.dataset, id], Cited::read)?
             .collect()
     }
 

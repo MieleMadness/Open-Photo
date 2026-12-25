@@ -4,8 +4,9 @@
 //! repeats that ID so the view can drop one that arrives after a switch.
 use super::{
     error::{Code, Error},
+    events::{self, Event, Timeline},
     graph::{graph, Graph},
-    photos::Photos,
+    photos::{Owner, Photos},
     profiles::{self, Change, Dataset, People, Profile, Source},
     store::{default_root, Delivery, Store},
 };
@@ -132,19 +133,48 @@ pub async fn family_tree_sources(workspace: String, dataset: String) -> Reply<Ve
     .await
 }
 
-/// One page of the photos and videos linked to a person. Looking changes no link.
+/// Events, facts and partnerships by date. Without `person` it covers the family.
+#[tauri::command]
+pub async fn family_tree_timeline(
+    workspace: String,
+    dataset: String,
+    person: Option<String>,
+    archived: bool,
+    offset: usize,
+) -> Reply<Timeline> {
+    deliver(workspace, live, move |store| {
+        store.query(|db| events::timeline(db, &dataset, person.as_deref(), archived, offset))
+    })
+    .await
+}
+
+/// `null` when this dataset has no such event.
+#[tauri::command]
+pub async fn family_tree_event(
+    workspace: String,
+    dataset: String,
+    event: String,
+) -> Reply<Option<Event>> {
+    deliver(workspace, live, move |store| {
+        store.query(|db| events::event(db, &dataset, &event))
+    })
+    .await
+}
+
+/// One page of the photos and videos linked to a person or an event. Looking
+/// changes no link.
 #[tauri::command]
 pub async fn family_tree_photos(
     workspace: String,
     dataset: String,
-    person: String,
+    owner: Owner,
     archived: bool,
     offset: usize,
 ) -> Reply<Photos> {
     let requested = workspace.clone();
     deliver(workspace, live, move |store| {
         let excluded = crate::ai_index::exclusions(&requested)?;
-        store.photos(&excluded, &dataset, &person, archived, offset)
+        store.photos(&excluded, &dataset, &owner, archived, offset)
     })
     .await
 }
@@ -154,13 +184,13 @@ pub async fn family_tree_photos(
 pub async fn family_tree_link_photo(
     workspace: String,
     dataset: String,
-    person: String,
+    owner: Owner,
     file: String,
 ) -> Reply<String> {
     let requested = workspace.clone();
     deliver(workspace, live, move |store| {
         let excluded = crate::ai_index::exclusions(&requested)?;
-        store.link_photo(&excluded, &dataset, &person, &file)
+        store.link_photo(&excluded, &dataset, &owner, &file)
     })
     .await
 }

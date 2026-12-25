@@ -10,7 +10,7 @@ let tree:ReturnType<typeof fakeTree>,session:ReturnType<ReturnType<typeof fakeTr
 const id=async(reply:ReturnType<typeof session.addPerson>)=>{const answer=await reply;if(answer.state!=="ok")throw Error("refused");return answer.value;};
 beforeEach(async()=>{tree=fakeTree();session=tree.session("one");await session.create();avery=await id(session.addPerson("d","Avery"));});
 afterEach(()=>{cleanup();vi.clearAllMocks();});
-const show=(merged=new Map<string,string>())=>render(<FamilyPhotos session={session} dataset="d" person={avery} name="Avery" merged={merged}/>);
+const show=(merged=new Map<string,string>())=>render(<FamilyPhotos session={session} dataset="d" owner={{person:avery}} name="Avery" merged={merged}/>);
 const press=async(name:string|RegExp)=>{const button=await screen.findByRole<HTMLButtonElement>("button",{name});await waitFor(()=>expect(button.disabled).toBe(false));fireEvent.click(button);};
 
 it("links the chosen files and says which kind was refused",async()=>{
@@ -26,7 +26,7 @@ it("links the chosen files and says which kind was refused",async()=>{
 });
 
 it("explains an unresolved file and confirms a changed one only when asked",async()=>{
-  for(const name of ["a","b","c","d"])await session.linkPhoto("d",avery,`${P}${name}.jpg`);
+  for(const name of ["a","b","c","d"])await session.linkPhoto("d",{person:avery},`${P}${name}.jpg`);
   tree.files.set(P+"a.jpg","changed");tree.files.set(P+"b.jpg","missing");tree.files.set(P+"c.jpg","excluded");tree.files.set(P+"d.jpg","folder_removed");
   show();
   await screen.findByText(/^This file changed/);await screen.findByText(/^Not found/);await screen.findByText(/excludes/);await screen.findByText(/no longer part/);
@@ -37,7 +37,7 @@ it("explains an unresolved file and confirms a changed one only when asked",asyn
 
 it("removes and restores a link, and names who it was made for after a merge",async()=>{
   const copy=await id(session.addPerson("d","A. Copy"));
-  await session.linkPhoto("d",copy,P+"one.jpg");await session.change("d",{change:"merge",person:copy,into:avery});
+  await session.linkPhoto("d",{person:copy},P+"one.jpg");await session.change("d",{change:"merge",person:copy,into:avery});
   show(new Map([[copy,"A. Copy"]]));
   await screen.findByText("Linked to A. Copy");
   await press("Remove link to one.jpg");await screen.findByText("Link removed. The file was not changed.");
@@ -46,7 +46,7 @@ it("removes and restores a link, and names who it was made for after a merge",as
 });
 
 it("shows long lists in pages and keeps the open pages after a change",async()=>{
-  for(let number=0;number<130;number++)await session.linkPhoto("d",avery,`${P}${number}.jpg`);
+  for(let number=0;number<130;number++)await session.linkPhoto("d",{person:avery},`${P}${number}.jpg`);
   show();
   await press("Show more (70 left)");await press("Show more (10 left)");
   await waitFor(()=>expect(screen.getAllByRole("listitem")).toHaveLength(130));

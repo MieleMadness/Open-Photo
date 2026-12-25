@@ -4,19 +4,19 @@ import {PageHeading} from "../PageHeading";
 import {openFamilyTree,type FamilyTreeReply,type FamilyTreeSession} from "./client";
 import {DATE_HELP,dateEntry,dateText,readDate} from "./dates";
 import {FamilyPhotos} from "./FamilyPhotos";
+import {FamilyTimeline,type EventActions} from "./FamilyTimeline";
 import {FamilyTreeView} from "./FamilyTreeView";
 import {kinshipText} from "./kinship";
 import {indexFamily} from "./layout";
-import type {Certainty,Change,Citation,Dataset,Edit,Ending,Fact,FactKind,FamilyDate,Graph,NameKind,ParentKind,ParentLink,PartnerKind,Partnership,PersonName,Profile,RecordKind,Source} from "./records";
+import type {Certainty,Change,Citation,Cited,Dataset,Edit,Ending,EventKind,Fact,FactKind,FamilyDate,FamilyEvent,Graph,NameKind,ParentKind,ParentLink,PartnerKind,Partnership,PersonName,Profile,RecordKind,Source} from "./records";
 import {familyStatistics} from "./statistics";
+import {CERTAINTY,EVENT,FACT} from "./words";
 import "./familyTree.css";
 
 type Form=Omit<Parameters<typeof TaskForm>[0],"onClose">;
 type Option={value:string;label:string};
 const options=<T extends string>(words:Record<T,string>)=>Object.entries(words).map(([value,label])=>({value,label:label as string}));
-const CERTAINTY:Record<Certainty,string>={unknown:"Not stated",certain:"Certain",probable:"Probable",uncertain:"Uncertain",disputed:"Disputed"};
 const NAME:Record<NameKind,string>={birth:"Birth name",married:"Married name",nickname:"Nickname",religious:"Religious name",other:"Other name"};
-const FACT:Record<FactKind,string>={birth:"Birth",death:"Death",burial:"Burial",residence:"Residence",migration:"Migration",occupation:"Occupation",education:"Education",other:"Other"};
 const PARENT:Record<ParentKind,string>={biological:"Biological",adoptive:"Adoptive",guardian:"Guardian",step:"Step"};
 const PARTNER:Record<PartnerKind,string>={marriage:"Marriage",partnership:"Partnership"};
 const ENDING:Record<Ending,string>={none:"Current or not known to have ended",unknown:"Ended, reason unknown",divorce:"Divorce",annulment:"Annulment",separation:"Separation",death:"Death"};
@@ -131,7 +131,7 @@ export function FamilyTreePage({workspace}:{workspace:string}){
   };
   function editName(person:string,name?:PersonName){setForm({title:name?"Edit name":"Add another name",fields:[{name:"value",label:"Name",value:name?.value},{name:"kind",label:"Kind",value:name?.kind??"birth",options:options(NAME)},certainty(name?.certainty)],onSubmit:async values=>{await save({change:"name",...editOf(name),person,kind:values.kind as NameKind,value:values.value,certainty:values.certainty as Certainty});await done("Name saved.");}});}
   function editFact(person:string,fact?:Fact){setForm({title:fact?"Edit fact":"Add a fact",fields:[{name:"kind",label:"Kind",value:fact?.kind??"birth",options:options(FACT)},dateField("date","Date",fact?.date),{name:"place",label:"Place",value:fact?.place,required:false,maxLength:300},certainty(fact?.certainty),detail(fact?.detail)],onSubmit:async values=>{await save({change:"fact",...editOf(fact),person,kind:values.kind as FactKind,date:typedDate("Date",values.date),place:values.place,detail:values.detail,certainty:values.certainty as Certainty});await done("Fact saved.");}});}
-  function cite(record:"name"|"fact"|"parent_link"|"partnership",target:string){
+  function cite(record:Cited,target:string){
     const usable=sources.filter(source=>!source.archived);let added="";
     setForm({title:"Add a source",submitLabel:"Add",fields:[{name:"source",label:"Source",value:usable[0]?.id??NEW,options:[...usable.map(source=>({value:source.id,label:source.title})),{value:NEW,label:"A new source"}]},{name:"title",label:"Title, if a new source",required:false,maxLength:300},{name:"detail",label:"Where in the source",required:false,maxLength:2000,hint:"For example a page or record number."}],onSubmit:async values=>{
       if(values.source===NEW&&!values.title)throw "Enter a title, or choose a source.";
@@ -139,7 +139,31 @@ export function FamilyTreePage({workspace}:{workspace:string}){
       await save({change:"citation",source,record,target,detail:values.detail});await done("Source added.");
     }});
   }
-  const archive=(record:RecordKind,item:{id:string;revision:number},archived:boolean,label:string)=>direct({change:"archive",record,edit:{id:item.id,revision:item.revision},archived},archived?`${label} removed. You can restore it below.`:`${label} restored.`);
+  function editEvent(event?:FamilyEvent,first?:string){
+    const start=first??people[0]?.id;
+    setForm({title:event?"Edit event":"Add an event",description:"Snapshots include this text without encryption. Leave out health details and anything others should not read.",submitLabel:event?"Save":"Add",fields:[
+      {name:"title",label:"Title",value:event?.title},{name:"kind",label:"Kind",value:event?.kind??"story",options:options(EVENT)},
+      ...(event||first?[]:[{name:"person",label:"First person",value:start,options:people.map(person=>({value:person.id,label:person.name}))}]),
+      dateField("started","From",event?.started),dateField("ended","Until",event?.ended),{name:"place",label:"Place",value:event?.place,required:false,maxLength:300},certainty(event?.certainty),
+      {name:"detail",label:"Story",value:event?.detail,required:false,rows:8,maxLength:20000}],
+    onSubmit:async values=>{
+      await save({change:"event",...editOf(event),kind:values.kind as EventKind,title:values.title,started:typedDate("From",values.started),ended:typedDate("Until",values.ended),place:values.place,detail:values.detail,certainty:values.certainty as Certainty,...(event?{}:{people:[first??values.person]})});
+      await done("Event saved.");
+    }});
+  }
+  const eventActions:EventActions={
+    add:first=>editEvent(undefined,first),edit:event=>editEvent(event),
+    addPerson:event=>{
+      const present=new Set(event.people.map(one=>one.shown.id)),known=people.filter(person=>!present.has(person.id)).map(person=>({value:person.id,label:person.name}));
+      if(!known.length){setMessage("Everyone in this family is already part of this event.");return;}
+      setForm({title:`Add someone to ${event.title}`,submitLabel:"Add",fields:[{name:"person",label:"Person",value:known[0].value,options:known}],onSubmit:async values=>{await save({change:"participant",event:{id:event.id,revision:event.revision},person:values.person,present:true});await done("Event saved.");}});
+    },
+    removePerson:(event,person,name)=>void direct({change:"participant",event:{id:event.id,revision:event.revision},person,present:false},`${name} is no longer part of ${event.title}.`),
+    addSource:event=>cite("event",event.id),
+    removeSource:citation=>void direct({change:"archive",record:"event_citation",edit:{id:citation.id,revision:citation.revision},archived:true},"Source removed from this event."),
+    archive:async(event,archived)=>{const reply=await session.current?.event(dataset,event.id),saved=reply&&take(reply);if(saved)await archive("event",saved,archived,event.title);},
+  };
+  const archive=(record:RecordKind,item:{id:string;revision:number},archived:boolean,label:string)=>direct({change:"archive",record,edit:{id:item.id,revision:item.revision},archived},archived?`${label} removed. You can restore it under Removed.`:`${label} restored.`);
 
   const heading=(actions?:ReactNode)=><PageHeading eyebrow="FAMILY TREE" title="Family Tree" description="Record your relatives, how they are related and where you learned it." actions={actions}/>;
   const problem=error&&<ErrorNotice title="Family Tree needs attention" error={error}><button className="secondary-button" onClick={()=>void load().then(()=>refresh(dataset))}>Reload</button></ErrorNotice>;
@@ -175,7 +199,8 @@ export function FamilyTreePage({workspace}:{workspace:string}){
         {group("Parents",links(profile.parents,"Parent"),"Add a parent",()=>relative(`Add a parent of ${person.name}`,person.id,parentFields(),(other,values)=>save(parentChange(other,person.id,values))))}
         {group("Partners",profile.partnerships.filter(item=>!item.archived).map(item=>row("partnership",item,go(item.relative.id,item.relative.name),`partner ${item.relative.name}`,[PARTNER[item.kind],period(item),item.ending!=="none"&&ENDING[item.ending],item.detail],()=>setForm({title:`Edit ${PARTNER[item.kind].toLowerCase()} with ${item.relative.name}`,fields:coupleFields(item),onSubmit:async values=>{await save(coupleChange(item.people,values,item));await done("Relationship saved.");}}))),"Add a partner",()=>relative(`Add a partner of ${person.name}`,person.id,coupleFields(),(other,values)=>save(coupleChange([person.id,other],values))))}
         {group("Children",links(profile.children,"Child"),"Add a child",()=>relative(`Add a child of ${person.name}`,person.id,parentFields(),(other,values)=>save(parentChange(person.id,other,values))))}
-        {session.current&&<FamilyPhotos key={`photos ${person.id} ${profile.merged.map(item=>item.id).join(" ")}`} session={session.current} dataset={dataset} person={person.id} name={person.name} merged={new Map(profile.merged.map(item=>[item.id,item.name]))}/>}
+        {session.current&&<FamilyPhotos key={`photos ${person.id} ${profile.merged.map(item=>item.id).join(" ")}`} session={session.current} dataset={dataset} owner={{person:person.id}} name={person.name} merged={new Map(profile.merged.map(item=>[item.id,item.name]))}/>}
+        {session.current&&<FamilyTimeline key={`timeline ${person.id}`} session={session.current} dataset={dataset} person={{id:person.id,name:person.name}} version={graph} onPerson={setFocus} actions={eventActions}/>}
         {graph&&people.length>1&&<Related key={person.id} graph={graph} person={person.id} name={person.name} others={others(person.id)}/>}
         {profile.merged.length>0&&<section><header><h3>Merged into {person.name}</h3></header><ul>{profile.merged.map(item=><li key={item.id}><div><strong>{item.name}</strong>{item.biography&&<p>{item.biography}</p>}</div><div className="family-tree-actions"><button className="text-button" aria-label={`Undo merge of ${item.name}`} onClick={()=>void direct({change:"unmerge",person:item.id},`${item.name} is separate again.`)}>Undo merge</button></div></li>)}</ul></section>}
         {removed.length>0&&<details><summary>Removed records ({removed.length})</summary><ul>{removed.map(({record,item,label})=><li key={item.id}><span>{label}</span><button className="text-button" aria-label={`Restore ${label}`} onClick={()=>void archive(record,item,false,label)}>Restore</button></li>)}</ul></details>}
@@ -183,6 +208,7 @@ export function FamilyTreePage({workspace}:{workspace:string}){
           <button className="secondary-button" onClick={()=>void direct({change:"archive",record:"person",edit:{id:person.id,revision:person.revision},archived:true},`${person.name} archived. Nothing was deleted.`)}>Archive person</button></div>
       </aside>}
     </div>}
+    {session.current&&people.length>0&&<FamilyWide key={dataset} name={datasets.find(item=>item.id===dataset)?.name??""}><FamilyTimeline session={session.current} dataset={dataset} version={graph} onPerson={setFocus} actions={eventActions}/></FamilyWide>}
     {graph&&people.length>0&&<Numbers graph={graph}/>}
     <Archived session={session} dataset={dataset} version={graph} onRestore={async(id)=>{const reply=await session.current?.profile(dataset,id);const item=reply&&take(reply);if(item)await direct({change:"archive",record:"person",edit:{id,revision:item.person.revision},archived:false},`${item.person.name} restored.`,id);}}/>
     {dialog}</>;
@@ -194,6 +220,12 @@ function Related({graph,person,name,others}:{graph:Graph;person:string;name:stri
   const lines=useMemo(()=>index.people.has(other)&&index.people.has(person)?kinshipText(index,person,other):[],[index,person,other]);
   return <section><header><h3>Relationship</h3></header><label className="family-tree-related">How is {name} related to <select value={other} onChange={event=>setOther(event.target.value)}><option value="">Choose a person</option>{others.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
     <div role="status">{lines.map(line=><p key={line}>{line}</p>)}</div></section>;
+}
+
+/** Reads the whole family's timeline only once it is opened. */
+function FamilyWide({name,children}:{name:string;children:ReactNode}){
+  const [open,setOpen]=useState(false);
+  return <details className="family-tree-archived" onToggle={event=>{if(event.target===event.currentTarget)setOpen(event.currentTarget.open);}}><summary>Timeline of {name}</summary>{open&&children}</details>;
 }
 
 const round=(value:number)=>value.toLocaleString(undefined,{maximumFractionDigits:1});

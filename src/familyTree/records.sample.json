@@ -31,5 +31,7 @@
     {"change": "archive", "record": "partnership", "edit": {"id": "m1", "revision": 3}, "archived": true},
     {"change": "merge", "person": "p2", "into": "p1"},
     {"change": "unmerge", "person": "p2"}
-  ]
+  ],
+  "event": {"id":"e1","kind":"story","title":"Fair","started":{"qualifier":"exact","start":"1930","end":null},"ended":null,"place":"Harbor","detail":"Invented.","certainty":"probable","archived":false,"revision":1,"people":[{"id":"p1","shown":{"id":"p1","name":"Avery"}}],"citations":[{"id":"c1","source":"s1","title":"Book","detail":"","archived":false,"revision":1}]},
+  "timeline": {"total":2,"entries":[{"id":"f1","record":"fact","kind":"birth","title":"","started":{"qualifier":"exact","start":"1900","end":null},"ended":null,"place":"","people":[{"id":"p1","name":"Avery"}]},{"id":"e1","record":"event","kind":"story","title":"Fair","started":{"qualifier":"exact","start":"1930","end":null},"ended":null,"place":"Harbor","people":[{"id":"p1","name":"Avery"}]}]}
 }

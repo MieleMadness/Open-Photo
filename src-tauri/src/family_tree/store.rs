@@ -239,24 +239,24 @@ impl<'a> Store<'a> {
         &self,
         excluded: &[String],
         dataset: &str,
-        person: &str,
+        owner: &photos::Owner,
         file: &str,
     ) -> Result<Delivery<String>, Error> {
         let scope = self.admit()?;
         let mut db = self.require(&scope)?;
         let media = self.media(excluded)?;
-        photos::link(&mut db, &scope, &media, dataset, person, file).map(|id| self.deliver(id))
+        photos::link(&mut db, &scope, &media, dataset, owner, file).map(|id| self.deliver(id))
     }
 
     pub(super) fn photos(
         &self,
         excluded: &[String],
         dataset: &str,
-        person: &str,
+        owner: &photos::Owner,
         archived: bool,
         offset: usize,
     ) -> Result<Delivery<photos::Photos>, Error> {
-        let mut found = self.query(|db| photos::photos(db, dataset, person, archived, offset))?;
+        let mut found = self.query(|db| photos::photos(db, dataset, owner, archived, offset))?;
         photos::resolve(&mut found.value, &self.media(excluded)?);
         Ok(found)
     }
