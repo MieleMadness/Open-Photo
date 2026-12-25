@@ -112,13 +112,44 @@ Generated library of 10,000 photos with text, two faces each and 100 videos. The
 | First search, pasted text | 80 in four runs | 826–1,039 ms | **975–1,230 ms** | 1,261 ms |
 | Nothing loaded and no head start | 80 in four runs | 1.17–1.38 s | **1.30–1.57 s** | 1.57 s |
 
+These times are from before the change in [First search with no model loaded](#first-search-with-no-model-loaded).
+
 An earlier build of the same change measured 488 ms at the 95th percentile in a slower run, so the margin is small. One in five of these searches is a sentence of 57 tokens, which sets the 95th percentile.
 
 - **Other sizes, model loaded:** 239 ms at 1,000 photos and **1.32 s at 100,000**, where the lookups take 1.0 s.
 - **While photos are recognized:** see [below](#searches-while-photos-are-recognized).
 - **Memory:** 156 MiB of private memory at most in the search test. The indexing test peaked at 1,510 MiB, and at 1,516 MiB before the change.
 
+### First search with no model loaded
+
+The app used to check 542 MB of model files, build the graph, parse the tokenizer, read the text and People indexes and encode the query one after another. Now:
+
+- Two short-lived helper threads check the image weights and the tokenizer file. The tokenizer is parsed as soon as its own checksum has passed. Every file is still checked in full before the runtime starts or a graph loads.
+- The text and People indexes are read beside the query model, in every search.
+- After loading, the model runs one short text to bring its weights into memory. That now stops when a search already waits.
+
+Same generated library of 10,000 photos. "Now" is seven runs of 20 searches for each row, 200 with the model loaded. Other work on the PC was not controlled, so the ranges matter more than any single number.
+
+| | Before, median / 95%, two runs | Now, median | Now, 95% | Runs under 500 ms at 95% |
+| --- | ---: | ---: | ---: | ---: |
+| Nothing loaded and no head start | 1.15–1.16 s / 1.30 s | 635–842 ms | **732–1,224 ms** | 0 of 7 |
+| Pasted text | 797–839 ms / 940–1,037 ms | 262–589 ms | **363–787 ms** | 4 of 7 |
+| 1.0 s after typing starts | 217–219 ms / 355–361 ms | 154–229 ms | 237–323 ms | 7 of 7 |
+| 1.5 s after typing starts | 217–226 ms / 352–381 ms | 161–233 ms | 245–345 ms | 7 of 7 |
+| Model loaded | 218–225 ms / 357–365 ms | 155–246 ms | 239–380 ms | 7 of 7 |
+
+- **Pasted text:** 363 to 398 ms in four runs, and 598, 727 and 787 ms in the other three. Processor use was recorded for two of those three, and other programs were using much of the processor then. The model just finishes loading within the 400 ms before the search is sent, so little slack is left.
+- **Nothing loaded:** misses the target even on a quiet PC. Checking the text weights takes 0.23 s and cannot be split, the graph takes 0.11 s, and the first query takes 0.2 s or more.
+- **During CPU recognition:** 724–954 ms at the median and 863–1,095 ms at the 95th percentile with nothing loaded, in two runs of 10. Before it was 1.21–1.26 s and 1.36–1.41 s.
+- **Memory:** private memory peaked at 158 to 164 MiB, and at 158 to 159 MiB before. During CPU recognition it peaked at 949 to 956 MiB, and at 946 to 947 MiB before.
+- **Processor:** a load uses up to four threads for about 0.4 s. A search with the model loaded uses two while it reads the indexes. The model still encodes on one thread. With fewer than four processors the load stays on one thread.
+- **Cancel:** 100 ms after a search was sent it returned within 23 ms, up from 2 ms. The tokenizer cannot be stopped in its last step, so the longest wait at any point of a load was 266 ms. The old load needed up to 377 ms.
+- **Results:** the values were identical to those of the old load for five test texts.
+- **Checks:** a load refused every one of the ten files after one changed byte at its start or end, and did not start the runtime.
+
 ### Searches while photos are recognized
+
+These times are from before the change above.
 
 A search used to wait until the current photo was finished. It now runs beside that photo. The photo is neither stopped nor repeated, so frequent searches cannot hold one photo up forever. The next photo starts after the search.
 
@@ -133,7 +164,7 @@ Generated library of 10,000 photos, with the real photo search model working thr
 
 - **All photo models, 400 photos on the GPU:** 82 ms median, 110 ms at the 95th percentile and 1.04 s for the longest, in 34 searches of the photo lookup only. Before it was 440 ms, 930 ms and 3.0 s in 32 searches. Indexing speed was 4,150 photos per hour, and 4,179 before. Searches made no photo start again.
 - **Longest:** one search of the 160 with the model loaded took 743 ms, 660 ms of it in the lookups. The cause was not established. The longest in the other three runs took 374 ms.
-- **Nothing loaded:** the remaining time is the full check and load of the model, which is unchanged.
+- **Nothing loaded:** the remaining time was the full check and load of the model.
 - **Cancel:** at most 2 ms, down from 28 ms. Pause took 136–334 ms, and 164–331 ms before.
 - **Memory:** private memory peaked at 947 MiB with CPU recognition, up from 918 MiB, and at 1,562 MiB with GPU recognition, up from 1,518 MiB. There is still at most one background and one foreground model group.
 - **CPU:** a search and a photo can now use one thread each at the same time. The median photo took up to 2% longer while searches ran.
@@ -178,6 +209,7 @@ Set the variables and run the built `open_photo_lib` test program with `--ignore
 | --- | --- |
 | `library_scale_storage_and_search` | `OPENPHOTO_SCALE_DIR`, `OPENPHOTO_SCALE_COUNT` (1,000 to 100,000). Each database stops at 1 GiB |
 | `typed_search_end_to_end_latency_and_kept_model_safety` | `OPENPHOTO_AI_BUNDLE_DIRECTORY`, `OPENPHOTO_TYPED_DIR`, `OPENPHOTO_TYPED_COUNT` (1,000 to 100,000) |
+| `overlapped_load_rejects_every_changed_file_and_stops_when_cancelled`, in `crates/miele-photo-ai-native` with `--test admission` | `OPENPHOTO_GEMMA_BUNDLE`. Writes one copy of the bundle, 542 MB, and deletes it |
 | `typed_search_while_photos_are_recognized` | As above, with `OPENPHOTO_TYPED_DEVICE` (`cpu` or `auto`) and `OPENPHOTO_TYPED_SEARCHES` (4 to 200) |
 | `folder_at_the_media_limit_syncs_and_reopens` | `OPENPHOTO_SCALE_DIR` |
 | `text_people_and_video_search_at_one_hundred_thousand` | None |
