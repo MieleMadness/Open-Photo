@@ -2,7 +2,7 @@
 import {invoke} from "@tauri-apps/api/core";
 import {trackProjectWork} from "../projectSession";
 import {flushSettings,readSetting,subscribeSettingChanges} from "../userData";
-import {isDatasets,isEvent,isGedcomExport,isGedcomPreview,isGraph,isPeople,isPhotos,isProfile,isSources,isTimeline,type Change,type PhotoOwner} from "./records";
+import {isDatasets,isEvent,isGedcomExport,isGedcomPreview,isGraph,isPeople,isPhotos,isPlaces,isProfile,isSources,isTimeline,type Change,type PhotoOwner} from "./records";
 
 const ACTIVE="openphoto.activeWorkspace";
 // Matches `Code` in src-tauri/src/family_tree/error.rs.
@@ -87,6 +87,8 @@ export function openFamilyTree(workspaceId:string){
     sources:(dataset:string)=>request("family_tree_sources",{dataset},isSources),
     /** Up to 200 entries by date, for one person or the family. `archived` lists removed events. */
     timeline:(dataset:string,{person,archived=false,offset=0}:{person?:string;archived?:boolean;offset?:number}={})=>request("family_tree_timeline",{dataset,person:person??null,archived,offset},isTimeline),
+    /** Up to 500 places, those with the most records first. */
+    places:(dataset:string)=>request("family_tree_places",{dataset},isPlaces),
     /** `null` when this dataset has no such event. */
     event:(dataset:string,event:string)=>request("family_tree_event",{dataset,event},isEvent),
     /** Up to 60 linked photos and videos. Looking at them changes no link. */

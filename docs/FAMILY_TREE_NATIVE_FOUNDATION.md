@@ -167,3 +167,11 @@ Not covered yet: suggesting a date or place from photo details, and a privacy re
 - **Limits.** This app does not record sex, so the husband and wife places are filled in no particular order. Photos are not exported.
 
 Not covered yet: files made by real programs, portable media, GEDCOM 7, and the installed app.
+
+## December 25, 2026 — printable chart, places and uncertain links (third part of F7)
+
+- **Printing.** The tree view has a print button. `PrintChart.tsx` draws the shown tree in black on white and opens the Windows print window, which can also save a PDF. A tree that stays readable fits on one sheet. A larger one continues over several sheets, each with its row and column. Sheets without anyone are skipped. A card on an edge is drawn on both sheets. The chart shows the same people as the view, up to the same limit.
+- **Places.** `events.rs` lists where facts and events took place, with the number of records, the people and the first and last dates. Only spacing and capitals are ignored, so different spellings stay apart. Partnerships have no place.
+- **Certainty.** The tree graph now carries the certainty of the best supported record of each parent link. A relationship answer names every link on the way that is uncertain or disputed.
+
+Not covered yet: a map, because places have no recorded coordinates and nothing is looked up online, and printing from the installed app.

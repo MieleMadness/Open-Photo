@@ -1,5 +1,5 @@
 /** Places one person's ancestors and descendants without overlaps. No drawing happens here. */
-import type {Graph,ParentKind,TreePerson} from "./records";
+import type {Certainty,Graph,ParentKind,TreePerson} from "./records";
 
 export const CARD={width:192,height:72,gapX:20,gapY:56} as const;
 /** Enough for any readable view. The rest stays reachable by choosing another person. */
@@ -18,7 +18,15 @@ export type Card={
 export type Line={key:string;from:string;to:string;kind:ParentKind|"couple";ended:boolean};
 export type TreeLayout={cards:Card[];lines:Line[];width:number;height:number};
 
-type Relative={id:string;kind:ParentKind};
+/** An SVG path between two cards, down from a parent or across to a partner. */
+export function linePath(line:Line,byKey:Map<string,Card>){
+  const from=byKey.get(line.from)!,to=byKey.get(line.to)!;
+  if(line.kind==="couple"){const y=from.y+CARD.height/2;return `M${from.x+CARD.width} ${y}H${to.x}`;}
+  const x=from.x+CARD.width/2,y=from.y+CARD.height;
+  return `M${x} ${y}V${y+CARD.gapY/2}H${to.x+CARD.width/2}V${to.y}`;
+}
+
+type Relative={id:string;kind:ParentKind;certainty:Certainty};
 type Partner={id:string;ended:boolean};
 export type FamilyIndex={people:Map<string,TreePerson>;parents:Map<string,Relative[]>;children:Map<string,Relative[]>;partners:Map<string,Partner[]>};
 
@@ -29,17 +37,17 @@ const push=<T>(map:Map<string,T[]>,key:string,value:T)=>{const list=map.get(key)
 export function indexFamily(graph:Graph,biologicalOnly=false):FamilyIndex{
   const people=new Map(graph.people.map(person=>[person.id,person]));
   const links=new Map<string,Relative&{child:string}>();
-  for(const {parent,child,kind} of graph.parents){
+  for(const {parent,child,kind,certainty} of graph.parents){
     if(biologicalOnly&&kind!=="biological")continue;
     // A birth parent who is also a guardian gets one line.
     const key=`${parent} ${child}`,known=links.get(key);
-    if(!known||ORDER[kind]<ORDER[known.kind])links.set(key,{id:parent,child,kind});
+    if(!known||ORDER[kind]<ORDER[known.kind])links.set(key,{id:parent,child,kind,certainty});
   }
   const parents=new Map<string,Relative[]>(),children=new Map<string,Relative[]>(),partners=new Map<string,Partner[]>();
-  for(const {id:parent,child,kind} of links.values()){
+  for(const {id:parent,child,kind,certainty} of links.values()){
     // A grown child can be a parent's guardian. The tree keeps the parent above.
     if(kind==="guardian"&&links.has(`${child} ${parent}`)&&links.get(`${child} ${parent}`)!.kind!=="guardian")continue;
-    push(parents,child,{id:parent,kind});push(children,parent,{id:child,kind});
+    push(parents,child,{id:parent,kind,certainty});push(children,parent,{id:child,kind,certainty});
   }
   const couples=new Map<string,Partner&{other:string}>();
   for(const {people:[one,other],ended} of graph.couples){

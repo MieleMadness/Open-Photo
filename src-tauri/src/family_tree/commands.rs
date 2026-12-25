@@ -4,7 +4,7 @@
 //! repeats that ID so the view can drop one that arrives after a switch.
 use super::{
     error::{Code, Error},
-    events::{self, Event, Timeline},
+    events::{self, Event, Places, Timeline},
     gedcom_export::Exported,
     gedcom_import::Preview,
     graph::{graph, Graph},
@@ -146,6 +146,14 @@ pub async fn family_tree_timeline(
 ) -> Reply<Timeline> {
     deliver(workspace, live, move |store| {
         store.query(|db| events::timeline(db, &dataset, person.as_deref(), archived, offset))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn family_tree_places(workspace: String, dataset: String) -> Reply<Places> {
+    deliver(workspace, live, move |store| {
+        store.query(|db| events::places(db, &dataset))
     })
     .await
 }

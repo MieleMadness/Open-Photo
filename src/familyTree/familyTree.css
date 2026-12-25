@@ -73,3 +73,24 @@
 .family-files li {display:list-item}
 .family-files section>label:not(.family-files-option) {display:grid;gap:var(--space-1)}
 .family-files-option {display:flex;align-items:center;gap:var(--space-2)}
+.family-places {list-style:none;margin:var(--space-3) 0 0;padding:0;display:grid;gap:var(--space-3)}
+.family-tree-archived .family-places li {display:grid;gap:var(--space-1)}
+.family-print {display:none}
+@media print {
+  body:has(>.family-print)>:not(.family-print) {display:none!important}
+  html:has(.family-print),body:has(>.family-print) {height:auto!important;overflow:visible!important;background:#fff!important}
+  .family-print {display:block;color:#000;background:#fff}
+  .family-print section {break-after:page;break-inside:avoid}
+  .family-print section:last-child {break-after:auto}
+  .family-print header {height:24px;font:600 13px sans-serif}
+  .family-print svg {display:block;margin:0 auto}
+  .family-print path {fill:none;stroke:#555;stroke-width:1.5}
+  .family-print path[data-kind="adoptive"] {stroke-dasharray:8 4}
+  .family-print :is(path[data-kind="step"],path[data-kind="guardian"]) {stroke-dasharray:2 4}
+  .family-print path[data-kind="couple"] {stroke:#000;stroke-width:2.5}
+  .family-print path[data-ended] {stroke-dasharray:3 4}
+  .family-print rect {fill:#fff;stroke:#555}
+  .family-print rect[data-focus] {stroke:#000;stroke-width:3}
+  .family-print text {fill:#333;font:12px sans-serif;text-anchor:middle}
+  .family-print text[data-name] {fill:#000;font:600 13px sans-serif}
+}

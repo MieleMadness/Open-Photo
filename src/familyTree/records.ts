@@ -29,7 +29,7 @@ export type Profile={person:Person;merged:Person[];names:PersonName[];facts:Fact
 
 /** Everyone who is shown, with each link once. `ended` means no period is current. */
 export type TreePerson={id:string;name:string;born:FamilyDate|null;died:FamilyDate|null};
-export type Graph={people:TreePerson[];parents:{parent:string;child:string;kind:ParentKind}[];couples:{people:[string,string];kind:PartnerKind;ended:boolean}[]};
+export type Graph={people:TreePerson[];parents:{parent:string;child:string;kind:ParentKind;certainty:Certainty}[];couples:{people:[string,string];kind:PartnerKind;ended:boolean}[]};
 
 /** `available` means that size and time still match. A preview checks the content. */
 export type PhotoState="available"|"changed"|"missing"|"excluded"|"folder_removed";
@@ -50,6 +50,9 @@ export type LeftOut={item:string;count:number};
 /** What a GEDCOM file would add. `fingerprint` ties an import to the file that was reviewed. */
 export type GedcomPreview={fingerprint:string;people:number;couples:number;parents:number;facts:number;events:number;sources:number;assumed:number;private:number;left_out:LeftOut[]};
 export type GedcomExport={people:number;families:number;events:number;sources:number;withheld:number;left_out:LeftOut[]};
+
+/** The earliest and latest recorded dates at one place, which can be the same. */
+export type FamilyPlaces={total:number;places:{place:string;records:number;people:Listed[];first:FamilyDate|null;last:FamilyDate|null}[]};
 
 /** The record and revision a view is editing. Leave it out to add a record. */
 export type Edit={id:string;revision:number};
@@ -103,9 +106,10 @@ export const isEvent=(value:unknown):value is FamilyEvent|null=>value===null||(s
 const RECORDS:readonly unknown[]=["fact","partnership","event"] satisfies TimelineEntry["record"][];
 export const isTimeline=(value:unknown):value is Timeline=>record(value)&&Number.isSafeInteger(value.total)
   &&list(value.entries,(item):item is TimelineEntry=>texts(item,"id","kind","title","place")&&RECORDS.includes(item.record)&&date(item.started)&&date(item.ended)&&list(item.people,listed));
+export const isPlaces=(value:unknown):value is FamilyPlaces=>counts(value,"total")&&list(value.places,(item):item is FamilyPlaces["places"][number]=>texts(item,"place")&&counts(item,"records")&&list(item.people,listed)&&date(item.first)&&date(item.last));
 export const isGraph=(value:unknown):value is Graph=>record(value)
   &&list(value.people,(item):item is TreePerson=>texts(item,"id","name")&&date(item.born)&&date(item.died))
-  &&list(value.parents,(item):item is Graph["parents"][number]=>texts(item,"parent","child","kind"))
+  &&list(value.parents,(item):item is Graph["parents"][number]=>texts(item,"parent","child","kind","certainty"))
   &&list(value.couples,(item):item is Graph["couples"][number]=>texts(item,"kind")&&pair(item.people)&&typeof item.ended==="boolean");
 export const isProfile=(value:unknown):value is Profile|null=>value===null||(record(value)&&person(value.person)&&list(value.merged,person)
   &&list(value.names,personName)&&list(value.facts,fact)&&list(value.parents,parentLink)&&list(value.children,parentLink)&&list(value.partnerships,partnership));

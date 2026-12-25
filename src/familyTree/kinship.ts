@@ -96,6 +96,24 @@ export function kinship(index:FamilyIndex,one:string,other:string):KinshipAnswer
   return answer;
 }
 
+/** Links on the way that someone marked as uncertain or disputed. */
+export function weakLinks(index:FamilyIndex,answers:Kinship[]){
+  const found=new Map<string,{parent:string;child:string;certainty:"uncertain"|"disputed"}>();
+  const check=(one?:string,other?:string)=>{
+    for(const [parent,child] of [[one,other],[other,one]]){
+      const link=child&&index.parents.get(child)?.find(item=>item.id===parent&&(item.kind==="biological"||item.kind==="adoptive"));
+      if(child&&link&&(link.certainty==="uncertain"||link.certainty==="disputed"))found.set(`${link.id} ${child}`,{parent:link.id,child,certainty:link.certainty});
+    }
+  };
+  for(const {path,shared} of answers){
+    path.slice(1).forEach((person,at)=>check(path[at],person));
+    // The path names one shared ancestor. The others have the same neighbours.
+    const top=path.indexOf(shared[0]);
+    for(const other of shared.slice(1)){check(path[top-1],other);check(other,path[top+1]);}
+  }
+  return [...found.values()];
+}
+
 /** The answer in sentences. The first person is named, because the direction matters. */
 export function kinshipText(index:FamilyIndex,one:string,other:string,answer=kinship(index,one,other)):string[]{
   const name=(id:string)=>index.people.get(id)?.name??"Someone",a=name(one),b=name(other),lines:string[]=[];
@@ -110,6 +128,8 @@ export function kinshipText(index:FamilyIndex,one:string,other:string,answer=kin
     const {through,own,kin}=marriage,relation=/^(aunt|8× |eighth)/.test(kin.relation)?`an ${kin.relation}`:`a ${kin.relation}`,adopted=kin.adoptive?", by adoption":"";
     lines.push(own?`${b} is ${relation} of ${name(through)}${adopted}, a partner of ${a}.`:`${b} is a partner of ${name(through)}, who is ${relation} of ${a}${adopted}.`);
   }
+  const weak=weakLinks(index,[...answer.blood,...(marriage?[marriage.kin]:[])]);
+  if(weak.length)lines.push(`This depends on ${weak.length===1?"a link that is":"links that are"} not certain: ${weak.slice(0,5).map(link=>`${name(link.parent)}, parent of ${name(link.child)} (${link.certainty})`).join("; ")}${weak.length>5?`; and ${weak.length-5} more`:""}.`);
   if(!lines.length)lines.push(`No recorded link connects ${a} and ${b}.`);
   if(!answer.complete)lines.push("These families meet in many places, so there may be more links than are listed.");
   return lines;

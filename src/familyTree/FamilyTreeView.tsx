@@ -1,7 +1,8 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEvent,type PointerEvent} from "react";
-import {Crosshair,Maximize,ZoomIn,ZoomOut} from "lucide-react";
+import {Crosshair,Maximize,Printer,ZoomIn,ZoomOut} from "lucide-react";
 import {dateText,lifeYears} from "./dates";
-import {CARD,indexFamily,layoutTree,type Card,type Line,type TreeLayout} from "./layout";
+import {CARD,indexFamily,layoutTree,linePath,type Card,type TreeLayout} from "./layout";
+import {PrintChart} from "./PrintChart";
 import type {Graph} from "./records";
 import "./familyTree.css";
 
@@ -35,7 +36,7 @@ type Props={
 
 /** Ancestors above and descendants below one person. It only reads the graph it is given. */
 export function FamilyTreeView({graph,focus,onFocus,onOpen}:Props){
-  const [generations,setGenerations]=useState(3),[biologicalOnly,setBiologicalOnly]=useState(false),[scale,setScale]=useState(1);
+  const [generations,setGenerations]=useState(3),[biologicalOnly,setBiologicalOnly]=useState(false),[scale,setScale]=useState(1),[printing,setPrinting]=useState(false);
   const [current,setCurrent]=useState(focus),[size,setSize]=useState({width:0,height:0});
   const stage=useRef<HTMLDivElement>(null),drag=useRef<{x:number;y:number;left:number;top:number}|null>(null),moveFocus=useRef(false);
   const index=useMemo(()=>indexFamily(graph,biologicalOnly),[graph,biologicalOnly]);
@@ -95,12 +96,6 @@ export function FamilyTreeView({graph,focus,onFocus,onOpen}:Props){
     const host=stage.current,start=drag.current;if(!host||!start)return;
     host.scrollLeft=start.left-(event.clientX-start.x);host.scrollTop=start.top-(event.clientY-start.y);
   }
-  const path=(line:Line)=>{
-    const from=byKey.get(line.from)!,to=byKey.get(line.to)!;
-    if(line.kind==="couple"){const y=from.y+CARD.height/2;return `M${from.x+CARD.width} ${y}H${to.x}`;}
-    const x=from.x+CARD.width/2,y=from.y+CARD.height,end=to.x+CARD.width/2,bend=y+CARD.gapY/2;
-    return `M${x} ${y}V${bend}H${end}V${to.y}`;
-  };
   const chosen=index.people.get(focus)!;
   return <section className="family-tree" aria-label="Family tree">
     <div className="family-tree-tools">
@@ -112,12 +107,13 @@ export function FamilyTreeView({graph,focus,onFocus,onOpen}:Props){
         <button type="button" className="icon-button" aria-label="Zoom in" title="Zoom in" disabled={scale>=MAX} onClick={()=>zoom(scale*1.25)}><ZoomIn size={16}/></button>
         <button type="button" className="icon-button" aria-label="Fit the whole tree" title="Fit the whole tree" onClick={fit}><Maximize size={16}/></button>
         <button type="button" className="icon-button" aria-label={`Back to ${chosen.name}`} title={`Back to ${chosen.name}`} onClick={reset}><Crosshair size={16}/></button>
+        <button type="button" className="icon-button" aria-label="Print this tree" title="Print this tree or save it as a PDF" disabled={printing} onClick={()=>setPrinting(true)}><Printer size={16}/></button>
       </div>
     </div>
     <div ref={stage} className="family-tree-stage" onPointerDown={dragStart} onPointerMove={dragMove} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}>
       <div className="family-tree-sheet" style={{width:width*scale,height:height*scale}}>
         <div className="family-tree-drawing" style={{width,height,transform:`scale(${scale})`}}>
-          <svg width={width} height={height} aria-hidden="true"><g transform={`translate(${PAD} ${PAD})`}>{layout.lines.map(line=><path key={line.key} d={path(line)} data-kind={line.kind} data-ended={line.ended||undefined}/>)}</g></svg>
+          <svg width={width} height={height} aria-hidden="true"><g transform={`translate(${PAD} ${PAD})`}>{layout.lines.map(line=><path key={line.key} d={linePath(line,byKey)} data-kind={line.kind} data-ended={line.ended||undefined}/>)}</g></svg>
           <div role="group" aria-label={`Relatives of ${chosen.name}`}>{layout.cards.map(card=>{
             const {person}=card,years=lifeYears(person),own=layout.lines.find(line=>line.kind!=="couple"&&(card.generation<0?line.from:line.to)===card.key);
             const kind=own&&own.kind!=="couple"&&!card.partner?KIND[own.kind]:"",dates=[person.born&&`born ${dateText(person.born)}`,person.died&&`died ${dateText(person.died)}`].filter(Boolean).join(", ");
@@ -132,5 +128,6 @@ export function FamilyTreeView({graph,focus,onFocus,onOpen}:Props){
       </div>
     </div>
     <p className="family-tree-hint">Choose a person to redraw the tree around them. Choose them again to open their profile. Arrow keys move between relatives.</p>
+    {printing&&<PrintChart layout={layout} focus={focus} title={`Family tree of ${chosen.name}`} onDone={()=>setPrinting(false)}/>}
   </section>;
 }

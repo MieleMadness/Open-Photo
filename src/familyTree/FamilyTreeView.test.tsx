@@ -8,7 +8,7 @@ afterEach(cleanup);
 const person=(id:string,name:string,born:string|null=null)=>({id,name,born:born?{qualifier:"about" as const,start:born}:null,died:null});
 const graph:Graph={
   people:[person("a","Avery Example","1920"),person("p","Pat Example","1890"),person("q","Quinn Example"),person("c","Casey Example"),person("d","Drew Example"),person("s","Sam Example")],
-  parents:[{parent:"p",child:"a",kind:"biological"},{parent:"q",child:"a",kind:"adoptive"},{parent:"a",child:"c",kind:"biological"},{parent:"a",child:"d",kind:"biological"}],
+  parents:[{parent:"p",child:"a",kind:"biological",certainty:"certain"},{parent:"q",child:"a",kind:"adoptive",certainty:"certain"},{parent:"a",child:"c",kind:"biological",certainty:"certain"},{parent:"a",child:"d",kind:"biological",certainty:"certain"}],
   couples:[{people:["a","s"],kind:"marriage",ended:false}],
 };
 function Shown({onOpen=()=>{}}:{onOpen?:(person:string)=>void}){

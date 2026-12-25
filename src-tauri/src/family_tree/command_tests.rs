@@ -44,6 +44,7 @@ fn commands_fit_the_window_handler_without_being_registered() {
         super::commands::family_tree_graph,
         super::commands::family_tree_sources,
         super::commands::family_tree_timeline,
+        super::commands::family_tree_places,
         super::commands::family_tree_event,
         super::commands::family_tree_photos,
         super::commands::family_tree_link_photo,

@@ -5,6 +5,7 @@ import {openFamilyTree,type FamilyTreeReply,type FamilyTreeSession} from "./clie
 import {DATE_HELP,dateEntry,dateText,readDate} from "./dates";
 import {FamilyFiles} from "./FamilyFiles";
 import {FamilyPhotos} from "./FamilyPhotos";
+import {FamilyPlaces} from "./FamilyPlaces";
 import {FamilyTimeline,type EventActions} from "./FamilyTimeline";
 import {FamilyTreeView} from "./FamilyTreeView";
 import {kinshipText} from "./kinship";
@@ -209,7 +210,8 @@ export function FamilyTreePage({workspace}:{workspace:string}){
           <button className="secondary-button" onClick={()=>void direct({change:"archive",record:"person",edit:{id:person.id,revision:person.revision},archived:true},`${person.name} archived. Nothing was deleted.`)}>Archive person</button></div>
       </aside>}
     </div>}
-    {session.current&&people.length>0&&<FamilyWide key={dataset} name={datasets.find(item=>item.id===dataset)?.name??""}><FamilyTimeline session={session.current} dataset={dataset} version={graph} onPerson={setFocus} actions={eventActions}/></FamilyWide>}
+    {session.current&&people.length>0&&<FamilyWide key={dataset} title={`Timeline of ${datasets.find(item=>item.id===dataset)?.name??""}`}><FamilyTimeline session={session.current} dataset={dataset} version={graph} onPerson={setFocus} actions={eventActions}/></FamilyWide>}
+    {session.current&&people.length>0&&<FamilyWide key={`places ${dataset}`} title="Places"><FamilyPlaces session={session.current} dataset={dataset} version={graph} onPerson={setFocus}/></FamilyWide>}
     {graph&&people.length>0&&<Numbers graph={graph}/>}
     {session.current&&<FamilyFiles session={session.current} family={people.length>0?datasets.find(item=>item.id===dataset):undefined} onImported={async(id,name)=>{setMessage(`${name} imported.`);await load();setDataset(id);}}/>}
     <Archived session={session} dataset={dataset} version={graph} onRestore={async(id)=>{const reply=await session.current?.profile(dataset,id);const item=reply&&take(reply);if(item)await direct({change:"archive",record:"person",edit:{id,revision:item.person.revision},archived:false},`${item.person.name} restored.`,id);}}/>
@@ -224,10 +226,10 @@ function Related({graph,person,name,others}:{graph:Graph;person:string;name:stri
     <div role="status">{lines.map(line=><p key={line}>{line}</p>)}</div></section>;
 }
 
-/** Reads the whole family's timeline only once it is opened. */
-function FamilyWide({name,children}:{name:string;children:ReactNode}){
+/** Reads what covers the whole family only once it is opened. */
+function FamilyWide({title,children}:{title:string;children:ReactNode}){
   const [open,setOpen]=useState(false);
-  return <details className="family-tree-archived" onToggle={event=>{if(event.target===event.currentTarget)setOpen(event.currentTarget.open);}}><summary>Timeline of {name}</summary>{open&&children}</details>;
+  return <details className="family-tree-archived" onToggle={event=>{if(event.target===event.currentTarget)setOpen(event.currentTarget.open);}}><summary>{title}</summary>{open&&children}</details>;
 }
 
 const round=(value:number)=>value.toLocaleString(undefined,{maximumFractionDigits:1});

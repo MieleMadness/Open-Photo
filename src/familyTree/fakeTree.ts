@@ -38,7 +38,7 @@ export function fakeTree(){
   const shown=()=>people.filter(person=>!person.archived&&!merges.has(person.id));
   const graph=():Graph=>({
     people:shown().map(person=>{const date=(kind:string)=>(rows.fact.find(item=>item.person===person.id&&item.kind===kind&&!item.archived)?.date??null) as null;return {...listed(person.id),born:date("birth"),died:date("death")};}),
-    parents:rows.parent_link.filter(item=>!item.archived).map(item=>({parent:listed(item.parent).id,child:listed(item.child).id,kind:item.kind as "biological"})),
+    parents:rows.parent_link.filter(item=>!item.archived).map(item=>({parent:listed(item.parent).id,child:listed(item.child).id,kind:item.kind as "biological",certainty:item.certainty as "certain"})),
     couples:rows.partnership.filter(item=>!item.archived).map(item=>({people:(item.people as string[]).map(one=>listed(one).id) as [string,string],kind:item.kind as "marriage",ended:item.ending!=="none"})),
   });
   const ownerOf=(owner:PhotoOwner):["photo"|"event_photo",string]=>"person" in owner?["photo",owner.person]:["event_photo",owner.event];
@@ -59,6 +59,7 @@ export function fakeTree(){
     profile:(_,key)=>ok(structuredClone(profile(key))),graph:()=>ok(graph()),sources:()=>ok(structuredClone(rows.source) as unknown as Source[]),
     timeline:(_,{person,archived=false,offset=0}={})=>{const list=timeline(person,archived);return ok({total:list.length,entries:list.slice(offset,offset+200)});},
     event:(_,key)=>ok(event(key)),
+    places:()=>{const all=new Map<string,{place:string;records:number;people:Listed[];first:FamilyDate|null;last:FamilyDate|null}>();for(const item of timeline(undefined,false)){if(!item.place)continue;const known=all.get(item.place)??{place:item.place,records:0,people:[],first:null,last:null};known.records++;for(const one of item.people)if(!known.people.some(other=>other.id===one.id))known.people.push(one);known.first??=item.started;known.last=item.started??known.last;all.set(item.place,known);}return ok({total:all.size,places:[...all.values()]});},
     photos:(_,owner,{archived=false,offset=0}={})=>{const [table,key]=ownerOf(owner),own=merges.get(key)??key,all=rows[table].filter(item=>item.archived===archived&&(merges.get(item.owner as string)??item.owner)===own).map(item=>({...item,state:files.get(item.path as string)??"available"})) as unknown as LinkedPhoto[];return ok({total:all.length,photos:all.slice(offset,offset+60)});},
     linkPhoto:(_,owner,file)=>{
       const [table,key]=ownerOf(owner);

@@ -8,9 +8,13 @@ use super::{
     Code, Error,
 };
 use rusqlite::{Connection, OptionalExtension};
-use std::collections::{HashMap, HashSet};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+};
 
 const PAGE: usize = 200;
+const PLACES: usize = 500;
 
 const NOBODY: Error = Error::new(
     Code::InvalidRecord,
@@ -70,6 +74,21 @@ pub struct Entry {
 pub struct Timeline {
     pub(super) total: usize,
     pub(super) entries: Vec<Entry>,
+}
+
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct Place {
+    pub(super) place: String,
+    pub(super) records: usize,
+    pub(super) people: Vec<Listed>,
+    pub(super) first: Option<FamilyDate>,
+    pub(super) last: Option<FamilyDate>,
+}
+
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct Places {
+    pub(super) total: usize,
+    pub(super) places: Vec<Place>,
 }
 
 impl Editor<'_> {
@@ -214,6 +233,61 @@ pub(super) fn timeline(
     archived: bool,
     offset: usize,
 ) -> rusqlite::Result<Timeline> {
+    let entries = entries(db, dataset, person, archived)?;
+    Ok(Timeline {
+        total: entries.len(),
+        entries: entries.into_iter().skip(offset).take(PAGE).collect(),
+    })
+}
+
+/// Where facts and events took place, with the most records first. A place is the
+/// text someone wrote. Only spacing and capitals are ignored, so nothing is guessed.
+pub(super) fn places(db: &Connection, dataset: &str) -> rusqlite::Result<Places> {
+    let mut places: Vec<Place> = Vec::new();
+    let mut known = HashMap::<String, usize>::new();
+    let mut present = HashSet::new();
+    for entry in entries(db, dataset, None, false)? {
+        let text = entry.place.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            continue;
+        }
+        let index = *known.entry(text.to_lowercase()).or_insert(places.len());
+        if index == places.len() {
+            places.push(Place {
+                place: text,
+                records: 0,
+                people: Vec::new(),
+                first: None,
+                last: None,
+            });
+        }
+        let place = &mut places[index];
+        place.records += 1;
+        for person in entry.people {
+            if present.insert((index, person.id.clone())) {
+                place.people.push(person);
+            }
+        }
+        // Entries are in order of their start.
+        if entry.started.is_some() {
+            if place.first.is_none() {
+                place.first.clone_from(&entry.started);
+            }
+            place.last = entry.started;
+        }
+    }
+    places.sort_by_cached_key(|place| (Reverse(place.records), place.place.to_lowercase()));
+    let total = places.len();
+    places.truncate(PLACES);
+    Ok(Places { total, places })
+}
+
+fn entries(
+    db: &Connection,
+    dataset: &str,
+    person: Option<&str>,
+    archived: bool,
+) -> rusqlite::Result<Vec<Entry>> {
     let merges = Merges::load(db, dataset)?;
     let people = db
         .prepare("SELECT id,display_name,archived FROM main.persons WHERE dataset_id=?1")?
@@ -312,8 +386,5 @@ pub(super) fn timeline(
         }
     }
     entries.sort_by_cached_key(|entry| by_date(&entry.started, &entry.id));
-    Ok(Timeline {
-        total: entries.len(),
-        entries: entries.into_iter().skip(offset).take(PAGE).collect(),
-    })
+    Ok(entries)
 }
