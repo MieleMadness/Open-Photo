@@ -8,13 +8,14 @@ use super::{
     gedcom_export::Exported,
     gedcom_import::Preview,
     graph::{graph, Graph},
-    photos::{Exclusions, Moved, Owner, Photos, Portrait, Shown},
+    photos::{self, Exclusions, Moved, Owner, Photos, Portrait, Shown},
     profiles::{self, Change, Dataset, People, Profile, Source},
     snapshot::Review,
     store::{default_root, Delivery, Store},
 };
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
+use tauri::Manager;
 
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub struct Failure {
@@ -222,17 +223,96 @@ pub async fn family_tree_photo_people(
     .await
 }
 
-/// Link one chosen file, or confirm its current content for an existing link.
+const PREVIEW_EDGE: u32 = 320;
+
+fn extension(path: &str) -> String {
+    let extension = Path::new(path).extension().and_then(|it| it.to_str());
+    extension.unwrap_or_default().to_ascii_lowercase()
+}
+
+fn is_video(path: &str) -> bool {
+    matches!(
+        extension(path).as_str(),
+        "mov" | "mp4" | "m4v" | "avi" | "mkv" | "webm"
+    )
+}
+
+/// The Library's own previews, for exactly this version of the file.
+pub(super) fn render(
+    engine: Option<&Path>,
+    root: &str,
+    file: &str,
+    version: &str,
+) -> Result<String, String> {
+    if is_video(file) {
+        let engine = engine.ok_or("The video tools are unavailable")?;
+        return crate::video_poster::frame_at(
+            engine,
+            root,
+            file,
+            PREVIEW_EDGE,
+            None,
+            Some(version),
+        );
+    }
+    let (root, path, version) = (root.into(), file.into(), Some(version.into()));
+    match extension(file).as_str() {
+        "heic" | "heif" => crate::read_iphone_media_sync(root, path, version),
+        _ => crate::preview_image_sync(root, path, PREVIEW_EDGE, version),
+    }
+}
+
+/// Show one file that an answer named. The general preview commands know neither the
+/// workspace nor its excluded folders, so this page must not use them. `version` is the
+/// confirmed one of a link. Without it, the answer says which content was shown.
+#[tauri::command]
+pub async fn family_tree_preview(
+    app: tauri::AppHandle,
+    workspace: String,
+    folder: String,
+    path: String,
+    version: Option<String>,
+) -> Reply<photos::Preview> {
+    let (mut engine, mut turn) = (None, None);
+    if is_video(&path) {
+        // Wait here, so that the checks belong to the time when the file is read.
+        let videos = app.state::<crate::video_poster::PosterJobs>();
+        turn = videos.library.clone().acquire_owned().await.ok();
+        engine = crate::video_engine::directory(&app).ok();
+    }
+    let requested = workspace.clone();
+    deliver(workspace, live, move |store| {
+        let _turn = turn;
+        store.preview(
+            || excluded(&requested),
+            &folder,
+            &path,
+            version.as_deref(),
+            |root, file, version| render(engine.as_deref(), root, file, version),
+        )
+    })
+    .await
+}
+
+/// Link one chosen file, or confirm its current content for an existing link. `shown` is
+/// the version from the preview, when someone judged by that.
 #[tauri::command]
 pub async fn family_tree_link_photo(
     workspace: String,
     dataset: String,
     owner: Owner,
     file: String,
+    shown: Option<String>,
 ) -> Reply<String> {
     let requested = workspace.clone();
     deliver(workspace, live, move |store| {
-        store.link_photo(|| excluded(&requested), &dataset, &owner, &file)
+        store.link_photo(
+            || excluded(&requested),
+            &dataset,
+            &owner,
+            &file,
+            shown.as_deref(),
+        )
     })
     .await
 }

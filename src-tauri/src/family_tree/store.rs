@@ -264,11 +264,29 @@ impl<'a> Store<'a> {
         dataset: &str,
         owner: &photos::Owner,
         file: &str,
+        shown: Option<&str>,
     ) -> Result<Delivery<String>, Error> {
         let scope = self.admit()?;
         let mut db = self.require(&scope)?;
         let media = self.media(excluded)?;
-        photos::link(&mut db, &scope, &media, dataset, owner, file).map(|id| self.deliver(id))
+        photos::link(&mut db, &scope, &media, dataset, owner, file, shown)
+            .map(|id| self.deliver(id))
+    }
+
+    /// An answer that named a file can be old by the time someone looks at it. So this makes
+    /// every check again, before and after `render`. It needs no family tree.
+    pub(super) fn preview(
+        &self,
+        excluded: impl Excluded,
+        folder: &str,
+        path: &str,
+        version: Option<&str>,
+        render: impl FnOnce(&str, &str, &str) -> Result<String, String>,
+    ) -> Result<Delivery<photos::Preview>, Error> {
+        let scope = self.admit()?;
+        let media = self.media(excluded)?;
+        let shown = media.preview(folder, path, version, render)?;
+        media.answer(&scope, self.deliver(shown))
     }
 
     pub(super) fn relink_photos(

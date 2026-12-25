@@ -298,4 +298,25 @@ Limits:
 - File locations cannot be locked. A change after the comparison belongs to the next request, also for a save. The next request then shows the link as changed, missing or excluded.
 - A folder that gets another target and then its first one back between the first use and the comparison is not noticed. Files outside the first location are never accepted meanwhile.
 - Replacing the files or folders at the same real location is not a changed target. The saved content version covers that for the next request.
-- The preview that opens a path after an answer is a separate request and must make its own checks.
+- The preview that opens a path after an answer is a separate request. The next section describes its own checks.
+
+## December 25, 2026 — previews make every check again (#141)
+
+Linked photos, portraits and Suggestions from People used the Library's thumbnails. Those commands know neither the workspace nor its excluded folders. After an answer named a file, its preview could therefore come from a folder that was excluded meanwhile, or that the same path now led to. A link was protected against other content by its saved version, but not against an exact copy in an excluded folder. Suggestions sent no version at all: the preview could show another file than the recognised one, and Link saved whatever the path led to at that moment.
+
+- **Own command.** `family_tree_preview` admits the workspace, reads its folders and excluded folders, finds the file, and makes the image from the real location. Then it finds the file again and makes the same last comparison as the other requests. Any difference withholds the image.
+- **Content.** A link's preview is made only for the confirmed version. Without a version the answer says which content was shown.
+- **Suggestions.** Link stays off until the photo is visible, and sends the version that was shown. `family_tree_link_photo` refuses any other content with `record_changed`, and the preview is loaded again. A photo without a preview can still be linked with "Link photos".
+- **Nothing kept in the page.** `FamilyThumbnail` does not use the Library's cache in memory. Each showing asks again, three files at a time. A request that was refused because a setting was saved meanwhile is made once more, with every check.
+- **Portraits** disappear when their answer is withheld. Before, the earlier ones stayed.
+- **The Library is unchanged.** Excluded folders are an AI setting there, and its thumbnails still show them.
+- **For Codex:** register `family_tree_preview` with the other commands. It needs the managed `PosterJobs`, which the app already has.
+
+Limits:
+
+- An image that is already visible stays until the page asks again. Excluding a folder does not remove it from an open page.
+- An image is checked until just before it is handed to the page. A change after that belongs to the next request.
+- The previews on disk are shared with the Library. They are found by real location and content, and this page only reads one after its checks.
+- Suggestions do not compare the file with the content in which the face was recognised. The person judges the photo that is shown.
+- "Confirm again" for a changed file still accepts the content of that moment, because nothing is shown for it.
+- Every preview reads the file completely at least twice, or once for most videos. Large files on a slow drive take longer than in the Library, which keeps some images in memory.

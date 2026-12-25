@@ -1,6 +1,7 @@
 import {cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import {useState} from "react";
 import {afterEach,expect,it,vi} from "vitest";
+import {fakeTree} from "./fakeTree";
 import {FamilyTreeView} from "./FamilyTreeView";
 import type {Graph} from "./records";
 
@@ -70,8 +71,14 @@ it("says when the chosen person is not in the tree",()=>{
 it("shows a portrait only while its file still matches, and keeps the initials",async()=>{
   const photo=(state:"available"|"changed")=>({id:"l",owner:"a",folder:"C:\\Pictures",path:"C:\\Pictures\\one.jpg",version:"source-v1:1:2:3:a",state,archived:false,revision:1});
   const loadPortraits=vi.fn(async()=>new Map([["a",photo("available")],["p",photo("changed")]]));
-  render(<FamilyTreeView graph={graph} focus="a" onFocus={()=>{}} onOpen={()=>{}} loadPortraits={loadPortraits}/>);
-  await waitFor(()=>expect(card(/^Avery Example/).querySelector(".photo-fallback")).toBeTruthy());
-  expect(card(/^Avery Example/).textContent).toContain("AE");expect(card(/^Pat Example/).querySelector(".photo-fallback")).toBeNull();
+  const session=fakeTree().session("one"),preview=vi.spyOn(session,"preview"),view=(load:()=>Promise<ReadonlyMap<string,ReturnType<typeof photo>>|undefined>)=><FamilyTreeView graph={graph} focus="a" onFocus={()=>{}} onOpen={()=>{}} session={session} loadPortraits={load}/>;
+  const shown=render(view(loadPortraits));
+  await waitFor(()=>expect(card(/^Avery Example/).querySelector("img")).toBeTruthy());
+  // The page's own preview is asked for exactly the confirmed content.
+  expect(preview.mock.calls).toEqual([["C:\\Pictures","C:\\Pictures\\one.jpg","source-v1:1:2:3:a"]]);
+  expect(card(/^Avery Example/).textContent).toContain("AE");expect(card(/^Pat Example/).querySelector("img,.photo-fallback")).toBeNull();
   expect(loadPortraits.mock.calls).toEqual([[expect.arrayContaining(["a","p","q","c","d","s"])]]);
+  // An answer that was withheld, for example after a folder was excluded, leaves no portrait.
+  shown.rerender(view(async()=>undefined));
+  await waitFor(()=>expect(card(/^Avery Example/).querySelector("img,.photo-fallback")).toBeNull());
 });

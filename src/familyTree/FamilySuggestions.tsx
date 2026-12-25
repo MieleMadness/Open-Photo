@@ -1,7 +1,7 @@
 import {useEffect,useId,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
-import {LibraryThumbnail} from "../LibraryThumbnail";
 import type {FamilyTreeSession} from "./client";
+import {FamilyThumbnail} from "./FamilyThumbnail";
 import type {PhotoOwner} from "./records";
 
 type Group={id:string;name:string;members:{root:string;path:string}[]};
@@ -26,8 +26,10 @@ export function knownPeople(groups:Group[],linked:ReadonlySet<string>,removed:Re
  * Photos of a recognised person, to link one at a time. Someone says who it is every time:
  * the match is not saved, and People and the family tree stay separate.
  */
-export function FamilySuggestions({session,dataset,person,name,workspace,roots,busy,onLink}:{session:FamilyTreeSession;dataset:string;person:string;name:string;workspace:string;roots:string[];busy:boolean;/** Answers whether the file was linked. */onLink:(file:string)=>Promise<boolean>}){
+export function FamilySuggestions({session,dataset,person,name,workspace,roots,busy,onLink}:{session:FamilyTreeSession;dataset:string;person:string;name:string;workspace:string;roots:string[];busy:boolean;/** Answers whether the file was linked. `shown` is the version that was visible. */onLink:(file:string,shown:string)=>Promise<boolean>}){
   const [people,setPeople]=useState<Known[]|null>(null),[chosen,setChosen]=useState(""),[limit,setLimit]=useState(STEP),[reading,setReading]=useState(false),[error,setError]=useState("");
+  // Which content each visible preview shows. A new turn loads the previews again.
+  const [seen,setSeen]=useState<Record<string,string|null>>({}),[turn,setTurn]=useState(0);
   const alive=useRef(true),list=useRef<HTMLUListElement>(null),select=useRef<HTMLSelectElement>(null),field=useId();
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
 
@@ -48,7 +50,7 @@ export function FamilySuggestions({session,dataset,person,name,workspace,roots,b
     try{
       const [groups,linked,removed]=await Promise.all([invoke<Group[]>("ai_people_groups",{workspaceId:workspace,roots,legacyNames:{}}),files(false),files(true)]);
       if(!alive.current||!linked||!removed)return;
-      setPeople(knownPeople(groups,linked,removed));setChosen("");setLimit(STEP);
+      setPeople(knownPeople(groups,linked,removed));setChosen("");setLimit(STEP);setTurn(value=>value+1);
     }catch(reason){if(alive.current)setError(`People could not be read. ${reason instanceof Error?reason.message:String(reason)}`);}
     finally{if(alive.current)setReading(false);}
   }
@@ -56,18 +58,18 @@ export function FamilySuggestions({session,dataset,person,name,workspace,roots,b
   function leave(file:Suggested,index:number){
     setPeople(all=>all&&all.map(item=>({...item,photos:item.photos.filter(photo=>same(photo.path)!==same(file.path))})));
     // The pressed button is gone, so continue with the next photo.
-    requestAnimationFrame(()=>{const items=list.current?.children;(items?.[Math.min(index,items.length-1)]?.querySelector("button")??select.current)?.focus();});
+    requestAnimationFrame(()=>{const items=list.current?.children;(items?.[Math.min(index,items.length-1)]?.querySelector<HTMLButtonElement>("button:not(:disabled)")??select.current)?.focus();});
   }
 
   return <details className="family-suggestions" onToggle={event=>{if(event.currentTarget.open&&!people&&!reading)void start();}}><summary>Suggestions from People</summary>
-    <p>Choose who {name} is in People, then check each photo. A photo is linked only when you choose Link, and a face never adds a relationship.</p>
+    <p>Choose who {name} is in People, then check each photo. A photo is linked only when you choose Link, exactly as it is shown here, and a face never adds a relationship.</p>
     {reading&&<p role="status">Reading People…</p>}{error&&<p role="alert">{error}</p>}
     {people&&(people.length?<><label htmlFor={field}>Person in People</label><select ref={select} id={field} value={chosen} onChange={event=>{setChosen(event.target.value);setLimit(STEP);}}><option value="">Choose a person</option>
       {people.map(item=><option key={item.id} value={item.id}>{item.name}{item.shared?` (in ${item.shared} linked ${item.shared===1?"photo":"photos"})`:""}</option>)}</select></>:<p>People has no named people in this workspace yet.</p>)}
     {known&&(known.photos.length?<><ul className="family-photos" ref={list}>{known.photos.slice(0,limit).map((file,index)=>{
-      const label=nameOf(file.path);
-      return <li key={file.path}><div className="family-photo"><LibraryThumbnail grid root={file.root} photo={{path:file.path,name:label,extension:label.split(".").at(-1)??"",bytes:0,modified_unix:0}} maxEdge={320}/></div><p title={file.path}>{label}</p>
-        <div className="family-tree-actions"><button className="text-button" disabled={busy} aria-label={`Link ${label}`} onClick={()=>void onLink(file.path).then(saved=>{if(saved&&alive.current)leave(file,index);})}>Link</button>
+      const label=nameOf(file.path),shown=seen[file.path];
+      return <li key={file.path}><div className="family-photo"><FamilyThumbnail key={turn} session={session} folder={file.root} path={file.path} name={label} onShown={version=>setSeen(all=>({...all,[file.path]:version}))}/></div><p title={file.path}>{label}</p>
+        <div className="family-tree-actions"><button className="text-button" disabled={busy||!shown} aria-label={`Link ${label}`} onClick={()=>{if(shown)void onLink(file.path,shown).then(saved=>{if(!alive.current)return;if(saved)leave(file,index);else setTurn(value=>value+1);});}}>Link</button>
           <button className="text-button" disabled={busy} aria-label={`Skip ${label}`} onClick={()=>leave(file,index)}>Skip</button></div></li>;
     })}</ul>{known.photos.length>limit&&<button className="secondary-button" onClick={()=>setLimit(limit+STEP)}>Show more ({known.photos.length-limit} left)</button>}</>:<p>No more photos to suggest.</p>)}
     {(people||error)&&<button className="text-button" disabled={busy||reading} onClick={()=>void start()}>Read People again</button>}

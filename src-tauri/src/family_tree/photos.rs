@@ -44,10 +44,19 @@ const UNREAD: Error = Error::new(
     "This file could not be read, or it changed while it was being read. Nothing was saved.",
 );
 
+const NOT_SHOWN: Error = Error::new(
+    Code::InvalidRecord,
+    "This file cannot be shown. It may be missing, changed, excluded or of a kind without a preview.",
+);
+const NOT_THE_SHOWN: Error = Error::new(
+    Code::RecordChanged,
+    "This is no longer the file that was shown, so it was not linked. Check it again.",
+);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
-    /// Size and time still match. The preview checks the content itself.
+    /// Size and time still match. `Scope::preview` checks the content itself.
     Available,
     Changed,
     Missing,
@@ -90,6 +99,14 @@ impl Owner {
             Self::Event(_) => ("event_photos", "event_id"),
         }
     }
+}
+
+/// What someone sees of one file, and which content it is.
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct Preview {
+    pub(super) version: String,
+    /// An image address, or the encoded file itself for HEIC, which the view decodes.
+    pub(super) image: String,
 }
 
 #[derive(Debug, PartialEq, serde::Serialize)]
@@ -251,32 +268,63 @@ impl Scope {
         Ok((folder.clone(), inside, file))
     }
 
-    fn state(&self, folder: &str, path: &str, version: &str) -> State {
+    /// The real workspace folder and the file in it, if this workspace may show it.
+    fn find(&self, folder: &str, path: &str) -> Result<(PathBuf, PathBuf), State> {
         let same = |known: &String| normalized(known) == normalized(folder);
         if !self.folders.iter().any(same) {
-            return State::FolderRemoved;
+            return Err(State::FolderRemoved);
         }
-        let Some(real) = self.place(folder) else {
-            return State::Missing;
-        };
-        let real = real.to_string_lossy();
+        let real = self.place(folder).ok_or(State::Missing)?;
         // A stored path that leads out of its folder counts as missing.
-        let Ok(file) = crate::safe_media_path(&real, path) else {
-            return State::Missing;
-        };
+        let file =
+            crate::safe_media_path(&real.to_string_lossy(), path).map_err(|_| State::Missing)?;
         if self.seen.contain(path, &file) {
-            return State::Excluded;
+            return Err(State::Excluded);
         }
-        match crate::source_version::same_stamp(&real, &file.to_string_lossy(), version) {
+        Ok((real, file))
+    }
+
+    fn state(&self, folder: &str, path: &str, version: &str) -> State {
+        let (real, file) = match self.find(folder, path) {
+            Ok(found) => found,
+            Err(state) => return state,
+        };
+        let (real, file) = (real.to_string_lossy(), file.to_string_lossy());
+        match crate::source_version::same_stamp(&real, &file, version) {
             Ok(true) => State::Available,
             Ok(false) => State::Changed,
             Err(_) => State::Missing,
         }
     }
+
+    /// `render` gets the real folder, the real file and the only version it may show, so a
+    /// folder link cannot lead it elsewhere. Without `wanted`, that is the current content.
+    /// Finish the request with `answer`.
+    pub(super) fn preview(
+        &self,
+        folder: &str,
+        path: &str,
+        wanted: Option<&str>,
+        render: impl FnOnce(&str, &str, &str) -> Result<String, String>,
+    ) -> Result<Preview, Error> {
+        let found = self.find(folder, path).map_err(|_| NOT_SHOWN)?;
+        let (real, file) = (found.0.to_string_lossy(), found.1.to_string_lossy());
+        let version = match wanted {
+            Some(version) => version.into(),
+            None => crate::source_version::read(&found.1).map_err(|_| NOT_SHOWN)?,
+        };
+        let image = render(&real, &file, &version).map_err(|_| NOT_SHOWN)?;
+        // A link below the workspace folder can get another target as well.
+        if self.find(folder, path).as_ref() != Ok(&found) {
+            return Err(Error::CHANGED);
+        }
+        Ok(Preview { version, image })
+    }
 }
 
 /// Link the file as it is now. Choosing it again confirms its current content and
-/// brings back a removed link.
+/// brings back a removed link. `shown` is the version of a preview that someone judged by.
+/// Any other content is refused.
 pub(super) fn link(
     db: &mut Connection,
     workspace: &WorkspaceScope,
@@ -284,10 +332,14 @@ pub(super) fn link(
     dataset: &str,
     owner: &Owner,
     chosen: &str,
+    shown: Option<&str>,
 ) -> Result<String, Error> {
     let (folder, path, file) = scope.locate(chosen)?;
     // A large video takes a while, so no transaction is open yet.
     let version = crate::source_version::read(&file).map_err(|_| UNREAD)?;
+    if shown.is_some_and(|shown| shown != version) {
+        return Err(NOT_THE_SHOWN);
+    }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     check_store(&tx, workspace)?;
     let editor = Editor { tx: &tx, dataset };

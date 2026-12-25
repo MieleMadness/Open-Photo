@@ -67,7 +67,13 @@ impl Album {
     ) -> Result<String, Error> {
         self.family
             .with(|store| {
-                store.link_photo(|| self.family.fixture.exclusions(), dataset, owner, file)
+                store.link_photo(
+                    || self.family.fixture.exclusions(),
+                    dataset,
+                    owner,
+                    file,
+                    None,
+                )
             })
             .map(|id| id.value)
     }

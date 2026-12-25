@@ -1,8 +1,8 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEvent,type PointerEvent} from "react";
 import {Crosshair,Maximize,Printer,ZoomIn,ZoomOut} from "lucide-react";
-import {LibraryThumbnail} from "../LibraryThumbnail";
 import {dateText,lifeYears} from "./dates";
-import {media} from "./FamilyPhotos";
+import type {FamilyTreeSession} from "./client";
+import {FamilyThumbnail} from "./FamilyThumbnail";
 import {CARD,indexFamily,layoutTree,linePath,type Card,type TreeLayout} from "./layout";
 import {PrintChart} from "./PrintChart";
 import type {Graph,LinkedPhoto} from "./records";
@@ -35,11 +35,13 @@ type Props={
   /** Open the chosen person's profile. */
   onOpen:(person:string)=>void;
   /** Finds portraits for the people in the drawing. A new function reads them again. */
+  /** Shows the portraits it finds. */
+  session?:FamilyTreeSession|null;
   loadPortraits?:(people:string[])=>Promise<ReadonlyMap<string,LinkedPhoto>|undefined>;
 };
 
 /** Ancestors above and descendants below one person. It only reads the graph it is given. */
-export function FamilyTreeView({graph,focus,onFocus,onOpen,loadPortraits}:Props){
+export function FamilyTreeView({graph,focus,onFocus,onOpen,session,loadPortraits}:Props){
   const [generations,setGenerations]=useState(3),[biologicalOnly,setBiologicalOnly]=useState(false),[scale,setScale]=useState(1),[printing,setPrinting]=useState(false);
   const [current,setCurrent]=useState(focus),[size,setSize]=useState({width:0,height:0});
   const stage=useRef<HTMLDivElement>(null),drag=useRef<{x:number;y:number;left:number;top:number}|null>(null),moveFocus=useRef(false);
@@ -49,7 +51,7 @@ export function FamilyTreeView({graph,focus,onFocus,onOpen,loadPortraits}:Props)
   const [portraits,setPortraits]=useState<ReadonlyMap<string,LinkedPhoto>>(new Map());
   useEffect(()=>{
     let shown=true;
-    if(layout&&loadPortraits)void loadPortraits([...new Set(layout.cards.map(card=>card.person.id))]).then(found=>{if(shown&&found)setPortraits(found);});
+    if(layout&&loadPortraits)void loadPortraits([...new Set(layout.cards.map(card=>card.person.id))]).then(found=>{if(shown)setPortraits(found??new Map());});
     return()=>{shown=false;};
   },[layout,loadPortraits]);
   // One card takes part in Tab order. It falls back when a redraw removes it.
@@ -131,7 +133,7 @@ export function FamilyTreeView({graph,focus,onFocus,onOpen,loadPortraits}:Props)
               style={{left:PAD+card.x,top:PAD+card.y,width:CARD.width,height:CARD.height}} title={card.person.id===focus?`Open ${person.name}`:`Show the tree of ${person.name}`}
               aria-current={card.key===focus?"true":undefined} aria-label={[person.name,dates,kind&&`${kind.toLowerCase()} link`,placeText(card)].filter(Boolean).join(", ")}
               onFocus={()=>setCurrent(card.key)} onClick={()=>choose(card)} onKeyDown={event=>keyDown(event,card)}>
-              <span className="family-tree-portrait">{initials(person.name)}{photo?.state==="available"&&<LibraryThumbnail grid root={photo.folder} photo={media(photo)} maxEdge={320}/>}</span>
+              <span className="family-tree-portrait">{initials(person.name)}{session&&photo?.state==="available"&&<FamilyThumbnail session={session} folder={photo.folder} path={photo.path} version={photo.version} name=""/>}</span>
               <span className="family-tree-text"><strong>{person.name}</strong><small>{years||"Dates unknown"}</small>{(kind||card.repeat||card.more)&&<small className="family-tree-note">{[kind,card.repeat&&"Shown twice",card.more&&"More relatives"].filter(Boolean).join(" · ")}</small>}</span>
             </button>;})}</div>
         </div>

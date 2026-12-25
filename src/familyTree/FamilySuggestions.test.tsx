@@ -27,6 +27,8 @@ afterEach(()=>{cleanup();vi.clearAllMocks();});
 const show=(recognised?:{workspace:string;roots:string[]})=>render(<FamilyPhotos session={session} dataset="d" owner={{person:avery}} name="Avery" recognised={recognised}/>);
 const expand=()=>{const details=screen.getByText("Suggestions from People").parentElement as HTMLDetailsElement;details.open=true;fireEvent(details,new Event("toggle"));};
 const pick=async(value:string)=>fireEvent.change(await screen.findByLabelText("Person in People"),{target:{value}});
+/** Link waits for the preview. */
+const ready=(name:string)=>waitFor(()=>expect(screen.getByRole<HTMLButtonElement>("button",{name:`Link ${name}`}).disabled).toBe(false));
 
 it("lists named people, the ones already in linked photos first",()=>{
   const people=knownPeople(groups,new Set(["c:/pictures/one.jpg"]),new Set(["c:/pictures/removed.jpg"]));
@@ -43,9 +45,10 @@ it("reads People only when asked, and links nothing without a choice for each ph
   await screen.findByRole("button",{name:"Link two.jpg"});
   const linked=async()=>{const reply=await session.photos("d",{person:avery},{archived:false,offset:0});return reply.state==="ok"?reply.value.photos.map(photo=>photo.path):[];};
   expect(await linked()).toEqual([`${ROOT}\\one.jpg`]);
-  fireEvent.click(screen.getByRole("button",{name:"Link two.jpg"}));
+  await ready("two.jpg");fireEvent.click(screen.getByRole("button",{name:"Link two.jpg"}));
   await waitFor(()=>expect(screen.queryByRole("button",{name:"Link two.jpg"})).toBeNull());
   expect(await linked()).toEqual([`${ROOT}\\one.jpg`,`${ROOT}\\two.jpg`]);
+  await ready("three.jpg");
   await waitFor(()=>expect(document.activeElement).toBe(screen.getByRole("button",{name:"Link three.jpg"})));
   fireEvent.click(screen.getByRole("button",{name:"Skip three.jpg"}));await screen.findByText("No more photos to suggest.");
   expect((await linked()).length).toBe(2);
@@ -56,7 +59,7 @@ it("reads People only when asked, and links nothing without a choice for each ph
 it("keeps a photo that was refused, and stays away while recognition is off",async()=>{
   vi.mocked(invoke).mockResolvedValue([{id:"g",name:"Avery",members:[{root:"D:\\Other",path:"far.jpg"}]}]);
   const view=show({workspace:"one",roots:["D:\\Other"]});expand();await pick("g");
-  fireEvent.click(await screen.findByRole("button",{name:"Link far.jpg"}));
+  await ready("far.jpg");fireEvent.click(screen.getByRole("button",{name:"Link far.jpg"}));
   await screen.findByText("Choose a photo or video in one of this workspace's folders.");
   expect(screen.getByRole("button",{name:"Link far.jpg"})).toBeTruthy();
   view.unmount();show();await screen.findByText("one.jpg");
@@ -67,4 +70,23 @@ it("says when People could not be read",async()=>{
   vi.mocked(invoke).mockRejectedValue("Face model is not installed");
   show({workspace:"one",roots:[ROOT]});expand();
   expect((await screen.findByRole("alert")).textContent).toBe("People could not be read. Face model is not installed");
+});
+
+it("links only the content that was shown, and shows a changed file again first",async()=>{
+  const link=vi.spyOn(session,"linkPhoto"),path=`${ROOT}\\two.jpg`;
+  tree.files.set(`${ROOT}\\three.jpg`,"excluded");
+  show({workspace:"one",roots:[ROOT]});expand();await pick("g3");
+  await ready("two.jpg");const first=(screen.getByAltText("two.jpg") as HTMLImageElement).src;
+  // A file that cannot be shown cannot be linked from here.
+  await screen.findByText("Preview unavailable");
+  expect(screen.getByRole<HTMLButtonElement>("button",{name:"Link three.jpg"}).disabled).toBe(true);
+  // The same path leads to another file after the preview.
+  tree.contents.set(path,"source-v1:9:9:9:b");
+  fireEvent.click(screen.getByRole("button",{name:"Link two.jpg"}));
+  await screen.findByText(/^This is no longer the file that was shown/);
+  expect(link).toHaveBeenLastCalledWith("d",{person:avery},path,"source-v1:1:2:3:a");
+  await waitFor(()=>expect((screen.getByAltText("two.jpg") as HTMLImageElement).src).not.toBe(first));
+  await ready("two.jpg");fireEvent.click(screen.getByRole("button",{name:"Link two.jpg"}));
+  await waitFor(()=>expect(screen.queryByRole("button",{name:"Link two.jpg"})).toBeNull());
+  expect(link).toHaveBeenLastCalledWith("d",{person:avery},path,"source-v1:9:9:9:b");
 });

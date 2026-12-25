@@ -200,7 +200,7 @@ function WorkspaceTree({workspace,recognitionRoots}:PageProps){
       <div className="family-tree-main">
         <div className="family-tree-search"><label>Find a person <input type="search" value={search} onChange={event=>setSearch(event.target.value)}/></label>
           {found&&<div><p role="status">{found.total?`${found.total} ${found.total===1?"person":"people"} found${found.total>found.people.length?`, showing the first ${found.people.length}`:""}`:`Nobody found for “${found.text}”`}</p>{found.people.length>0&&<ul>{found.people.map(item=><li key={item.id}><button className="text-button" onClick={()=>{setFocus(item.id);setSearch("");}}>{item.name}</button></li>)}</ul>}</div>}</div>
-        {graph&&focus&&<FamilyTreeView graph={graph} focus={focus} onFocus={setFocus} onOpen={()=>setOpened(true)} loadPortraits={loadPortraits}/>}
+        {graph&&focus&&<FamilyTreeView graph={graph} focus={focus} onFocus={setFocus} onOpen={()=>setOpened(true)} session={session.current} loadPortraits={loadPortraits}/>}
       </div>
       {profile&&person&&<aside ref={panel} tabIndex={-1} className="family-tree-profile" aria-label={`Profile of ${person.name}`}>
         <header><h2>{person.name}</h2><button className="text-button" onClick={()=>setForm({title:"Edit person",fields:[{name:"name",label:"Name",value:person.name},{name:"biography",label:"Biography",value:person.biography,required:false,rows:8,maxLength:20000}],onSubmit:async values=>{await save({change:"person",...editOf(person) as {edit:Edit},name:values.name,biography:values.biography});await done("Person saved.");}})}>Edit</button></header>
