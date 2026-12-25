@@ -26,3 +26,15 @@ it("opens the tree after a restore, and explains a refusal",async()=>{
   restore.mockResolvedValue(ok);press("Restore a backup");await waitFor(()=>expect(onRestored).toHaveBeenCalledTimes(1));
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+it("asks before restoring a backup from elsewhere, and keeps asking after a cancel",async()=>{
+  const onRestored=vi.fn();render(<FamilyRestore session={session} onRestored={onRestored}/>);
+  vi.mocked(open).mockResolvedValue("D:\\old-pc.sqlite");
+  restore.mockImplementation(async(_path:string,elsewhere?:boolean)=>elsewhere?ok:{state:"error",error:{code:"other_workspace",message:"x"}});
+  press("Restore a backup");await waitFor(()=>expect(document.activeElement).toBe(screen.getByRole("region",{name:"Backup from elsewhere"})));
+  press("Cancel");expect(screen.queryByRole("region")).toBeNull();expect(onRestored).not.toHaveBeenCalled();
+  press("Restore a backup");await screen.findByRole("region");
+  expect(restore.mock.calls).toEqual([["D:\\old-pc.sqlite"],["D:\\old-pc.sqlite"]]);
+  press("Restore it here");await waitFor(()=>expect(onRestored).toHaveBeenCalledTimes(1));
+  expect(restore).toHaveBeenLastCalledWith("D:\\old-pc.sqlite",true);
+});

@@ -312,10 +312,16 @@ pub async fn family_tree_backup(workspace: String, destination: String) -> Reply
     .await
 }
 
+/// `elsewhere` says that someone confirmed a backup from another workspace.
 #[tauri::command]
-pub async fn family_tree_restore(workspace: String, source: String) -> Reply<()> {
+pub async fn family_tree_restore(workspace: String, source: String, elsewhere: bool) -> Reply<()> {
     deliver(workspace, live, move |store| {
-        store.restore(absolute(&source, super::snapshot::REJECTED)?)
+        let source = absolute(&source, super::snapshot::REJECTED)?;
+        if elsewhere {
+            store.adopt(source)
+        } else {
+            store.restore(source)
+        }
     })
     .await
 }

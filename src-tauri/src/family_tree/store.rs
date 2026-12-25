@@ -353,4 +353,11 @@ impl<'a> Store<'a> {
         self.publish_new(|path| snapshot::restore(source, &scope, path))?;
         Ok(self.deliver(()))
     }
+
+    /// The same for a backup from another workspace, once someone confirmed it.
+    pub(super) fn adopt(&self, source: &Path) -> Result<Delivery<()>, Error> {
+        let scope = self.admit()?;
+        self.publish_new(|path| snapshot::adopt(source, &scope, path))?;
+        Ok(self.deliver(()))
+    }
 }

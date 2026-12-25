@@ -409,11 +409,21 @@ fn a_backup_from_any_earlier_version_can_be_restored() {
         .unwrap();
         drop(old);
         let before = fs::read(&backup).unwrap();
-        // Another workspace may not take it, whatever its version.
+        // Another workspace takes it only after a confirmation, whatever its version.
         switch(&settings, "two");
         let other = Store::new(&root, &settings, "two");
-        assert!(other.restore(&backup).is_err());
+        let refused = other.restore(&backup).unwrap_err().code;
         assert!(!other.path().exists());
+        if version > SCHEMA_VERSION {
+            assert_eq!(refused, Code::NewerDatabase);
+            assert_eq!(other.adopt(&backup).unwrap_err().code, refused);
+            assert!(!other.path().exists());
+        } else {
+            assert_eq!(refused, Code::OtherWorkspace);
+            other.adopt(&backup).unwrap();
+            assert_eq!(names(&other, "persons"), ["Avery"]);
+            other.add_person("original", "Added").unwrap();
+        }
         switch(&settings, "one");
         if version > SCHEMA_VERSION {
             let error = store.restore(&backup).unwrap_err();
@@ -433,4 +443,43 @@ fn a_backup_from_any_earlier_version_can_be_restored() {
         assert_eq!(fs::read(&backup).unwrap(), before);
         assert!(!sidecar(&backup, "-journal").exists());
     }
+}
+
+#[test]
+fn a_confirmed_backup_from_elsewhere_never_replaces_a_tree() {
+    let fixture = Fixture::new();
+    let (settings, root) = (fixture.settings(), fixture.root());
+    let one = Store::new(&root, &settings, "one");
+    one.create().unwrap();
+    one.add_dataset("First").unwrap();
+    let backup = fixture.0.join("one.sqlite");
+    one.backup(&backup).unwrap();
+    let (saved, live) = (fs::read(&backup).unwrap(), fs::read(one.path()).unwrap());
+
+    switch(&settings, "two");
+    let two = Store::new(&root, &settings, "two");
+    two.create().unwrap();
+    two.add_dataset("Second").unwrap();
+    let before = fs::read(two.path()).unwrap();
+    assert_eq!(two.adopt(&backup).unwrap_err().code, Code::TreeExists);
+    assert_eq!(fs::read(two.path()).unwrap(), before);
+    fs::remove_file(two.path()).unwrap();
+
+    // A confirmation does not accept a damaged file.
+    let damaged = fixture.0.join("damaged.sqlite");
+    fs::write(&damaged, &saved[..saved.len() / 2]).unwrap();
+    assert_eq!(two.adopt(&damaged).unwrap_err().code, Code::InvalidSnapshot);
+    assert!(!two.path().exists());
+
+    two.adopt(&backup).unwrap();
+    assert_eq!(names(&two, "datasets"), ["First"]);
+    two.add_dataset("Only here").unwrap();
+    // The restored tree is this workspace's own from now on.
+    let again = fixture.0.join("two.sqlite");
+    two.backup(&again).unwrap();
+    // The backup and the tree it came from stay as they were.
+    assert_eq!(fs::read(&backup).unwrap(), saved);
+    assert_eq!(fs::read(one.path()).unwrap(), live);
+    switch(&settings, "one");
+    assert_eq!(names(&one, "datasets"), ["First"]);
 }
