@@ -5,6 +5,8 @@
 
 ## Unreleased — Shared AI
 
+- Shorten the first typed search a little more. With 10,000 generated photos, the median fell from about 640 to 550–610 ms with no search model loaded, and from about 270 to 205 ms after pasting text. See [measurements](docs/LARGE_LIBRARY_INDEXING_11B.md#weights-and-photo-index-ready-sooner).
+
 - Answer the first typed search sooner. With 10,000 generated photos and no search model loaded, the median fell from about 1.15 s to 0.63–0.84 s. Searches with the model loaded are usually faster too. Every model file is still checked in full before each load. See [measurements](docs/LARGE_LIBRARY_INDEXING_11B.md#first-search-with-no-model-loaded).
 
 - Answer typed searches while photos are being recognized. A search no longer waits for the current photo, which took about 13 s on the CPU, and the photo is not started again. See [measurements](docs/LARGE_LIBRARY_INDEXING_11B.md#searches-while-photos-are-recognized).
