@@ -149,3 +149,61 @@ it("shows a photo's tags and named people in File Details, without the names whi
   await waitFor(()=>expect(row("Tags")).toBe("Trips"));expect(row("People")).toBeUndefined();
   expect(vi.mocked(invoke).mock.calls.some(call=>call[0]==="ai_photo_people")).toBe(false);
 });
+
+/** A small stand-in for the saved history: the merge and hide rules are tested natively. */
+function history(refuse=""){
+  const native=vi.mocked(invoke).getMockImplementation()!,original=groups;let changes:Record<string,unknown>[]=[];
+  const row=(person:string,into:string|null)=>({id:changes.length+1,person_id:person,name:original.find(group=>group.id===person)!.name,into_id:into,into_name:original.find(group=>group.id===into)?.name||"",created_unix:1,faces:1,photo:original.find(group=>group.id===person)!.members[0].path,blocked:false});
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
+    const {personId,intoId}=(args||{}) as {personId:string;intoId:string};
+    if(command==="ai_people_changes")return changes;
+    if(command==="ai_hide_person"){changes=[row(personId,null)];groups=original.filter(group=>group.id!==personId);return undefined;}
+    if(command==="ai_merge_people"){changes=[row(personId,intoId)];groups=original.filter(group=>group.id!==personId).map(group=>group.id===intoId?{...group,members:[...group.members,...original.find(other=>other.id===personId)!.members]}:group);return undefined;}
+    if(command==="ai_undo_people_change"){if(refuse)throw refuse;changes=[];groups=original;return undefined;}
+    return native(command,args);
+  });
+}
+const calls=(command:string)=>vi.mocked(invoke).mock.calls.filter(call=>call[0]===command).map(call=>call[1]);
+
+it("hides a person only after confirmation and shows them again later",async()=>{
+  history();const confirm=vi.spyOn(window,"confirm").mockReturnValue(false);
+  await start();go("People");await card("Ann");
+  fireEvent.click(screen.getByRole("button",{name:"Hide",description:"Ann"}));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Hide Ann?"));expect(calls("ai_hide_person")).toEqual([]);
+  confirm.mockReturnValue(true);fireEvent.click(screen.getByRole("button",{name:"Hide",description:"Ann"}));
+  await screen.findByRole("heading",{name:"Ann is hidden"});expect(screen.queryByRole("heading",{name:"Ann"})).toBeNull();
+  expect(calls("ai_hide_person")).toEqual([{workspaceId:"home",roots:[ROOT],personId:"one"}]);
+  await waitFor(()=>expect(document.activeElement?.textContent).toContain("Ann is hidden. You can show them again below."));
+  // The saved history is read again after the app starts.
+  cleanup();await start();go("People");await screen.findByRole("heading",{name:"Ann is hidden"});
+  fireEvent.click(screen.getByRole("button",{name:"Show again",description:"Ann is hidden"}));
+  await card("Ann");expect(screen.queryByRole("heading",{name:"Merged and hidden people"})).toBeNull();
+  expect(calls("ai_undo_people_change")).toEqual([{workspaceId:"home",changeId:1}]);
+});
+
+it("merges into the chosen person, closes the old person view and offers an undo",async()=>{
+  history();await start();go("People");
+  fireEvent.click(within(await card("Suggested person 2")).getByRole("button",{name:"Show photos"}));expect(screen.getByText("Person: Suggested person 2")).toBeTruthy();
+  go("People");fireEvent.click(within(await card("Suggested person 2")).getByRole("button",{name:"Merge"}));
+  const dialog=screen.getByRole("dialog",{name:"Merge Suggested person 2"}),submit=within(dialog).getByRole("button",{name:"Merge"});
+  fireEvent.click(submit);await within(dialog).findByRole("alert");expect(calls("ai_merge_people")).toEqual([]);
+  fireEvent.change(within(dialog).getByLabelText("Person to keep"),{target:{value:"one"}});fireEvent.click(submit);
+  await screen.findByRole("heading",{name:"Unnamed person in photo-3.jpg merged into Ann"});
+  expect(calls("ai_merge_people")).toEqual([{workspaceId:"home",roots:[ROOT],personId:"two",intoId:"one"}]);
+  await waitFor(()=>expect(document.activeElement?.textContent).toContain("was merged. You can undo this below."));
+  go("Library");expect(screen.queryByText(/^Person:/)).toBeNull();
+  go("People");fireEvent.click(await screen.findByRole("button",{name:"Undo merge"}));await card("Suggested person 2");
+});
+
+it("does not offer to merge a named person into an unnamed one",async()=>{
+  history();await start();go("People");
+  expect(within(await card("Ann")).queryByRole("button",{name:"Merge"})).toBeNull();
+});
+
+it("explains a refused undo and keeps the current people",async()=>{
+  history("The kept person was merged or hidden later. Undo that change first");vi.spyOn(window,"confirm").mockReturnValue(true);
+  await start();go("People");await card("Ann");fireEvent.click(screen.getByRole("button",{name:"Hide",description:"Ann"}));
+  fireEvent.click(await screen.findByRole("button",{name:"Show again"}));
+  expect((await screen.findByRole("alert")).textContent).toContain("Undo that change first");
+  expect(screen.getByRole("heading",{name:"Ann is hidden"})).toBeTruthy();expect(screen.queryByRole("heading",{name:"Ann"})).toBeNull();
+});

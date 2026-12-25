@@ -95,6 +95,9 @@ struct FaceRecord {
     embedding: Vec<f32>,
 }
 
+#[path = "ai_people_changes.rs"]
+pub(crate) mod people_changes;
+
 pub(crate) fn database() -> Result<Connection, String> {
     let directory = dirs::data_local_dir()
         .ok_or("Windows local data directory unavailable")?
@@ -155,6 +158,7 @@ fn initialize_database(connection: &Connection) -> Result<(), String> {
         face_key TEXT PRIMARY KEY, person_id TEXT NOT NULL REFERENCES people(id));",
         )
         .map_err(|e| e.to_string())?;
+    people_changes::initialize(connection)?;
     crate::source_version::initialize(connection)
 }
 
@@ -1392,7 +1396,11 @@ struct WorkingGroup {
     centroid: Vec<f32>,
 }
 
-fn unambiguous_unnamed_group(groups: &[WorkingGroup], vector: &[f32]) -> Option<usize> {
+fn unambiguous_unnamed_group(
+    groups: &[WorkingGroup],
+    vector: &[f32],
+    identities: &people_changes::Identities,
+) -> Option<usize> {
     let mut candidates = groups
         .iter()
         .enumerate()
@@ -1400,7 +1408,15 @@ fn unambiguous_unnamed_group(groups: &[WorkingGroup], vector: &[f32]) -> Option<
     let (index, group) = candidates.next()?;
     // A reviewed match still makes another candidate ambiguous, even though
     // automatic grouping is never allowed to attach a face to a named group.
-    if group.name.is_empty() && candidates.next().is_none() {
+    // That includes a group the user merged into a named person. Groups merged
+    // together are one candidate.
+    let (kept, name) = identities.kept(&group.id, &group.name);
+    if group.name.is_empty()
+        && name.is_empty()
+        && candidates.all(|(_, other)| {
+            other.name.is_empty() && identities.kept(&other.id, &other.name).0 == kept
+        })
+    {
         Some(index)
     } else {
         None
@@ -1465,23 +1481,26 @@ pub fn ai_people_groups(
     let mut db = database()?;
     crate::search_providers::attach_current(&db, &crate::index::current_database_path()?)?;
     crate::search_providers::prepare_scope(&db, &excluded)?;
-    let (tx, mut groups) =
-        stage_people_groups(&mut db, &embedder_key, &roots, legacy_names, &excluded)?;
+    let workspace = match workspace_id {
+        Some(workspace) => workspace,
+        None => {
+            crate::user_data::setting("openphoto.activeWorkspace")?.ok_or("Choose a workspace")?
+        }
+    };
+    let identities = people_changes::Identities::load(&db, &workspace)?;
+    let (tx, groups) = stage_people_groups(
+        &mut db,
+        &embedder_key,
+        &roots,
+        legacy_names,
+        &excluded,
+        &identities,
+    )?;
+    // New faces are saved to the original people, so an undo returns each one to its own person.
+    let mut groups = identities.present(groups);
     publication.commit(|| tx.commit().map_err(|e| e.to_string()))?;
     groups.sort_by_key(|group| std::cmp::Reverse(group.members.len()));
-    Ok(groups
-        .into_iter()
-        .map(|group| PersonGroup {
-            legacy_id: stable_group_id(&group),
-            id: group.id,
-            name: group.name,
-            members: group
-                .members
-                .into_iter()
-                .map(|member| member.face)
-                .collect(),
-        })
-        .collect())
+    Ok(groups)
 }
 
 /// Names given to the people in one photo. Reads saved results and starts no recognition.
@@ -1502,6 +1521,7 @@ pub async fn ai_photo_people(
         crate::search_providers::attach_current(&db, &crate::index::current_database_path()?)?;
         let names = named_people(
             &db,
+            &people_changes::Identities::load(&db, &workspace_id)?,
             &crate::ai_models::face_embedder_key(),
             &roots[0],
             &path,
@@ -1514,6 +1534,7 @@ pub async fn ai_photo_people(
 
 fn named_people(
     db: &Connection,
+    identities: &people_changes::Identities,
     embedder_key: &str,
     root: &str,
     path: &str,
@@ -1531,7 +1552,10 @@ fn named_people(
     while let Some(row) = rows.next().map_err(|e| e.to_string())? {
         let vector = row.get_ref(0).map_err(|e| e.to_string())?;
         let key = face_key(embedder_key, vector.as_blob().map_err(|e| e.to_string())?);
-        if let Some((_, name)) = person_for_face(db, &key)? {
+        if let Some((id, name)) = person_for_face(db, &key)? {
+            let Some((_, name)) = identities.shown(&id, &name) else {
+                continue;
+            };
             let name = name.trim();
             if !name.is_empty() && !names.iter().any(|known| known == name) {
                 names.push(name.into());
@@ -1547,6 +1571,7 @@ fn stage_people_groups<'db>(
     roots: &[String],
     legacy_names: Option<HashMap<String, String>>,
     excluded: &[String],
+    identities: &people_changes::Identities,
 ) -> Result<(rusqlite::Transaction<'db>, Vec<WorkingGroup>), String> {
     let tx = db.transaction().map_err(|e| e.to_string())?;
     // Filter roots before applying the cap, so other workspaces cannot crowd this one out.
@@ -1605,7 +1630,7 @@ fn stage_people_groups<'db>(
         let target = if let Some((id, _)) = &prior {
             groups.iter().position(|group| &group.id == id)
         } else {
-            unambiguous_unnamed_group(&groups, &vector)
+            unambiguous_unnamed_group(&groups, &vector, identities)
         };
         let index = if let Some(index) = target {
             index
@@ -2071,15 +2096,20 @@ mod tests {
         face("r/b", 0, 5.0, "1");
         face("r/stale", 0, 6.0, "1");
         face("r/edited", 0, 7.0, "1");
-        let names = |path: &str| named_people(&db, "e", "r", path).unwrap();
+        let unchanged = people_changes::Identities::default();
+        let names = |path: &str| named_people(&db, &unchanged, "e", "r", path).unwrap();
         assert_eq!(names("r/a"), ["Ben", "Ann"]);
         assert_eq!(names("r/b"), ["Ann"]);
         // Results for an earlier version of the file no longer describe it.
         assert!(names("r/stale").is_empty());
         assert!(names("r/edited").is_empty());
         assert!(names("r/missing").is_empty());
-        assert!(named_people(&db, "other", "r", "r/a").unwrap().is_empty());
-        assert!(named_people(&db, "e", "other", "r/a").unwrap().is_empty());
+        assert!(named_people(&db, &unchanged, "other", "r", "r/a")
+            .unwrap()
+            .is_empty());
+        assert!(named_people(&db, &unchanged, "e", "other", "r/a")
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

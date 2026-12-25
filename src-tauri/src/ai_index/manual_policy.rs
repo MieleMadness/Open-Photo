@@ -395,5 +395,18 @@ mod tests {
                 .unwrap_err()
                 .contains("not in the active workspace")
         );
+        // Merges, hides and undo use the same check, also without folders.
+        policy
+            .settings
+            .execute(
+                "UPDATE user_data SET value='false' WHERE key='openphoto.ai.optin'",
+                [],
+            )
+            .unwrap();
+        for roots in [&roots[..], &[]] {
+            assert!(people_workspace(&policy.settings, Some("one"), roots)
+                .unwrap_err()
+                .contains("Turn local AI on"));
+        }
     }
 }

@@ -50,13 +50,13 @@ export function ErrorNotice({title,error,children}:{title:string;error:unknown;c
 }
 
 type Field={name:string;label:string;value?:string;type?:"text"|"number";min?:number;max?:number;step?:number|"any";required?:boolean;options?:{value:string;label:string}[]};
-export function TaskForm({title,fields,onClose,onSubmit,submitLabel="Save"}:{title:string;fields:Field[];onClose:()=>void;onSubmit:(values:Record<string,string>)=>void|Promise<void>;submitLabel?:string}){
+export function TaskForm({title,description,fields,onClose,onSubmit,submitLabel="Save"}:{title:string;description?:string;fields:Field[];onClose:()=>void;onSubmit:(values:Record<string,string>)=>void|Promise<void>;submitLabel?:string}){
   const [values,setValues]=useState(()=>Object.fromEntries(fields.map(f=>[f.name,f.value||""])));
   const [error,setError]=useState(""),[busy,setBusy]=useState(false);const working=useRef(false),id=useId();
   const setPending=useEditorDraft(),active=useRef(true);
   // An open organizational form represents unfinished intent, even before typing.
   useLayoutEffect(()=>{active.current=true;setPending(true);return()=>{active.current=false;};},[setPending]);
-  return <Modal label={title} className="task-dialog" onClose={()=>{if(!working.current)onClose();}}><h2>{title}</h2><form aria-busy={busy} onSubmit={async event=>{
+  return <Modal label={title} className="task-dialog" onClose={()=>{if(!working.current)onClose();}}><h2>{title}</h2>{description&&<p>{description}</p>}<form aria-busy={busy} onSubmit={async event=>{
     event.preventDefault();
     if(working.current)return;
     const clean=Object.fromEntries(Object.entries(values).map(([key,value])=>[key,value.trim()]));

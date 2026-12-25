@@ -1,4 +1,5 @@
 //! Adapters over existing local indexes; these queries never regroup People or index source files.
+use crate::ai_faces::people_changes::Identities;
 use crate::ai_index::normalized;
 use crate::search::{self, Batch, Evidence, Kind, MAX_MATCHES};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -236,6 +237,7 @@ fn ocr_from(
     Ok(batch)
 }
 pub(crate) fn people(
+    workspace: &str,
     roots: &[String],
     query: &str,
     excluded: &[String],
@@ -247,11 +249,23 @@ pub(crate) fn people(
         if !prepare_scope_until(&db, excluded, &cancelled)? {
             return Ok(Batch::default());
         }
-        people_from(&db, roots, query, cancelled)
+        let identities = Identities::load(&db, workspace)?;
+        people_with(&db, &identities, roots, query, cancelled)
     }
 }
+#[cfg(test)]
 fn people_from(
     db: &Connection,
+    roots: &[String],
+    query: &str,
+    cancelled: impl Fn() -> bool,
+) -> Result<Batch, String> {
+    people_with(db, &Identities::default(), roots, query, cancelled)
+}
+/// Merged faces are found under the kept person's name. Hidden people are not found.
+pub(crate) fn people_with(
+    db: &Connection,
+    identities: &Identities,
     roots: &[String],
     query: &str,
     cancelled: impl Fn() -> bool,
@@ -267,17 +281,22 @@ fn people_from(
     let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
     // Named people are few. Without a matching name there is nothing to scan.
     let names: HashMap<String, String> = {
-        let mut statement = tx.prepare("SELECT f.face_key,p.name FROM person_faces f JOIN people p ON p.id=f.person_id WHERE trim(p.name)<>''").map_err(|e|e.to_string())?;
-        let mut rows = statement.query([]).map_err(|e| e.to_string())?;
+        let mut statement = tx.prepare("SELECT f.face_key,p.name,p.id FROM person_faces f JOIN people p ON p.id=f.person_id WHERE trim(p.name)<>'' OR p.id IN (SELECT value FROM json_each(?1))").map_err(|e|e.to_string())?;
+        let merged = serde_json::to_string(&identities.merged()).map_err(|e| e.to_string())?;
+        let mut rows = statement.query([merged]).map_err(|e| e.to_string())?;
         let mut names = HashMap::new();
         while let Some(row) = rows.next().map_err(|e| e.to_string())? {
             if cancelled() {
                 return Ok(Batch::default());
             }
             let name: String = row.get(1).map_err(|e| e.to_string())?;
-            let normalized = search::normalize_text(&name);
+            let person: String = row.get(2).map_err(|e| e.to_string())?;
+            let Some((_, name)) = identities.shown(&person, &name) else {
+                continue;
+            };
+            let normalized = search::normalize_text(name);
             if words.iter().any(|word| normalized.contains(word)) {
-                names.insert(row.get(0).map_err(|e| e.to_string())?, name);
+                names.insert(row.get(0).map_err(|e| e.to_string())?, name.to_string());
             }
         }
         names

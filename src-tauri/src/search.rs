@@ -290,7 +290,7 @@ pub async fn search_workspace_evidence(
             append(
                 &mut response,
                 "Named People",
-                crate::search_providers::people(&roots, name, &excluded, cancelled),
+                crate::search_providers::people(&workspace_id, &roots, name, &excluded, cancelled),
             );
         }
         if cancelled() {

@@ -10,7 +10,7 @@ vi.mock("./userData",()=>({flushSettings:vi.fn(async()=>{}),saveSetting:vi.fn()}
 const groups=[{id:"p",name:"Saved"}],status={faces:1};
 let finish:(()=>void)[]=[];
 function deferred<T>(fallback:T){let resolve!:(value:T)=>void,reject!:(error:unknown)=>void;const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no;});finish.push(()=>resolve(fallback));return {promise,resolve,reject};}
-function options(){return {scope:"one",workspaceId:"one",generation:{current:0},roots:["C:/Photos"],desktop:true,enabled:true,names:{older:"Earlier"} as Record<string,string>,onGroups:vi.fn(),onNames:vi.fn(),onNamed:vi.fn(),onError:vi.fn()};}
+function options(){return {scope:"one",workspaceId:"one",generation:{current:0},roots:["C:/Photos"],desktop:true,enabled:true,names:{older:"Earlier"} as Record<string,string>,onGroups:vi.fn(),onNames:vi.fn(),onNamed:vi.fn(),onChanges:vi.fn(),onError:vi.fn()};}
 beforeEach(()=>{finish=[];vi.mocked(flushSettings).mockResolvedValue();vi.mocked(invoke).mockImplementation(async command=>command==="ai_people_groups"?groups:command==="ai_face_index_status"?status:undefined);});
 afterEach(async()=>{cleanup();finish.forEach(done=>done());await act(async()=>{});vi.resetAllMocks();expect(projectSaveState().pending).toBe(false);});
 it("observes grouping through both responses and publishes bound roots/names",async()=>{
@@ -74,3 +74,27 @@ it.each([{enabled:false},{desktop:false},{roots:[] as string[]}])("issues no req
   const opts={...options(),...overrides},view=renderHook(()=>usePeopleWork(opts));await act(async()=>{await view.result.current.refresh();await view.result.current.refreshAfter(async()=>{});await expect(view.result.current.name("p","Name")).rejects.toThrow("unavailable");});expect(invoke).not.toHaveBeenCalled();expect(saveSetting).not.toHaveBeenCalled();
 });
 it("mounts under StrictMode without starting work or rewriting names",async()=>{renderHook(()=>usePeopleWork(options()),{wrapper:StrictMode});await act(async()=>{});expect(invoke).not.toHaveBeenCalled();expect(saveSetting).not.toHaveBeenCalled();});
+const saved=[{id:7,person_id:"p",name:"Saved",into_id:null,into_name:"",created_unix:1,faces:1,photo:"C:/Photos/a.jpg",blocked:false}];
+it.each([
+  [{kind:"merge",personId:"p",intoId:"q"},"ai_merge_people",{workspaceId:"one",roots:["C:/Photos"],personId:"p",intoId:"q"}],
+  [{kind:"hide",personId:"p"},"ai_hide_person",{workspaceId:"one",roots:["C:/Photos"],personId:"p"}],
+  [{kind:"undo",changeId:7},"ai_undo_people_change",{workspaceId:"one",changeId:7}],
+] as const)("saves %j for this workspace, then shows the new groups and history",async(action,command,args)=>{
+  const opts=options();vi.mocked(invoke).mockImplementation(async cmd=>cmd==="ai_people_groups"?groups:cmd==="ai_face_index_status"?status:cmd==="ai_people_changes"?saved:undefined);
+  const view=renderHook(()=>usePeopleWork(opts));await act(async()=>{await view.result.current.change(action);});
+  expect(vi.mocked(invoke).mock.calls.map(([cmd])=>cmd)).toEqual([command,"ai_people_groups","ai_face_index_status","ai_people_changes"]);
+  expect(vi.mocked(invoke).mock.calls[0]).toEqual([command,args]);expect(opts.onChanges).toHaveBeenCalledWith(saved);expect(saveSetting).not.toHaveBeenCalled();
+});
+it("rejects a refused change without refreshing or changing the shown people",async()=>{
+  const opts=options();vi.mocked(invoke).mockRejectedValue(Error("Undo that change first"));const view=renderHook(()=>usePeopleWork(opts));
+  await act(async()=>{await expect(view.result.current.change({kind:"undo",changeId:7})).rejects.toThrow("Undo that change first");});expect(invoke).toHaveBeenCalledTimes(1);expect(opts.onGroups).not.toHaveBeenCalled();
+});
+it("does not send a queued change to another workspace or while Local AI is off",async()=>{
+  const flush=deferred<void>(undefined),opts=options();vi.mocked(flushSettings).mockReturnValue(flush.promise);const view=renderHook(props=>usePeopleWork(props),{initialProps:opts});
+  let work!:Promise<void>;act(()=>{work=view.result.current.change({kind:"hide",personId:"p"});});const refused=expect(work).rejects.toThrow("library changed");await act(async()=>{});view.rerender({...opts,scope:"two",workspaceId:"two"});
+  await act(async()=>{flush.resolve();await refused;});view.rerender({...opts,scope:"three",enabled:false});await expect(view.result.current.change({kind:"hide",personId:"p"})).rejects.toThrow("unavailable");expect(invoke).not.toHaveBeenCalled();
+});
+it("keeps the groups when only the history cannot be read",async()=>{
+  const opts=options();vi.mocked(invoke).mockImplementation(async cmd=>{if(cmd==="ai_people_changes")throw Error("History failed");return cmd==="ai_people_groups"?groups:status;});
+  const view=renderHook(()=>usePeopleWork(opts));await act(async()=>{await view.result.current.refresh();});expect(opts.onGroups).toHaveBeenCalledWith(groups,status);expect(opts.onError).toHaveBeenLastCalledWith("Error: History failed");
+});
