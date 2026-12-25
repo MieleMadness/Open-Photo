@@ -56,7 +56,7 @@ pub(crate) fn publish_verified_cancellable(
         return Err("Crossfade verified scratch length changed.".into());
     }
     verify_originals()?;
-    let mut stage = crate::safe_output::StagedOutput::new(destination)?;
+    let mut stage = crate::safe_output::StagedOutput::new_export(destination)?;
     let mut source = File::open(scratch_mp4).map_err(|e| e.to_string())?;
     crate::crossfade_staging::copy_verified_bytes(
         &mut source,

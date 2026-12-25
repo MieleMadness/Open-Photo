@@ -8,16 +8,52 @@ use std::{
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+/// Remove abandoned exports that creation records prove the app made in this folder.
+pub(crate) fn recover_exports(folder: &Path) {
+    #[cfg(windows)]
+    if let Some(root) = crate::export_records::root() {
+        if !crate::vault::excluded_path(folder) {
+            crate::export_records::recover(root, folder, crate::export_records::QUIET);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = folder;
+}
+
 pub(crate) struct StagedOutput {
     temporary: PathBuf,
     destination: PathBuf,
     file: Option<File>,
     verified_closed: bool,
+    #[cfg(windows)]
+    record: Option<crate::export_records::Record>,
 }
 
 impl StagedOutput {
     pub fn new(destination: &Path) -> Result<Self, String> {
         Self::prepare(destination, false, crate::vault::excluded_path)
+    }
+    /// An output in a folder the user chose. A file abandoned by a crash is removed by a later
+    /// export to that folder, but only when a creation record proves that the app made it.
+    #[cfg(windows)]
+    pub(crate) fn new_export(destination: &Path) -> Result<Self, String> {
+        Self::new_recorded(destination, crate::export_records::root())
+    }
+    #[cfg(not(windows))]
+    pub(crate) fn new_export(destination: &Path) -> Result<Self, String> {
+        Self::new(destination)
+    }
+    #[cfg(windows)]
+    pub(crate) fn new_recorded(destination: &Path, records: Option<&Path>) -> Result<Self, String> {
+        use crate::export_records::{recover, Record, QUIET};
+        let mut output = Self::new(destination)?;
+        if let (Some(root), Some(folder), Some(file)) =
+            (records, output.temporary.parent(), output.file.as_ref())
+        {
+            recover(root, folder, QUIET);
+            output.record = Record::create(root, folder, &output.temporary, file);
+        }
+        Ok(output)
     }
     pub(crate) fn new_ciphertext(target: &crate::vault::CiphertextTarget) -> Result<Self, String> {
         Self::prepare(target.path(), true, crate::vault::excluded_path)
@@ -59,6 +95,8 @@ impl StagedOutput {
             destination,
             file: Some(file),
             verified_closed: false,
+            #[cfg(windows)]
+            record: None,
         })
     }
 
@@ -89,6 +127,11 @@ impl StagedOutput {
             return Err("Staged output has not passed closed-file verification".into());
         }
         self.file.take();
+        // From here the file may become the user's, so no record may refer to it.
+        #[cfg(windows)]
+        if let Some(record) = self.record.take() {
+            record.retire();
+        }
         publish(&self.temporary, &self.destination).map_err(|e| e.to_string())?;
         Ok(self.destination.clone())
     }
@@ -97,7 +140,16 @@ impl StagedOutput {
 impl Drop for StagedOutput {
     fn drop(&mut self) {
         self.file.take();
-        let _ = fs::remove_file(&self.temporary);
+        let removed = fs::remove_file(&self.temporary);
+        // Keep the record when another program blocks removal, so a later export can retry.
+        #[cfg(windows)]
+        if let Some(record) = self.record.take() {
+            if removed.map_or_else(|e| e.kind() == std::io::ErrorKind::NotFound, |()| true) {
+                record.retire();
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = removed;
     }
 }
 

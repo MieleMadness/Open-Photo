@@ -432,7 +432,7 @@ fn export_edited_copy_blocking(
     let width = edited.width();
     let height = edited.height();
 
-    let mut staged = crate::safe_output::StagedOutput::new(&destination)?;
+    let mut staged = crate::safe_output::StagedOutput::new_export(&destination)?;
     let output = staged.file();
     if format == ImageFormat::Jpeg {
         let quality = validate_jpeg_quality(options.jpeg_quality)?;

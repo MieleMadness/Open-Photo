@@ -100,6 +100,16 @@ pub(crate) fn same_open_file(left: &File, right: &File) -> bool {
     matches!((identity(left),identity(right)),(Ok(a),Ok(b)) if a==b)
 }
 
+/// Volume, file ID and link count for the app's own creation records. IDs can be reused after
+/// a file is deleted, so a caller must also match facts that a new file would not share.
+#[cfg(windows)]
+pub(crate) fn recorded_identity(
+    file: &File,
+    directory: bool,
+) -> Result<(u64, [u8; 16], u64), String> {
+    identity_kind(file, directory).map(|id| (id.volume, id.file, id.links))
+}
+
 #[cfg(windows)]
 fn identity(file: &File) -> Result<Identity, String> {
     identity_kind(file, false)
