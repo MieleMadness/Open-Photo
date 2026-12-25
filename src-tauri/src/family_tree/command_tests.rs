@@ -48,6 +48,7 @@ fn commands_fit_the_window_handler_without_being_registered() {
         super::commands::family_tree_event,
         super::commands::family_tree_photos,
         super::commands::family_tree_portraits,
+        super::commands::family_tree_photo_people,
         super::commands::family_tree_link_photo,
         super::commands::family_tree_relink_photos,
         super::commands::family_tree_change,

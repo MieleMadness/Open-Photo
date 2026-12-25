@@ -9,9 +9,9 @@ use super::{
     Code, Error, WorkspaceScope,
 };
 use crate::ai_index::normalized;
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -483,6 +483,67 @@ pub(super) fn portraits(
             })
         })
         .collect())
+}
+
+/// Someone in a family tree who is linked to one file.
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize)]
+pub struct Shown {
+    pub(super) family: String,
+    pub(super) name: String,
+    pub(super) dataset: String,
+    pub(super) id: String,
+}
+
+/// Everyone linked to this file, in every family of the workspace. A link counts only
+/// while the file is still the confirmed one.
+pub(super) fn people_in(
+    db: &Connection,
+    scope: &Scope,
+    file: &str,
+) -> rusqlite::Result<Vec<Shown>> {
+    let Ok((folder, path, _)) = scope.locate(file) else {
+        return Ok(Vec::new());
+    };
+    let whole = |folder: &str, path: &str| normalized(&format!("{}/{path}", normalized(folder)));
+    let wanted = whole(&folder, &path);
+    let mut links = db.prepare(
+        "SELECT l.dataset_id,l.person_id,l.folder,l.path,l.version,d.name
+         FROM main.photo_links l JOIN main.datasets d ON d.id=l.dataset_id
+         WHERE l.archived=0 ORDER BY l.dataset_id",
+    )?;
+    let mut name = db.prepare(
+        "SELECT display_name FROM main.persons WHERE dataset_id=?1 AND id=?2 AND archived=0",
+    )?;
+    let mut merges = HashMap::<String, Merges>::new();
+    let mut found = BTreeSet::new();
+    let mut rows = links.query([])?;
+    while let Some(row) = rows.next()? {
+        let (stored, inside): (String, String) = (row.get(2)?, row.get(3)?);
+        if whole(&stored, &inside) != wanted {
+            continue;
+        }
+        let version: String = row.get(4)?;
+        if scope.state(&folder, file, &version) != State::Available {
+            continue;
+        }
+        let (dataset, person): (String, String) = (row.get(0)?, row.get(1)?);
+        if !merges.contains_key(&dataset) {
+            merges.insert(dataset.clone(), Merges::load(db, &dataset)?);
+        }
+        let id = merges[&dataset].shown(&person).to_owned();
+        if let Some(name) = name
+            .query_row([&dataset, &id], |row| row.get(0))
+            .optional()?
+        {
+            found.insert(Shown {
+                family: row.get(5)?,
+                name,
+                dataset,
+                id,
+            });
+        }
+    }
+    Ok(found.into_iter().collect())
 }
 
 /// Look at the files after the database is released, because a drive can be slow.

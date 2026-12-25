@@ -136,7 +136,7 @@ Schema version 4 adds `photo_links`. `photos.rs` makes and reads the links, and 
 - **Merges.** Links do not move. The kept profile shows them with the name they were made for, and undoing the merge returns them.
 - **Snapshots** carry the links. On another computer they show as unresolved until the same folder is in the workspace.
 
-Not covered yet: showing family members in File Details.
+The later parts of F4 are described below.
 
 ## December 25, 2026 — family in numbers (second part of F7)
 
@@ -204,3 +204,12 @@ A person's photos can offer "Suggestions from People". Someone chooses which nam
 - **Separate identities.** Who it was in People is not saved, and nothing in People is renamed, merged or tied to the family tree. A face never adds a relationship. A skipped photo can be offered again next time, but a removed link is not.
 - **No new native code.** It uses the existing `ai_people_groups`, which keeps excluded folders and hidden people out. As on the People page, reading groups can save new unnamed groups there.
 - **For Codex:** give `FamilyTreePage` the workspace's folders as `recognitionRoots` only while face recognition is on. Without it the section is not shown.
+
+## December 25, 2026 — family members in File Details (fifth part of F4)
+
+`FamilyInPhoto.tsx` is one row for the File Details list. `family_tree_photo_people` gives the family members linked to the open file.
+
+- **Only confirmed files.** A changed or excluded file names nobody, and neither does a removed link or an archived person. Merged people appear once, as the person shown.
+- **Separate from People.** The row is called Family Tree. With several families, each name also shows its family.
+- **Quiet.** Without a family tree or a link there is no row, and looking does not create a tree.
+- **For Codex:** register `family_tree_photo_people`, then add `<FamilyInPhoto root path workspace/>` after `PhotoLabels` in the File Details list. Adding it first would show "Could not be read".

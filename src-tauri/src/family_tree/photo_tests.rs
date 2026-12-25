@@ -1,5 +1,5 @@
 use super::{
-    photos::{Moved, Owner, Photos, Portrait, State},
+    photos::{Moved, Owner, Photos, Portrait, Shown, State},
     profile_tests::{archive, dump, merge, unmerge, Family},
     store::Store,
     store_tests::Fixture,
@@ -508,4 +508,54 @@ fn a_moved_link_does_not_replace_one_that_is_already_there() {
         }
     );
     assert_eq!(album.family.dump(), before);
+}
+
+#[test]
+fn a_file_names_the_family_members_confirmed_in_it() {
+    let mut album = Album::new();
+    let [avery, copy, casey] = ["Avery", "A.", "Casey"].map(|name| album.family.person(name));
+    let one = album.file("Pictures/Trips/One.jpg", "first");
+    let two = album.file("More/two.jpg", "second");
+    let link = album.link(&avery, &one);
+    album.link(&copy, &one);
+    album.link(&casey, &two);
+    let shown = |album: &Album, file: &str| -> Vec<String> {
+        let found: Vec<Shown> = album
+            .family
+            .with(|store| store.people_in(&album.excluded, file))
+            .unwrap()
+            .value;
+        assert!(found.iter().all(|one| one.dataset == album.family.dataset));
+        found.into_iter().map(|one| one.name).collect()
+    };
+    assert_eq!(shown(&album, &one), ["A.", "Avery"]);
+    assert_eq!(shown(&album, &two), ["Casey"]);
+    // Merged people are one person, and a removed link or person is not named.
+    album.family.change(merge(&copy, &avery));
+    assert_eq!(shown(&album, &one), ["Avery"]);
+    album.family.change(unmerge(&copy));
+    album.family.change(archive("photo", &link, 1, true));
+    assert_eq!(shown(&album, &one), ["A."]);
+    album.family.change(archive("person", &casey, 1, true));
+    assert_eq!(shown(&album, &two), [""; 0]);
+    // An inner folder added later is the same file.
+    album.folders(&["Pictures", "Pictures/Trips"]);
+    assert_eq!(shown(&album, &one), ["A."]);
+    // A replaced, excluded or outside file names nobody.
+    album.excluded = vec![album.text("Pictures/Trips")];
+    assert_eq!(shown(&album, &one), [""; 0]);
+    album.excluded.clear();
+    album.file("Pictures/Trips/One.jpg", "something else");
+    assert_eq!(shown(&album, &one), [""; 0]);
+    assert_eq!(shown(&album, &two), [""; 0]);
+}
+
+#[test]
+fn a_workspace_without_a_tree_names_nobody() {
+    let fixture = Fixture::new();
+    let (settings, root) = (fixture.settings(), fixture.root());
+    let store = Store::new(&root, &settings, "one");
+    assert_eq!(store.people_in(&[], "C:/any.jpg").unwrap().value, []);
+    // Looking does not create one.
+    assert!(!root.exists());
 }

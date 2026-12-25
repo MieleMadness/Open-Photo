@@ -62,6 +62,7 @@ export function fakeTree(){
     event:(_,key)=>ok(event(key)),
     places:()=>{const all=new Map<string,{place:string;records:number;people:Listed[];first:FamilyDate|null;last:FamilyDate|null}>();for(const item of timeline(undefined,false)){if(!item.place)continue;const known=all.get(item.place)??{place:item.place,records:0,people:[],first:null,last:null};known.records++;for(const one of item.people)if(!known.people.some(other=>other.id===one.id))known.people.push(one);known.first??=item.started;known.last=item.started??known.last;all.set(item.place,known);}return ok({total:all.size,places:[...all.values()]});},
     photos:(_,owner,{archived=false,offset=0}={})=>{const [table,key]=ownerOf(owner),own=merges.get(key)??key,all=rows[table].filter(item=>item.archived===archived&&(merges.get(item.owner as string)??item.owner)===own).map(item=>({...item,state:files.get(item.path as string)??"available"})) as unknown as LinkedPhoto[];return ok({total:all.length,photos:all.slice(offset,offset+60)});},
+    photoPeople:()=>ok([]),
     portraits:(_,wanted)=>ok(wanted.flatMap(person=>{const item=rows.photo.find(one=>one.id===portraits.get(person)&&!one.archived);return item?[{person,photo:{...item,state:files.get(item.path as string)??"available"} as unknown as LinkedPhoto}]:[];})),
     linkPhoto:(_,owner,file)=>{
       const [table,key]=ownerOf(owner);

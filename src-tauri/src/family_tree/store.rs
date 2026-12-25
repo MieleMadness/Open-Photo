@@ -274,6 +274,17 @@ impl<'a> Store<'a> {
         Ok(found)
     }
 
+    /// Without a family tree there is nobody to show, which is not an error here.
+    pub(super) fn people_in(
+        &self,
+        excluded: &[String],
+        file: &str,
+    ) -> Result<Delivery<Vec<photos::Shown>>, Error> {
+        let media = self.media(excluded)?;
+        let found = self.read(|db| photos::people_in(db, &media, file))?;
+        Ok(found.unwrap_or_else(|| self.deliver(Vec::new())))
+    }
+
     pub(super) fn portraits(
         &self,
         excluded: &[String],

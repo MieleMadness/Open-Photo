@@ -2,7 +2,7 @@
 import {invoke} from "@tauri-apps/api/core";
 import {trackProjectWork} from "../projectSession";
 import {flushSettings,readSetting,subscribeSettingChanges} from "../userData";
-import {isDatasets,isEvent,isGedcomExport,isGedcomPreview,isGraph,isPeople,isPhotos,isMoved,isPlaces,isPortraits,isProfile,isSources,isTimeline,type Change,type PhotoOwner} from "./records";
+import {isDatasets,isEvent,isGedcomExport,isGedcomPreview,isGraph,isPeople,isPhotos,isMoved,isPlaces,isPortraits,isProfile,isShown,isSources,isTimeline,type Change,type PhotoOwner} from "./records";
 
 const ACTIVE="openphoto.activeWorkspace";
 // Matches `Code` in src-tauri/src/family_tree/error.rs.
@@ -93,6 +93,8 @@ export function openFamilyTree(workspaceId:string){
     event:(dataset:string,event:string)=>request("family_tree_event",{dataset,event},isEvent),
     /** Up to 60 linked photos and videos. Looking at them changes no link. */
     photos:(dataset:string,owner:PhotoOwner,{archived=false,offset=0}={})=>request("family_tree_photos",{dataset,owner,archived,offset},isPhotos),
+    /** Empty when nobody is linked, or when there is no family tree. */
+    photoPeople:(root:string,path:string)=>request("family_tree_photo_people",{root,path},isShown),
     /** Whoever has no portrait is not in the answer. */
     portraits:(dataset:string,people:string[])=>request("family_tree_portraits",{dataset,people},isPortraits),
     /** Links one chosen file, or confirms its current content. */

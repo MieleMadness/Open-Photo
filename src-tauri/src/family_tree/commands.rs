@@ -8,7 +8,7 @@ use super::{
     gedcom_export::Exported,
     gedcom_import::Preview,
     graph::{graph, Graph},
-    photos::{Moved, Owner, Photos, Portrait},
+    photos::{Moved, Owner, Photos, Portrait, Shown},
     profiles::{self, Change, Dataset, People, Profile, Source},
     store::{default_root, Delivery, Store},
 };
@@ -200,6 +200,22 @@ pub async fn family_tree_portraits(
     deliver(workspace, live, move |store| {
         let excluded = crate::ai_index::exclusions(&requested)?;
         store.portraits(&excluded, &dataset, &people)
+    })
+    .await
+}
+
+/// Family members linked to one library file, for File Details.
+#[tauri::command]
+pub async fn family_tree_photo_people(
+    workspace: String,
+    root: String,
+    path: String,
+) -> Reply<Vec<Shown>> {
+    let requested = workspace.clone();
+    deliver(workspace, live, move |store| {
+        let excluded = crate::ai_index::exclusions(&requested)?;
+        let file = std::path::Path::new(&root).join(&path);
+        store.people_in(&excluded, &file.to_string_lossy())
     })
     .await
 }
