@@ -5,6 +5,8 @@
 use super::{
     error::{Code, Error},
     events::{self, Event, Timeline},
+    gedcom_export::Exported,
+    gedcom_import::Preview,
     graph::{graph, Graph},
     photos::{Owner, Photos},
     profiles::{self, Change, Dataset, People, Profile, Source},
@@ -204,6 +206,44 @@ pub async fn family_tree_change(
 ) -> Reply<String> {
     deliver(workspace, live, move |store| {
         store.change(&dataset, &change)
+    })
+    .await
+}
+
+/// What a GEDCOM file holds and what could not be kept. Nothing is saved.
+#[tauri::command]
+pub async fn family_tree_gedcom_preview(workspace: String, source: String) -> Reply<Preview> {
+    deliver(workspace, live, move |store| {
+        store.preview_gedcom(absolute(&source, super::gedcom::UNREADABLE)?)
+    })
+    .await
+}
+
+/// Save a previewed file as a new family. The answer is the family's ID.
+#[tauri::command]
+pub async fn family_tree_gedcom_import(
+    workspace: String,
+    source: String,
+    fingerprint: String,
+    name: String,
+) -> Reply<String> {
+    deliver(workspace, live, move |store| {
+        let source = absolute(&source, super::gedcom::UNREADABLE)?;
+        store.import_gedcom(source, &fingerprint, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn family_tree_gedcom_export(
+    workspace: String,
+    dataset: String,
+    destination: String,
+    withhold: bool,
+) -> Reply<Exported> {
+    deliver(workspace, live, move |store| {
+        let destination = absolute(&destination, Error::DESTINATION)?;
+        store.export_gedcom(&dataset, destination, withhold)
     })
     .await
 }

@@ -45,6 +45,12 @@ export type TimelineEntry={id:string;title:string;started:FamilyDate|null;ended:
   &({record:"fact";kind:FactKind}|{record:"partnership";kind:PartnerKind}|{record:"event";kind:EventKind});
 export type Timeline={total:number;entries:TimelineEntry[]};
 
+/** `item` is a GEDCOM tag with its parent, or a plain description. */
+export type LeftOut={item:string;count:number};
+/** What a GEDCOM file would add. `fingerprint` ties an import to the file that was reviewed. */
+export type GedcomPreview={fingerprint:string;people:number;couples:number;parents:number;facts:number;events:number;sources:number;assumed:number;private:number;left_out:LeftOut[]};
+export type GedcomExport={people:number;families:number;events:number;sources:number;withheld:number;left_out:LeftOut[]};
+
 /** The record and revision a view is editing. Leave it out to add a record. */
 export type Edit={id:string;revision:number};
 export type RecordKind="person"|"name"|"fact"|"parent_link"|"partnership"|"source"|"citation"|"photo"|"event"|"event_citation"|"event_photo";
@@ -82,6 +88,10 @@ const parentLink=(value:unknown):value is ParentLink=>related(value,"parent","ch
 const pair=(value:unknown):value is [string,string]=>Array.isArray(value)&&value.length===2&&value.every(id=>typeof id==="string");
 const partnership=(value:unknown):value is Partnership=>related(value,"ending")&&pair(value.people);
 
+const counts=(value:unknown,...keys:string[]):value is Record<string,unknown>=>record(value)&&keys.every(key=>Number.isSafeInteger(value[key]));
+const leftOut=(value:unknown):value is LeftOut=>texts(value,"item")&&counts(value,"count");
+export const isGedcomPreview=(value:unknown):value is GedcomPreview=>texts(value,"fingerprint")&&counts(value,"people","couples","parents","facts","events","sources","assumed","private")&&list(value.left_out,leftOut);
+export const isGedcomExport=(value:unknown):value is GedcomExport=>counts(value,"people","families","events","sources","withheld")&&list(value.left_out,leftOut);
 export const isDatasets=(value:unknown):value is Dataset[]=>list(value,listed);
 export const isSources=(value:unknown):value is Source[]=>list(value,(item):item is Source=>saved(item,"title","detail"));
 export const isPeople=(value:unknown):value is People=>record(value)&&Number.isSafeInteger(value.total)&&list(value.people,listed);

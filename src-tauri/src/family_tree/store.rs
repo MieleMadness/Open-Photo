@@ -5,8 +5,8 @@
 //! that happens to be active when it runs. Connections last for one operation,
 //! so SQLite coordinates separate app instances and recovers interrupted writes.
 use super::{
-    check_store, configure, create_dataset, create_person, migrate, photos, profiles, snapshot,
-    Code, Error, WorkspaceScope, APPLICATION_ID, SCHEMA_VERSION,
+    check_store, configure, create_dataset, create_person, gedcom_export, gedcom_import, migrate,
+    photos, profiles, snapshot, Code, Error, WorkspaceScope, APPLICATION_ID, SCHEMA_VERSION,
 };
 use rusqlite::{Connection, OpenFlags};
 use sha2::{Digest, Sha256};
@@ -259,6 +259,45 @@ impl<'a> Store<'a> {
         let mut found = self.query(|db| photos::photos(db, dataset, owner, archived, offset))?;
         photos::resolve(&mut found.value, &self.media(excluded)?);
         Ok(found)
+    }
+
+    /// Reads the chosen file and saves nothing.
+    pub(super) fn preview_gedcom(
+        &self,
+        source: &Path,
+    ) -> Result<Delivery<gedcom_import::Preview>, Error> {
+        let scope = self.admit()?;
+        let preview = gedcom_import::read(source)?.preview();
+        scope.publish_checked(|| Ok(self.deliver(preview)))
+    }
+
+    /// Adds the file as a family of its own. `fingerprint` is from the preview.
+    pub(super) fn import_gedcom(
+        &self,
+        source: &Path,
+        fingerprint: &str,
+        name: &str,
+    ) -> Result<Delivery<String>, Error> {
+        let scope = self.admit()?;
+        let mut db = self.require(&scope)?;
+        gedcom_import::read(source)?
+            .save(&mut db, &scope, fingerprint, name)
+            .map(|id| self.deliver(id))
+    }
+
+    pub(super) fn export_gedcom(
+        &self,
+        dataset: &str,
+        destination: &Path,
+        withhold: bool,
+    ) -> Result<Delivery<gedcom_export::Exported>, Error> {
+        let scope = self.admit()?;
+        let tree = self
+            .query(|db| gedcom_export::Tree::load(db, dataset))?
+            .value;
+        let (text, exported) = tree.text(withhold)?;
+        gedcom_export::save(&text, &scope, destination)?;
+        Ok(self.deliver(exported))
     }
 
     pub(super) fn backup(&self, output: &Path) -> Result<Delivery<()>, Error> {

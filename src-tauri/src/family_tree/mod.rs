@@ -8,6 +8,9 @@ pub(crate) mod commands;
 mod date;
 mod error;
 mod events;
+mod gedcom;
+mod gedcom_export;
+mod gedcom_import;
 mod graph;
 mod photos;
 mod profiles;
@@ -265,6 +268,8 @@ fn create_person(
 mod command_tests;
 #[cfg(test)]
 mod event_tests;
+#[cfg(test)]
+mod gedcom_tests;
 #[cfg(test)]
 mod photo_tests;
 #[cfg(test)]

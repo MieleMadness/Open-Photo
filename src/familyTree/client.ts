@@ -2,7 +2,7 @@
 import {invoke} from "@tauri-apps/api/core";
 import {trackProjectWork} from "../projectSession";
 import {flushSettings,readSetting,subscribeSettingChanges} from "../userData";
-import {isDatasets,isEvent,isGraph,isPeople,isPhotos,isProfile,isSources,isTimeline,type Change,type PhotoOwner} from "./records";
+import {isDatasets,isEvent,isGedcomExport,isGedcomPreview,isGraph,isPeople,isPhotos,isProfile,isSources,isTimeline,type Change,type PhotoOwner} from "./records";
 
 const ACTIVE="openphoto.activeWorkspace";
 // Matches `Code` in src-tauri/src/family_tree/error.rs.
@@ -95,6 +95,12 @@ export function openFamilyTree(workspaceId:string){
     linkPhoto:(dataset:string,owner:PhotoOwner,file:string)=>request("family_tree_link_photo",{dataset,owner,file},isId),
     /** The answer is the ID of the saved record. */
     change:(dataset:string,change:Change)=>request("family_tree_change",{dataset,change},isId),
+    /** What the file would add and leave out. Nothing is saved. */
+    previewGedcom:(source:string)=>request("family_tree_gedcom_preview",{source},isGedcomPreview),
+    /** Refused when the file is not the one that was previewed. The answer is the new family's ID. */
+    importGedcom:(source:string,fingerprint:string,name:string)=>request("family_tree_gedcom_import",{source,fingerprint,name},isId),
+    /** `withhold` hides everyone without a recorded death or burial. */
+    exportGedcom:(dataset:string,destination:string,withhold:boolean)=>request("family_tree_gedcom_export",{dataset,destination,withhold},isGedcomExport),
     backup:(destination:string)=>request("family_tree_backup",{destination},isNothing),
     restore:(source:string)=>request("family_tree_restore",{source},isNothing),
   };

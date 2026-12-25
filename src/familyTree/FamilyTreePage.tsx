@@ -3,6 +3,7 @@ import {ErrorNotice,TaskForm} from "../Ui";
 import {PageHeading} from "../PageHeading";
 import {openFamilyTree,type FamilyTreeReply,type FamilyTreeSession} from "./client";
 import {DATE_HELP,dateEntry,dateText,readDate} from "./dates";
+import {FamilyFiles} from "./FamilyFiles";
 import {FamilyPhotos} from "./FamilyPhotos";
 import {FamilyTimeline,type EventActions} from "./FamilyTimeline";
 import {FamilyTreeView} from "./FamilyTreeView";
@@ -210,6 +211,7 @@ export function FamilyTreePage({workspace}:{workspace:string}){
     </div>}
     {session.current&&people.length>0&&<FamilyWide key={dataset} name={datasets.find(item=>item.id===dataset)?.name??""}><FamilyTimeline session={session.current} dataset={dataset} version={graph} onPerson={setFocus} actions={eventActions}/></FamilyWide>}
     {graph&&people.length>0&&<Numbers graph={graph}/>}
+    {session.current&&<FamilyFiles session={session.current} family={people.length>0?datasets.find(item=>item.id===dataset):undefined} onImported={async(id,name)=>{setMessage(`${name} imported.`);await load();setDataset(id);}}/>}
     <Archived session={session} dataset={dataset} version={graph} onRestore={async(id)=>{const reply=await session.current?.profile(dataset,id);const item=reply&&take(reply);if(item)await direct({change:"archive",record:"person",edit:{id,revision:item.person.revision},archived:false},`${item.person.name} restored.`,id);}}/>
     {dialog}</>;
 }

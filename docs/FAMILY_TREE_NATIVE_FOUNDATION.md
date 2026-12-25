@@ -153,3 +153,17 @@ Schema version 5 adds events with participants, sources and photos. `events.rs` 
 - **Privacy.** There are no medical event types. The form warns that the text is stored and copied into snapshots without encryption.
 
 Not covered yet: suggesting a date or place from photo details, and a privacy review before an export, which belongs with F6.
+
+## December 25, 2026 — GEDCOM import and export (F6)
+
+`gedcom.rs` reads and writes the text format, `gedcom_import.rs` turns a file into a reviewed plan, and `gedcom_export.rs` writes one family. `FamilyFiles.tsx` shows both. The schema is unchanged. The format is GEDCOM 5.5.1, in UTF-8 or UTF-16.
+
+- **Import.** The preview saves nothing. It counts what would be added and names each kind of detail that would be left out. The import is one transaction that adds a new family, and it is refused when the file changed after the preview. Importing the same file twice makes two separate families.
+- **Nothing is guessed.** A date that cannot be kept exactly, such as another calendar or a phrase, keeps its words in the detail text. A parent link of an unsupported kind is left out. A link that does not say how people are related is saved as biological with its certainty not stated, and the preview counts these.
+- **Refused files.** Unreadable text, a file that was cut short, more than 64 MB, and a family where someone is their own ancestor.
+- **Export.** A new file is written, and an existing one is never replaced. Merged people are written once. Certainty, periods of care and shared events use tags that start with `_`, which other programs may ignore. Step-parents are written as an association, because the format has no word for them.
+- **Living people.** By default, anyone without a recorded death or burial is written as "Living person" without details. Events that include them, and sources that support nothing else, are left out. Free text about other people is kept as written.
+- **Health details and identity numbers** are left out of imports by tag and by the name of an event. Text inside notes is not searched. Exports have no fields for them.
+- **Limits.** This app does not record sex, so the husband and wife places are filled in no particular order. Photos are not exported.
+
+Not covered yet: files made by real programs, portable media, GEDCOM 7, and the installed app.

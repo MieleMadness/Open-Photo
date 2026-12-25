@@ -8,6 +8,7 @@ export function fakeTree(){
   const datasets:Dataset[]=[],people:Stored[]=[],rows:Record<string,Stored[]>={name:[],fact:[],parent_link:[],partnership:[],source:[],citation:[],photo:[],event:[],event_citation:[],event_photo:[]},merges=new Map<string,string>();
   /** What the native code would find on disk, by path. */
   const files=new Map<string,PhotoState>();
+  const exported:{destination:string;withhold:boolean}[]=[];
   const changes:Change[]=[],refuse:{message?:string}={};
   const ok=<T,>(value:T):Promise<FamilyTreeReply<T>>=>Promise.resolve({state:"ok",value});
   const id=(kind:string)=>`${kind}${++count}`;
@@ -67,7 +68,10 @@ export function fakeTree(){
       if(known){known.archived=false;known.revision++;return ok(known.id);}
       const added={id:id("photo"),owner:key,folder:"C:\\Pictures",path:file,version:"source-v1:1:2:3:a",archived:false,revision:1};rows[table].push(added);return ok(added.id);
     },
+    previewGedcom:source=>source.endsWith("bad.ged")?Promise.resolve({state:"error",error:{code:"invalid_record",message:"This is not a complete GEDCOM file."}}):ok({fingerprint:"f1",people:1,couples:0,parents:2,facts:3,events:0,sources:1,assumed:1,private:1,left_out:[{item:"INDI.SEX",count:1},{item:"INDI._ODD",count:2}]}),
+    importGedcom:(_,fingerprint,name)=>{if(fingerprint!=="f1")throw Error("not previewed");const item={id:id("dataset"),name};datasets.push(item);people.push({id:id("person"),name:"Imported person",biography:"",archived:false,revision:1});return ok(item.id);},
+    exportGedcom:(_,destination,withhold)=>{exported.push({destination,withhold});return ok({people:shown().length,families:0,events:0,sources:0,withheld:withhold?1:0,left_out:[]});},
     change,backup:()=>ok(null),restore:()=>ok(null),
   });
-  return {session,changes,refuse,files};
+  return {session,changes,refuse,files,exported};
 }

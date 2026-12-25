@@ -595,7 +595,7 @@ impl Editor<'_> {
     /// Check the whole family as it is shown, with merged people as one person.
     /// `added` is a parent link that must not repeat an existing one. A merge may
     /// leave two such links, because each keeps its own evidence.
-    fn check_links(&self, added: Option<&str>) -> Result<(), Error> {
+    pub(super) fn check_links(&self, added: Option<&str>) -> Result<(), Error> {
         let people = Merges::load(self.tx, self.dataset)?;
         let mut statement = self.tx.prepare(
             "SELECT id,parent_id,child_id,kind FROM main.parent_links

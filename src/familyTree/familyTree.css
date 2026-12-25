@@ -66,3 +66,10 @@
 .family-tree-archived .family-photos {grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:var(--space-3)}
 .family-event>ul>li {display:flex;flex-wrap:wrap;justify-content:space-between;gap:var(--space-1) var(--space-3)}
 .family-tree-profile :is(.family-timeline,.family-photos)>li {border-top:0;padding-top:0}
+.family-files,.family-files section {display:grid;gap:var(--space-3)}
+.family-files[open]>summary {margin-bottom:var(--space-3)}
+.family-files section {margin-top:var(--space-3);max-width:70ch}
+.family-files ul {margin:0;padding-left:var(--space-4)}
+.family-files li {display:list-item}
+.family-files section>label:not(.family-files-option) {display:grid;gap:var(--space-1)}
+.family-files-option {display:flex;align-items:center;gap:var(--space-2)}

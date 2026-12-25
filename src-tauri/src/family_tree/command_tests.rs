@@ -48,6 +48,9 @@ fn commands_fit_the_window_handler_without_being_registered() {
         super::commands::family_tree_photos,
         super::commands::family_tree_link_photo,
         super::commands::family_tree_change,
+        super::commands::family_tree_gedcom_preview,
+        super::commands::family_tree_gedcom_import,
+        super::commands::family_tree_gedcom_export,
         super::commands::family_tree_backup,
         super::commands::family_tree_restore,
     ]);
