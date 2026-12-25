@@ -36,6 +36,8 @@ export type PhotoState="available"|"changed"|"missing"|"excluded"|"folder_remove
 export type PhotoOwner={person:string}|{event:string};
 /** `owner` is the person or event the link was made for, also after a merge. */
 export type LinkedPhoto=Saved&{owner:string;folder:string;path:string;version:string;state:PhotoState};
+/** `person` is who they are shown as now. */
+export type Portrait={person:string;photo:LinkedPhoto};
 export type LinkedPhotos={total:number;photos:LinkedPhoto[]};
 
 /** `id` is the stored person, which a change repeats. `shown` is who they are now. */
@@ -69,6 +71,8 @@ export type Change=
   |{change:"citation";edit?:Edit;source:string;record:Cited;target:string;detail:string}
   /** `people` are the first participants of a new event. Leave it out of an edit. */
   |{change:"event";edit?:Edit;kind:EventKind;title:string;started:FamilyDate|null;ended:FamilyDate|null;place:string;detail:string;certainty:Certainty;people?:string[]}
+  /** A linked photo of this person, or `null` for none. */
+  |{change:"portrait";person:string;photo:string|null}
   |{change:"participant";event:Edit;person:string;present:boolean}
   |{change:"archive";record:RecordKind;edit:Edit;archived:boolean}
   |{change:"merge";person:string;into:string}
@@ -99,8 +103,9 @@ export const isDatasets=(value:unknown):value is Dataset[]=>list(value,listed);
 export const isSources=(value:unknown):value is Source[]=>list(value,(item):item is Source=>saved(item,"title","detail"));
 export const isPeople=(value:unknown):value is People=>record(value)&&Number.isSafeInteger(value.total)&&list(value.people,listed);
 const STATES:readonly unknown[]=["available","changed","missing","excluded","folder_removed"] satisfies PhotoState[];
-export const isPhotos=(value:unknown):value is LinkedPhotos=>record(value)&&Number.isSafeInteger(value.total)
-  &&list(value.photos,(item):item is LinkedPhoto=>saved(item,"owner","folder","path","version")&&STATES.includes(item.state));
+const linkedPhoto=(value:unknown):value is LinkedPhoto=>saved(value,"owner","folder","path","version")&&STATES.includes(value.state);
+export const isPhotos=(value:unknown):value is LinkedPhotos=>record(value)&&Number.isSafeInteger(value.total)&&list(value.photos,linkedPhoto);
+export const isPortraits=(value:unknown):value is Portrait[]=>list(value,(item):item is Portrait=>texts(item,"person")&&linkedPhoto(item.photo));
 export const isEvent=(value:unknown):value is FamilyEvent|null=>value===null||(saved(value,"kind","title","place","detail","certainty")&&date(value.started)&&date(value.ended)
   &&list(value.people,(item):item is FamilyEvent["people"][number]=>texts(item,"id")&&listed(item.shown))&&list(value.citations,citation));
 const RECORDS:readonly unknown[]=["fact","partnership","event"] satisfies TimelineEntry["record"][];

@@ -11,6 +11,7 @@ use super::{
 use crate::ai_index::normalized;
 use rusqlite::{Connection, TransactionBehavior};
 use std::{
+    collections::{BTreeMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -28,6 +29,10 @@ const EXCLUDED: Error = Error::new(
 const EVENT: Error = Error::new(
     Code::InvalidRecord,
     "Choose an event from this family tree that was not removed.",
+);
+const UNLINKED: Error = Error::new(
+    Code::InvalidRecord,
+    "Link this photo to the person before using it as their portrait.",
 );
 const UNREAD: Error = Error::new(
     Code::InvalidRecord,
@@ -80,6 +85,13 @@ impl Owner {
             Self::Event(_) => ("event_photos", "event_id"),
         }
     }
+}
+
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct Portrait {
+    /// The person as shown. The photo may have been linked to someone merged into them.
+    pub(super) person: String,
+    pub(super) photo: Photo,
 }
 
 /// What this workspace may show at the moment.
@@ -243,9 +255,88 @@ pub(super) fn photos(
     })
 }
 
+impl Editor<'_> {
+    /// Keep the choice with the shown person, so undoing a merge returns the other one.
+    pub(super) fn portrait(&self, person: &str, photo: Option<&str>) -> Result<String, Error> {
+        self.require_person(&None, person)?;
+        if let Some(photo) = photo {
+            let members = serde_json::json!(Merges::load(self.tx, self.dataset)?.members(person));
+            let linked: bool = self.tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM main.photo_links
+                 WHERE dataset_id=?1 AND id=?2 AND archived=0
+                 AND person_id IN (SELECT value FROM json_each(?3)))",
+                [self.dataset, photo, &members.to_string()],
+                |row| row.get(0),
+            )?;
+            if !linked {
+                return Err(UNLINKED);
+            }
+        }
+        self.tx.execute(
+            "INSERT INTO main.portraits VALUES(?1,?2,?3)
+             ON CONFLICT(dataset_id,person_id) DO UPDATE SET photo_id=excluded.photo_id",
+            rusqlite::params![self.dataset, person, photo],
+        )?;
+        Ok(person.into())
+    }
+}
+
+/// Portraits of the wanted people. Someone's own choice comes before one that a merge
+/// brought along. A removed link shows no portrait. States are filled in later.
+pub(super) fn portraits(
+    db: &Connection,
+    dataset: &str,
+    wanted: &[String],
+) -> rusqlite::Result<Vec<Portrait>> {
+    let merges = Merges::load(db, dataset)?;
+    let wanted: HashSet<&str> = wanted.iter().map(String::as_str).collect();
+    let mut found = BTreeMap::<String, (bool, Option<Photo>)>::new();
+    let mut statement = db.prepare(
+        "SELECT p.person_id,l.id,l.person_id,l.folder,l.path,l.version,l.revision
+         FROM main.portraits p LEFT JOIN main.photo_links l
+           ON l.dataset_id=p.dataset_id AND l.id=p.photo_id AND l.archived=0
+         WHERE p.dataset_id=?1 ORDER BY p.person_id",
+    )?;
+    let mut rows = statement.query([dataset])?;
+    while let Some(row) = rows.next()? {
+        let stored: String = row.get(0)?;
+        let shown = merges.shown(&stored);
+        if !wanted.contains(shown) {
+            continue;
+        }
+        let photo = match row.get::<_, Option<String>>(1)? {
+            Some(id) => Some(Photo {
+                id,
+                owner: row.get(2)?,
+                folder: row.get(3)?,
+                path: row.get(4)?,
+                version: row.get(5)?,
+                state: State::Missing,
+                archived: false,
+                revision: row.get(6)?,
+            }),
+            None => None,
+        };
+        let own = stored == shown;
+        let entry = found.entry(shown.to_owned()).or_insert((false, None));
+        if own || (!entry.0 && entry.1.is_none()) {
+            *entry = (own, photo);
+        }
+    }
+    Ok(found
+        .into_iter()
+        .filter_map(|(person, (_, photo))| {
+            Some(Portrait {
+                person,
+                photo: photo?,
+            })
+        })
+        .collect())
+}
+
 /// Look at the files after the database is released, because a drive can be slow.
-pub(super) fn resolve(photos: &mut Photos, scope: &Scope) {
-    for photo in &mut photos.photos {
+pub(super) fn resolve<'a>(photos: impl IntoIterator<Item = &'a mut Photo>, scope: &Scope) {
+    for photo in photos {
         photo.path = Path::new(&photo.folder)
             .join(photo.path.replace('/', std::path::MAIN_SEPARATOR_STR))
             .to_string_lossy()

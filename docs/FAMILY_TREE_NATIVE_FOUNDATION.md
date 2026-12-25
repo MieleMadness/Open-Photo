@@ -136,7 +136,7 @@ Schema version 4 adds `photo_links`. `photos.rs` makes and reads the links, and 
 - **Merges.** Links do not move. The kept profile shows them with the name they were made for, and undoing the merge returns them.
 - **Snapshots** carry the links. On another computer they show as unresolved until the same folder is in the workspace.
 
-Not covered yet: suggested face matches, choosing a portrait, and showing family members in File Details. Moving a workspace folder leaves links unresolved, and there is no bulk way to point them to the new folder.
+Not covered yet: suggested face matches, and showing family members in File Details. Moving a workspace folder leaves links unresolved, and there is no bulk way to point them to the new folder.
 
 ## December 25, 2026 — family in numbers (second part of F7)
 
@@ -175,3 +175,14 @@ Not covered yet: files made by real programs, portable media, GEDCOM 7, and the 
 - **Certainty.** The tree graph now carries the certainty of the best supported record of each parent link. A relationship answer names every link on the way that is uncertain or disputed.
 
 Not covered yet: a map, because places have no recorded coordinates and nothing is looked up online, and printing from the installed app.
+
+## December 25, 2026 — portraits (second part of F4)
+
+Schema version 6 adds `portraits`. A portrait is one of the photos already linked to a person, chosen by hand. The photo is not copied, and faces are not used.
+
+- **Merges.** The choice stays with the person it was made for, so undoing a merge returns it. The kept person's own choice comes first, including the choice of no portrait. Without one, a portrait from a merged person is shown.
+- **Removed links and changed files.** Removing the link hides the portrait, and restoring it brings the portrait back. A changed, missing or excluded file shows initials instead.
+- **Tree.** `family_tree_portraits` returns only the people in the drawing. Initials also stay while a preview loads or when it cannot be made.
+- **Registration.** `family_tree_portraits` joins the unregistered commands.
+
+Not covered yet: cropping to a face, portraits on the printed chart, and use in the installed app.

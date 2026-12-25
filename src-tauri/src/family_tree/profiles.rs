@@ -199,6 +199,11 @@ pub enum Change {
         #[serde(default)]
         people: Vec<String>,
     },
+    /// The linked photo that stands for someone, or none.
+    Portrait {
+        person: String,
+        photo: Option<String>,
+    },
     Participant {
         event: Edit,
         person: String,
@@ -433,6 +438,7 @@ impl Editor<'_> {
                 }
                 Ok(id)
             }
+            Change::Portrait { person, photo } => self.portrait(person, photo.as_deref()),
             Change::Participant {
                 event,
                 person,

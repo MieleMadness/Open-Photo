@@ -54,3 +54,13 @@ it("shows long lists in pages and keeps the open pages after a change",async()=>
   await screen.findByText("Link removed. The file was not changed.");
   expect(screen.getAllByRole("button",{name:/^Remove link/})).toHaveLength(129);
 });
+
+it("uses one linked photo as the portrait until it is taken back",async()=>{
+  await session.linkPhoto("d",{person:avery},P+"one.jpg");await session.linkPhoto("d",{person:avery},P+"two.jpg");tree.files.set(P+"two.jpg","missing");
+  const onPortrait=vi.fn();render(<FamilyPhotos session={session} dataset="d" owner={{person:avery}} name="Avery" onPortrait={onPortrait}/>);
+  await press("Use one.jpg as the portrait");await screen.findByText("This is now the portrait of Avery.");
+  expect(screen.queryByRole("button",{name:"Use two.jpg as the portrait"})).toBeNull();
+  await waitFor(()=>expect(onPortrait).toHaveBeenCalledTimes(1));
+  await press("Stop using one.jpg as the portrait");await screen.findByText("Avery has no portrait now.");
+  expect(tree.changes.map(change=>change.change==="portrait"&&change.photo!==null)).toEqual([true,false]);
+});

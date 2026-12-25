@@ -257,7 +257,19 @@ impl<'a> Store<'a> {
         offset: usize,
     ) -> Result<Delivery<photos::Photos>, Error> {
         let mut found = self.query(|db| photos::photos(db, dataset, owner, archived, offset))?;
-        photos::resolve(&mut found.value, &self.media(excluded)?);
+        photos::resolve(&mut found.value.photos, &self.media(excluded)?);
+        Ok(found)
+    }
+
+    pub(super) fn portraits(
+        &self,
+        excluded: &[String],
+        dataset: &str,
+        people: &[String],
+    ) -> Result<Delivery<Vec<photos::Portrait>>, Error> {
+        let mut found = self.query(|db| photos::portraits(db, dataset, people))?;
+        let all = found.value.iter_mut().map(|portrait| &mut portrait.photo);
+        photos::resolve(all, &self.media(excluded)?);
         Ok(found)
     }
 

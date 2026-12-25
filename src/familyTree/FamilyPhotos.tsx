@@ -13,15 +13,15 @@ const PROBLEM:Record<Exclude<PhotoState,"available">,string>={
 };
 const nameOf=(path:string)=>path.split(/[\\/]/).at(-1)||path;
 /** A version is `source-v1:bytes:seconds:nanoseconds:hash`. */
-function media(photo:LinkedPhoto){
+export function media(photo:LinkedPhoto){
   const [,bytes,modified]=photo.version.split(":"),name=nameOf(photo.path);
   return {path:photo.path,name,extension:name.split(".").at(-1)??"",bytes:Number(bytes)||0,modified_unix:Number(modified)||0,source_version:photo.version};
 }
 
 /** Photos and videos that someone chose for a person or an event. Give it the owner's ID as its `key`. */
-export function FamilyPhotos({session,dataset,owner:given,name,merged}:{session:FamilyTreeSession;dataset:string;owner:PhotoOwner;name:string;/** Names of people shown as this person. */merged?:Map<string,string>}){
+export function FamilyPhotos({session,dataset,owner:given,name,merged,onPortrait}:{session:FamilyTreeSession;dataset:string;owner:PhotoOwner;name:string;/** Names of people shown as this person. */merged?:Map<string,string>;/** The portrait of this person changed. */onPortrait?:()=>void}){
   const [shown,setShown]=useState<LinkedPhotos|null>(null),[removed,setRemoved]=useState<LinkedPhotos|null>(null);
-  const [error,setError]=useState(""),[message,setMessage]=useState(""),[busy,setBusy]=useState(false);
+  const [error,setError]=useState(""),[message,setMessage]=useState(""),[portrait,setPortrait]=useState<string|null>(null),[busy,setBusy]=useState(false);
   const kind="person" in given?"person":"event",id="person" in given?given.person:given.event;
   // A caller may write the owner in place, so keep one object for the same ID.
   const as=(value:string):PhotoOwner=>kind==="person"?{person:value}:{event:value},owner=useMemo(()=>as(id),[kind,id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -39,8 +39,9 @@ export function FamilyPhotos({session,dataset,owner:given,name,merged}:{session:
       }while(!archived&&photos.length<Math.min(count,total));
       return {total,photos};
     };
-    const [open,gone]=await Promise.all([keep(false),keep(true)]);
+    const [open,gone,chosen]=await Promise.all([keep(false),keep(true),kind==="person"?session.portraits(dataset,[id]):null]);
     if(!alive.current||own!==turn.current)return;
+    if(chosen?.state==="ok")setPortrait(chosen.value[0]?.photo.id??null);
     if(open)setShown(open);if(gone)setRemoved(gone);
   }
   useEffect(()=>{alive.current=true;void load();return()=>{alive.current=false;};},[session,dataset,owner]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -68,14 +69,17 @@ export function FamilyPhotos({session,dataset,owner:given,name,merged}:{session:
   }
   const archive=(photo:LinkedPhoto,archived:boolean)=>run([()=>session.change(dataset,{change:"archive",record:kind==="person"?"photo":"event_photo",edit:{id:photo.id,revision:photo.revision},archived})],()=>archived?"Link removed. The file was not changed.":"Link restored.");
 
+  const stand=async(photo:string|null)=>{await run([()=>session.change(dataset,{change:"portrait",person:id,photo})],()=>photo?`This is now the portrait of ${name}.`:`${name} has no portrait now.`);if(alive.current)onPortrait?.();};
+
   return <section aria-label={`Photos of ${name}`}><header><h3>Photos</h3><button className="text-button" disabled={busy} onClick={()=>void choose()}>Link photos</button></header>
     <p role="status">{busy?"Working…":message}</p>{error&&<p role="alert">{error}</p>}
     {shown&&shown.photos.length>0&&<ul className="family-photos">{shown.photos.map(photo=>{
       const file=nameOf(photo.path),source=photo.owner!==id&&merged?.get(photo.owner);
       return <li key={photo.id}><div className="family-photo">{photo.state==="available"?<LibraryThumbnail grid root={photo.folder} photo={media(photo)} maxEdge={320}/>:<p>{PROBLEM[photo.state]}</p>}</div>
-        <p title={photo.path}>{file}</p>{source&&<p>Linked to {source}</p>}
+        <p title={photo.path}>{file}</p>{photo.id===portrait&&<p>Portrait</p>}{source&&<p>Linked to {source}</p>}
         <div className="family-tree-actions">{photo.state==="changed"&&<button className="text-button" disabled={busy} aria-label={`Confirm ${file} again`} onClick={()=>void run([()=>session.linkPhoto(dataset,as(photo.owner),photo.path)],()=>"The current file is confirmed.")}>Confirm again</button>}
-          <button className="text-button" disabled={busy} aria-label={`Remove link to ${file}`} onClick={()=>void archive(photo,true)}>Remove link</button></div></li>;
+          <button className="text-button" disabled={busy} aria-label={`Remove link to ${file}`} onClick={()=>void archive(photo,true).then(()=>{if(photo.id===portrait)onPortrait?.();})}>Remove link</button>
+          {kind==="person"&&(photo.id===portrait?<button className="text-button" disabled={busy} aria-label={`Stop using ${file} as the portrait`} onClick={()=>void stand(null)}>Stop using as portrait</button>:photo.state==="available"&&<button className="text-button" disabled={busy} aria-label={`Use ${file} as the portrait`} onClick={()=>void stand(photo.id)}>Use as portrait</button>)}</div></li>;
     })}</ul>}
     {shown&&shown.photos.length<shown.total&&<button className="secondary-button" disabled={busy} onClick={()=>void load(shown.photos.length+1)}>Show more ({shown.total-shown.photos.length} left)</button>}
     {removed&&removed.total>0&&<details><summary>Removed links ({removed.total})</summary><ul>{removed.photos.map(photo=><li key={photo.id}><span>{nameOf(photo.path)}</span><button className="text-button" disabled={busy} aria-label={`Restore link to ${nameOf(photo.path)}`} onClick={()=>void archive(photo,false)}>Restore</button></li>)}</ul></details>}

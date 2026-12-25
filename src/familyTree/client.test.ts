@@ -38,6 +38,7 @@ it("sends the view's workspace with every command and returns each answer",async
     [()=>tree.graph("dataset-1"),"family_tree_graph",{dataset:"dataset-1"},{people:[{id:"p1",name:"Avery",born:null,died:null}],parents:[],couples:[]}],
     [()=>tree.sources("dataset-1"),"family_tree_sources",{dataset:"dataset-1"},[]],
     [()=>tree.timeline("dataset-1"),"family_tree_timeline",{dataset:"dataset-1",person:null,archived:false,offset:0},sample.timeline],
+    [()=>tree.portraits("dataset-1",["person-1"]),"family_tree_portraits",{dataset:"dataset-1",people:["person-1"]},[{person:"person-1",photo:{id:"l1",owner:"person-1",folder:"C:\\Pictures",path:"C:\\Pictures\\one.jpg",version:"source-v1:1:2:3:a",state:"available",archived:false,revision:1}}]],
     [()=>tree.places("dataset-1"),"family_tree_places",{dataset:"dataset-1"},sample.places],
     [()=>tree.event("dataset-1","e1"),"family_tree_event",{dataset:"dataset-1",event:"e1"},sample.event],
     [()=>tree.photos("dataset-1",{person:"person-1"},{offset:60}),"family_tree_photos",{dataset:"dataset-1",owner:{person:"person-1"},archived:false,offset:60},{total:61,photos:[{id:"l1",owner:"person-1",folder:"C:\\Pictures",path:"C:\\Pictures\\one.jpg",version:"source-v1:1:2:3:a",state:"changed",archived:false,revision:1}]}],

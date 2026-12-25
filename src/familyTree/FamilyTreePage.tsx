@@ -96,6 +96,11 @@ export function FamilyTreePage({workspace}:{workspace:string}){
     throw reply?.state==="error"?reply.error.message:"The workspace changed. Reopen Family Tree.";
   }
 
+  const [portraitTurn,setPortraitTurn]=useState(0);
+  const loadPortraits=useCallback(async(wanted:string[])=>{
+    const reply=await session.current?.portraits(dataset,wanted);
+    return reply?.state==="ok"?new Map(reply.value.map(item=>[item.person,item.photo])):undefined;
+  },[dataset,graph,portraitTurn]); // eslint-disable-line react-hooks/exhaustive-deps
   const people=useMemo(()=>[...graph?.people??[]].sort((a,b)=>a.name.localeCompare(b.name)),[graph]);
   const [found,setFound]=useState<{text:string;total:number;people:{id:string;name:string}[]}|null>(null);
   useEffect(()=>{
@@ -191,7 +196,7 @@ export function FamilyTreePage({workspace}:{workspace:string}){
       <div className="family-tree-main">
         <div className="family-tree-search"><label>Find a person <input type="search" value={search} onChange={event=>setSearch(event.target.value)}/></label>
           {found&&<div><p role="status">{found.total?`${found.total} ${found.total===1?"person":"people"} found${found.total>found.people.length?`, showing the first ${found.people.length}`:""}`:`Nobody found for “${found.text}”`}</p>{found.people.length>0&&<ul>{found.people.map(item=><li key={item.id}><button className="text-button" onClick={()=>{setFocus(item.id);setSearch("");}}>{item.name}</button></li>)}</ul>}</div>}</div>
-        {graph&&focus&&<FamilyTreeView graph={graph} focus={focus} onFocus={setFocus} onOpen={()=>setOpened(true)}/>}
+        {graph&&focus&&<FamilyTreeView graph={graph} focus={focus} onFocus={setFocus} onOpen={()=>setOpened(true)} loadPortraits={loadPortraits}/>}
       </div>
       {profile&&person&&<aside ref={panel} tabIndex={-1} className="family-tree-profile" aria-label={`Profile of ${person.name}`}>
         <header><h2>{person.name}</h2><button className="text-button" onClick={()=>setForm({title:"Edit person",fields:[{name:"name",label:"Name",value:person.name},{name:"biography",label:"Biography",value:person.biography,required:false,rows:8,maxLength:20000}],onSubmit:async values=>{await save({change:"person",...editOf(person) as {edit:Edit},name:values.name,biography:values.biography});await done("Person saved.");}})}>Edit</button></header>
@@ -201,7 +206,7 @@ export function FamilyTreePage({workspace}:{workspace:string}){
         {group("Parents",links(profile.parents,"Parent"),"Add a parent",()=>relative(`Add a parent of ${person.name}`,person.id,parentFields(),(other,values)=>save(parentChange(other,person.id,values))))}
         {group("Partners",profile.partnerships.filter(item=>!item.archived).map(item=>row("partnership",item,go(item.relative.id,item.relative.name),`partner ${item.relative.name}`,[PARTNER[item.kind],period(item),item.ending!=="none"&&ENDING[item.ending],item.detail],()=>setForm({title:`Edit ${PARTNER[item.kind].toLowerCase()} with ${item.relative.name}`,fields:coupleFields(item),onSubmit:async values=>{await save(coupleChange(item.people,values,item));await done("Relationship saved.");}}))),"Add a partner",()=>relative(`Add a partner of ${person.name}`,person.id,coupleFields(),(other,values)=>save(coupleChange([person.id,other],values))))}
         {group("Children",links(profile.children,"Child"),"Add a child",()=>relative(`Add a child of ${person.name}`,person.id,parentFields(),(other,values)=>save(parentChange(person.id,other,values))))}
-        {session.current&&<FamilyPhotos key={`photos ${person.id} ${profile.merged.map(item=>item.id).join(" ")}`} session={session.current} dataset={dataset} owner={{person:person.id}} name={person.name} merged={new Map(profile.merged.map(item=>[item.id,item.name]))}/>}
+        {session.current&&<FamilyPhotos key={`photos ${person.id} ${profile.merged.map(item=>item.id).join(" ")}`} session={session.current} dataset={dataset} owner={{person:person.id}} name={person.name} merged={new Map(profile.merged.map(item=>[item.id,item.name]))} onPortrait={()=>setPortraitTurn(turn=>turn+1)}/>}
         {session.current&&<FamilyTimeline key={`timeline ${person.id}`} session={session.current} dataset={dataset} person={{id:person.id,name:person.name}} version={graph} onPerson={setFocus} actions={eventActions}/>}
         {graph&&people.length>1&&<Related key={person.id} graph={graph} person={person.id} name={person.name} others={others(person.id)}/>}
         {profile.merged.length>0&&<section><header><h3>Merged into {person.name}</h3></header><ul>{profile.merged.map(item=><li key={item.id}><div><strong>{item.name}</strong>{item.biography&&<p>{item.biography}</p>}</div><div className="family-tree-actions"><button className="text-button" aria-label={`Undo merge of ${item.name}`} onClick={()=>void direct({change:"unmerge",person:item.id},`${item.name} is separate again.`)}>Undo merge</button></div></li>)}</ul></section>}

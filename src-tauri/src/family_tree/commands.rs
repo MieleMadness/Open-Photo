@@ -8,7 +8,7 @@ use super::{
     gedcom_export::Exported,
     gedcom_import::Preview,
     graph::{graph, Graph},
-    photos::{Owner, Photos},
+    photos::{Owner, Photos, Portrait},
     profiles::{self, Change, Dataset, People, Profile, Source},
     store::{default_root, Delivery, Store},
 };
@@ -185,6 +185,21 @@ pub async fn family_tree_photos(
     deliver(workspace, live, move |store| {
         let excluded = crate::ai_index::exclusions(&requested)?;
         store.photos(&excluded, &dataset, &owner, archived, offset)
+    })
+    .await
+}
+
+/// The portraits of the people in one drawing. Whoever has none is not in the answer.
+#[tauri::command]
+pub async fn family_tree_portraits(
+    workspace: String,
+    dataset: String,
+    people: Vec<String>,
+) -> Reply<Vec<Portrait>> {
+    let requested = workspace.clone();
+    deliver(workspace, live, move |store| {
+        let excluded = crate::ai_index::exclusions(&requested)?;
+        store.portraits(&excluded, &dataset, &people)
     })
     .await
 }

@@ -5,7 +5,7 @@ import type {Change,Citation,Dataset,FactKind,FamilyDate,FamilyEvent,Graph,Linke
 type Stored={id:string;revision:number;archived:boolean;[key:string]:unknown};
 export function fakeTree(){
   let exists=false,count=0;
-  const datasets:Dataset[]=[],people:Stored[]=[],rows:Record<string,Stored[]>={name:[],fact:[],parent_link:[],partnership:[],source:[],citation:[],photo:[],event:[],event_citation:[],event_photo:[]},merges=new Map<string,string>();
+  const datasets:Dataset[]=[],people:Stored[]=[],rows:Record<string,Stored[]>={name:[],fact:[],parent_link:[],partnership:[],source:[],citation:[],photo:[],event:[],event_citation:[],event_photo:[]},merges=new Map<string,string>(),portraits=new Map<string,string|null>();
   /** What the native code would find on disk, by path. */
   const files=new Map<string,PhotoState>();
   const exported:{destination:string;withhold:boolean}[]=[];
@@ -27,6 +27,7 @@ export function fakeTree(){
     if(refuse.message)return Promise.resolve({state:"error",error:{code:"invalid_record",message:refuse.message}});
     if(value.change==="merge"){merges.set(value.person,value.into);return ok(value.into);}
     if(value.change==="unmerge"){merges.delete(value.person);return ok(value.person);}
+    if(value.change==="portrait"){portraits.set(value.person,value.photo);return ok(value.person);}
     if(value.change==="participant"){const event=rows.event.find(item=>item.id===value.event.id)!,list=event.people as string[];event.people=value.present?[...list,value.person]:list.filter(item=>item!==value.person);event.revision++;return ok(event.id);}
     const table=value.change==="citation"&&value.record==="event"?rows.event_citation:value.change==="archive"?(value.record==="person"?people:rows[value.record]):value.change==="person"?people:rows[value.change];
     const {change:_kind,edit,...fields}=value as Change&{edit?:{id:string;revision:number}};
@@ -61,6 +62,7 @@ export function fakeTree(){
     event:(_,key)=>ok(event(key)),
     places:()=>{const all=new Map<string,{place:string;records:number;people:Listed[];first:FamilyDate|null;last:FamilyDate|null}>();for(const item of timeline(undefined,false)){if(!item.place)continue;const known=all.get(item.place)??{place:item.place,records:0,people:[],first:null,last:null};known.records++;for(const one of item.people)if(!known.people.some(other=>other.id===one.id))known.people.push(one);known.first??=item.started;known.last=item.started??known.last;all.set(item.place,known);}return ok({total:all.size,places:[...all.values()]});},
     photos:(_,owner,{archived=false,offset=0}={})=>{const [table,key]=ownerOf(owner),own=merges.get(key)??key,all=rows[table].filter(item=>item.archived===archived&&(merges.get(item.owner as string)??item.owner)===own).map(item=>({...item,state:files.get(item.path as string)??"available"})) as unknown as LinkedPhoto[];return ok({total:all.length,photos:all.slice(offset,offset+60)});},
+    portraits:(_,wanted)=>ok(wanted.flatMap(person=>{const item=rows.photo.find(one=>one.id===portraits.get(person)&&!one.archived);return item?[{person,photo:{...item,state:files.get(item.path as string)??"available"} as unknown as LinkedPhoto}]:[];})),
     linkPhoto:(_,owner,file)=>{
       const [table,key]=ownerOf(owner);
       if(!file.startsWith("C:\\Pictures\\"))return Promise.resolve({state:"error",error:{code:"invalid_record",message:"Choose a photo or video in one of this workspace's folders."}});

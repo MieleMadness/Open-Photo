@@ -1,9 +1,11 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEvent,type PointerEvent} from "react";
 import {Crosshair,Maximize,Printer,ZoomIn,ZoomOut} from "lucide-react";
+import {LibraryThumbnail} from "../LibraryThumbnail";
 import {dateText,lifeYears} from "./dates";
+import {media} from "./FamilyPhotos";
 import {CARD,indexFamily,layoutTree,linePath,type Card,type TreeLayout} from "./layout";
 import {PrintChart} from "./PrintChart";
-import type {Graph} from "./records";
+import type {Graph,LinkedPhoto} from "./records";
 import "./familyTree.css";
 
 const PAD=32,MIN=.2,MAX=2;
@@ -32,16 +34,24 @@ type Props={
   onFocus:(person:string)=>void;
   /** Open the chosen person's profile. */
   onOpen:(person:string)=>void;
+  /** Finds portraits for the people in the drawing. A new function reads them again. */
+  loadPortraits?:(people:string[])=>Promise<ReadonlyMap<string,LinkedPhoto>|undefined>;
 };
 
 /** Ancestors above and descendants below one person. It only reads the graph it is given. */
-export function FamilyTreeView({graph,focus,onFocus,onOpen}:Props){
+export function FamilyTreeView({graph,focus,onFocus,onOpen,loadPortraits}:Props){
   const [generations,setGenerations]=useState(3),[biologicalOnly,setBiologicalOnly]=useState(false),[scale,setScale]=useState(1),[printing,setPrinting]=useState(false);
   const [current,setCurrent]=useState(focus),[size,setSize]=useState({width:0,height:0});
   const stage=useRef<HTMLDivElement>(null),drag=useRef<{x:number;y:number;left:number;top:number}|null>(null),moveFocus=useRef(false);
   const index=useMemo(()=>indexFamily(graph,biologicalOnly),[graph,biologicalOnly]);
   const layout=useMemo(()=>layoutTree(index,focus,{generations}),[index,focus,generations]);
   const byKey=useMemo(()=>new Map(layout?.cards.map(card=>[card.key,card])),[layout]);
+  const [portraits,setPortraits]=useState<ReadonlyMap<string,LinkedPhoto>>(new Map());
+  useEffect(()=>{
+    let shown=true;
+    if(layout&&loadPortraits)void loadPortraits([...new Set(layout.cards.map(card=>card.person.id))]).then(found=>{if(shown&&found)setPortraits(found);});
+    return()=>{shown=false;};
+  },[layout,loadPortraits]);
   // One card takes part in Tab order. It falls back when a redraw removes it.
   const active=byKey.has(current)?current:focus;
 
@@ -115,13 +125,13 @@ export function FamilyTreeView({graph,focus,onFocus,onOpen}:Props){
         <div className="family-tree-drawing" style={{width,height,transform:`scale(${scale})`}}>
           <svg width={width} height={height} aria-hidden="true"><g transform={`translate(${PAD} ${PAD})`}>{layout.lines.map(line=><path key={line.key} d={linePath(line,byKey)} data-kind={line.kind} data-ended={line.ended||undefined}/>)}</g></svg>
           <div role="group" aria-label={`Relatives of ${chosen.name}`}>{layout.cards.map(card=>{
-            const {person}=card,years=lifeYears(person),own=layout.lines.find(line=>line.kind!=="couple"&&(card.generation<0?line.from:line.to)===card.key);
+            const {person}=card,photo=portraits.get(person.id),years=lifeYears(person),own=layout.lines.find(line=>line.kind!=="couple"&&(card.generation<0?line.from:line.to)===card.key);
             const kind=own&&own.kind!=="couple"&&!card.partner?KIND[own.kind]:"",dates=[person.born&&`born ${dateText(person.born)}`,person.died&&`died ${dateText(person.died)}`].filter(Boolean).join(", ");
             return <button type="button" key={card.key} data-card={card.key} className="family-tree-card" data-focus={card.key===focus||undefined} tabIndex={card.key===active?0:-1}
               style={{left:PAD+card.x,top:PAD+card.y,width:CARD.width,height:CARD.height}} title={card.person.id===focus?`Open ${person.name}`:`Show the tree of ${person.name}`}
               aria-current={card.key===focus?"true":undefined} aria-label={[person.name,dates,kind&&`${kind.toLowerCase()} link`,placeText(card)].filter(Boolean).join(", ")}
               onFocus={()=>setCurrent(card.key)} onClick={()=>choose(card)} onKeyDown={event=>keyDown(event,card)}>
-              <span className="family-tree-portrait">{initials(person.name)}</span>
+              <span className="family-tree-portrait">{initials(person.name)}{photo?.state==="available"&&<LibraryThumbnail grid root={photo.folder} photo={media(photo)} maxEdge={320}/>}</span>
               <span className="family-tree-text"><strong>{person.name}</strong><small>{years||"Dates unknown"}</small>{(kind||card.repeat||card.more)&&<small className="family-tree-note">{[kind,card.repeat&&"Shown twice",card.more&&"More relatives"].filter(Boolean).join(" · ")}</small>}</span>
             </button>;})}</div>
         </div>

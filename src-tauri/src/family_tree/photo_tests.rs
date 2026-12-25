@@ -1,5 +1,5 @@
 use super::{
-    photos::{Owner, Photos, State},
+    photos::{Owner, Photos, Portrait, State},
     profile_tests::{archive, dump, merge, unmerge, Family},
     store::Store,
     store_tests::Fixture,
@@ -82,6 +82,13 @@ impl Album {
                     offset,
                 )
             })
+            .unwrap()
+            .value
+    }
+    fn portraits(&self, people: &[&String]) -> Vec<Portrait> {
+        let people: Vec<String> = people.iter().map(|id| (*id).clone()).collect();
+        self.family
+            .with(|store| store.portraits(&self.excluded, &self.family.dataset, &people))
             .unwrap()
             .value
     }
@@ -311,6 +318,99 @@ fn version_three_trees_gain_photo_links() {
         .photos(&[], "original", &Owner::Person("kept-id".into()), false, 0)
         .unwrap();
     assert_eq!(page.value.total, 0);
+    let fresh = Family::new();
+    let structure = |db: &Connection| schema(db);
+    assert_eq!(
+        store.query(structure).unwrap().value,
+        fresh.with(|store| store.query(structure)).unwrap().value
+    );
+}
+
+#[test]
+fn a_portrait_is_a_linked_photo_that_survives_merges_and_removals() {
+    let mut album = Album::new();
+    let [avery, copy, casey] = ["Avery", "A.", "Casey"].map(|name| album.family.person(name));
+    let one = album.file("Pictures/one.jpg", "first");
+    let two = album.file("Pictures/Trips/two.jpg", "second");
+    let own = album.link(&avery, &one);
+    let other = album.link(&copy, &two);
+    let set = |person: &str, photo: Option<&str>| serde_json::json!({"change":"portrait","person":person,"photo":photo});
+    // A photo of someone else is not a portrait of this person.
+    album.family.refused(set(&avery, Some(&other)));
+    album.family.refused(set(&avery, Some("unknown")));
+    album.family.refused(set("unknown", None));
+    album.family.change(set(&copy, Some(&other)));
+    let shown = |album: &Album| {
+        let found = album.portraits(&[&avery, &copy, &casey]);
+        let found = found.into_iter();
+        found
+            .map(|one| (one.person, one.photo.id))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&album), [(copy.clone(), other.clone())]);
+    assert_eq!(album.portraits(&[&avery]), []);
+
+    // A merge brings the portrait along until the kept person has a choice of their own.
+    album.family.change(merge(&copy, &avery));
+    assert_eq!(shown(&album), [(avery.clone(), other.clone())]);
+    album.family.change(set(&avery, None));
+    assert_eq!(shown(&album), []);
+    album.family.change(set(&avery, Some(&other)));
+    album.family.change(set(&avery, Some(&own)));
+    assert_eq!(shown(&album), [(avery.clone(), own.clone())]);
+    album.family.change(unmerge(&copy));
+    assert_eq!(shown(&album).len(), 2);
+
+    album.family.change(archive("photo", &own, 1, true));
+    assert_eq!(shown(&album), [(copy.clone(), other.clone())]);
+    album.family.change(archive("photo", &own, 2, false));
+    let found = album.portraits(&[&avery]);
+    assert_eq!(
+        (found[0].photo.state, found[0].photo.path.as_str()),
+        (State::Available, one.as_str())
+    );
+    album.file("Pictures/one.jpg", "different content");
+    assert_eq!(album.portraits(&[&avery])[0].photo.state, State::Changed);
+    album.excluded = vec![album.text("Pictures")];
+    assert_eq!(album.portraits(&[&avery])[0].photo.state, State::Excluded);
+}
+
+#[test]
+fn version_five_trees_gain_portraits() {
+    let fixture = Fixture::new();
+    let (settings, root) = (fixture.settings(), fixture.root());
+    let store = Store::new(&root, &settings, "one");
+    fs::create_dir(&root).unwrap();
+    let old = Connection::open(store.path()).unwrap();
+    for step in [
+        include_str!("schema.sql"),
+        ARCHIVE_PERSONS,
+        PROFILES,
+        PHOTOS,
+        EVENTS,
+    ] {
+        old.execute_batch(step).unwrap();
+    }
+    old.pragma_update(None, "application_id", APPLICATION_ID)
+        .unwrap();
+    old.pragma_update(None, "user_version", 5).unwrap();
+    old.execute_batch(
+        "INSERT INTO family_owner VALUES(1,'one');
+         INSERT INTO datasets VALUES('original','Original');
+         INSERT INTO persons(dataset_id,id,display_name) VALUES('original','kept-id','Avery');
+         INSERT INTO photo_links(dataset_id,id,person_id,folder,path,version)
+           VALUES('original','kept-link','kept-id','C:/Gone','a.jpg','source-v1:1:2:3:a');",
+    )
+    .unwrap();
+    drop(old);
+    let change = serde_json::json!({"change":"portrait","person":"kept-id","photo":"kept-link"});
+    store
+        .change("original", &serde_json::from_value(change).unwrap())
+        .unwrap();
+    let found = store
+        .portraits(&[], "original", &["kept-id".into()])
+        .unwrap();
+    assert_eq!(found.value[0].photo.state, State::FolderRemoved);
     let fresh = Family::new();
     let structure = |db: &Connection| schema(db);
     assert_eq!(
