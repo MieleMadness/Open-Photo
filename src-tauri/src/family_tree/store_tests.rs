@@ -376,3 +376,61 @@ fn two_app_instances_create_one_tree_and_keep_every_record() {
     assert_eq!(names(&store, "datasets").len(), 20);
     assert_eq!(files(&root), 1);
 }
+
+#[test]
+fn a_backup_from_any_earlier_version_can_be_restored() {
+    let steps = [
+        include_str!("schema.sql"),
+        ARCHIVE_PERSONS,
+        PROFILES,
+        PHOTOS,
+        EVENTS,
+        PORTRAITS,
+    ];
+    // A new version needs its step here.
+    assert_eq!(steps.len() as i64, SCHEMA_VERSION);
+    for version in 1..=SCHEMA_VERSION + 1 {
+        let fixture = Fixture::new();
+        let (settings, root) = (fixture.settings(), fixture.root());
+        let store = Store::new(&root, &settings, "one");
+        let backup = fixture.0.join("earlier.sqlite");
+        let old = Connection::open(&backup).unwrap();
+        for step in steps.iter().take(version as usize) {
+            old.execute_batch(step).unwrap();
+        }
+        old.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        old.pragma_update(None, "user_version", version).unwrap();
+        old.execute_batch(
+            "INSERT INTO family_owner VALUES(1,'one');
+             INSERT INTO datasets VALUES('original','Original');
+             INSERT INTO persons(dataset_id,id,display_name) VALUES('original','kept-id','Avery');",
+        )
+        .unwrap();
+        drop(old);
+        let before = fs::read(&backup).unwrap();
+        // Another workspace may not take it, whatever its version.
+        switch(&settings, "two");
+        let other = Store::new(&root, &settings, "two");
+        assert!(other.restore(&backup).is_err());
+        assert!(!other.path().exists());
+        switch(&settings, "one");
+        if version > SCHEMA_VERSION {
+            let error = store.restore(&backup).unwrap_err();
+            assert_eq!(error.code, Code::NewerDatabase);
+            assert!(!store.path().exists());
+        } else {
+            store.restore(&backup).unwrap();
+            assert_eq!(names(&store, "datasets"), ["Original"]);
+            let now: i64 = store
+                .query(|db| db.pragma_query_value(None, "user_version", |row| row.get(0)))
+                .unwrap()
+                .value;
+            assert_eq!(now, SCHEMA_VERSION);
+            store.add_person("original", "Casey").unwrap();
+        }
+        // The chosen file is only read, and nothing is left beside it.
+        assert_eq!(fs::read(&backup).unwrap(), before);
+        assert!(!sidecar(&backup, "-journal").exists());
+    }
+}

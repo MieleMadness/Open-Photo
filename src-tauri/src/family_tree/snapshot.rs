@@ -13,7 +13,11 @@ use std::{
 
 pub(super) const REJECTED: Error = Error::new(
     Code::InvalidSnapshot,
-    "Choose a complete Family Tree snapshot that this version saved for this workspace.",
+    "Choose a complete Family Tree backup that was saved for this workspace.",
+);
+const NEWER: Error = Error::new(
+    Code::NewerDatabase,
+    "A newer version of Open-Photo saved this backup. Update the app to restore it.",
 );
 
 pub(super) fn backup(
@@ -41,11 +45,15 @@ pub(super) fn stage_restore<'a>(
     // Name the chosen file as the problem, not the live tree or its folder.
     let source = open_read_only(snapshot)
         .and_then(|source| {
-            validate(&source, scope)?;
+            let version = version(&source)?;
+            if version > SCHEMA_VERSION {
+                return Err(NEWER);
+            }
+            validate_as(&source, scope, version)?;
             Ok(source)
         })
         .map_err(|error| match error.code {
-            Code::Busy => error,
+            Code::Busy | Code::NewerDatabase => error,
             _ => REJECTED,
         })?;
     stage_snapshot(&source, scope, output)
@@ -121,6 +129,11 @@ fn stage_snapshot<'a>(
     check_snapshot_path(staged.temporary_path())?;
     let temporary = staged.temporary_path().to_str().ok_or(Error::DESTINATION)?;
     source.execute("VACUUM INTO ?1", [temporary])?;
+    if version(source)? < SCHEMA_VERSION {
+        // Only the copy is updated. The chosen backup stays as it was.
+        let mut copy = Connection::open_with_flags(temporary, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        super::migrate(&mut copy, scope)?;
+    }
     staged.verify_closed(|path| {
         open_read_only(path)
             .and_then(|copy| validate(&copy, scope).map_err(Error::from))
@@ -133,10 +146,22 @@ fn stage_snapshot<'a>(
     })
 }
 
-fn validate(db: &Connection, scope: &WorkspaceScope<'_>) -> rusqlite::Result<()> {
+/// The schema version of a Family Tree database.
+fn version(db: &Connection) -> rusqlite::Result<i64> {
     let application: i64 = db.pragma_query_value(None, "application_id", |row| row.get(0))?;
-    let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if (application, version) != (APPLICATION_ID, SCHEMA_VERSION) {
+    if application != APPLICATION_ID {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    db.pragma_query_value(None, "user_version", |row| row.get(0))
+}
+
+fn validate(db: &Connection, scope: &WorkspaceScope<'_>) -> rusqlite::Result<()> {
+    validate_as(db, scope, SCHEMA_VERSION)
+}
+
+fn validate_as(db: &Connection, scope: &WorkspaceScope<'_>, expected: i64) -> rusqlite::Result<()> {
+    let version = version(db)?;
+    if version != expected || version < 1 {
         return Err(rusqlite::Error::InvalidQuery);
     }
     // Only the known genealogy schema may enter this copy path. Extra tables,

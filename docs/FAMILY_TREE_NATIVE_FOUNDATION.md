@@ -213,3 +213,13 @@ A person's photos can offer "Suggestions from People". Someone chooses which nam
 - **Separate from People.** The row is called Family Tree. With several families, each name also shows its family.
 - **Quiet.** Without a family tree or a link there is no row, and looking does not create a tree.
 - **For Codex:** register `family_tree_photo_people`, then add `<FamilyInPhoto root path workspace/>` after `PhotoLabels` in the File Details list. Adding it first would show "Could not be read".
+
+## December 25, 2026 — saving and restoring backups (second part of F6)
+
+`FamilyBackup.tsx` adds "Save a backup" to the page, and "Restore a backup" where a workspace has no family tree yet.
+
+- **Earlier versions.** A backup was refused unless it had exactly the current schema version, so an app update would have made earlier backups useless. Restore now checks the backup against its own version and updates only the staged copy. The chosen file is only read. A backup from a newer version asks for an update of the app.
+- **Unchanged.** Restore never replaces a tree, and a backup belongs to the workspace that saved it. It is a plain SQLite file, and the page says that it is not encrypted.
+- **Every new schema version** needs its step in the test `a_backup_from_any_earlier_version_can_be_restored`.
+
+Not covered yet: restoring in another workspace or on another computer, where the workspace has a different ID. That stays a decision for Philip.

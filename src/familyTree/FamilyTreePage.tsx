@@ -4,6 +4,7 @@ import {PageHeading} from "../PageHeading";
 import {openFamilyTree,type FamilyTreeReply,type FamilyTreeSession} from "./client";
 import {DATE_HELP,dateEntry,dateText,readDate} from "./dates";
 import {FamilyFiles} from "./FamilyFiles";
+import {FamilyBackup,FamilyRestore} from "./FamilyBackup";
 import {FamilyPhotos} from "./FamilyPhotos";
 import {FamilyPlaces} from "./FamilyPlaces";
 import {FamilyTimeline,type EventActions} from "./FamilyTimeline";
@@ -176,7 +177,7 @@ export function FamilyTreePage({workspace,recognitionRoots}:{workspace:string;/*
   const problem=error&&<ErrorNotice title="Family Tree needs attention" error={error}><button className="secondary-button" onClick={()=>void load().then(()=>refresh(dataset))}>Reload</button></ErrorNotice>;
   const dialog=form&&<TaskForm {...form} onClose={()=>setForm(null)}/>;
   if(exists===null)return <>{heading()}{problem||<p role="status">Opening Family Tree…</p>}</>;
-  if(!exists)return <>{heading()}{problem}<section className="settings-card family-tree-start"><h2>Start a family tree</h2><p>It is kept on this computer for this workspace only. It does not use names or faces from People, and your photos are not changed.</p><button className="primary-button" onClick={()=>void start()}>Start a family tree</button></section></>;
+  if(!exists)return <>{heading()}{problem}<section className="settings-card family-tree-start"><h2>Start a family tree</h2><p>It is kept on this computer for this workspace only. It does not use names or faces from People, and your photos are not changed.</p><button className="primary-button" onClick={()=>void start()}>Start a family tree</button>{session.current&&<FamilyRestore session={session.current} onRestored={()=>void load()}/>}</section></>;
 
   const person=profile?.person,removed=profile?[...profile.names.map(item=>({record:"name" as const,item,label:item.value})),...profile.facts.map(item=>({record:"fact" as const,item,label:FACT[item.kind]})),
     ...[...profile.parents,...profile.children].map(item=>({record:"parent_link" as const,item,label:`Link to ${item.relative.name}`})),...profile.partnerships.map(item=>({record:"partnership" as const,item,label:`${PARTNER[item.kind]} with ${item.relative.name}`}))].filter(({item})=>item.archived):[];
@@ -218,6 +219,7 @@ export function FamilyTreePage({workspace,recognitionRoots}:{workspace:string;/*
     {session.current&&people.length>0&&<FamilyWide key={dataset} title={`Timeline of ${datasets.find(item=>item.id===dataset)?.name??""}`}><FamilyTimeline session={session.current} dataset={dataset} version={graph} onPerson={setFocus} actions={eventActions}/></FamilyWide>}
     {session.current&&people.length>0&&<FamilyWide key={`places ${dataset}`} title="Places"><FamilyPlaces session={session.current} dataset={dataset} version={graph} onPerson={setFocus}/></FamilyWide>}
     {graph&&people.length>0&&<Numbers graph={graph}/>}
+    {session.current&&<FamilyBackup session={session.current}/>}
     {session.current&&<FamilyFiles session={session.current} family={people.length>0?datasets.find(item=>item.id===dataset):undefined} onImported={async(id,name)=>{setMessage(`${name} imported.`);await load();setDataset(id);}}/>}
     <Archived session={session} dataset={dataset} version={graph} onRestore={async(id)=>{const reply=await session.current?.profile(dataset,id);const item=reply&&take(reply);if(item)await direct({change:"archive",record:"person",edit:{id,revision:item.person.revision},archived:false},`${item.person.name} restored.`,id);}}/>
     {dialog}</>;
