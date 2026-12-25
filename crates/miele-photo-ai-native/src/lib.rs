@@ -721,11 +721,6 @@ impl Session {
             (text, vision, tokenizer, None)
         } else {
             check(Checkpoint::LoadText)?;
-            let read_ahead = || {
-                parsing.as_ref().filter(|p| p.one_helper_ended())?;
-                weights::ahead::ReadAhead::start(text_weights.clone()?)
-            };
-            let ahead = read_ahead();
             #[cfg(all(windows, feature = "directml"))]
             let text = startup::measure(|| {
                 let Some(adapter) = options.vision_adapter.filter(|_| options.text_on_gpu) else {
@@ -748,7 +743,12 @@ impl Session {
             })?;
             #[cfg(not(all(windows, feature = "directml")))]
             let text = startup::measure(text)?;
-            let ahead = ahead.or_else(read_ahead);
+            // Not beside the graph build, which it slows down on a busy PC.
+            let ahead = parsing
+                .as_ref()
+                .filter(|p| p.one_helper_ended())
+                .and(text_weights.clone())
+                .and_then(weights::ahead::ReadAhead::start);
             let vision = startup::measure(|| {
                 if !options.with_vision {
                     return Ok(None);
