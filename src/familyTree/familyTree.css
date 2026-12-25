@@ -98,3 +98,6 @@
 .family-tree-portrait .photo-image {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 /* The initials stay when a preview is not ready or cannot be made. */
 .family-tree-portrait .photo-fallback {display:none}
+.family-tree-profile .family-suggestions .family-photos>li {display:grid;justify-content:stretch;gap:var(--space-1)}
+.family-suggestions select {display:block;width:100%;margin:var(--space-1) 0 var(--space-3)}
+.family-suggestions {margin-top:var(--space-3)}
