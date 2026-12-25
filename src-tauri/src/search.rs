@@ -200,6 +200,29 @@ pub fn cancel_workspace_search(state: tauri::State<'_, SearchState>, request_id:
         }
     }
 }
+/// Sent when typing starts, so that the first search does not wait for the model.
+/// Loads nothing when the model is already there or being loaded.
+#[tauri::command]
+pub async fn prepare_workspace_search(device: Option<String>) -> Result<(), String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static PREPARING: AtomicBool = AtomicBool::new(false);
+    struct Preparing;
+    impl Drop for Preparing {
+        fn drop(&mut self) {
+            PREPARING.store(false, Ordering::SeqCst);
+        }
+    }
+    crate::ai_runtime::normalized_device(device.as_deref())?;
+    if PREPARING.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    let preparing = Preparing;
+    crate::ai_work_gate::direct_query(move || {
+        let _preparing = preparing;
+        crate::ai_text::prepare_query_model(device.as_deref())
+    })
+    .await
+}
 #[tauri::command]
 pub async fn search_workspace_evidence(
     state: tauri::State<'_, SearchState>,

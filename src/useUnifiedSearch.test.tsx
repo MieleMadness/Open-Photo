@@ -41,6 +41,17 @@ it("coalesces rapid typing into one semantic request",async()=>{
  await waitFor(()=>expect(result.current.busy).toBe(false));const requests=vi.mocked(invoke).mock.calls.filter(([c])=>c==="search_workspace_evidence");expect(requests).toHaveLength(1);expect(requests[0][1]).toMatchObject({request:{query:"burger meal",includeSemantic:true}});
 });
 
+it("loads the query model once when typing starts, and never for metadata or without AI",async()=>{
+ const count=()=>vi.mocked(invoke).mock.calls.filter(([c])=>c==="prepare_workspace_search").length;
+ const {rerender}=renderHook(props=>useUnifiedSearch(props),{initialProps:{...initial,query:""}});
+ rerender({...initial,query:"is:favorite"});rerender({...initial,query:"b",aiEnabled:false});expect(count()).toBe(0);
+ rerender({...initial,query:"b"});expect(count()).toBe(1);expect(invoke).toHaveBeenCalledWith("prepare_workspace_search",{device:"cpu"});
+ rerender({...initial,query:"bu"});rerender({...initial,query:"burger"});expect(count()).toBe(1);
+});
+it("searches normally when the query model cannot be loaded ahead",async()=>{
+ vi.mocked(invoke).mockImplementation(async(command)=>{if(command==="prepare_workspace_search")throw Error("no model");return {evidence:[hit("burger")],warnings:[],cancelled:false};});
+ const {result}=renderHook(()=>useUnifiedSearch(initial));await waitFor(()=>expect(result.current.busy).toBe(false));expect(result.current.results).toHaveLength(1);expect(result.current.warnings).toEqual([]);
+});
 it("does not enumerate a library for a blank search during index refresh",()=>{
  let reads=0;
  const photo={...photos[0],get path(){reads++;return "C:/A/one.jpg";}};

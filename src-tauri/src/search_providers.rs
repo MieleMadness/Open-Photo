@@ -554,6 +554,9 @@ fn video_semantic_from(
 }
 
 #[cfg(test)]
+#[path = "typed_search_tests.rs"]
+mod typed_search_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     fn db() -> Connection {

@@ -1437,6 +1437,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             vault::vault_command,
             search::search_workspace_evidence,
+            search::prepare_workspace_search,
             search::cancel_workspace_search,
             ai_index::pause_ai_index,
             ai_index::configure_ai_index,

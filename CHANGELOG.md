@@ -5,6 +5,8 @@
 
 ## Unreleased — Shared AI
 
+- Answer typed photo searches faster. The search model starts to load while you type and stays ready for two minutes. With 10,000 generated photos and the model loaded, 95% of searches took 406 ms or less. See [measurements](docs/LARGE_LIBRARY_INDEXING_11B.md#typed-searches).
+
 - Show indexing progress, time left and the active processing device in Settings. Pause stays in effect until Resume, also after a restart. **Cancel remaining** skips unfinished files, which can be queued again later. See [the dashboard](docs/INDEXING_DASHBOARD_PROPOSAL.md).
 
 - Read up to 250,000 photos and videos in one library folder, up from 40,000 files. Search all recognized text, named People and video frames instead of the first 50,000 rows of each. Sync writes only changed files to the library.

@@ -37,7 +37,7 @@ Generated vectors and paths in disposable databases, one run for each size, on o
 
 The database files had just been written, so Windows still had them in memory. A first search after starting the PC will be slower and was not measured. Peak memory was not measured either.
 
-"Exact photo first" searches with the stored vector of 20 photos spread over the whole library. Search opens a new connection each time, as the app does, and includes the checks for deleted, changed and excluded photos. It does not include turning the typed text into a vector, which takes about 60 ms on CPU.
+"Exact photo first" searches with the stored vector of 20 photos spread over the whole library. Search opens a new connection each time, as the app does, and includes the checks for deleted, changed and excluded photos. It does not include turning the typed text into a vector. [Typed searches](#typed-searches) measures the whole search.
 
 ### Large folders and the other searches
 
@@ -98,11 +98,38 @@ Recognition took about 13 s for each photo. Checking all eight unchanged photos 
 
 Automated tests cover the rest: interrupted jobs resume, workspaces keep separate queues, excluded folders keep their results, and a changed model or edited file returns to the queue even when its size and time are unchanged.
 
+## Typed searches
+
+Every search used to read, verify and load the text model again. A search now uses a faster form of the same model and keeps it for two minutes after the last search. It still uses one CPU thread, and the values were identical for five test texts of 10 to 57 tokens.
+
+Generated library of 10,000 photos with text, two faces each and 100 videos. The times run from the moment the app receives the search and include all lookups. The search field waits up to 400 ms before that, or not at all after Enter.
+
+| 10,000 photos | Samples | Median | 95%, range over the runs | Longest |
+| --- | ---: | ---: | ---: | ---: |
+| Model loaded | 800 in four runs | 221–235 ms | 361–406 ms | 1,792 ms, once. The next longest run peak was 395 ms |
+| First search, 1.5 s after typing starts | 40 in two runs | 219–223 ms | 358–368 ms | 376 ms |
+| First search, 1.0 s after typing starts | 80 in four runs | 225–456 ms | **394–623 ms** | 677 ms |
+| First search, pasted text | 80 in four runs | 826–1,039 ms | **975–1,230 ms** | 1,261 ms |
+| Nothing loaded and no head start | 80 in four runs | 1.17–1.38 s | **1.30–1.57 s** | 1.57 s |
+
+An earlier build of the same change measured 488 ms at the 95th percentile in a slower run, so the margin is small. One in five of these searches is a sentence of 57 tokens, which sets the 95th percentile.
+
+- **Other sizes, model loaded:** 239 ms at 1,000 photos and **1.32 s at 100,000**, where the lookups take 1.0 s.
+- **While 400 photos were indexed on the GPU:** 440 ms median, **930 ms** at the 95th percentile and 3.0 s at most, in 32 searches. Before the change it was 2.53 s, 2.84 s and 5.06 s in 83 searches. Most of the time is now the wait for the current photo. With CPU indexing one photo takes about 13 s, so a search can wait that long. That case was not measured.
+- **Memory:** 156 MiB of private memory at most in the search test. The indexing test peaked at 1,510 MiB, and at 1,516 MiB before the change.
+
+How the kept model stays safe:
+
+- The whole bundle is verified before each load, as before. The app then keeps every file open without write sharing, so Windows refuses changes, deletion and renaming. The next search also checks the folder for extra files.
+- If the files cannot be protected, the model is not kept and every search verifies it again.
+- Any other foreground recognition releases it first. At most one background and one foreground model group are loaded, as before.
+- A cancelled search returns nothing. A cancelled load keeps nothing.
+
 ## Requirements
 
 | Target | Result |
 | --- | --- |
-| Indexed search under 500 ms at the 95th percentile | Met at every size, 258 ms at 100,000 photos. Add about 60 ms for a typed query |
+| Indexed search under 500 ms at the 95th percentile | The photo lookup alone meets it at every size, 258 ms at 100,000 photos. A typed search meets it at 10,000 photos once the model is loaded, and misses it in the cases listed under [Typed searches](#typed-searches) |
 | No repeated recognition of unchanged photos | Met in the test above |
 | Stop a search or recognition in under 500 ms | Search stops in less than 1 ms. Recognition is covered by [11A](https://github.com/MieleMadness/Open-Photo/issues/159) |
 | 10,000 photos on the GPU in under 3 hours | Not run end to end. The queue adds about 3.9 ms per item |
@@ -127,6 +154,7 @@ Set the variables and run the built `open_photo_lib` test program with `--ignore
 | Test | Variables |
 | --- | --- |
 | `library_scale_storage_and_search` | `OPENPHOTO_SCALE_DIR`, `OPENPHOTO_SCALE_COUNT` (1,000 to 100,000). Each database stops at 1 GiB |
+| `typed_search_end_to_end_latency_and_kept_model_safety` | `OPENPHOTO_AI_BUNDLE_DIRECTORY`, `OPENPHOTO_TYPED_DIR`, `OPENPHOTO_TYPED_COUNT` (1,000 to 100,000) |
 | `folder_at_the_media_limit_syncs_and_reopens` | `OPENPHOTO_SCALE_DIR` |
 | `text_people_and_video_search_at_one_hundred_thousand` | None |
 | `indexing_passes_encode_only_new_photos_across_restarts` | `OPENPHOTO_GEMMA_BUNDLE`, `OPENPHOTO_PASS_DIR`, `OPENPHOTO_PASS_COUNT` (5 to 500), `OPENPHOTO_PASS_DEVICE` (`cpu` or `auto`) |
