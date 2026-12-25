@@ -100,3 +100,40 @@ it("asks before removing a manual collection and names each removal",async()=>{
   confirm.mockReturnValue(true);fireEvent.click(remove);
   expect(screen.queryByRole("button",{name:/Best/})).toBeNull();
 });
+
+const nav=(name:string)=>within(screen.getByRole("dialog",{name:"File details"})).getByRole("button",{name}) as HTMLButtonElement;
+const title=()=>screen.getByRole("dialog",{name:"File details"}).querySelector(".file-summary strong")!.textContent;
+
+it("shows only this person's photos, also without a name or when another name contains it",async()=>{
+  groups=[{id:"one",name:"Ann",members:[face(3),face(5)]},{id:"two",name:"Anna",members:[face(7)]},{id:"three",name:"",members:[face(9),{...face(9),face_index:1}]}];
+  await start();go("People");
+  fireEvent.click(within(await card("Ann")).getByRole("button",{name:"Show photos"}));
+  expect(screen.getByText("Person: Ann")).toBeTruthy();expect(screen.getByText("2 items")).toBeTruthy();
+  expect(screen.queryByText("photo-7.jpg")).toBeNull();
+  go("People");const unnamed=await card("Suggested person 3");
+  expect(within(unnamed).getByText("2 faces in 1 photo.")).toBeTruthy();
+  fireEvent.click(within(unnamed).getByRole("button",{name:"Show photos"}));
+  expect(screen.getByText("photo-9.jpg")).toBeTruthy();expect(screen.queryByText("photo-3.jpg")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"Show all media"}));
+  expect(screen.getByText("80 items")).toBeTruthy();expect(screen.queryByText(/^Person:/)).toBeNull();
+});
+
+it("moves through the person's photos in the viewer, then through the library again",async()=>{
+  groups=[{id:"one",name:"Ann",members:[face(3),face(40),face(5)]}];
+  await start();go("People");
+  fireEvent.click(faces(await card("Ann"))[0]);expect(title()).toBe("photo-3.jpg");
+  expect(nav("Previous item").disabled).toBe(true);
+  fireEvent.click(nav("Next item"));expect(title()).toBe("photo-40.jpg");
+  fireEvent.click(nav("Next item"));expect(title()).toBe("photo-5.jpg");expect(nav("Next item").disabled).toBe(true);
+  fireEvent.keyDown(screen.getByRole("dialog",{name:"File details"}),{key:"Escape"});
+  await waitFor(()=>expect(screen.queryByRole("dialog",{name:"File details"})).toBeNull());
+  go("Library");fireEvent.click(screen.getByText("photo-0.jpg"));
+  fireEvent.click(nav("Next item"));expect(title()).not.toBe("photo-40.jpg");expect(nav("Next item").disabled).toBe(false);
+});
+
+it("drops the person view when Local AI is turned off",async()=>{
+  await start();go("People");fireEvent.click(within(await card("Suggested person 2")).getByRole("button",{name:"Show photos"}));
+  expect(screen.getByText("1 item")).toBeTruthy();
+  go("Settings");fireEvent.click(screen.getByRole("switch",{name:/Local AI/i}));go("Library");
+  expect(screen.queryByText(/^Person:/)).toBeNull();expect(screen.getByText("80 items")).toBeTruthy();
+});
