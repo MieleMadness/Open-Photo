@@ -80,6 +80,13 @@ it("merges a duplicate, undoes it, and archives and restores a person",async()=>
   await press("Archive person");await press("Restore Avery");await profile("Avery");
 });
 
+it("explains how two people are related",async()=>{
+  await begin();
+  await press("Add a parent");await fill({"Name, if someone new":"Pat"});await closed();await card("Pat");
+  fireEvent.change(await screen.findByLabelText(/^How is Avery related to/),{target:{value:screen.getByRole<HTMLOptionElement>("option",{name:"Pat"}).value}});
+  await screen.findByText("Pat is a parent of Avery.");
+});
+
 it("finds people by name and reports nobody",async()=>{
   await begin();
   const box=screen.getByLabelText("Find a person");

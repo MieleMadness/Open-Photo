@@ -112,3 +112,14 @@ Decisions for review:
 - **Shared form.** `TaskForm` in `Ui.tsx` gained optional multi-line fields, hints and length limits. Existing forms are unchanged.
 
 Before activation, in addition to the F1 list: add the sidebar entry behind an optional setting, open the page with the workspace ID as its `key`, and check it with a screen reader and in the installed app after a restart.
+
+## December 25, 2026 — how two people are related (first part of F7)
+
+`src/familyTree/kinship.ts` works out the relationship from the recorded links, and the profile page shows it in sentences.
+
+- **Covered:** direct lines, siblings, aunts and uncles, cousins with removals, partners, and relatives through one partner. Every separate line is listed when families meet more than once.
+- **Descent only.** Biological and adoptive links count, and adoption is named. Guardians and step-parents do not count as descent.
+- **Missing parents.** With one shared parent and another parent not recorded, the answer is "sibling or half-sibling".
+- **Limits.** The search stops at 20,000 lines, 60 generations or 12 answers, and says that there may be more.
+
+Not covered yet: the certainty of each link, statistics, geography and printable charts.

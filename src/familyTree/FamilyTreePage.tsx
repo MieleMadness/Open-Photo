@@ -4,6 +4,8 @@ import {PageHeading} from "../PageHeading";
 import {openFamilyTree,type FamilyTreeReply,type FamilyTreeSession} from "./client";
 import {DATE_HELP,dateEntry,dateText,readDate} from "./dates";
 import {FamilyTreeView} from "./FamilyTreeView";
+import {kinshipText} from "./kinship";
+import {indexFamily} from "./layout";
 import type {Certainty,Change,Citation,Dataset,Edit,Ending,Fact,FactKind,FamilyDate,Graph,NameKind,ParentKind,ParentLink,PartnerKind,Partnership,PersonName,Profile,RecordKind,Source} from "./records";
 import "./familyTree.css";
 
@@ -171,6 +173,7 @@ export function FamilyTreePage({workspace}:{workspace:string}){
         {group("Parents",links(profile.parents,"Parent"),"Add a parent",()=>relative(`Add a parent of ${person.name}`,person.id,parentFields(),(other,values)=>save(parentChange(other,person.id,values))))}
         {group("Partners",profile.partnerships.filter(item=>!item.archived).map(item=>row("partnership",item,go(item.relative.id,item.relative.name),`partner ${item.relative.name}`,[PARTNER[item.kind],period(item),item.ending!=="none"&&ENDING[item.ending],item.detail],()=>setForm({title:`Edit ${PARTNER[item.kind].toLowerCase()} with ${item.relative.name}`,fields:coupleFields(item),onSubmit:async values=>{await save(coupleChange(item.people,values,item));await done("Relationship saved.");}}))),"Add a partner",()=>relative(`Add a partner of ${person.name}`,person.id,coupleFields(),(other,values)=>save(coupleChange([person.id,other],values))))}
         {group("Children",links(profile.children,"Child"),"Add a child",()=>relative(`Add a child of ${person.name}`,person.id,parentFields(),(other,values)=>save(parentChange(person.id,other,values))))}
+        {graph&&people.length>1&&<Related key={person.id} graph={graph} person={person.id} name={person.name} others={others(person.id)}/>}
         {profile.merged.length>0&&<section><header><h3>Merged into {person.name}</h3></header><ul>{profile.merged.map(item=><li key={item.id}><div><strong>{item.name}</strong>{item.biography&&<p>{item.biography}</p>}</div><div className="family-tree-actions"><button className="text-button" aria-label={`Undo merge of ${item.name}`} onClick={()=>void direct({change:"unmerge",person:item.id},`${item.name} is separate again.`)}>Undo merge</button></div></li>)}</ul></section>}
         {removed.length>0&&<details><summary>Removed records ({removed.length})</summary><ul>{removed.map(({record,item,label})=><li key={item.id}><span>{label}</span><button className="text-button" aria-label={`Restore ${label}`} onClick={()=>void archive(record,item,false,label)}>Restore</button></li>)}</ul></details>}
         <div className="feedback-actions">{people.length>1&&<button className="secondary-button" onClick={()=>setForm({title:`Merge ${person.name} into someone else`,description:"Use this when two entries are the same person. Every name, fact and source is kept, and you can undo it.",submitLabel:"Merge",fields:[{name:"into",label:"Keep",value:others(person.id)[0].value,options:others(person.id)}],onSubmit:async({into})=>{await save({change:"merge",person:person.id,into});await done(`${person.name} was merged. Undo it in the profile that was kept.`,into);}})}>Merge duplicate</button>}
@@ -179,6 +182,14 @@ export function FamilyTreePage({workspace}:{workspace:string}){
     </div>}
     <Archived session={session} dataset={dataset} version={graph} onRestore={async(id)=>{const reply=await session.current?.profile(dataset,id);const item=reply&&take(reply);if(item)await direct({change:"archive",record:"person",edit:{id,revision:item.person.revision},archived:false},`${item.person.name} restored.`,id);}}/>
     {dialog}</>;
+}
+
+/** Answers from the recorded links only. */
+function Related({graph,person,name,others}:{graph:Graph;person:string;name:string;others:Option[]}){
+  const [other,setOther]=useState(""),index=useMemo(()=>indexFamily(graph),[graph]);
+  const lines=useMemo(()=>index.people.has(other)&&index.people.has(person)?kinshipText(index,person,other):[],[index,person,other]);
+  return <section><header><h3>Relationship</h3></header><label className="family-tree-related">How is {name} related to <select value={other} onChange={event=>setOther(event.target.value)}><option value="">Choose a person</option>{others.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+    <div role="status">{lines.map(line=><p key={line}>{line}</p>)}</div></section>;
 }
 
 function Archived({session,dataset,version,onRestore}:{session:{current:FamilyTreeSession|null};dataset:string;version:unknown;onRestore:(id:string)=>Promise<void>}){

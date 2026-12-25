@@ -47,3 +47,4 @@
 @media (max-width:1100px) {.family-tree-page {grid-template-columns:minmax(0,1fr)}.family-tree-main {position:static;height:480px}}
 :is(.family-tree-page,.family-tree-archived) .text-button {padding:0;border:0;background:none;color:var(--accent-text);text-align:left;text-decoration:underline;text-underline-offset:3px}
 :is(.family-tree-page,.family-tree-archived) .text-button:hover {text-decoration-thickness:2px}
+.family-tree-related {display:grid;gap:var(--space-2)}
