@@ -266,3 +266,19 @@ Excluded folders are saved with the AI queue, not with the settings. A request t
 - **Newer settings.** `user_data::open` set the version number back to 1 when a newer version had saved the settings. It now refuses unknown versions before it writes anything, and the app shows its existing recovery screen. This applies to the whole app, not only to Family Tree. Versions of Open-Photo before this change still set the number back.
 
 An exclusion saved after the last comparison of a read belongs to the next request. An answer that already left the native side is not taken back.
+
+## December 25, 2026 — excluded folders that return or lead elsewhere (#141)
+
+The list of excluded folders can stay the same while its meaning changes. A folder on a drive that was away when the request started was ignored for that whole request. If the drive returned meanwhile, a file in it could be shown or linked. The same applied to a folder link that got another target.
+
+- **By name.** A file or folder whose own path is inside an excluded folder is excluded, even if that folder could not be found when the request started.
+- **By location.** The request remembers where each excluded folder really is, or that it was not found. It compares this once more after its last look at a file. If any of them returned, left or leads elsewhere, the answer is `workspace_changed` and nothing is saved.
+- This covers linked photos, portraits, the File Details row, linking a file and following a moved folder.
+- An excluded folder that stays away does not refuse a request.
+
+Limits:
+
+- While an excluded folder is away, the app cannot know that another path leads to the same files. Such a file is only recognized once the excluded folder can be found.
+- File locations cannot be locked. A change after the comparison belongs to the next request, also for a save. The next request then shows the link as excluded.
+- Any excluded folder that returns or leaves during a request refuses it, even if it has nothing to do with the file.
+- A drive that does not answer is now asked twice for each request. For a save, the second time is while the family tree is locked for other saves, but not the settings or the AI queue.

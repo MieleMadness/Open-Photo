@@ -8,7 +8,7 @@ use super::{
     profiles::{Editor, Merges, Record},
     Code, Error, WorkspaceScope,
 };
-use crate::ai_index::{exclusions_from, normalized};
+use crate::ai_index::{allowed, exclusions_from, normalized};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -101,19 +101,46 @@ pub struct Portrait {
 /// The excluded folders that one request relies on. Another app process can change them
 /// without touching the settings or this process's policy number, so they are compared
 /// once more before the request ends. Other work in the same database does not matter.
+/// The same list can also start to mean other files, when a drive returns or a folder
+/// link gets another target. So the real locations are compared as well.
 pub(super) struct Exclusions {
     queue: Connection,
     workspace: String,
     folders: Vec<String>,
+    /// Where each folder really is. `None` while it cannot be found.
+    real: Vec<Option<PathBuf>>,
 }
 
 impl Exclusions {
     pub(super) fn read(queue: Connection, workspace: &str) -> Result<Self, String> {
+        let folders = exclusions_from(&queue, workspace)?;
         Ok(Self {
-            folders: exclusions_from(&queue, workspace)?,
+            real: Self::locate(&folders),
+            folders,
             workspace: workspace.into(),
             queue,
         })
+    }
+
+    fn locate(folders: &[String]) -> Vec<Option<PathBuf>> {
+        folders.iter().map(|it| fs::canonicalize(it).ok()).collect()
+    }
+
+    /// Call this after the last look at a file, and before taking the settings lock,
+    /// because a drive that does not answer can take a long time.
+    fn check_places(&self) -> Result<(), Error> {
+        if Self::locate(&self.folders) != self.real {
+            return Err(Error::CHANGED);
+        }
+        Ok(())
+    }
+
+    /// By name as well as by location, so a folder that could not be found when the
+    /// request started still counts once a file in it can be read.
+    fn contain(&self, chosen: &str, real: &Path) -> bool {
+        !allowed(chosen, &self.folders)
+            || !allowed(&real.to_string_lossy(), &self.folders)
+            || self.real.iter().flatten().any(|it| real.starts_with(it))
     }
 
     pub(super) fn check(&self) -> Result<(), Error> {
@@ -135,48 +162,36 @@ impl Exclusions {
 pub(super) struct Scope {
     folders: Vec<String>,
     seen: Exclusions,
-    /// Real locations. A folder that is not there cannot contain a readable file.
-    excluded: Vec<PathBuf>,
 }
 
 impl Scope {
     pub(super) fn new(folders: Vec<String>, seen: Exclusions) -> Self {
-        Self {
-            folders,
-            excluded: seen
-                .folders
-                .iter()
-                .filter_map(|folder| fs::canonicalize(folder).ok())
-                .collect(),
-            seen,
-        }
+        Self { folders, seen }
     }
 
     /// The last check of an answer about files, after they were looked at.
     pub(super) fn answer<T>(&self, workspace: &WorkspaceScope, value: T) -> Result<T, Error> {
+        self.seen.check_places()?;
         workspace.publish_checked(|| {
             self.seen.check()?;
             Ok(value)
         })
     }
 
-    /// Save, unless a folder was excluded since the request read them. One that is
-    /// excluded at this moment comes after the commit.
+    /// Save, unless the excluded folders or their locations changed since the request read
+    /// them. A folder that is excluded at this moment comes after the commit.
     fn publish<T>(
         &self,
         workspace: &WorkspaceScope,
         tx: Transaction<'_>,
         value: T,
     ) -> Result<T, Error> {
+        self.seen.check_places()?;
         workspace.publish_checked(|| {
             let _held = self.seen.hold()?;
             tx.commit()?;
             Ok(value)
         })
-    }
-
-    fn excludes(&self, file: &Path) -> bool {
-        self.excluded.iter().any(|folder| file.starts_with(folder))
     }
 
     /// The innermost workspace folder with this file, and the path inside it.
@@ -191,7 +206,7 @@ impl Scope {
             .ok_or(OUTSIDE)?;
         // Also refuses private vault storage and files that are not media.
         let file = crate::safe_media_path(folder, chosen).map_err(|_| OUTSIDE)?;
-        if self.excludes(&file) {
+        if self.seen.contain(chosen, &file) {
             return Err(EXCLUDED);
         }
         let inside = file
@@ -212,7 +227,7 @@ impl Scope {
         let Ok(file) = crate::safe_media_path(folder, path) else {
             return State::Missing;
         };
-        if self.excludes(&file) {
+        if self.seen.contain(path, &file) {
             return State::Excluded;
         }
         match crate::source_version::same_stamp(folder, path, version) {
@@ -296,7 +311,7 @@ pub(super) fn relink(
     if !target.is_dir() || !scope.folders.iter().any(known) {
         return Err(NEW_FOLDER);
     }
-    if scope.excludes(&target) {
+    if scope.seen.contain(to, &target) {
         return Err(EXCLUDED);
     }
     let file = file.replace('\\', "/");
