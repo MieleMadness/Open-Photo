@@ -204,6 +204,9 @@ impl Gate {
             _searching: searching,
         })
     }
+    fn search_waiting(&self) -> bool {
+        self.searching.load(Ordering::SeqCst) > 1
+    }
     fn saved_results(&self, cancelled: impl Fn() -> bool) -> Option<OwnedMutexGuard<()>> {
         loop {
             if cancelled() {
@@ -369,6 +372,10 @@ pub(crate) async fn direct<T: Send + 'static>(
             work()
         })
         .await
+}
+/// Another typed search waits. Only for work that is admitted as one itself.
+pub(crate) fn search_waiting() -> bool {
+    global().search_waiting()
 }
 /// Like `direct`, for work that uses no other model than the query model.
 pub(crate) async fn direct_query<T: Send + 'static>(

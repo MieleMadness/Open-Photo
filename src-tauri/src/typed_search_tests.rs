@@ -160,12 +160,13 @@ impl Library {
             tx.commit().unwrap();
         }
     }
-    /// The steps of `search_workspace_evidence`: total, query model, lookups.
-    fn typed(&self, query: &str) -> ([f64; 3], Vec<f32>) {
+    /// The steps of `search_workspace_evidence`: total, query model, lookups and
+    /// admission. The first lookups run beside the query model.
+    fn typed(&self, query: &str) -> ([f64; 4], Vec<f32>) {
         let (times, vector, _) = self.found(query);
         (times, vector)
     }
-    fn found(&self, query: &str) -> ([f64; 3], Vec<f32>, Found) {
+    fn found(&self, query: &str) -> ([f64; 4], Vec<f32>, Found) {
         let roots = ["r".to_owned()];
         let start = Instant::now();
         let permits = tauri::async_runtime::block_on(crate::ai_work_gate::foreground(
@@ -173,23 +174,30 @@ impl Library {
             || false,
         ))
         .unwrap();
-        let step = Instant::now();
-        let reading = crate::ai_work_gate::saved_results(|| false);
-        let text = ocr_from(
-            &self.scoped("text.sqlite"),
-            &roots,
-            &search::terms(query),
-            || false,
-        )
-        .unwrap();
-        let people = people_from(&self.scoped("people.sqlite"), &roots, query, || false).unwrap();
-        drop(reading);
-        let mut lookups = ms(step);
-        let step = Instant::now();
-        let vector = crate::ai_text::run_semantic_text_checked(query, Some("cpu"), |_| Ok(()))
-            .unwrap()
-            .values;
-        let model = ms(step);
+        let waited = ms(start);
+        let read = || {
+            let step = Instant::now();
+            let reading = crate::ai_work_gate::saved_results(|| false);
+            let text = ocr_from(
+                &self.scoped("text.sqlite"),
+                &roots,
+                &search::terms(query),
+                || false,
+            )
+            .unwrap();
+            let people =
+                people_from(&self.scoped("people.sqlite"), &roots, query, || false).unwrap();
+            drop(reading);
+            (text, people, ms(step))
+        };
+        let encode = || {
+            let step = Instant::now();
+            let vector = crate::ai_text::run_semantic_text_checked(query, Some("cpu"), |_| Ok(()))
+                .unwrap()
+                .values;
+            (vector, ms(step))
+        };
+        let ((text, people, mut lookups), (vector, model)) = search::beside_query(read, encode);
         let step = Instant::now();
         let reading = crate::ai_work_gate::saved_results(|| false);
         let db = self.scoped("photos.sqlite");
@@ -198,7 +206,7 @@ impl Library {
         drop(reading);
         lookups += ms(step);
         drop(permits);
-        let times = [ms(start), model, lookups];
+        let times = [ms(start), model, lookups, waited];
         let found = [text, people, photos, videos]
             .into_iter()
             .flat_map(|batch| batch.evidence)
@@ -300,7 +308,7 @@ fn typed_search_end_to_end_latency_and_kept_model_safety() {
     // The model starts to load with the first character, and the search is sent
     // 400 ms after the last one. Pasted text has only that head start. A short
     // word adds about 600 ms of typing, and two words about 1,100 ms.
-    let prepared = |head_start: u64| -> Vec<[f64; 3]> {
+    let prepared = |head_start: u64| -> Vec<[f64; 4]> {
         (0..20)
             .map(|i| {
                 release();
@@ -310,14 +318,42 @@ fn typed_search_end_to_end_latency_and_kept_model_safety() {
                     )))
                 });
                 std::thread::sleep(Duration::from_millis(head_start));
-                let times = library.typed(QUERIES[i % 5]).0;
+                let (times, vector) = library.typed(QUERIES[i % 5]);
                 loading.join().unwrap().unwrap();
+                assert_eq!(vector, fresh[i % 5], "also after an interrupted warm-up");
                 times
             })
             .collect()
     };
     let (pasted, word, words) = (prepared(400), prepared(1000), prepared(1500));
 
+    // A warm-up that is stopped inside the graph ends early, and the session
+    // still gives the same values.
+    release();
+    let warm_up = |limit: Duration| {
+        let root = crate::ai_models::gemma_bundle_directory().unwrap();
+        let mut session =
+            crate::ai_gemma::GemmaSession::new_query_checked(&root, Some("cpu"), |_| Ok(()))
+                .unwrap();
+        let start = Instant::now();
+        session.warm_up(&|| start.elapsed() >= limit).unwrap();
+        let spent = ms(start);
+        assert_eq!(
+            session.query_checked(QUERIES[1], |_| Ok(())).unwrap(),
+            fresh[1]
+        );
+        spent
+    };
+    let (whole, stopped) = (
+        warm_up(Duration::from_secs(60)),
+        warm_up(Duration::from_millis(20)),
+    );
+    assert!(
+        stopped >= 20.0 && stopped < whole,
+        "{stopped} of {whole} ms"
+    );
+
+    library.typed(QUERIES[1]);
     // Nothing can change the verified files while the model is kept.
     assert!(!writable(&weights));
     // A search cancelled at any step returns no result, and the next one is right.
@@ -354,12 +390,12 @@ fn typed_search_end_to_end_latency_and_kept_model_safety() {
     }))
     .unwrap();
 
-    let summary = |rows: &[[f64; 3]]| {
+    let summary = |rows: &[[f64; 4]]| {
         let part = |at: usize| {
             let values: Vec<_> = rows.iter().map(|row| row[at]).collect();
             [0.5, 0.95, 1.0].map(|p| percentile(&values, p))
         };
-        serde_json::json!({ "samples": rows.len(), "totalMs": part(0), "modelMs": part(1), "lookupsMs": part(2) })
+        serde_json::json!({ "samples": rows.len(), "totalMs": part(0), "modelMs": part(1), "lookupsMs": part(2), "waitMs": part(3) })
     };
     println!(
         "RESULT {}",
@@ -573,9 +609,9 @@ fn typed_search_while_photos_are_recognized() {
         .map(|(a, b)| (a - b).abs())
         .fold(0.0, f32::max);
     let spread = |values: &[f64]| [0.5, 0.95, 1.0].map(|p| percentile(values, p));
-    let summary = |rows: &[[f64; 3]]| {
-        let part = |of: fn(&[f64; 3]) -> f64| spread(&rows.iter().map(of).collect::<Vec<_>>());
-        serde_json::json!({ "samples": rows.len(), "totalMs": part(|r| r[0]), "waitMs": part(|r| r[0] - r[1] - r[2]),
+    let summary = |rows: &[[f64; 4]]| {
+        let part = |of: fn(&[f64; 4]) -> f64| spread(&rows.iter().map(of).collect::<Vec<_>>());
+        serde_json::json!({ "samples": rows.len(), "totalMs": part(|r| r[0]), "waitMs": part(|r| r[3]),
             "modelMs": part(|r| r[1]), "lookupsMs": part(|r| r[2]) })
     };
     println!(

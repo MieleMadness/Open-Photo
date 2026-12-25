@@ -1029,3 +1029,20 @@ fn in_flight_checkpoint_honors_playback_but_yields_to_cancellation_and_search() 
     gate.playback_checkpoint(|| false);
     assert!(Instant::now() >= until);
 }
+
+#[test]
+fn preparing_a_model_sees_only_other_searches_as_waiting() {
+    runtime().block_on(async {
+        let gate = Arc::new(Gate::default());
+        let _preparing = gate.search(|| false).await.unwrap();
+        assert!(!gate.search_waiting(), "its own admission does not count");
+        let cancel = AtomicBool::new(false);
+        let mut waiting = Box::pin(gate.search(|| cancel.load(Ordering::SeqCst)));
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(waiting.as_mut().poll(&mut context).is_pending());
+        assert!(gate.search_waiting());
+        cancel.store(true, Ordering::SeqCst);
+        assert!(waiting.await.is_none());
+        assert!(!gate.search_waiting());
+    });
+}

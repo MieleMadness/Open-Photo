@@ -1,5 +1,9 @@
 //! Load the verified Gemma tokenizer with the library's BPE and pipeline builders.
 use serde::Deserialize;
+use std::{
+    cell::RefCell,
+    sync::{atomic::AtomicBool, Arc},
+};
 use tokenizers::{
     models::bpe::{Merges, Vocab, BPE},
     AddedToken, DecoderWrapper, NormalizerWrapper, PaddingParams, PostProcessorWrapper,
@@ -47,7 +51,21 @@ struct Model {
     vocab: Vocab,
     // Deserialize directly as ordered string pairs. The library's general
     // reader buffers every merge to distinguish pairs from legacy strings.
+    #[serde(deserialize_with = "pairs")]
     merges: Merges,
+}
+
+thread_local! {
+    /// Lets the owner of `load_until` stop the parser on this thread.
+    static STOP: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+}
+/// Asked once for every 4,096 entries.
+fn parsing_checkpoint<E: serde::de::Error>(entries: usize) -> Result<(), E> {
+    if !entries.is_multiple_of(4096) {
+        return Ok(());
+    }
+    STOP.with_borrow(|stop| stop.as_deref().map_or(Ok(()), super::overlap::stopped))
+        .map_err(E::custom)
 }
 
 impl Pipeline {
@@ -93,6 +111,7 @@ fn vocabulary<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vocab
         fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Vocab, A::Error> {
             let mut words = Vocab::with_capacity(262_144);
             while let Some((word, id)) = map.next_entry()? {
+                parsing_checkpoint(words.len())?;
                 if words.insert(word, id).is_some() {
                     return Err(serde::de::Error::custom("Duplicate Gemma token"));
                 }
@@ -103,11 +122,47 @@ fn vocabulary<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vocab
     deserializer.deserialize_map(Words)
 }
 
+fn pairs<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Merges, D::Error> {
+    struct Pairs;
+    impl<'de> serde::de::Visitor<'de> for Pairs {
+        type Value = Merges;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("Gemma merges")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Merges, A::Error> {
+            // The pinned file has this many. Another number only costs a reallocation.
+            let mut merges = Merges::with_capacity(514_906);
+            while let Some(pair) = seq.next_element()? {
+                parsing_checkpoint(merges.len())?;
+                merges.push(pair);
+            }
+            Ok(merges)
+        }
+    }
+    deserializer.deserialize_seq(Pairs)
+}
+
+/// Like `load`, for a helper thread whose owner can stop it.
+pub(super) fn load_until(bytes: Vec<u8>, stop: Arc<AtomicBool>) -> Result<Tokenizer, String> {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            STOP.take();
+        }
+    }
+    let _reset = Reset;
+    STOP.replace(Some(stop.clone()));
+    let tokenizer = load(bytes)?;
+    super::overlap::stopped(&stop)?;
+    Ok(tokenizer)
+}
+
 pub(super) fn load(bytes: Vec<u8>) -> Result<Tokenizer, String> {
     let json = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
     let pipeline: Pipeline = serde_json::from_str(json).map_err(|e| e.to_string())?;
     // Release the JSON before building the reverse vocabulary and merge map.
     drop(bytes);
+    parsing_checkpoint::<serde_json::Error>(0).map_err(|e| e.to_string())?;
     pipeline.build().map_err(|e| e.to_string())
 }
 
@@ -148,6 +203,18 @@ mod tests {
             );
         }
         assert!(load(vec![0xff]).is_err());
+    }
+
+    #[test]
+    fn a_stopped_parser_returns_no_tokenizer_and_the_thread_can_be_used_again() {
+        let bytes = || SAMPLE.as_bytes().to_vec();
+        // The parser itself stops, not only the check after it.
+        STOP.replace(Some(Arc::new(AtomicBool::new(true))));
+        assert!(load(bytes()).unwrap_err().contains("stopped"));
+        STOP.take();
+        assert!(load_until(bytes(), Arc::new(AtomicBool::new(true))).is_err());
+        assert!(load_until(bytes(), Arc::new(AtomicBool::new(false))).is_ok());
+        assert!(load(bytes()).is_ok());
     }
 
     #[test]
