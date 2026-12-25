@@ -122,7 +122,8 @@ pub(crate) fn prepare_query_model(device: Option<&str>) -> Result<(), String> {
     })?;
     if loaded {
         // The first query reads the weights into memory, which takes about 0.1 s.
-        kept.1.query_checked("photo", |_| Ok(()))?;
+        // A search that already waits does that itself, so it goes first.
+        kept.1.warm_up(&crate::ai_work_gate::search_waiting)?;
     }
     keep_query_session(kept);
     Ok(())

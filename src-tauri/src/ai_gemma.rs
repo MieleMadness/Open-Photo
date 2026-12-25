@@ -175,7 +175,8 @@ impl GemmaSession {
             return Ok(options
                 .with_streamed_text_weights()
                 .without_cpu_arena()
-                .with_held_files());
+                .with_held_files()
+                .with_overlapped_query_load());
         }
         Ok(options)
     }
@@ -259,6 +260,39 @@ impl GemmaSession {
         check: impl FnMut(Checkpoint) -> Result<(), String>,
     ) -> Result<Vec<f32>, String> {
         self.inner.query_checked(text, check)
+    }
+    /// Runs one short text so that the first search finds the weights in memory.
+    /// Ends early, and without an error, once `stop` has asked for it.
+    pub(crate) fn warm_up(&mut self, stop: &(impl Fn() -> bool + Sync)) -> Result<(), String> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        const STOPPED: &str = "Gemma warm-up stopped";
+        // Remember the request. The search behind it can be cancelled meanwhile.
+        let stopped = AtomicBool::new(false);
+        let stopping = || {
+            if stop() {
+                stopped.store(true, Ordering::SeqCst);
+            }
+            stopped.load(Ordering::SeqCst)
+        };
+        let result = stop_when(&stopping, |run| {
+            self.inner.query_with_run("photo", Some(run), |_| {
+                if stopping() {
+                    Err(STOPPED.into())
+                } else {
+                    Ok(())
+                }
+            })
+        });
+        match result {
+            // Any other error means that this session must not be kept.
+            Err(error)
+                if stopped.load(Ordering::SeqCst)
+                    && (error == STOPPED || error.to_lowercase().contains("terminat")) =>
+            {
+                Ok(())
+            }
+            result => result.map(|_| ()),
+        }
     }
     pub(crate) fn query_token_count(&self, text: &str) -> Result<usize, String> {
         self.inner.query_token_count(text)

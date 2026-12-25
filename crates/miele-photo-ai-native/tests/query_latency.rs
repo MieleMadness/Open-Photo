@@ -1,5 +1,5 @@
 //! Typed query cost for one text-only configuration per process.
-//!   OPENPHOTO_GEMMA_BUNDLE, OPENPHOTO_QUERY_MODE=app|streamed, OPENPHOTO_QUERY_THREADS=1|2|4
+//!   OPENPHOTO_GEMMA_BUNDLE, OPENPHOTO_QUERY_MODE=app|streamed|search, OPENPHOTO_QUERY_THREADS=1|2|4
 //!   OPENPHOTO_QUERY_REFERENCE=<file>, written by the first run and compared by the others
 #![cfg(feature = "diagnostics")]
 use miele_photo_ai_native::{Session, SessionOptions};
@@ -50,6 +50,12 @@ fn measure_query_configuration() {
         "app" => plain,
         "streamed" => plain.with_streamed_text_weights().without_cpu_arena(),
         "streamed-arena" => plain.with_streamed_text_weights(),
+        // What the app uses for typed searches.
+        "search" => plain
+            .with_streamed_text_weights()
+            .without_cpu_arena()
+            .with_held_files()
+            .with_overlapped_query_load(),
         _ => panic!("unknown mode"),
     };
     let mut cold = Vec::new();

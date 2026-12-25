@@ -11,6 +11,7 @@ use std::{
 #[cfg(all(windows, feature = "directml"))]
 mod directml_probe;
 mod graph;
+mod overlap;
 mod startup;
 mod tokenizer;
 mod weights;
@@ -95,6 +96,7 @@ pub struct SessionOptions {
     balance_cpu: bool,
     larger_vision_blocks: bool,
     parallel_cpu_load: bool,
+    overlap_query_load: bool,
     hold_files: bool,
     #[cfg(all(windows, feature = "directml"))]
     vision_adapter: Option<GpuAdapter>,
@@ -127,6 +129,7 @@ impl SessionOptions {
             balance_cpu: false,
             larger_vision_blocks: false,
             parallel_cpu_load: false,
+            overlap_query_load: false,
             hold_files: false,
             #[cfg(all(windows, feature = "directml"))]
             vision_adapter: None,
@@ -256,6 +259,16 @@ impl SessionOptions {
     #[must_use]
     pub fn with_held_files(mut self) -> Self {
         self.hold_files = true;
+        self
+    }
+
+    /// Load a text-only session sooner with two short-lived helper threads. One
+    /// verifies the unused image weights. The other verifies the tokenizer file
+    /// and then parses those bytes. No graph is loaded until every file has
+    /// passed. Needs four processors, otherwise the load stays on one thread.
+    #[must_use]
+    pub fn with_overlapped_query_load(mut self) -> Self {
+        self.overlap_query_load = true;
         self
     }
 
@@ -623,6 +636,7 @@ impl Session {
         let verification = startup::verification::Profile::new(phase.elapsed(), verified.artifacts);
         let root = verified.root;
         let tokenizer_bytes = verified.tokenizer;
+        let parsing = verified.parsing;
         #[cfg(feature = "diagnostics")]
         let phase = std::time::Instant::now();
         check(Checkpoint::LoadEnvironment)?;
@@ -760,7 +774,11 @@ impl Session {
                 Ok(Some(session))
             })?;
             check(Checkpoint::LoadTokenizer)?;
-            (text, vision, tokenizer()?)
+            let tokenizer = match parsing {
+                Some(parsing) => parsing.finish(&mut check)?,
+                None => tokenizer()?,
+            };
+            (text, vision, tokenizer)
         };
         drop(verified.inputs);
         check(Checkpoint::Ready)?;
@@ -1160,7 +1178,7 @@ impl PreparedImage {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Artifact {
     pub path: String,
     pub bytes: u64,
@@ -1202,6 +1220,8 @@ struct VerifiedFiles {
     held: Vec<fs::File>,
     root: PathBuf,
     tokenizer: Vec<u8>,
+    /// Set instead of `tokenizer` when a helper already parses the verified bytes.
+    parsing: Option<overlap::Parsing>,
     inputs: weights::Inputs,
     #[cfg(feature = "diagnostics")]
     artifacts: Vec<startup::verification::Artifact>,
@@ -1263,6 +1283,106 @@ fn open_artifact(path: &Path, hold: bool) -> std::io::Result<(fs::File, bool)> {
     fs::File::open(path).map(|file| (file, false))
 }
 
+/// One file whose size and SHA-256 match the pinned manifest.
+struct VerifiedFile {
+    /// Kept open without write sharing, if the host asked and it was possible.
+    held: Option<fs::File>,
+    #[cfg(feature = "diagnostics")]
+    artifact: Option<startup::verification::Artifact>,
+}
+
+/// Reads a whole file, and copies its first bytes to `capture` on the way.
+fn verify_file(
+    root: &Path,
+    entry: &Artifact,
+    hold: bool,
+    mut capture: Option<(&mut Vec<u8>, usize)>,
+    #[cfg(feature = "diagnostics")] profile: bool,
+    check: &mut impl FnMut(Checkpoint) -> Result<(), String>,
+) -> Result<VerifiedFile, String> {
+    #[cfg(feature = "diagnostics")]
+    let mut timer = profile.then(startup::verification::Timer::new);
+    // Keep one verification path. In ordinary builds only the operation
+    // remains. Error returns still leave verify_file immediately.
+    macro_rules! timed {
+        ($part:ident, $operation:expr) => {{
+            #[cfg(feature = "diagnostics")]
+            let start = timer.as_ref().map(|_| std::time::Instant::now());
+            let result = $operation;
+            #[cfg(feature = "diagnostics")]
+            if let (Some(timer), Some(start)) = (&mut timer, start) {
+                timer.$part.record(start.elapsed());
+            }
+            result
+        }};
+    }
+    timed!(check, check(Checkpoint::ArtifactRead)?);
+    let path = root.join(&entry.path);
+    timed!(path, ordinary(&path, true)?);
+    let (mut file, holding) = timed!(open, {
+        let (file, holding) = open_artifact(&path, hold).map_err(|e| e.to_string())?;
+        if file.metadata().map_err(|e| e.to_string())?.len() != entry.bytes {
+            return Err(format!("Gemma artifact size mismatch: {}", entry.path));
+        }
+        (file, holding)
+    });
+    if let Some((target, size)) = &mut capture {
+        timed!(
+            capture,
+            target.try_reserve_exact(*size).map_err(|e| e.to_string())?
+        );
+    }
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 65536];
+    let mut bytes = 0u64;
+    loop {
+        timed!(check, check(Checkpoint::ArtifactRead)?);
+        #[cfg(feature = "diagnostics")]
+        let start = timer.as_ref().map(|_| std::time::Instant::now());
+        let count = file.read(&mut buffer).map_err(|e| e.to_string())?;
+        #[cfg(feature = "diagnostics")]
+        if let (Some(timer), Some(start)) = (&mut timer, start) {
+            timer.record_read(start.elapsed(), bytes);
+        }
+        timed!(check, check(Checkpoint::ArtifactRead)?);
+        if count == 0 {
+            break;
+        }
+        bytes += count as u64;
+        if bytes > entry.bytes {
+            return Err("Gemma artifact changed during verification".into());
+        }
+        #[cfg(feature = "diagnostics")]
+        let start = timer.as_ref().map(|_| std::time::Instant::now());
+        hash.update(&buffer[..count]);
+        #[cfg(feature = "diagnostics")]
+        if let (Some(timer), Some(start)) = (&mut timer, start) {
+            timer.hash += start.elapsed();
+        }
+        if let Some((target, limit)) = &mut capture {
+            let take = count.min(*limit - target.len());
+            if take > 0 {
+                timed!(capture, target.extend_from_slice(&buffer[..take]));
+            }
+        }
+    }
+    if bytes != entry.bytes || format!("{:x}", hash.finalize()) != entry.sha256 {
+        return Err(format!("Gemma artifact checksum mismatch: {}", entry.path));
+    }
+    let held = if holding {
+        Some(file)
+    } else {
+        timed!(close, drop(file));
+        None
+    };
+    Ok(VerifiedFile {
+        held,
+        #[cfg(feature = "diagnostics")]
+        artifact: timer
+            .map(|timer| timer.finish(bytes, capture.map_or(0, |(target, _)| target.len()))),
+    })
+}
+
 // Session construction can consume the exact bytes that passed verification.
 // Standalone verification still streams every file without keeping a copy.
 fn verify_files(
@@ -1273,39 +1393,17 @@ fn verify_files(
     check(Checkpoint::VerifyBundle)?;
     let (root, manifest) = bundle_layout(root)?;
     let hold = session.is_some_and(|options| options.hold_files);
-    let mut held = Vec::new();
     let mut tokenizer = Vec::new();
     let mut inputs = weights::Inputs::default();
-    #[cfg(feature = "diagnostics")]
-    let mut artifacts = Vec::new();
+    let helpers = session
+        .filter(|options| options.overlap_query_load && !options.with_vision)
+        .and_then(|_| overlap::Helpers::start(&root, &manifest, hold));
+    let mut verified = Vec::with_capacity(manifest.files.len());
     for entry in &manifest.files {
-        #[cfg(feature = "diagnostics")]
-        let mut timer = session.is_some().then(startup::verification::Timer::new);
-        // Keep one verification path. In ordinary builds only the operation
-        // remains. Error returns still leave verify_files immediately.
-        macro_rules! timed {
-            ($part:ident, $operation:expr) => {{
-                #[cfg(feature = "diagnostics")]
-                let start = timer.as_ref().map(|_| std::time::Instant::now());
-                let result = $operation;
-                #[cfg(feature = "diagnostics")]
-                if let (Some(timer), Some(start)) = (&mut timer, start) {
-                    timer.$part.record(start.elapsed());
-                }
-                result
-            }};
+        if helpers.is_some() && overlap::on_helper(&entry.path) {
+            continue;
         }
-        timed!(check, check(Checkpoint::ArtifactRead)?);
-        let path = root.join(&entry.path);
-        timed!(path, ordinary(&path, true)?);
-        let (mut file, holding) = timed!(open, {
-            let (file, holding) = open_artifact(&path, hold).map_err(|e| e.to_string())?;
-            if file.metadata().map_err(|e| e.to_string())?.len() != entry.bytes {
-                return Err(format!("Gemma artifact size mismatch: {}", entry.path));
-            }
-            (file, holding)
-        });
-        let mut capture = match session {
+        let capture = match session {
             Some(_) if entry.path == "tokenizer.json" => Some((
                 &mut tokenizer,
                 usize::try_from(entry.bytes).map_err(|_| "Gemma tokenizer too large")?,
@@ -1313,63 +1411,35 @@ fn verify_files(
             Some(options) => inputs.capture(&entry.path, options),
             None => None,
         };
-        if let Some((target, size)) = &mut capture {
-            timed!(
-                capture,
-                target.try_reserve_exact(*size).map_err(|e| e.to_string())?
-            );
-        }
-        let mut hash = Sha256::new();
-        let mut buffer = [0u8; 65536];
-        let mut bytes = 0u64;
-        loop {
-            timed!(check, check(Checkpoint::ArtifactRead)?);
+        verified.push(verify_file(
+            &root,
+            entry,
+            hold,
+            capture,
             #[cfg(feature = "diagnostics")]
-            let start = timer.as_ref().map(|_| std::time::Instant::now());
-            let count = file.read(&mut buffer).map_err(|e| e.to_string())?;
-            #[cfg(feature = "diagnostics")]
-            if let (Some(timer), Some(start)) = (&mut timer, start) {
-                timer.record_read(start.elapsed(), bytes);
-            }
-            timed!(check, check(Checkpoint::ArtifactRead)?);
-            if count == 0 {
-                break;
-            }
-            bytes += count as u64;
-            if bytes > entry.bytes {
-                return Err("Gemma artifact changed during verification".into());
-            }
-            #[cfg(feature = "diagnostics")]
-            let start = timer.as_ref().map(|_| std::time::Instant::now());
-            hash.update(&buffer[..count]);
-            #[cfg(feature = "diagnostics")]
-            if let (Some(timer), Some(start)) = (&mut timer, start) {
-                timer.hash += start.elapsed();
-            }
-            if let Some((target, limit)) = &mut capture {
-                let take = count.min(*limit - target.len());
-                if take > 0 {
-                    timed!(capture, target.extend_from_slice(&buffer[..take]));
-                }
-            }
-        }
-        if bytes != entry.bytes || format!("{:x}", hash.finalize()) != entry.sha256 {
-            return Err(format!("Gemma artifact checksum mismatch: {}", entry.path));
-        }
-        if holding {
-            held.push(file);
-        } else {
-            timed!(close, drop(file));
-        }
-        #[cfg(feature = "diagnostics")]
-        if let Some(timer) = timer {
-            artifacts.push(timer.finish(bytes, capture.map_or(0, |(target, _)| target.len())));
-        }
+            session.is_some(),
+            &mut check,
+        )?);
     }
+    // Nothing is returned, and so no graph is loaded, before the helpers' files
+    // have passed as well.
+    let parsing = match helpers {
+        Some(helpers) => Some(helpers.verified(&mut verified, &mut check)?),
+        None => None,
+    };
+    if verified.len() != manifest.files.len() {
+        return Err("Incomplete Gemma verification".into());
+    }
+    #[cfg(feature = "diagnostics")]
+    let artifacts = verified
+        .iter_mut()
+        .filter_map(|file| file.artifact.take())
+        .collect();
     Ok(VerifiedFiles {
-        held,
+        held: verified.into_iter().filter_map(|file| file.held).collect(),
         root,
         tokenizer,
+        parsing,
         inputs,
         #[cfg(feature = "diagnostics")]
         artifacts,

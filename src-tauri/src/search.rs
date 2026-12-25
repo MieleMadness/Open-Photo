@@ -20,6 +20,27 @@ fn semantic_batch(
     }
     lookup(&vector)
 }
+/// Reads the text and People indexes on a second thread while this one encodes the
+/// query. Neither needs the other. Both have ended when this returns.
+pub(crate) fn beside_query<L: Send, Q>(
+    lookups: impl Fn() -> L + Sync,
+    encode: impl FnOnce() -> Q,
+) -> (L, Q) {
+    std::thread::scope(|scope| {
+        let reading = std::thread::Builder::new()
+            .name("search-lookups".into())
+            .spawn_scoped(scope, &lookups);
+        let encoded = encode();
+        let found = match reading {
+            Ok(reading) => reading
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            // No thread available, so read now.
+            Err(_) => lookups(),
+        };
+        (found, encoded)
+    })
+}
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
@@ -291,51 +312,59 @@ pub async fn search_workspace_evidence(
         if !include_ai || roots.is_empty() {
             return Ok(response);
         }
-        if !query.trim().is_empty() {
-            append(
-                &mut response,
-                "Indexed photo text",
-                crate::search_providers::ocr(&roots, &terms, &excluded, cancelled),
-            );
-        }
-        if cancelled() {
-            return Ok(Response {
-                cancelled: true,
-                ..Default::default()
-            });
-        }
         let name = if person_query.trim().is_empty() {
             &query
         } else {
             &person_query
         };
-        if !name.trim().is_empty() {
-            append(
-                &mut response,
-                "Named People",
-                crate::search_providers::people(&workspace_id, &roots, name, &excluded, cancelled),
-            );
-        }
+        let lookups = || {
+            let mut found = Vec::with_capacity(2);
+            if !query.trim().is_empty() {
+                let text = crate::search_providers::ocr(&roots, &terms, &excluded, cancelled);
+                found.push(("Indexed photo text", text));
+            }
+            if !cancelled() && !name.trim().is_empty() {
+                let people = crate::search_providers::people(
+                    &workspace_id,
+                    &roots,
+                    name,
+                    &excluded,
+                    cancelled,
+                );
+                found.push(("Named People", people));
+            }
+            found
+        };
+        // Inference validates the pinned bundle once, rather than repeating it for every root.
+        let encode = || {
+            crate::ai_text::run_semantic_text_checked(&query, device.as_deref(), |_| {
+                if cancelled() {
+                    Err("Workspace search cancelled".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .map(|inferred| inferred.values)
+        };
+        let (found, vector) = if include_semantic && !query.trim().is_empty() {
+            let (found, vector) = beside_query(lookups, encode);
+            (found, Some(vector))
+        } else {
+            (lookups(), None)
+        };
         if cancelled() {
             return Ok(Response {
                 cancelled: true,
                 ..Default::default()
             });
         }
-        if include_semantic && !query.trim().is_empty() {
-            // Inference validates the pinned bundle once, rather than repeating it for every root.
+        for (name, result) in found {
+            append(&mut response, name, result);
+        }
+        if let Some(vector) = vector {
             let result = semantic_batch(
                 cancelled,
-                || {
-                    crate::ai_text::run_semantic_text_checked(&query, device.as_deref(), |_| {
-                        if cancelled() {
-                            Err("Workspace search cancelled".into())
-                        } else {
-                            Ok(())
-                        }
-                    })
-                    .map(|inferred| inferred.values)
-                },
+                || vector,
                 |vector| crate::search_providers::semantic(&roots, vector, &excluded, cancelled),
             );
             append(&mut response, "Image content search", result);
@@ -375,6 +404,25 @@ mod tests {
         let snippet = excerpt(&text, &["café menu".into()]);
         assert!(snippet.contains("Ｃａｆｅ\u{301} menu"));
         assert!(snippet.chars().count() <= 400);
+    }
+
+    #[test]
+    fn lookups_run_beside_the_query_and_a_panic_reaches_the_caller() {
+        let both = std::sync::Barrier::new(2);
+        let (found, encoded) = beside_query(
+            || {
+                // Hangs unless both sides run at the same time.
+                both.wait();
+                vec![1]
+            },
+            || {
+                both.wait();
+                "vector"
+            },
+        );
+        assert_eq!((found, encoded), (vec![1], "vector"));
+        let panicked = std::panic::catch_unwind(|| beside_query(|| panic!("lookup"), || ()));
+        assert!(panicked.is_err());
     }
 
     #[test]
