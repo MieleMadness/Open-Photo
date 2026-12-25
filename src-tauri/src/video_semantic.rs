@@ -242,11 +242,15 @@ impl IndexWorker {
         if current && crate::source_version::matches(&self.db, root, path, &version)? {
             return Ok(true);
         }
-        if !publication
-            .prepare_work(&mut self.db)?
-            .commit_if_current(fence)?
         {
-            return Ok(false);
+            let prepared = publication.prepare_work(&mut self.db)?;
+            let Some(_committing) = crate::ai_index::commit_slot(root, path, &version, cancel)?
+            else {
+                return Ok(false);
+            };
+            if !prepared.commit_if_current(fence)? {
+                return Ok(false);
+            }
         }
         if !self.plan.as_ref().is_some_and(|p| {
             p.root == root
@@ -285,7 +289,12 @@ impl IndexWorker {
             .map_or(0, |i| i + 1);
         let plan = self.plan.as_ref().unwrap();
         if next >= plan.positions.len() {
-            let done = publication.stage(&mut self.db)?.commit_if_current(fence)?;
+            let prepared = publication.stage(&mut self.db)?;
+            let Some(_committing) = crate::ai_index::commit_slot(root, path, &version, cancel)?
+            else {
+                return Ok(false);
+            };
+            let done = prepared.commit_if_current(fence)?;
             self.plan = None;
             return Ok(done);
         }
@@ -346,14 +355,23 @@ impl IndexWorker {
             return Err("Source changed; Sync the library before retrying AI indexing".into());
         }
         fence.check()?;
-        if !publication
-            .stage_frame(&mut self.db, next, seconds, sig, vector)?
-            .commit_if_current(fence)?
         {
-            return Ok(false);
+            let prepared = publication.stage_frame(&mut self.db, next, seconds, sig, vector)?;
+            let Some(_committing) = crate::ai_index::commit_slot(root, path, &version, cancel)?
+            else {
+                return Ok(false);
+            };
+            if !prepared.commit_if_current(fence)? {
+                return Ok(false);
+            }
         }
         if next + 1 == plan.positions.len() {
-            let done = publication.stage(&mut self.db)?.commit_if_current(fence)?;
+            let prepared = publication.stage(&mut self.db)?;
+            let Some(_committing) = crate::ai_index::commit_slot(root, path, &version, cancel)?
+            else {
+                return Ok(false);
+            };
+            let done = prepared.commit_if_current(fence)?;
             self.plan = None;
             Ok(done)
         } else {

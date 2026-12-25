@@ -342,7 +342,11 @@ fn index_semantic_batch_blocking(
                     version: &version,
                 }
                 .stage(&db)
-                .and_then(|prepared| publication.commit(|| prepared.commit()));
+                .and_then(|prepared| {
+                    let _committing =
+                        crate::ai_index::commit_slot(&root, &path, &version, || false)?;
+                    publication.commit(|| prepared.commit())
+                });
                 if let Err(error) = write {
                     result.failed += 1;
                     result.errors.push(format!("{path}: {error}"));
@@ -533,6 +537,7 @@ fn search_semantic_text_blocking(
     let inferred = crate::ai_text::run_semantic_text(&query, device.as_deref())?;
     let current_key = inferred.model_key;
     let query_vector = inferred.values;
+    let _reading = crate::ai_work_gate::saved_results(|| false);
     let db = database()?;
     crate::search_providers::attach_current(&db, &crate::index::current_database_path()?)?;
     crate::search_providers::prepare_scope(&db, &excluded)?;
@@ -608,6 +613,23 @@ pub(crate) struct IndexWorker {
 #[path = "ai_index_pass_tests.rs"]
 mod pass_tests;
 impl IndexWorker {
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        db: Connection,
+        device: &str,
+        fence: &crate::ai_index::GenerationFence,
+    ) -> Result<Self, String> {
+        initialize(&db)?;
+        let session = crate::ai_inference::semantic_image_session_checked(Some(device), || {
+            fence.inference_checkpoint()
+        })?;
+        Ok(Self {
+            db,
+            key: session.model_key(),
+            session,
+            encoded: 0,
+        })
+    }
     pub(crate) fn new(
         device: &str,
         fence: &crate::ai_index::GenerationFence,
@@ -667,7 +689,7 @@ impl IndexWorker {
             return Ok(false);
         }
         crate::ai_index::verify_source(root, path, modified, bytes)?;
-        Ok(Embedding {
+        let prepared = Embedding {
             root,
             path,
             modified_unix: modified,
@@ -675,9 +697,13 @@ impl IndexWorker {
             values: &values,
             version: &version,
         }
-        .stage(&self.db)?
-        .commit_if_current(fence)?
-        .is_some())
+        .stage(&self.db)?;
+        let Some(_committing) =
+            crate::ai_index::commit_slot(root, path, &version, || fence.cancelled())?
+        else {
+            return Ok(false);
+        };
+        Ok(prepared.commit_if_current(fence)?.is_some())
     }
 }
 

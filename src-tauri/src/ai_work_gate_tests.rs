@@ -217,7 +217,7 @@ fn direct_workers_release_admission_on_success_error_and_panic() {
 }
 
 #[test]
-fn direct_and_search_requests_share_fifo_admission() {
+fn direct_commands_share_fifo_admission() {
     let gate = Arc::new(Gate::default());
     let active = gate.mutex.clone().try_lock_owned().unwrap();
     runtime().block_on(async {
@@ -226,19 +226,19 @@ fn direct_and_search_requests_share_fifo_admission() {
             .as_mut()
             .poll(&mut Context::from_waker(Waker::noop()))
             .is_pending());
-        let mut search = Box::pin(gate.foreground(|| false));
-        assert!(search
+        let mut next = Box::pin(gate.foreground(|| false));
+        assert!(next
             .as_mut()
             .poll(&mut Context::from_waker(Waker::noop()))
             .is_pending());
         assert_eq!(gate.waiting.load(Ordering::SeqCst), 2);
         drop(active);
-        assert!(search
+        assert!(next
             .as_mut()
             .poll(&mut Context::from_waker(Waker::noop()))
             .is_pending());
         assert_eq!(direct.await.unwrap(), 42);
-        drop(search.await.unwrap());
+        drop(next.await.unwrap());
         assert_eq!(gate.waiting.load(Ordering::SeqCst), 0);
     });
 }
@@ -250,6 +250,9 @@ fn direct_commands_validate_and_queue_without_premature_work() {
         let _active = tokio::time::timeout(Duration::from_secs(10), global().mutex.lock())
             .await
             .expect("the active indexing step should release the gate");
+        let _models = tokio::time::timeout(Duration::from_secs(10), global().search.lock())
+            .await
+            .expect("the active search should release the gate");
         tokio::time::timeout(Duration::from_secs(2), async {
             assert!(crate::ai_embeddings::ai_index_semantic_batch(
                 "unused".into(),
@@ -380,7 +383,137 @@ fn direct_commands_validate_and_queue_without_premature_work() {
             .is_pending());
         drop(search);
         assert_eq!(global().waiting.load(Ordering::SeqCst), 0);
+        assert_eq!(global().searching.load(Ordering::SeqCst), 0);
     });
+}
+
+#[test]
+fn a_search_runs_beside_recognition_and_holds_back_only_the_next_unit() {
+    let gate = Arc::new(Gate::default());
+    let unit = gate.background(|| false).unwrap();
+    let search = runtime()
+        .block_on(async {
+            tokio::time::timeout(Duration::from_secs(3), gate.search(|| false)).await
+        })
+        .expect("a search must not wait for the current photo")
+        .unwrap();
+    assert!(
+        gate.mutex.clone().try_lock_owned().is_err(),
+        "still running"
+    );
+    drop(unit);
+    let polls = AtomicUsize::new(0);
+    assert!(gate
+        .background(|| polls.fetch_add(1, Ordering::SeqCst) >= 2)
+        .is_none());
+    drop(search);
+    assert_eq!(gate.searching.load(Ordering::SeqCst), 0);
+    assert!(gate.background(|| false).is_some());
+}
+
+#[test]
+fn searches_pass_a_direct_command_that_still_waits_for_a_photo() {
+    let gate = Arc::new(Gate::default());
+    let unit = gate.background(|| false).unwrap();
+    let (started_tx, started_rx) = mpsc::channel();
+    let (finish_tx, finish_rx) = mpsc::channel();
+    runtime().block_on(async {
+        let mut direct = Box::pin(gate.run_direct(move || {
+            started_tx.send(()).unwrap();
+            finish_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            Ok(())
+        }));
+        let mut poll = Context::from_waker(Waker::noop());
+        assert!(direct.as_mut().poll(&mut poll).is_pending());
+        // The command has loaded nothing yet, so the search has the models alone.
+        let first = tokio::time::timeout(Duration::from_secs(3), gate.search(|| false))
+            .await
+            .unwrap()
+            .unwrap();
+        drop(unit);
+        tokio::time::sleep(POLL * 2).await;
+        assert!(direct.as_mut().poll(&mut poll).is_pending());
+        assert!(started_rx.try_recv().is_err(), "two foreground models");
+        drop(first);
+        assert!(direct.as_mut().poll(&mut poll).is_pending());
+        started_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        // Now the command owns the models, and the next search waits or gives up.
+        let polls = AtomicUsize::new(0);
+        let cancelled = gate.search(|| polls.fetch_add(1, Ordering::SeqCst) >= 2);
+        assert!(cancelled.await.is_none());
+        assert_eq!(gate.searching.load(Ordering::SeqCst), 0);
+        finish_tx.send(()).unwrap();
+        direct.await.unwrap();
+        assert!(gate.search(|| false).await.is_some());
+    });
+}
+
+#[test]
+fn search_workers_keep_admission_and_release_it_after_errors_and_panics() {
+    let gate = Arc::new(Gate::default());
+    runtime().block_on(async {
+        let error = gate.run_search(|| Err::<(), _>("model failure".into()));
+        assert_eq!(error.await.unwrap_err(), "model failure");
+        let panic = gate.run_search(|| -> Result<(), String> { panic!("synthetic search panic") });
+        assert!(panic.await.unwrap_err().contains("AI worker failed"));
+        let (started_tx, started_rx) = mpsc::channel();
+        let (finish_tx, finish_rx) = mpsc::channel();
+        let mut dropped = Box::pin(gate.run_search(move || {
+            started_tx.send(()).unwrap();
+            finish_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            Ok(())
+        }));
+        assert!(dropped
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending());
+        started_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        drop(dropped);
+        assert!(gate.search.clone().try_lock_owned().is_err());
+        assert_eq!(gate.searching.load(Ordering::SeqCst), 1);
+        finish_tx.send(()).unwrap();
+        let next = tokio::time::timeout(Duration::from_secs(3), gate.search(|| false));
+        drop(next.await.unwrap().unwrap());
+        // The worker frees the slot just before it stops counting as a search.
+        let end = Instant::now() + Duration::from_secs(3);
+        while gate.searching.load(Ordering::SeqCst) != 0 {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
+}
+
+#[test]
+fn a_running_search_does_not_end_the_decoder_head_start() {
+    let gate = Arc::new(Gate::default());
+    let _search = runtime().block_on(gate.search(|| false)).unwrap();
+    gate.prioritize_playback(Instant::now());
+    let polls = AtomicUsize::new(0);
+    gate.playback_checkpoint(|| polls.fetch_add(1, Ordering::SeqCst) >= 1);
+    assert_eq!(polls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn saved_results_are_read_or_published_never_both_and_waiting_can_be_cancelled() {
+    let gate = Arc::new(Gate::default());
+    let reading = gate.saved_results(|| false).unwrap();
+    // Pause must not wait for a long search over a large library.
+    let (fence, invalidate) = crate::ai_index::test_generation_fence();
+    let publisher = gate.clone();
+    let (waiting_tx, waiting_rx) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        publisher
+            .saved_results(|| {
+                let _ = waiting_tx.send(());
+                fence.cancelled()
+            })
+            .is_none()
+    });
+    waiting_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    invalidate();
+    assert!(worker.join().unwrap());
+    drop(reading);
+    assert!(gate.saved_results(|| false).is_some());
 }
 
 #[test]
@@ -789,7 +922,7 @@ fn scoped_search_registers_global_priority_before_waiting_for_its_window() {
     runtime().block_on(async {
         let gate = Arc::new(Gate::default());
         let scope = Arc::new(Mutex::new(()));
-        let active = gate.mutex.clone().try_lock_owned().unwrap();
+        let active = gate.search.clone().try_lock_owned().unwrap();
         let window = scope.clone().try_lock_owned().unwrap();
         let cancelled = AtomicBool::new(false);
         let mut search =
@@ -798,17 +931,22 @@ fn scoped_search_registers_global_priority_before_waiting_for_its_window() {
             .as_mut()
             .poll(&mut Context::from_waker(Waker::noop()))
             .is_pending());
-        assert_eq!(gate.waiting.load(Ordering::SeqCst), 1);
+        assert_eq!(gate.searching.load(Ordering::SeqCst), 1);
         drop(active);
         assert!(search
             .as_mut()
             .poll(&mut Context::from_waker(Waker::noop()))
             .is_pending());
-        assert!(gate.mutex.clone().try_lock_owned().is_err());
+        assert!(gate.search.clone().try_lock_owned().is_err());
+        let polls = AtomicUsize::new(0);
+        assert!(gate
+            .background(|| polls.fetch_add(1, Ordering::SeqCst) >= 2)
+            .is_none());
         cancelled.store(true, Ordering::SeqCst);
         assert!(search.await.is_none());
-        assert_eq!(gate.waiting.load(Ordering::SeqCst), 0);
-        assert!(gate.mutex.clone().try_lock_owned().is_ok());
+        assert_eq!(gate.searching.load(Ordering::SeqCst), 0);
+        assert!(gate.search.clone().try_lock_owned().is_ok());
+        assert!(gate.background(|| false).is_some());
         assert!(scope.clone().try_lock_owned().is_err());
         drop(window);
     });
@@ -821,7 +959,7 @@ fn nested_media_work_defers_new_background_units_without_blocking_search() {
     let photo = gate.prioritize_media();
     let video = gate.prioritize_media();
     drop(active);
-    let search = runtime().block_on(gate.foreground(|| false)).unwrap();
+    let search = runtime().block_on(gate.search(|| false)).unwrap();
     drop(search);
     let polls = AtomicUsize::new(0);
     assert!(gate
@@ -858,7 +996,7 @@ fn playback_grace_expires_and_overlaps_renders_without_blocking_search() {
     let start = std::time::Instant::now();
     gate.prioritize_playback(start);
     assert!(!gate.can_start_background());
-    let search = runtime().block_on(gate.foreground(|| false)).unwrap();
+    let search = runtime().block_on(gate.search(|| false)).unwrap();
     drop(search);
     let seek = start + Duration::from_millis(500);
     gate.prioritize_playback(seek);

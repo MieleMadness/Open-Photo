@@ -263,7 +263,7 @@ pub async fn search_workspace_evidence(
             .lock()
             .map_or(true, |state| !state.current(&request_id, serial))
     };
-    let Some((permit, inference)) =
+    let Some((permit, search)) =
         crate::ai_work_gate::foreground(state.gate.clone(), cancelled).await
     else {
         return Ok(Response {
@@ -273,7 +273,7 @@ pub async fn search_workspace_evidence(
     };
     tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
-        let _inference = inference;
+        let _search = search;
         let cancelled = || {
             requests
                 .lock()

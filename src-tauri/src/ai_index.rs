@@ -368,6 +368,21 @@ pub(crate) fn verify_source(
     }
     Ok(())
 }
+/// Take this after a result is staged, which reads the whole source, and hold it
+/// through the commit. It waits until no search reads saved results, so the file
+/// gets one more quick check. None after cancellation: nothing may be committed.
+pub(crate) fn commit_slot(
+    root: &str,
+    path: &str,
+    version: &str,
+    cancelled: impl Fn() -> bool,
+) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, String> {
+    let slot = crate::ai_work_gate::saved_results(cancelled);
+    if slot.is_some() && !crate::source_version::same_stamp(root, path, version)? {
+        return Err("Source changed; Sync the library before retrying AI indexing".into());
+    }
+    Ok(slot)
+}
 /// Legacy manual commands cannot bypass workspace policy or the AI switch.
 pub(crate) fn require_allowed(root: &str, paths: &[String]) -> Result<(), String> {
     if crate::user_data::setting("openphoto.ai.optin")?.as_deref() != Some("true") {

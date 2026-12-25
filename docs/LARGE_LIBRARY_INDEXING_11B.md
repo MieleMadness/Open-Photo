@@ -115,8 +115,31 @@ Generated library of 10,000 photos with text, two faces each and 100 videos. The
 An earlier build of the same change measured 488 ms at the 95th percentile in a slower run, so the margin is small. One in five of these searches is a sentence of 57 tokens, which sets the 95th percentile.
 
 - **Other sizes, model loaded:** 239 ms at 1,000 photos and **1.32 s at 100,000**, where the lookups take 1.0 s.
-- **While 400 photos were indexed on the GPU:** 440 ms median, **930 ms** at the 95th percentile and 3.0 s at most, in 32 searches. Before the change it was 2.53 s, 2.84 s and 5.06 s in 83 searches. Most of the time is now the wait for the current photo. With CPU indexing one photo takes about 13 s, so a search can wait that long. That case was not measured.
+- **While photos are recognized:** see [below](#searches-while-photos-are-recognized).
 - **Memory:** 156 MiB of private memory at most in the search test. The indexing test peaked at 1,510 MiB, and at 1,516 MiB before the change.
+
+### Searches while photos are recognized
+
+A search used to wait until the current photo was finished. It now runs beside that photo. The photo is neither stopped nor repeated, so frequent searches cannot hold one photo up forever. The next photo starts after the search.
+
+Generated library of 10,000 photos, with the real photo search model working through 12-megapixel photos in the same database.
+
+| Time from the search until its results | Before, median / 95% | Now, median / 95%, two runs each |
+| --- | ---: | ---: |
+| CPU recognition, search model loaded | 13.1 s / 14.4 s (20 searches) | 221–222 ms / 373–379 ms (80) |
+| CPU recognition, nothing loaded | 14.7 s / 15.1 s (5) | 1.21–1.26 s / **1.36–1.41 s** (20) |
+| GPU recognition, search model loaded | 422 ms / 683 ms (40) | 206–214 ms / 348–359 ms (80) |
+| GPU recognition, nothing loaded | 1.26 s / 1.73 s (10) | 1.13–1.15 s / **1.28–1.30 s** (20) |
+
+- **All photo models, 400 photos on the GPU:** 82 ms median, 110 ms at the 95th percentile and 1.04 s for the longest, in 34 searches of the photo lookup only. Before it was 440 ms, 930 ms and 3.0 s in 32 searches. Indexing speed was 4,150 photos per hour, and 4,179 before. Searches made no photo start again.
+- **Longest:** one search of the 160 with the model loaded took 743 ms, 660 ms of it in the lookups. The cause was not established. The longest in the other three runs took 374 ms.
+- **Nothing loaded:** the remaining time is the full check and load of the model, which is unchanged.
+- **Cancel:** at most 2 ms, down from 28 ms. Pause took 136–334 ms, and 164–331 ms before.
+- **Memory:** private memory peaked at 947 MiB with CPU recognition, up from 918 MiB, and at 1,562 MiB with GPU recognition, up from 1,518 MiB. There is still at most one background and one foreground model group.
+- **CPU:** a search and a photo can now use one thread each at the same time. The median photo took up to 2% longer while searches ran.
+- **Results:** every search returned the same results as without recognition. The saved vector of the compared photo equaled the one made without searches.
+
+A result is prepared and checked against its source file first. Only the short commit waits for a search that is reading saved results. The file's size and time are checked again after that wait.
 
 How the kept model stays safe:
 
@@ -129,7 +152,7 @@ How the kept model stays safe:
 
 | Target | Result |
 | --- | --- |
-| Indexed search under 500 ms at the 95th percentile | The photo lookup alone meets it at every size, 258 ms at 100,000 photos. A typed search meets it at 10,000 photos once the model is loaded, and misses it in the cases listed under [Typed searches](#typed-searches) |
+| Indexed search under 500 ms at the 95th percentile | The photo lookup alone meets it at every size, 258 ms at 100,000 photos. A typed search meets it at 10,000 photos once the model is loaded, also while photos are recognized. It misses it in the cases listed under [Typed searches](#typed-searches) |
 | No repeated recognition of unchanged photos | Met in the test above |
 | Stop a search or recognition in under 500 ms | Search stops in less than 1 ms. Recognition is covered by [11A](https://github.com/MieleMadness/Open-Photo/issues/159) |
 | 10,000 photos on the GPU in under 3 hours | Not run end to end. The queue adds about 3.9 ms per item |
@@ -155,6 +178,7 @@ Set the variables and run the built `open_photo_lib` test program with `--ignore
 | --- | --- |
 | `library_scale_storage_and_search` | `OPENPHOTO_SCALE_DIR`, `OPENPHOTO_SCALE_COUNT` (1,000 to 100,000). Each database stops at 1 GiB |
 | `typed_search_end_to_end_latency_and_kept_model_safety` | `OPENPHOTO_AI_BUNDLE_DIRECTORY`, `OPENPHOTO_TYPED_DIR`, `OPENPHOTO_TYPED_COUNT` (1,000 to 100,000) |
+| `typed_search_while_photos_are_recognized` | As above, with `OPENPHOTO_TYPED_DEVICE` (`cpu` or `auto`) and `OPENPHOTO_TYPED_SEARCHES` (4 to 200) |
 | `folder_at_the_media_limit_syncs_and_reopens` | `OPENPHOTO_SCALE_DIR` |
 | `text_people_and_video_search_at_one_hundred_thousand` | None |
 | `indexing_passes_encode_only_new_photos_across_restarts` | `OPENPHOTO_GEMMA_BUNDLE`, `OPENPHOTO_PASS_DIR`, `OPENPHOTO_PASS_COUNT` (5 to 500), `OPENPHOTO_PASS_DEVICE` (`cpu` or `auto`) |

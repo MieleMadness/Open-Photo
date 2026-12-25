@@ -693,7 +693,11 @@ fn index_batch_blocking(
                     version: &version,
                 }
                 .stage(&db)
-                .and_then(|prepared| publication.commit(|| prepared.commit()));
+                .and_then(|prepared| {
+                    let _committing =
+                        crate::ai_index::commit_slot(&root, &path, &version, || false)?;
+                    publication.commit(|| prepared.commit())
+                });
                 if let Err(error) = write {
                     result.failed += 1;
                     result.errors.push(format!("{path}: {error}"));
@@ -976,7 +980,7 @@ impl IndexWorker {
         if processed != modified {
             return Err("The source changed during indexing; Sync the library again".into());
         }
-        OcrPublication {
+        let prepared = OcrPublication {
             root,
             path,
             modified,
@@ -985,8 +989,13 @@ impl IndexWorker {
             regions: &records,
             version: &version,
         }
-        .stage(&self.db)?
-        .commit_if_current(fence)
+        .stage(&self.db)?;
+        let Some(_committing) =
+            crate::ai_index::commit_slot(root, path, &version, || fence.cancelled())?
+        else {
+            return Ok(false);
+        };
+        prepared.commit_if_current(fence)
     }
 }
 
