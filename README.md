@@ -551,7 +551,7 @@ Open-Photo uses one shared visual system across the photo library, settings, loc
 
 - The **Media library** opens with thumbnails. Use **Search library** for ranked discovery. Expand **Search and library tools** for duplicate review, organization filters and local indexing controls.
 - Select videos and choose **Create video from selection…** to place them in one ordered project. **Open video editor…** reopens saved projects. Projects accept videos across the current workspace’s folders and can preview/export the assembled sequence as one continuous MP4. **Previous saves and recovery** creates a new copy from a retained revision, keeping the current project. Photo clips will use this same timeline in the later mixed-media milestone.
-- Select media to reveal tagging actions. Folder management remains under **Folders**; **By date** browses capture months.
+- Select media to reveal tagging actions. **Add to collection…** adds the selected files to a new or existing collection. Folder management is under **Folders & workspaces**; **By date** browses capture months and holds **Memories**. **Go to** above the library jumps to a month when it is sorted by date. **Show photos** in People opens one person's photos.
 - **Full-screen viewer** gives media the available window. When viewing a video, choose **Open video editor** to resume a workspace-owned project in the shared timeline. Trim, transform, audio, brightness/contrast, crop, canvas, and one-clip preview/export remain available there.
 - Workspace, collection, rule, and person naming use labeled forms with cancellation and validation. Invalid video numeric input remains visible and must be corrected before export.
 - Dialogs contain keyboard focus and restore it on close. Export/save notices occupy their own area instead of covering the working surface.
@@ -566,14 +566,14 @@ Open-Photo uses one shared visual system across the photo library, settings, loc
 | Multiple workspace folders | ✅ Working | One workspace can include multiple local roots |
 | Persistent media index | ✅ Working | SQLite index under local app data |
 | Filesystem discovery | ✅ Manual | Sync discovers changes; automatic watching is disabled |
-| Manual sync | ✅ Working | Sync in Library or Sync now in Folders; no periodic rescan |
+| Manual sync | ✅ Working | Sync in Library or Sync now in Folders & workspaces; no periodic rescan |
 | Grid/list library views | ✅ Working | Unified ranked search, media filters, sorting, thumbnail-size control |
 | Local thumbnail cache | ✅ Working | Bounded disk cache; originals are not changed |
 | Ratings and favorites | ✅ Working | 1–5 stars stored as local Open-Photo state; 5 stars acts as Favorite |
-| Virtual collections | ✅ Working | Workspace-scoped collections without moving files |
+| Virtual collections | ✅ Working | Workspace-scoped collections without moving files. Add or remove files and rename a collection at any time |
 | Smart collections | ✅ Working | Rating, size, media type, recent media, memories, unrated and similar presets |
 | Timeline | ✅ Working | Prefers EXIF still-image and QuickTime MOV/MP4/M4V capture dates, falls back to filesystem modified time, and month entries filter the Library |
-| Memories | ✅ Working | Dedicated On This Day view groups past-year matches by year and links into date-based Library filters |
+| Memories | ✅ Working | On This Day view inside By date groups past-year matches by year and links into date-based Library filters |
 | GPS map | ✅ Working with privacy note | Reads EXIF GPS locally; map tiles are loaded from OpenStreetMap |
 | Full-screen viewer | ✅ Working | Keyboard navigation and larger local preview |
 | XMP keyword sidecars | ✅ Working, guarded | Creates/merges Open-Photo-managed keywords, reads them back into a hierarchical Tags browser, and leaves foreign XMP untouched |
@@ -669,7 +669,7 @@ Timeline month entries now open the Library filtered to that exact capture month
 
 ### Memories
 
-Memories is a dedicated **On This Day** view in the main navigation. It groups matching photos and videos by past year, shows how many years ago each group was captured, and lets you open individual items directly. Use **Open all On This Day** to review every matching item in the Library, or **This month in past years** for a broader date-based view.
+Memories is the **On This Day** view. Open **By date** and choose **Memories**. It groups matching photos and videos by past year, shows how many years ago each group was captured, and lets you open individual items directly. Use **Open all On This Day** to review every matching item in the Library, or **This month in past years** for a broader date-based view.
 
 Each year group also includes **Browse all media from YEAR**. That opens the Library filtered to the selected capture year. The Library shows a visible **Memory year** chip with a **Show all years** control, and the year filter is cleared when Timeline, smart collections, or virtual collections take over so hidden filters do not stack.
 

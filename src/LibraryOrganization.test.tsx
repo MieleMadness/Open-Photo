@@ -235,3 +235,69 @@ it("clears an old AI file error when the check is repeated successfully",async()
   native.ai_model_status=()=>[];press("Check installed files");await act(async()=>{});
   expect(screen.queryByText(/Model folder is locked/)).toBeNull();
 });
+
+// Changing a collection
+const pick=(name:string)=>fireEvent.click(screen.getByText(name).closest("button")!,{ctrlKey:true});
+const storeBest=(...names:string[])=>localStorage.setItem("openphoto.collections",JSON.stringify([
+  {id:"best",workspaceId:"home",name:"Best",paths:names.map(name=>`${HOME}\\${name}`)},{id:"office",workspaceId:"work",name:"Office",paths:[]},
+]));
+const submit=(name:string)=>{const dialog=screen.getByRole("dialog");fireEvent.click(within(dialog).getByRole("button",{name}));};
+
+it("adds selected files to an existing collection once",async()=>{
+  storeBest("one.gif");await start();pick("one.gif");pick("two.gif");
+  press("Add to collection…");
+  const options=[...(screen.getByLabelText("Collection") as HTMLSelectElement).options].map(option=>option.value);
+  expect(options).toEqual(["best","__new__"]);
+  submit("Add");
+  await screen.findByText(/Added 1 file to "Best"\. 1 file already there\./);
+  expect(saved("collections")[0].paths).toEqual([`${HOME}\\one.gif`,`${HOME}\\two.gif`]);
+  expect(saved("collections")[1].paths).toEqual([]);
+  press("Add to collection…");submit("Add");
+  await screen.findByText(/Nothing to add/);
+  expect(saved("collections")[0].paths).toHaveLength(2);
+});
+
+it("creates a new collection from the same action",async()=>{
+  storeBest("one.gif");await start();pick("three.gif");
+  press("Add to collection…");choose("Collection","__new__");submit("Add");
+  await act(async()=>{});
+  choose("Collection name","Trip");submit("Create");
+  await screen.findByText(/Created "Trip" with 1 file/);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(saved("collections").at(-1)).toMatchObject({workspaceId:"home",name:"Trip",paths:[`${HOME}\\three.gif`]});
+});
+
+it("asks for a name straight away when there is no collection yet",async()=>{
+  await start();pick("one.gif");press("Add to collection…");
+  expect(screen.getByRole("dialog",{name:"Create collection"})).toBeTruthy();
+});
+
+it("removes selected files from the open collection only",async()=>{
+  storeBest("one.gif","two.gif");await start();pick("three.gif");
+  expect(screen.queryByRole("button",{name:"Remove from this collection"})).toBeNull();
+  press("Clear selection");go("Collections");press(/^Best/);
+  pick("one.gif");press("Remove from this collection");
+  await screen.findByText(/Removed 1 file from "Best"/);
+  expect(saved("collections")[0].paths).toEqual([`${HOME}\\two.gif`]);
+  expect(screen.queryByText("one.gif")).toBeNull();expect(screen.getByText("two.gif")).toBeTruthy();
+  expect(screen.queryByText(/1 selected/)).toBeNull();
+});
+
+it("renames a collection and keeps its files",async()=>{
+  storeBest("one.gif","two.gif");await start();go("Collections");
+  press("Rename");
+  expect((screen.getByLabelText("Collection name") as HTMLInputElement).value).toBe("Best");
+  choose("Collection name","Summer");submit("Rename");
+  await screen.findByRole("button",{name:/^Summer · 2 items/});
+  expect(saved("collections")[0]).toMatchObject({id:"best",name:"Summer",paths:[`${HOME}\\one.gif`,`${HOME}\\two.gif`]});
+});
+
+it("follows the Windows theme again after choosing a fixed one",async()=>{
+  let dark=true;const listeners=new Set<()=>void>();
+  vi.stubGlobal("matchMedia",()=>({get matches(){return dark;},addEventListener:(_:string,run:()=>void)=>listeners.add(run),removeEventListener:(_:string,run:()=>void)=>listeners.delete(run)}));
+  await start();const theme=()=>document.documentElement.dataset.theme;
+  expect(screen.getByRole("button",{name:"System"}).getAttribute("aria-pressed")).toBe("true");
+  press("Light");expect(theme()).toBe("light");
+  press("System");expect(theme()).toBe("dark");expect(localStorage.getItem("openphoto.theme")).toBe("system");
+  dark=false;act(()=>listeners.forEach(run=>run()));expect(theme()).toBe("light");
+});

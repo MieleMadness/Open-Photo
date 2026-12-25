@@ -1484,6 +1484,63 @@ pub fn ai_people_groups(
         .collect())
 }
 
+/// Names given to the people in one photo. Reads saved results and starts no recognition.
+#[tauri::command]
+pub async fn ai_photo_people(
+    root: String,
+    path: String,
+    workspace_id: String,
+) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = [root];
+        let (excluded, scope) = crate::ai_index::people_scope(Some(&workspace_id), &roots)?;
+        let canonical = crate::safe_media_path(&roots[0], &path)?;
+        if !crate::ai_index::allows_source(&path, &canonical, &excluded) {
+            return Ok(Vec::new());
+        }
+        let db = database()?;
+        crate::search_providers::attach_current(&db, &crate::index::current_database_path()?)?;
+        let names = named_people(
+            &db,
+            &crate::ai_models::face_embedder_key(),
+            &roots[0],
+            &path,
+        )?;
+        scope.commit(|| Ok(names))
+    })
+    .await
+    .map_err(|e| format!("People lookup failed: {e}"))?
+}
+
+fn named_people(
+    db: &Connection,
+    embedder_key: &str,
+    root: &str,
+    path: &str,
+) -> Result<Vec<String>, String> {
+    let mut statement = db
+        .prepare(
+            "SELECT f.vector FROM face_embeddings f JOIN current_media.media m ON m.root=f.root AND m.path=f.path AND m.modified_unix=f.modified_unix JOIN ai_source_versions sv ON sv.root=f.root AND sv.path=f.path AND sv.version=m.source_version
+            WHERE f.embedder_key=?1 AND f.root=?2 AND f.path=?3 ORDER BY f.face_index",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut rows = statement
+        .query(params![embedder_key, root, path])
+        .map_err(|e| e.to_string())?;
+    let mut names: Vec<String> = Vec::new();
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        let vector = row.get_ref(0).map_err(|e| e.to_string())?;
+        let key = face_key(embedder_key, vector.as_blob().map_err(|e| e.to_string())?);
+        if let Some((_, name)) = person_for_face(db, &key)? {
+            let name = name.trim();
+            if !name.is_empty() && !names.iter().any(|known| known == name) {
+                names.push(name.into());
+            }
+        }
+    }
+    Ok(names)
+}
+
 fn stage_people_groups<'db>(
     db: &'db mut Connection,
     embedder_key: &str,
@@ -1978,6 +2035,51 @@ mod tests {
         assert_eq!((status.indexed_images, status.faces), (3, 5));
         let status = face_index_status_from(&db, &roots, "d", "old").unwrap();
         assert_eq!((status.indexed_images, status.faces), (0, 0));
+    }
+
+    #[test]
+    fn a_photo_lists_only_its_own_current_named_people() {
+        let db = Connection::open_in_memory().unwrap();
+        initialize_database(&db).unwrap();
+        db.execute_batch(
+            "ATTACH ':memory:' AS current_media;
+             CREATE TABLE current_media.media(root TEXT,path TEXT,modified_unix INTEGER,source_version TEXT);
+             INSERT INTO current_media.media VALUES
+                ('r','r/a',10,'v2'),('r','r/b',10,'v2'),('r','r/stale',10,'v2'),('r','r/edited',11,'v2');
+             INSERT INTO ai_source_versions(root,path,version) VALUES
+                ('r','r/a','v2'),('r','r/b','v2'),('r','r/stale','v1'),('r','r/edited','v2');
+             INSERT INTO people(id,name) VALUES('1','Ann'),('2',' Ben '),('3','');",
+        )
+        .unwrap();
+        let face = |path: &str, index: i64, value: f32, person: &str| {
+            let vector = encode_f32(&[value; 128]);
+            db.execute(
+                "INSERT INTO face_embeddings(root,path,face_index,modified_unix,detector_key,embedder_key,x,y,width,height,score,landmarks,dimensions,vector) VALUES('r',?1,?2,10,'d','e',0,0,1,1,1,x'',128,?3)",
+                params![path, index, vector],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT OR IGNORE INTO person_faces(face_key,person_id) VALUES(?1,?2)",
+                params![face_key("e", &vector), person],
+            )
+            .unwrap();
+        };
+        face("r/a", 0, 2.0, "2");
+        face("r/a", 1, 1.0, "1");
+        face("r/a", 2, 3.0, "3");
+        face("r/a", 3, 4.0, "1");
+        face("r/b", 0, 5.0, "1");
+        face("r/stale", 0, 6.0, "1");
+        face("r/edited", 0, 7.0, "1");
+        let names = |path: &str| named_people(&db, "e", "r", path).unwrap();
+        assert_eq!(names("r/a"), ["Ben", "Ann"]);
+        assert_eq!(names("r/b"), ["Ann"]);
+        // Results for an earlier version of the file no longer describe it.
+        assert!(names("r/stale").is_empty());
+        assert!(names("r/edited").is_empty());
+        assert!(names("r/missing").is_empty());
+        assert!(named_people(&db, "other", "r", "r/a").unwrap().is_empty());
+        assert!(named_people(&db, "e", "other", "r/a").unwrap().is_empty());
     }
 
     #[test]

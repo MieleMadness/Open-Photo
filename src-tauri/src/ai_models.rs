@@ -159,6 +159,11 @@ pub(crate) fn face_detector_key() -> String {
     format!("yunet-2026may:{POLICY}:weak-recovery-v1:{SUPPORTED_YUNET_SHA256}")
 }
 
+/// Saved faces from the supported embedder carry this key. Reading them does not need the model file.
+pub(crate) fn face_embedder_key() -> String {
+    format!("sface-2021dec:{POLICY}:{SUPPORTED_SFACE_SHA256}")
+}
+
 pub(crate) fn validate_supported_face_bundle() -> Result<(String, String), String> {
     let detector = installed_model_sha256("faces")?;
     let embedder = installed_model_sha256("face_embedder")?;
@@ -168,10 +173,7 @@ pub(crate) fn validate_supported_face_bundle() -> Result<(String, String), Strin
                 .into(),
         );
     }
-    Ok((
-        face_detector_key(),
-        format!("sface-2021dec:{POLICY}:{embedder}"),
-    ))
+    Ok((face_detector_key(), face_embedder_key()))
 }
 
 pub(crate) fn model_inventory() -> Result<Vec<ModelInfo>, String> {
