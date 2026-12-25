@@ -2030,3 +2030,4 @@ include!("xmp_staging_observation_tests.rs");
 include!("xmp_staging_creator_tests.rs");
 include!("xmp_stage_record_tests.rs");
 include!("xmp_intent_binding_tests.rs");
+include!("xmp_external_writer_tests.rs");

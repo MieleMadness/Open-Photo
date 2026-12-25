@@ -148,3 +148,27 @@ binding still does not persist a checksum of every source media byte between
 proposal and Apply. Power-loss durability, unsupported storage and arbitrary
 filesystem filter/reparse behavior have not been established. Issue #90 is not
 closed and no release or remote CI success is claimed.
+
+## December 25, 2026: a second program saving at the same time
+
+`xmp_external_writer_tests.rs` starts a separate process that saves the same
+sidecar at varying moments while the app applies a reviewed change or creates a
+first sidecar. The process saves in four ways: writing in place, replacing by
+rename, deleting and recreating, and creating a missing file.
+
+In a run of 3,200 saves with synthetic files, every save that the other program was
+told had succeeded kept its exact bytes. The reviewed original, the proposal and
+the original media also stayed intact after each round. In every round of the
+first-save test, one of the two saves succeeded.
+
+The longer run is an ignored test. Two short versions run by default. This is not
+a trial with an installed photo editor, a power loss or a network drive, so the
+installed and durability gates for Issue #90 stay open.
+
+The second process gets its orders over a pipe. An order names a generated fixture
+by number, never by path. Before each save, both processes check that the folder is
+a real one in the temporary directory and holds the generated photo, with no links.
+The second process also checks that it is the exact folder the first one created,
+and keeps that folder in place until the save ends. Other orders are refused before
+anything is written, and a default test covers those refusals. The 3,200-save run
+predates this change.

@@ -85,7 +85,7 @@ On December 24 all 34 focused native tests passed on Windows, seven of them new.
 
 ## December 25, 2026 — profiles, relationships and evidence (F2)
 
-Branch `claude/139-family-profiles` starts from `codex/roadmap-integration-1224` at `1877b05`. It moves the schema to version 3 and adds `profiles.rs`, `date.rs` and `profiles.sql`, five commands and typed records for the client. **The module is still compiled for tests only and no command is registered.**
+Branch `claude/139-family-profiles` starts from `codex/roadmap-integration-1224` at `1877b05`. It moves the schema to version 3 and adds `profiles.rs`, `date.rs` and `profiles.sql`, commands and typed records for the client. **The module is still compiled for tests only and no command is registered.**
 
 - **Records.** A person has a preferred name, a biography, other names and facts such as birth, residence or occupation. Names, facts and relationships each carry a certainty and can cite sources. Archive replaces deletion, and archived records can be restored.
 - **Dates.** A date is a year, a year and month, or a full day. It can be exact, about, before, after or between two dates. An impossible day, or an end that is certainly before its start, is refused. Dates follow the Gregorian calendar, so a Julian leap day such as 29 February 1700 belongs in the detail text.
@@ -122,4 +122,34 @@ Before activation, in addition to the F1 list: add the sidebar entry behind an o
 - **Missing parents.** With one shared parent and another parent not recorded, the answer is "sibling or half-sibling".
 - **Limits.** The search stops at 20,000 lines, 60 generations or 12 answers, and says that there may be more.
 
-Not covered yet: the certainty of each link, statistics, geography and printable charts.
+Not covered yet: the certainty of each link, geography and printable charts.
+
+## December 25, 2026 — linked photos and videos (first part of F4)
+
+Schema version 4 adds `photo_links`. `photos.rs` makes and reads the links, and `FamilyPhotos.tsx` shows them in a profile.
+
+- **What a link keeps.** The exact person it was made for, the workspace folder, the path inside it and the content version. Nothing is copied, and originals are only read. A person can have many files, and a file can belong to many people.
+- **Only by choice.** A link is made when someone picks a file. Nothing is suggested, and faces are not used. No relationship is ever inferred from a photo.
+- **What can be linked.** Supported media inside a folder of this workspace. Private vault storage, excluded folders and other places are refused.
+- **When a file no longer matches.** The link says whether the file changed, is missing, is in an excluded folder, or belongs to a folder that left the workspace. It stays as it was. Only choosing or confirming the file again accepts new content.
+- **Limits of the check.** The list compares size and exact time, so it stays quick. The full content check happens when a preview is made, which passes the confirmed version.
+- **Merges.** Links do not move. The kept profile shows them with the name they were made for, and undoing the merge returns them.
+- **Snapshots** carry the links. On another computer they show as unresolved until the same folder is in the workspace.
+
+Not covered yet: suggested face matches, choosing a portrait, and showing family members in File Details. Moving a workspace folder leaves links unresolved, and there is no bulk way to point them to the new folder.
+
+## December 25, 2026 — family in numbers (second part of F7)
+
+`src/familyTree/statistics.ts` counts people, couples, generations, children per parent and ages at death from the tree graph. Merged people count once. Ages use exact or "about" dates only, and the page says how many people were left out. Nothing here describes health or causes of death.
+
+## December 25, 2026 — events and timelines (F5)
+
+Schema version 5 adds events with participants, sources and photos. `events.rs` reads one event or a timeline, and `FamilyTimeline.tsx` shows both.
+
+- **Events.** A story, celebration, journey, milestone or other moment, with a title, partial dates, a place, text and a certainty. Births, homes, migration and marriages stay facts and partnerships, so nothing is recorded twice.
+- **People.** An event always has at least one participant. Everyone must belong to the same family. A merge moves nothing, and the timeline names each shown person once.
+- **Timeline.** Events, facts and partnerships together, earliest first, for one person or the whole family. Entries without a date come last. A date such as "before 1890" is placed at that year.
+- **Photos.** An event has its own links, with the same checks as links to a person. A photo of an event is not counted as a photo of its participants.
+- **Privacy.** There are no medical event types. The form warns that the text is stored and copied into snapshots without encryption.
+
+Not covered yet: suggesting a date or place from photo details, and a privacy review before an export, which belongs with F6.

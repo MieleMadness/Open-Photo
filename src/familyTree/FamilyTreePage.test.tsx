@@ -87,6 +87,43 @@ it("explains how two people are related",async()=>{
   await screen.findByText("Pat is a parent of Avery.");
 });
 
+it("sums up the family from recorded facts",async()=>{
+  await begin();
+  await press("Add a fact");await fill({Kind:"birth",Date:"1900"},"Save");await closed();
+  await press("Add a fact");await fill({Kind:"death",Date:"1970"},"Save");await closed();
+  const numbers=(await screen.findByText("Family in numbers")).closest("details")!;
+  await waitFor(()=>expect(numbers.textContent).toContain("70 years, from 1 person"));
+});
+
+it("records a shared event, its people and a source, and removes and restores it",async()=>{
+  await begin();
+  await press("Add a partner");await fill({"Name, if someone new":"Sam",From:"1925"});await closed();
+  await press("Add an event");await fill({Title:"The crossing",From:"1921",Story:"Invented."});await closed();
+  const timeline=await screen.findByRole("region",{name:"Timeline of Avery"});
+  // Earliest first, and the partnership is part of it.
+  await waitFor(()=>expect(within(timeline).getAllByRole("listitem").map(item=>item.textContent)).toEqual(["1921The crossingStory with Avery","1925Married: Avery and Sam"]));
+  await press("The crossing");await press("Add someone to The crossing");await fill({Person:screen.getAllByRole<HTMLOptionElement>("option",{name:"Sam"}).at(-1)!.value});await closed();
+  await screen.findByRole("button",{name:"Take Sam out of The crossing"});
+  await press("Add source to The crossing");await fill({"Title, if a new source":"Letters"});await closed();
+  await screen.findByRole("button",{name:"Remove source Letters from The crossing"});
+  await press("Take Sam out of The crossing");
+  await waitFor(()=>expect(screen.queryByRole("button",{name:/^Take /})).toBeNull());
+  await press("Remove The crossing");await press("Restore The crossing");
+  await waitFor(()=>expect(within(timeline).getAllByRole("listitem")[0].textContent).toContain("The crossing"));
+  expect(tree.changes.filter(change=>change.change==="event")).toHaveLength(1);
+});
+
+it("reads the family timeline only when it is opened, and adds an event for a chosen person",async()=>{
+  await begin();
+  expect(screen.queryByRole("region",{name:"Family timeline"})).toBeNull();
+  const summary=screen.getByText("Timeline of Example family"),details=summary.closest("details")!;
+  details.open=true;fireEvent(details,new Event("toggle"));
+  const timeline=await screen.findByRole("region",{name:"Family timeline"});
+  fireEvent.click(within(timeline).getByRole("button",{name:"Add an event"}));
+  await fill({Title:"Fair",Kind:"celebration"});await closed();
+  await waitFor(()=>expect(timeline.textContent).toContain("Celebration with Avery"));
+});
+
 it("finds people by name and reports nobody",async()=>{
   await begin();
   const box=screen.getByLabelText("Find a person");
