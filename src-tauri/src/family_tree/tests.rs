@@ -8,7 +8,7 @@ fn settings() -> Connection {
 
 pub(super) fn seed_settings(db: &Connection) {
     db.execute_batch(
-        r#"CREATE TABLE user_data(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+        r#"CREATE TABLE IF NOT EXISTS user_data(key TEXT PRIMARY KEY,value TEXT NOT NULL);
          INSERT INTO user_data VALUES
             ('openphoto.workspaces','[{"id":"one"},{"id":"two"}]'),
             ('openphoto.activeWorkspace','one');"#,

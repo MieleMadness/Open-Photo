@@ -24,9 +24,8 @@ impl Fixture {
         fixture
     }
     pub(super) fn settings(&self) -> Connection {
-        let settings = Connection::open(self.0.join("settings.sqlite")).unwrap();
-        settings.busy_timeout(Duration::from_secs(5)).unwrap();
-        settings
+        // As each command opens the saved settings.
+        crate::user_data::open(&self.0.join("settings.sqlite")).unwrap()
     }
     pub(super) fn root(&self) -> PathBuf {
         self.0.join("family-tree-v1")
@@ -259,7 +258,15 @@ fn an_older_store_migrates_when_opened() {
     let fixture = Fixture::new();
     let (settings, root) = (fixture.settings(), fixture.root());
     let store = Store::new(&root, &settings, "one");
-    fs::create_dir(&root).unwrap();
+    seed_version_one(&store, &root);
+    assert_eq!(names(&store, "datasets"), ["Original"]);
+    store.add_person("original", "Avery").unwrap();
+    assert_eq!(names(&store, "persons"), ["Avery"]);
+}
+
+/// The oldest layout, with one family.
+fn seed_version_one(store: &Store<'_>, root: &Path) {
+    fs::create_dir(root).unwrap();
     let old = Connection::open(store.path()).unwrap();
     old.execute_batch(include_str!("schema.sql")).unwrap();
     old.pragma_update(None, "application_id", APPLICATION_ID)
@@ -270,10 +277,47 @@ fn an_older_store_migrates_when_opened() {
          INSERT INTO datasets VALUES('original','Original');",
     )
     .unwrap();
-    drop(old);
+}
+
+#[test]
+fn a_migration_that_cannot_finish_leaves_the_older_tree_as_it_was() {
+    let fixture = Fixture::new();
+    let (settings, root) = (fixture.settings(), fixture.root());
+    let store = Store::new(&root, &settings, "one");
+    seed_version_one(&store, &root);
+    let before = fs::read(store.path()).unwrap();
+    settings.busy_timeout(Duration::ZERO).unwrap();
+    // Another window is saving a setting, so the update cannot be published.
+    let other = fixture.settings();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    for _ in 0..2 {
+        assert_eq!(store.status().unwrap_err().code, Code::Busy);
+        assert_eq!(fs::read(store.path()).unwrap(), before);
+    }
+    other.execute_batch("ROLLBACK").unwrap();
+    // A request for another workspace never starts it.
+    switch(&other, "two");
+    assert_eq!(store.status().unwrap_err().code, Code::WorkspaceChanged);
+    assert_eq!(fs::read(store.path()).unwrap(), before);
+    switch(&other, "one");
     assert_eq!(names(&store, "datasets"), ["Original"]);
-    store.add_person("original", "Avery").unwrap();
-    assert_eq!(names(&store, "persons"), ["Avery"]);
+    assert_ne!(fs::read(store.path()).unwrap(), before);
+    assert_eq!(files(&root), 1);
+}
+
+#[test]
+fn two_app_instances_update_an_older_tree_together() {
+    let fixture = Fixture::new();
+    let (settings, root) = (fixture.settings(), fixture.root());
+    let store = Store::new(&root, &settings, "one");
+    seed_version_one(&store, &root);
+    let instances = [fixture.spawn("left"), fixture.spawn("right")];
+    for output in instances.map(|child| child.wait_with_output().unwrap()) {
+        assert!(output.status.success(), "{output:?}");
+    }
+    let found = names(&store, "datasets");
+    assert_eq!(found.len(), 21);
+    assert!(found.contains(&"Original".to_string()));
 }
 
 #[test]

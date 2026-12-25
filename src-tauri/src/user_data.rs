@@ -7,11 +7,23 @@ pub(crate) fn database() -> Result<Connection, String> {
         .ok_or("Local data directory unavailable")?
         .join("Open-Photo");
     std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-    let db = Connection::open(directory.join("user-data.sqlite")).map_err(|e| e.to_string())?;
+    open(&directory.join("user-data.sqlite"))
+}
+
+pub(crate) fn open(path: &std::path::Path) -> Result<Connection, String> {
+    let db = Connection::open(path).map_err(|e| e.to_string())?;
     db.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(|e| e.to_string())?;
-    db.execute_batch("PRAGMA user_version=1;
-        CREATE TABLE IF NOT EXISTS user_data(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    // SQLite commits this even when the number stays the same. Requests that watch the
+    // settings for changes would then be refused each time another one opens them.
+    let version: i64 = db
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(|e| e.to_string())?;
+    if version != 1 {
+        db.pragma_update(None, "user_version", 1)
+            .map_err(|e| e.to_string())?;
+    }
+    db.execute_batch("CREATE TABLE IF NOT EXISTS user_data(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS user_data_history(id INTEGER PRIMARY KEY, key TEXT NOT NULL, value TEXT NOT NULL);
         CREATE TRIGGER IF NOT EXISTS user_data_backup BEFORE UPDATE ON user_data
         WHEN old.value != new.value BEGIN
@@ -182,6 +194,36 @@ mod tests {
         );
         assert_eq!(workspace_roots_from(&db, "two").unwrap(), vec!["other"]);
         assert!(workspace_roots_from(&db, "missing").is_err());
+    }
+
+    #[test]
+    fn opening_the_settings_again_changes_nothing_in_them() {
+        let path = std::env::temp_dir().join(format!(
+            "open-photo-settings-{}.sqlite",
+            crate::video_project::id()
+        ));
+        let first = open(&path).unwrap();
+        first
+            .execute("INSERT INTO user_data VALUES('openphoto.theme','dark')", [])
+            .unwrap();
+        let seen = |db: &Connection, name: &str| -> i64 {
+            db.pragma_query_value(None, name, |row| row.get(0)).unwrap()
+        };
+        assert_eq!(seen(&first, "user_version"), 1);
+        let (before, bytes) = (seen(&first, "data_version"), std::fs::read(&path).unwrap());
+        let second = open(&path).unwrap();
+        assert_eq!(seen(&first, "data_version"), before);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        // A saved setting is still noticed.
+        second
+            .execute("UPDATE user_data SET value='light'", [])
+            .unwrap();
+        assert_ne!(seen(&first, "data_version"), before);
+        // An unmarked file from another build gets its number once.
+        second.pragma_update(None, "user_version", 0).unwrap();
+        assert_eq!(seen(&open(&path).unwrap(), "user_version"), 1);
+        drop((first, second));
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
