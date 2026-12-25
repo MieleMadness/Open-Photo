@@ -5,9 +5,9 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::Read,
     path::{Path, PathBuf},
 };
+mod bpe;
 #[cfg(all(windows, feature = "directml"))]
 mod directml_probe;
 mod graph;
@@ -38,6 +38,7 @@ pub fn configure_session_pool(
 /// must use a fresh handle even when reusing the same model session.
 pub struct InferenceRun {
     standard: ort::session::RunOptions,
+    // Empties the arena after an image, or after a query with an arena of its own.
     // A run with CPU shrinkage must never reach a graph without a CPU arena.
     // Prepare both handles before publication so cancellation stays sticky
     // even when it races the transition from text to vision or back.
@@ -263,9 +264,11 @@ impl SessionOptions {
         self
     }
 
-    /// Load a text-only session sooner with two short-lived helper threads. One
-    /// verifies the unused image weights. The other verifies the tokenizer file
-    /// and then parses those bytes. No graph is loaded until every file has
+    /// Load a text-only session sooner with three short-lived helper threads. One
+    /// verifies the unused image weights. One verifies the tokenizer file and then
+    /// parses those bytes. One reads the text weights while the caller checks them.
+    /// With streamed weights and no CPU arena, each query also gets an arena that is
+    /// emptied afterwards. No graph is loaded until every file has
     /// passed. Needs four processors, otherwise the load stays on one thread.
     #[must_use]
     pub fn with_overlapped_query_load(mut self) -> Self {
@@ -288,6 +291,16 @@ impl SessionOptions {
         self.disable_cpu_arena = true;
         self.per_image_arena = true;
         self
+    }
+
+    /// Typed searches decode every weight matrix into scratch memory. Without an
+    /// arena Windows supplies and clears about 550 MB of new pages for a query of
+    /// a new length. The arena reuses a few and is emptied after every query.
+    fn per_query_arena(self) -> bool {
+        self.overlap_query_load
+            && !self.with_vision
+            && self.stream_text_weights
+            && self.disable_cpu_arena
     }
 
     fn managed_vision(self) -> bool {
@@ -418,6 +431,24 @@ fn per_image_memory_is_limited_to_opted_in_compact_cpu_vision() {
     assert!(!text.use_per_image_arena());
 }
 
+#[test]
+fn only_overlapped_typed_searches_get_an_arena_for_text() {
+    let search = |vision| {
+        SessionOptions::new(vision, 1)
+            .unwrap()
+            .with_streamed_text_weights()
+            .without_cpu_arena()
+            .with_overlapped_query_load()
+    };
+    assert!(search(false).per_query_arena());
+    assert!(!search(false).use_per_image_arena());
+    assert!(!search(true).per_query_arena());
+    let text = SessionOptions::new(false, 1).unwrap();
+    assert!(!text.with_overlapped_query_load().per_query_arena());
+    let streamed = text.with_streamed_text_weights().without_cpu_arena();
+    assert!(!streamed.per_query_arena());
+}
+
 // The pinned graph accepts a variable patch axis. One soft token represents
 // a 3x3 group. Never remove a real patch, including a completely black one.
 fn unpadded_patch_count(positions: &[i64], tokens: usize) -> Result<usize, String> {
@@ -451,19 +482,23 @@ fn only_a_trailing_run_of_sentinel_pairs_is_padding() {
 
 // The arena shrinks when the graph returns, while its outputs are still live.
 // Bind the small output separately so it cannot pin a large scratch region.
-// Both the binding and the output are local to this one image.
-fn run_compact_vision(
-    vision: &mut ort::session::Session,
-    pixels: ort::value::Tensor<f32>,
-    positions: ort::value::Tensor<i64>,
-    tokens: usize,
+// Both the binding and the output are local to this one image or query.
+fn run_in_arena(
+    session: &mut ort::session::Session,
+    inputs: Vec<(
+        std::borrow::Cow<'_, str>,
+        ort::session::SessionInputValue<'_>,
+    )>,
+    name: &str,
+    shape: [usize; 2],
     run: Option<&InferenceRun>,
 ) -> ort::Result<Vec<f32>> {
-    let mut binding = vision.create_binding()?;
-    binding.bind_input("pixel_values", &pixels)?;
-    binding.bind_input("pixel_position_ids", &positions)?;
-    let output = ort::value::Tensor::<f32>::new(&ort::memory::Allocator::default(), [tokens, 512])?;
-    binding.bind_output("image_features", output)?;
+    let mut binding = session.create_binding()?;
+    for (input, value) in &inputs {
+        binding.bind_input(input.as_ref(), &**value)?;
+    }
+    let output = ort::value::Tensor::<f32>::new(&ort::memory::Allocator::default(), shape)?;
+    binding.bind_output(name, output)?;
     let local;
     let options = match run {
         Some(run) => &run.per_image,
@@ -472,8 +507,8 @@ fn run_compact_vision(
             &local
         }
     };
-    let outputs = vision.run_binding_with_options(&binding, options)?;
-    let (_, values) = outputs["image_features"].try_extract_tensor::<f32>()?;
+    let outputs = session.run_binding_with_options(&binding, options)?;
+    let (_, values) = outputs[name].try_extract_tensor::<f32>()?;
     Ok(values.to_vec())
 }
 
@@ -513,7 +548,8 @@ pub struct Session {
     text: ort::session::Session,
     vision: Option<ort::session::Session>,
     per_image_arena: bool,
-    tokenizer: tokenizers::Tokenizer,
+    per_query_arena: bool,
+    tokenizer: tokenizer::Tokenizer,
     unpadded_vision: bool,
     #[cfg(feature = "diagnostics")]
     load_profile: LoadProfile,
@@ -668,10 +704,13 @@ impl Session {
                 builder = manage(builder)?;
             }
             if options.disable_cpu_arena {
-                let scratch =
-                    options.use_per_image_arena() && name == "vision_encoder_quantized.onnx";
+                let scratch = if name == "vision_encoder_quantized.onnx" {
+                    options.use_per_image_arena()
+                } else {
+                    options.per_query_arena()
+                };
                 if scratch {
-                    // A plan for one patch count can inflate the next image's peak.
+                    // A plan for one input size can inflate the peak of the next.
                     builder = builder
                         .with_memory_pattern(false)
                         .map_err(|e| e.to_string())?;
@@ -805,6 +844,7 @@ impl Session {
             text: text.value,
             vision: vision.value,
             per_image_arena: options.use_per_image_arena(),
+            per_query_arena: options.per_query_arena(),
             tokenizer: tokenizer.value,
             unpadded_vision: options.unpadded_vision,
             #[cfg(feature = "diagnostics")]
@@ -845,7 +885,7 @@ impl Session {
         self.vision.is_some()
     }
     #[cfg(feature = "diagnostics")]
-    pub fn tokenizer(&self) -> &tokenizers::Tokenizer {
+    pub fn tokenizer(&self) -> &tokenizer::Tokenizer {
         &self.tokenizer
     }
     #[cfg(feature = "diagnostics")]
@@ -923,14 +963,21 @@ impl Session {
             "video_features" => tensor(vec![0, 512], vec![])?,
             "audio_features" => tensor(vec![0, 512], vec![])?
         ];
-        let outputs = match run {
-            Some(run) => self.text.run_with_options(inputs, &run.standard),
-            None => self.text.run(inputs),
-        }
-        .map_err(|e| e.to_string())?;
-        let (_, values) = outputs["sentence_embedding"]
-            .try_extract_tensor::<f32>()
+        let values = if self.per_query_arena {
+            let output = [batch, miele_photo_ai_core::NATIVE_DIMENSIONS];
+            run_in_arena(&mut self.text, inputs, "sentence_embedding", output, run)
+                .map_err(|e| e.to_string())?
+        } else {
+            let outputs = match run {
+                Some(run) => self.text.run_with_options(inputs, &run.standard),
+                None => self.text.run(inputs),
+            }
             .map_err(|e| e.to_string())?;
+            let (_, values) = outputs["sentence_embedding"]
+                .try_extract_tensor::<f32>()
+                .map_err(|e| e.to_string())?;
+            values.to_vec()
+        };
         if values.len() != batch * miele_photo_ai_core::NATIVE_DIMENSIONS {
             return Err("Gemma returned an unexpected batch".into());
         }
@@ -1043,7 +1090,9 @@ impl Session {
                 .as_mut()
                 .ok_or("Gemma image session is unavailable")?;
             if self.per_image_arena {
-                run_compact_vision(vision, pixels, positions, tokens, run)
+                let inputs =
+                    ort::inputs!["pixel_values" => pixels, "pixel_position_ids" => positions];
+                run_in_arena(vision, inputs, "image_features", [tokens, 512], run)
                     .map_err(|e| e.to_string())?
             } else {
                 let inputs =
@@ -1292,6 +1341,7 @@ fn verify_file(
     entry: &Artifact,
     hold: bool,
     mut capture: Option<(&mut Vec<u8>, usize)>,
+    read_ahead: bool,
     #[cfg(feature = "diagnostics")] profile: bool,
     check: &mut impl FnMut(Checkpoint) -> Result<(), String>,
 ) -> Result<VerifiedFile, String> {
@@ -1328,20 +1378,20 @@ fn verify_file(
         );
     }
     let mut hash = Sha256::new();
-    let mut buffer = [0u8; 65536];
     let mut bytes = 0u64;
-    loop {
+    overlap::read(&mut file, read_ahead, |mut parts| loop {
         timed!(check, check(Checkpoint::ArtifactRead)?);
         #[cfg(feature = "diagnostics")]
         let start = timer.as_ref().map(|_| std::time::Instant::now());
-        let count = file.read(&mut buffer).map_err(|e| e.to_string())?;
+        let part = parts.next().map_err(|e| e.to_string())?;
+        let count = part.len();
         #[cfg(feature = "diagnostics")]
         if let (Some(timer), Some(start)) = (&mut timer, start) {
             timer.record_read(start.elapsed(), bytes);
         }
         timed!(check, check(Checkpoint::ArtifactRead)?);
         if count == 0 {
-            break;
+            break Ok(());
         }
         bytes += count as u64;
         if bytes > entry.bytes {
@@ -1349,7 +1399,7 @@ fn verify_file(
         }
         #[cfg(feature = "diagnostics")]
         let start = timer.as_ref().map(|_| std::time::Instant::now());
-        hash.update(&buffer[..count]);
+        hash.update(part);
         #[cfg(feature = "diagnostics")]
         if let (Some(timer), Some(start)) = (&mut timer, start) {
             timer.hash += start.elapsed();
@@ -1357,10 +1407,10 @@ fn verify_file(
         if let Some((target, limit)) = &mut capture {
             let take = count.min(*limit - target.len());
             if take > 0 {
-                timed!(capture, target.extend_from_slice(&buffer[..take]));
+                timed!(capture, target.extend_from_slice(&part[..take]));
             }
         }
-    }
+    })?;
     if bytes != entry.bytes || format!("{:x}", hash.finalize()) != entry.sha256 {
         return Err(format!("Gemma artifact checksum mismatch: {}", entry.path));
     }
@@ -1406,6 +1456,7 @@ fn verify_files(
             entry,
             hold,
             capture,
+            helpers.is_some() && entry.path == weights::TEXT_DATA,
             #[cfg(feature = "diagnostics")]
             session.is_some(),
             &mut check,

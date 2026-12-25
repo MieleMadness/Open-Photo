@@ -1,14 +1,23 @@
-//! Load the verified Gemma tokenizer with the library's BPE and pipeline builders.
+//! Load the verified Gemma tokenizer: our compact BPE tables, and the library's
+//! normalizer, added tokens, templates and decoder around them.
+use super::bpe::{Bpe, Pairs, Words};
 use serde::Deserialize;
 use std::{
     cell::RefCell,
     sync::{atomic::AtomicBool, Arc},
 };
 use tokenizers::{
-    models::bpe::{Merges, Vocab, BPE},
     AddedToken, DecoderWrapper, NormalizerWrapper, PaddingParams, PostProcessorWrapper,
-    PreTokenizerWrapper, Tokenizer, TokenizerBuilder, TruncationParams,
+    PreTokenizerWrapper, TokenizerBuilder, TokenizerImpl, TruncationParams,
 };
+
+pub type Tokenizer = TokenizerImpl<
+    Bpe,
+    NormalizerWrapper,
+    PreTokenizerWrapper,
+    PostProcessorWrapper,
+    DecoderWrapper,
+>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,12 +56,8 @@ struct Model {
     fuse_unk: bool,
     byte_fallback: bool,
     ignore_merges: bool,
-    #[serde(deserialize_with = "vocabulary")]
-    vocab: Vocab,
-    // Deserialize directly as ordered string pairs. The library's general
-    // reader buffers every merge to distinguish pairs from legacy strings.
-    #[serde(deserialize_with = "pairs")]
-    merges: Merges,
+    vocab: Words,
+    merges: Pairs,
 }
 
 thread_local! {
@@ -60,7 +65,7 @@ thread_local! {
     static STOP: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
 }
 /// Asked once for every 4,096 entries.
-fn parsing_checkpoint<E: serde::de::Error>(entries: usize) -> Result<(), E> {
+pub(super) fn parsing_checkpoint<E: serde::de::Error>(entries: usize) -> Result<(), E> {
     if !entries.is_multiple_of(4096) {
         return Ok(());
     }
@@ -71,23 +76,22 @@ fn parsing_checkpoint<E: serde::de::Error>(entries: usize) -> Result<(), E> {
 impl Pipeline {
     fn build(self) -> tokenizers::Result<Tokenizer> {
         let model = self.model;
-        if self.version != "1.0" || model.kind != "BPE" {
+        if self.version != "1.0"
+            || model.kind != "BPE"
+            || !model.fuse_unk
+            || !model.byte_fallback
+            || model.ignore_merges
+            || model.vocab.id(&model.unk_token).is_none()
+        {
             return Err("Unexpected Gemma tokenizer format".into());
         }
         for extra in &self.added_tokens {
-            if model.vocab.get(&extra.token.content) != Some(&extra.id) {
+            if model.vocab.id(&extra.token.content) != Some(extra.id) {
                 return Err("Unexpected Gemma added token".into());
             }
         }
-        let bpe = BPE::builder()
-            .vocab_and_merges(model.vocab, model.merges)
-            .unk_token(model.unk_token)
-            .fuse_unk(model.fuse_unk)
-            .byte_fallback(model.byte_fallback)
-            .ignore_merges(model.ignore_merges)
-            .build()?;
         let mut tokenizer = TokenizerBuilder::new()
-            .with_model(bpe)
+            .with_model(Bpe::new(model.vocab, model.merges)?)
             .with_normalizer(Some(self.normalizer))
             .with_pre_tokenizer(Some(self.pre_tokenizer))
             .with_post_processor(Some(self.post_processor))
@@ -96,50 +100,8 @@ impl Pipeline {
             .with_truncation(self.truncation)
             .build()?;
         tokenizer.add_tokens(self.added_tokens.into_iter().map(|extra| extra.token))?;
-        Ok(tokenizer.into())
+        Ok(tokenizer)
     }
-}
-
-// Reserve once for the verified vocabulary. JSON maps have no size hint.
-fn vocabulary<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vocab, D::Error> {
-    struct Words;
-    impl<'de> serde::de::Visitor<'de> for Words {
-        type Value = Vocab;
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("Gemma vocabulary")
-        }
-        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Vocab, A::Error> {
-            let mut words = Vocab::with_capacity(262_144);
-            while let Some((word, id)) = map.next_entry()? {
-                parsing_checkpoint(words.len())?;
-                if words.insert(word, id).is_some() {
-                    return Err(serde::de::Error::custom("Duplicate Gemma token"));
-                }
-            }
-            Ok(words)
-        }
-    }
-    deserializer.deserialize_map(Words)
-}
-
-fn pairs<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Merges, D::Error> {
-    struct Pairs;
-    impl<'de> serde::de::Visitor<'de> for Pairs {
-        type Value = Merges;
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("Gemma merges")
-        }
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Merges, A::Error> {
-            // The pinned file has this many. Another number only costs a reallocation.
-            let mut merges = Merges::with_capacity(514_906);
-            while let Some(pair) = seq.next_element()? {
-                parsing_checkpoint(merges.len())?;
-                merges.push(pair);
-            }
-            Ok(merges)
-        }
-    }
-    deserializer.deserialize_seq(Pairs)
 }
 
 /// Like `load`, for a helper thread whose owner can stop it.
@@ -160,7 +122,7 @@ pub(super) fn load_until(bytes: Vec<u8>, stop: Arc<AtomicBool>) -> Result<Tokeni
 pub(super) fn load(bytes: Vec<u8>) -> Result<Tokenizer, String> {
     let json = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
     let pipeline: Pipeline = serde_json::from_str(json).map_err(|e| e.to_string())?;
-    // Release the JSON before building the reverse vocabulary and merge map.
+    // Release the JSON before building the merge table.
     drop(bytes);
     parsing_checkpoint::<serde_json::Error>(0).map_err(|e| e.to_string())?;
     pipeline.build().map_err(|e| e.to_string())
@@ -169,6 +131,14 @@ pub(super) fn load(bytes: Vec<u8>) -> Result<Tokenizer, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With the 256 byte tokens that the model needs.
+    fn sample() -> String {
+        let bytes: String = (0..256)
+            .map(|byte| format!(r#","<0x{byte:02X}>":{}"#, byte + 4))
+            .collect();
+        SAMPLE.replace(r#""<unk>":3"#, &format!(r#""<unk>":3{bytes}"#))
+    }
 
     const SAMPLE: &str = r#"{
         "version":"1.0", "added_tokens":[],
@@ -184,33 +154,45 @@ mod tests {
 
     #[test]
     fn direct_pairs_preserve_merges_and_reject_other_formats() {
-        let tokenizer = load(SAMPLE.as_bytes().to_vec()).unwrap();
+        let sample = sample();
+        let tokenizer = load(sample.clone().into_bytes()).unwrap();
         assert_eq!(tokenizer.encode("aba", false).unwrap().get_ids(), &[2, 0]);
+        // Without a token of its own a character becomes its bytes.
+        let bytes = tokenizer.encode("é", false).unwrap();
+        assert_eq!(bytes.get_ids(), &[4 + 0xc3, 4 + 0xa9]);
         for (key, value) in [
             ("BPE", "WordLevel"),
             ("1.0", "2.0"),
             (r#"["a","b"]"#, r#""a b""#),
             (r#""dropout":null"#, r#""dropout":0.5"#),
             (r#""ab":2"#, r#""a":2"#),
+            (r#""ab":2"#, r#""ab":5"#),
+            (r#""ab":2"#, r#""ax":2"#),
+            ("<0xFF>", "<0xff>"),
+            (r#"["a","b"]"#, r#"["a","b"],["a","b"]"#),
+            (r#"["a","b"]"#, r#"["a"]"#),
+            (r#"["a","b"]"#, r#"["a","b","a"]"#),
+            (r#""fuse_unk":true"#, r#""fuse_unk":false"#),
+            (r#""byte_fallback":true"#, r#""byte_fallback":false"#),
+            (r#""ignore_merges":false"#, r#""ignore_merges":true"#),
             (
                 r#""added_tokens":[]"#,
                 r#""added_tokens":[{"id":1,"content":"a","single_word":false,"lstrip":false,"rstrip":false,"normalized":false,"special":true}]"#,
             ),
         ] {
-            assert!(
-                load(SAMPLE.replace(key, value).into_bytes()).is_err(),
-                "{key}"
-            );
+            let changed = sample.replace(key, value);
+            assert_ne!(changed, sample);
+            assert!(load(changed.into_bytes()).is_err(), "{key}");
         }
         assert!(load(vec![0xff]).is_err());
     }
 
     #[test]
     fn a_stopped_parser_returns_no_tokenizer_and_the_thread_can_be_used_again() {
-        let bytes = || SAMPLE.as_bytes().to_vec();
+        let bytes = || sample().into_bytes();
         // The parser itself stops, not only the check after it.
         STOP.replace(Some(Arc::new(AtomicBool::new(true))));
-        assert!(load(bytes()).unwrap_err().contains("stopped"));
+        assert!(load(bytes()).err().unwrap().contains("stopped"));
         STOP.take();
         assert!(load_until(bytes(), Arc::new(AtomicBool::new(true))).is_err());
         assert!(load_until(bytes(), Arc::new(AtomicBool::new(false))).is_ok());
@@ -219,7 +201,7 @@ mod tests {
 
     #[test]
     #[ignore = "verified local Gemma bundle, generated text only"]
-    fn pinned_tokenizer_matches_generic_loader() {
+    fn pinned_tokenizer_matches_the_library() {
         let root = std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").unwrap();
         let verified = crate::verify_files(
             std::path::Path::new(&root),
@@ -230,9 +212,16 @@ mod tests {
         let path = verified.root.join("tokenizer.json");
         assert_eq!(verified.tokenizer, std::fs::read(&path).unwrap());
         let typed = load(verified.tokenizer).unwrap();
-        let original = Tokenizer::from_file(&path).unwrap();
-        // Model equality covers both vocabularies, every merge rank and output ID.
-        assert!(original.get_model() == typed.get_model());
+        let original = tokenizers::Tokenizer::from_file(&path).unwrap();
+        // The library lists its merges by rank. With the same vocabulary below, that
+        // covers every rank and merged token.
+        let model = serde_json::to_value(original.get_model()).unwrap();
+        let merges = model["merges"].as_array().unwrap();
+        assert_eq!(merges.len(), 514_906);
+        assert_eq!(typed.get_model().pairs().count(), merges.len());
+        for (pair, merge) in typed.get_model().pairs().zip(merges) {
+            assert!(pair == [merge[0].as_str().unwrap(), merge[1].as_str().unwrap()]);
+        }
         assert_eq!(
             original.get_added_tokens_decoder(),
             typed.get_added_tokens_decoder()
@@ -265,6 +254,39 @@ mod tests {
                     typed.decode(actual.get_ids(), special).unwrap()
                 );
             }
+        }
+        // Every token, alone and in random company, and random characters.
+        let vocabulary = typed.get_vocab(false);
+        let mut words: Vec<_> = vocabulary.keys().map(String::as_str).collect();
+        words.sort_unstable();
+        let mut seed = 160_u64;
+        let mut random = |below: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) as usize % below
+        };
+        let same = |text: &str| {
+            let expected = original.encode(text, true).unwrap();
+            assert!(expected == typed.encode(text, true).unwrap(), "{text:?}");
+        };
+        for word in &words {
+            same(word);
+        }
+        for i in 0..60_000 {
+            let mut text = String::new();
+            for _ in 0..1 + random(12) {
+                if i % 3 == 0 {
+                    text.extend(char::from_u32(random(0x11_0000) as u32));
+                } else {
+                    text += words[random(words.len())];
+                }
+                if i % 3 == 1 {
+                    text.push(' ');
+                }
+            }
+            same(&text);
+        }
+        for text in ["a", " ", "ha", "ab ", "é", "日本", "\u{10ffff}"] {
+            same(&text.repeat(1000));
         }
         let pair = ("京都 café", "a red kite");
         assert_eq!(
