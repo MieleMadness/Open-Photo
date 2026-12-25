@@ -2,7 +2,7 @@
 //! do not disturb each other, and an answer about files belongs to the workspace of now.
 use super::{
     photo_tests::Album,
-    photos::{resolve, Exclusions, Moved, Owner, Scope, State},
+    photos::{self, resolve, Exclusions, Moved, Owner, Scope, State},
     store::Store,
     store_tests::{exclude, include_all, Fixture},
     tests::switch,
@@ -511,4 +511,252 @@ fn links_do_not_follow_a_move_into_a_folder_that_just_became_excluded() {
     fs::remove_dir(&private).unwrap();
     let moved = album.relink(&family.dataset, &old, &to).unwrap();
     assert_eq!((moved.moved, moved.not_found, moved.kept), (1, 0, 0));
+}
+
+#[cfg(windows)]
+thread_local! {
+    static WHILE_WAITING: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Two people with photos, in a workspace whose folder `Linked` is a folder link to `First`.
+/// The same names lead to other files in `Private`, which is excluded, and in `Elsewhere`.
+#[cfg(windows)]
+struct LinkedFolder {
+    album: Album,
+    avery: String,
+    /// Their file moved from `More` to `First`.
+    casey: String,
+}
+
+#[cfg(windows)]
+impl LinkedFolder {
+    fn new() -> Self {
+        let album = Album::new();
+        for (folder, content) in [
+            ("First", "chosen"),
+            ("Private", "private"),
+            ("Elsewhere", "other"),
+        ] {
+            fs::create_dir(album.at(folder)).unwrap();
+            for name in ["one.jpg", "two.jpg"] {
+                album.file(&format!("{folder}/{name}"), content);
+            }
+        }
+        album.folders(&["Linked", "More", "Pictures"]);
+        album.exclude("Private");
+        junction(&album.at("Linked"), &album.at("First"));
+        let [avery, casey] = ["Avery", "Casey"].map(|name| album.family.person(name));
+        let portrait = album.link(&avery, &album.text("Linked/one.jpg"));
+        album.link(&avery, &album.text("Linked/two.jpg"));
+        album
+            .family
+            .change(serde_json::json!({"change":"portrait","person":avery,"photo":portrait}));
+        let old = album.file("More/moved.jpg", "moved");
+        album.link(&casey, &old);
+        fs::rename(old, album.at("First/moved.jpg")).unwrap();
+        Self {
+            album,
+            avery,
+            casey,
+        }
+    }
+
+    /// A save has looked at its files when it waits for the tree. `change` happens then.
+    fn save<T>(
+        &self,
+        change: impl FnOnce() + 'static,
+        save: impl FnOnce(&mut Connection, &WorkspaceScope, &Scope) -> Result<T, Error>,
+    ) -> Result<(), Code> {
+        let open = || Connection::open(self.album.family.with(|store| store.path())).unwrap();
+        let (mut db, other) = (open(), open());
+        configure(&db).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        WHILE_WAITING.set(Some(Box::new(move || {
+            change();
+            other.execute_batch("ROLLBACK").unwrap();
+        })));
+        db.busy_handler(Some(|_| {
+            WHILE_WAITING.take().map(|change| change()).is_some()
+        }))
+        .unwrap();
+        let answer = self.ask(|workspace, scope| save(&mut db, workspace, scope));
+        assert!(WHILE_WAITING.take().is_none(), "the save never waited");
+        answer
+    }
+
+    fn ask<T>(
+        &self,
+        work: impl FnOnce(&WorkspaceScope, &Scope) -> Result<T, Error>,
+    ) -> Result<(), Code> {
+        let family = &self.album.family;
+        let workspace = WorkspaceScope::admit(&family.settings, "one").unwrap();
+        let folders = workspace_roots_from(&family.settings, "one").unwrap();
+        let scope = Scope::new(folders, family.fixture.exclusions().unwrap());
+        work(&workspace, &scope)
+            .map(drop)
+            .map_err(|error| error.code)
+    }
+
+    /// Every request that looks at library files, in the order `Store` does it. `before`
+    /// prepares each one. `change` happens after a look at a file and before the answer.
+    fn requests(
+        &self,
+        before: &dyn Fn(),
+        change: std::rc::Rc<dyn Fn()>,
+    ) -> Vec<(&'static str, Result<(), Code>)> {
+        let (album, dataset) = (&self.album, self.album.family.dataset.as_str());
+        let db = Connection::open(album.family.with(|store| store.path())).unwrap();
+        let avery = Owner::Person(self.avery.clone());
+        let file = album.text("Linked/one.jpg");
+        let mut answers = Vec::new();
+
+        before();
+        let mut page = photos::photos(&db, dataset, &avery, false, 0).unwrap();
+        assert_eq!(page.photos.len(), 2);
+        let answer = self.ask(|workspace, scope| {
+            // Between the two photos of one page.
+            let mut count = 0;
+            let each = page.photos.iter_mut().inspect(|_| {
+                count += 1;
+                if count == 2 {
+                    change();
+                }
+            });
+            resolve(each, scope);
+            scope.answer(workspace, ())
+        });
+        answers.push(("photos", answer));
+
+        before();
+        let mut found = photos::portraits(&db, dataset, std::slice::from_ref(&self.avery)).unwrap();
+        assert_eq!(found.len(), 1);
+        let answer = self.ask(|workspace, scope| {
+            resolve(found.iter_mut().map(|it| &mut it.photo), scope);
+            change();
+            scope.answer(workspace, ())
+        });
+        answers.push(("portraits", answer));
+
+        before();
+        let answer = self.ask(|workspace, scope| {
+            photos::people_in(&db, scope, &file)?;
+            change();
+            scope.answer(workspace, ())
+        });
+        answers.push(("people_in", answer));
+
+        before();
+        let during = change.clone();
+        let answer = self.save(
+            move || during(),
+            |db, workspace, scope| photos::link(db, workspace, scope, dataset, &avery, &file),
+        );
+        answers.push(("link", answer));
+
+        before();
+        let answer = self.save(
+            move || change(),
+            |db, workspace, scope| {
+                let (from, to) = (album.text("More/moved.jpg"), album.text("Linked"));
+                photos::relink(db, workspace, scope, dataset, &from, &to)
+            },
+        );
+        answers.push(("relink", answer));
+        answers
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_workspace_folder_that_leads_elsewhere_during_a_request_refuses_it() {
+    let linked = LinkedFolder::new();
+    let album = &linked.album;
+    let before = album.family.dump();
+    let (name, first) = (album.at("Linked"), album.at("First"));
+    let refused = ["photos", "portraits", "people_in", "link", "relink"]
+        .map(|request| (request, Err(Code::WorkspaceChanged)));
+    for (then, content) in [
+        (Some("Private"), Some("private")),
+        (Some("Elsewhere"), Some("other")),
+        (None, None),
+    ] {
+        let (link, target) = (name.clone(), then.map(|then| album.at(then)));
+        let answers = linked.requests(
+            &|| junction(&name, &first),
+            std::rc::Rc::new(move || match &target {
+                Some(target) => junction(&link, target),
+                None => fs::remove_dir(&link).unwrap(),
+            }),
+        );
+        // What the app would now open for the path in those answers.
+        let now = fs::read_to_string(album.at("Linked/one.jpg")).ok();
+        assert_eq!(now.as_deref(), content);
+        assert_eq!(answers, refused, "the same path now reads {now:?}");
+        assert_eq!(album.family.dump(), before);
+    }
+
+    // A folder link that stays, or another folder that nobody looked at, refuses nothing.
+    // The saves look at every workspace folder, so only the page can ignore one.
+    let answers = linked.requests(&|| junction(&name, &first), std::rc::Rc::new(|| {}));
+    assert!(answers.iter().all(|(_, it)| it.is_ok()), "{answers:?}");
+    let owner = Owner::Person(linked.casey.clone());
+    let moved = album.page_of(&owner, false, 0).photos;
+    assert_eq!(moved[0].path, album.text("Linked/moved.jpg"));
+    assert_eq!(moved[0].state, State::Available);
+    let mut page = album.page_of(&owner, false, 0).photos;
+    let answer = linked.ask(|workspace, scope| {
+        resolve(&mut page, scope);
+        fs::rename(album.at("Pictures"), album.at("Pictures offline")).unwrap();
+        scope.answer(workspace, ())
+    });
+    assert_eq!(answer, Ok(()));
+}
+
+#[cfg(windows)]
+#[test]
+fn links_stay_when_their_own_folder_returns_before_the_save() {
+    let linked = LinkedFolder::new();
+    let album = &linked.album;
+    // A copy at another place, while the folder link with the original is away.
+    fs::copy(album.at("First/one.jpg"), album.at("More/one.jpg")).unwrap();
+    let before = album.family.dump();
+    let (name, first) = (album.at("Linked"), album.at("First"));
+    let (old, to) = (album.text("Linked/one.jpg"), album.text("More"));
+    let dataset = &album.family.dataset;
+    fs::remove_dir(&name).unwrap();
+    let answer = linked.save(
+        move || junction(&name, &first),
+        |db, workspace, scope| photos::relink(db, workspace, scope, dataset, &old, &to),
+    );
+    assert_eq!(answer, Err(Code::WorkspaceChanged));
+    assert_eq!(album.family.dump(), before);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_workspace_folder_that_led_elsewhere_before_the_first_look_is_judged_as_it_is_now() {
+    let linked = LinkedFolder::new();
+    let album = &linked.album;
+    let before = album.family.dump();
+    let file = album.text("Linked/one.jpg");
+    let late = || {
+        let seen = album.family.fixture.exclusions();
+        junction(&album.at("Linked"), &album.at("Private"));
+        seen
+    };
+    let owner = Owner::Person(linked.avery.clone());
+    let page = album
+        .family
+        .with(|store| store.photos(late, &album.family.dataset, &owner, false, 0))
+        .unwrap()
+        .value;
+    let states: Vec<_> = page.photos.iter().map(|photo| photo.state).collect();
+    assert_eq!(states, [State::Excluded, State::Excluded]);
+    let people = album.family.with(|store| store.people_in(late, &file));
+    assert_eq!(people.unwrap().value, []);
+    let link = album
+        .family
+        .with(|store| store.link_photo(late, &album.family.dataset, &owner, &file));
+    assert_eq!(link.unwrap_err().code, Code::InvalidRecord);
+    assert_eq!(album.family.dump(), before);
 }
