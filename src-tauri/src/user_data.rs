@@ -1,6 +1,9 @@
 //! Durable local preferences and organizational metadata, with previous-value recovery.
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use std::collections::BTreeMap;
+
+/// The settings version that this build reads and writes.
+const VERSION: i64 = 1;
 
 pub(crate) fn database() -> Result<Connection, String> {
     let directory = dirs::data_local_dir()
@@ -14,16 +17,19 @@ pub(crate) fn open(path: &std::path::Path) -> Result<Connection, String> {
     let db = Connection::open(path).map_err(|e| e.to_string())?;
     db.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(|e| e.to_string())?;
-    // SQLite commits this even when the number stays the same. Requests that watch the
-    // settings for changes would then be refused each time another one opens them.
-    let version: i64 = db
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .map_err(|e| e.to_string())?;
-    if version != 1 {
-        db.pragma_update(None, "user_version", 1)
-            .map_err(|e| e.to_string())?;
+    // SQLite commits a version number even when it stays the same. Requests that watch
+    // the settings for changes would then be refused each time another one opens them.
+    if is_ready(&db)? {
+        return Ok(db);
     }
-    db.execute_batch("CREATE TABLE IF NOT EXISTS user_data(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    // Check again under the write lock. A newer version may be updating the file now.
+    let tx = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    if is_ready(&tx)? {
+        drop(tx);
+        return Ok(db);
+    }
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS user_data(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS user_data_history(id INTEGER PRIMARY KEY, key TEXT NOT NULL, value TEXT NOT NULL);
         CREATE TRIGGER IF NOT EXISTS user_data_backup BEFORE UPDATE ON user_data
         WHEN old.value != new.value BEGIN
@@ -31,7 +37,28 @@ pub(crate) fn open(path: &std::path::Path) -> Result<Connection, String> {
             DELETE FROM user_data_history WHERE key=old.key AND id NOT IN
               (SELECT id FROM user_data_history WHERE key=old.key ORDER BY id DESC LIMIT 20);
         END;").map_err(|e| e.to_string())?;
+    tx.pragma_update(None, "user_version", VERSION)
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(db)
+}
+
+/// Whether these are complete settings of this version. Unknown versions are refused
+/// before anything is written, because an older layout or number could damage them.
+fn is_ready(db: &Connection) -> Result<bool, String> {
+    let (version, parts): (i64, i64) = db
+        .query_row(
+            "SELECT (SELECT user_version FROM pragma_user_version),
+                    (SELECT count(*) FROM sqlite_schema WHERE (type,name) IN
+                      (VALUES('table','user_data'),('table','user_data_history'),('trigger','user_data_backup')))",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    if !(0..=VERSION).contains(&version) {
+        return Err("A newer version of Open-Photo saved these settings. Update the app to open them. Nothing was changed.".into());
+    }
+    Ok(version == VERSION && parts == 3)
 }
 
 /// Project ownership follows saved workspaces; imported project files cannot grant file access.
@@ -224,6 +251,67 @@ mod tests {
         assert_eq!(seen(&open(&path).unwrap(), "user_version"), 1);
         drop((first, second));
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn settings_from_a_newer_version_are_refused_and_left_unchanged() {
+        let folder = crate::tests::temp_root();
+        let path = folder.join("settings.sqlite");
+        // A later layout may lack the parts that this version would add.
+        for (version, drop_history) in [
+            (2, false),
+            (2, true),
+            (i64::from(i32::MAX), false),
+            (-1, false),
+        ] {
+            let _ = std::fs::remove_file(&path);
+            let later = open(&path).unwrap();
+            later
+                .execute("INSERT INTO user_data VALUES('openphoto.theme','dark')", [])
+                .unwrap();
+            if drop_history {
+                later
+                    .execute_batch("DROP TRIGGER user_data_backup; DROP TABLE user_data_history;")
+                    .unwrap();
+            }
+            later.pragma_update(None, "user_version", version).unwrap();
+            drop(later);
+            let before = std::fs::read(&path).unwrap();
+            for _ in 0..2 {
+                let error = open(&path).unwrap_err();
+                assert!(error.contains("newer version"), "{error}");
+                assert!(!error.contains("settings.sqlite"));
+            }
+            assert_eq!(std::fs::read(&path).unwrap(), before, "{version}");
+            assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn an_update_by_a_newer_version_during_opening_is_not_undone() {
+        let folder = crate::tests::temp_root();
+        let path = folder.join("settings.sqlite");
+        let newer = open(&path).unwrap();
+        // Unfinished settings make the next opening wait for the write lock.
+        newer.pragma_update(None, "user_version", 0).unwrap();
+        newer
+            .execute_batch("BEGIN IMMEDIATE; PRAGMA user_version=2;")
+            .unwrap();
+        let late = std::thread::spawn({
+            let path = path.clone();
+            move || open(&path).map(drop)
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!late.is_finished());
+        newer.execute_batch("COMMIT").unwrap();
+        assert!(late.join().unwrap().unwrap_err().contains("newer version"));
+        let version: i64 = newer
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 2);
+        drop(newer);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

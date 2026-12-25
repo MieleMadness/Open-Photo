@@ -1,3 +1,7 @@
+## Unreleased — Saved settings
+
+- Settings saved by a newer version of Open-Photo are no longer marked as older ones. The app leaves them unchanged and asks for an update.
+
 ## Unreleased — Open File Location
 
 - Reveal a saved photo or video in Windows Explorer from the library grid or list. The action is available by right-click and keyboard.
