@@ -320,3 +320,14 @@ Limits:
 - Suggestions do not compare the file with the content in which the face was recognised. The person judges the photo that is shown.
 - "Confirm again" for a changed file still accepts the content of that moment, because nothing is shown for it.
 - Every preview reads the file completely at least twice, or once for most videos. Large files on a slow drive take longer than in the Library, which keeps some images in memory.
+
+## December 25, 2026 — Link waits until the image is really visible (#141)
+
+The page used to report a version as shown when it received the image, before the browser had loaded it. Link in Suggestions was therefore on for an image that then turned out to be broken.
+
+- `FamilyThumbnail` reports a version only after the `load` event and a successful `decode()` of that image. An error in either shows "Preview unavailable" and leaves Link off.
+- It reports `null` when it is removed or asked for another file, version or session. Events of an earlier image are ignored.
+- Suggestions counts what was seen only for the same session and the same turn.
+- Kept previews are checked too: for images the file is read completely before and after the look into the cache, and for videos before it while the file is held against changes, or twice if it cannot be held. HEIC files are never kept.
+
+Limit: the browser confirms that the image can be drawn, not that a person has looked at it. A damaged file in the preview cache on disk shows as unavailable until it is replaced.

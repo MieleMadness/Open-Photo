@@ -28,8 +28,9 @@ export function knownPeople(groups:Group[],linked:ReadonlySet<string>,removed:Re
  */
 export function FamilySuggestions({session,dataset,person,name,workspace,roots,busy,onLink}:{session:FamilyTreeSession;dataset:string;person:string;name:string;workspace:string;roots:string[];busy:boolean;/** Answers whether the file was linked. `shown` is the version that was visible. */onLink:(file:string,shown:string)=>Promise<boolean>}){
   const [people,setPeople]=useState<Known[]|null>(null),[chosen,setChosen]=useState(""),[limit,setLimit]=useState(STEP),[reading,setReading]=useState(false),[error,setError]=useState("");
-  // Which content each visible preview shows. A new turn loads the previews again.
-  const [seen,setSeen]=useState<Record<string,string|null>>({}),[turn,setTurn]=useState(0);
+  // Which content each visible preview shows. A new turn loads the previews again, and what
+  // was seen in another turn or session never counts.
+  const [seen,setSeen]=useState<Record<string,{version:string|null;turn:number;session:FamilyTreeSession}>>({}),[turn,setTurn]=useState(0);
   const alive=useRef(true),list=useRef<HTMLUListElement>(null),select=useRef<HTMLSelectElement>(null),field=useId();
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
 
@@ -67,8 +68,8 @@ export function FamilySuggestions({session,dataset,person,name,workspace,roots,b
     {people&&(people.length?<><label htmlFor={field}>Person in People</label><select ref={select} id={field} value={chosen} onChange={event=>{setChosen(event.target.value);setLimit(STEP);}}><option value="">Choose a person</option>
       {people.map(item=><option key={item.id} value={item.id}>{item.name}{item.shared?` (in ${item.shared} linked ${item.shared===1?"photo":"photos"})`:""}</option>)}</select></>:<p>People has no named people in this workspace yet.</p>)}
     {known&&(known.photos.length?<><ul className="family-photos" ref={list}>{known.photos.slice(0,limit).map((file,index)=>{
-      const label=nameOf(file.path),shown=seen[file.path];
-      return <li key={file.path}><div className="family-photo"><FamilyThumbnail key={turn} session={session} folder={file.root} path={file.path} name={label} onShown={version=>setSeen(all=>({...all,[file.path]:version}))}/></div><p title={file.path}>{label}</p>
+      const label=nameOf(file.path),last=seen[file.path],shown=last?.turn===turn&&last.session===session?last.version:null;
+      return <li key={file.path}><div className="family-photo"><FamilyThumbnail key={turn} session={session} folder={file.root} path={file.path} name={label} onShown={version=>setSeen(all=>({...all,[file.path]:{version,turn,session}}))}/></div><p title={file.path}>{label}</p>
         <div className="family-tree-actions"><button className="text-button" disabled={busy||!shown} aria-label={`Link ${label}`} onClick={()=>{if(shown)void onLink(file.path,shown).then(saved=>{if(!alive.current)return;if(saved)leave(file,index);else setTurn(value=>value+1);});}}>Link</button>
           <button className="text-button" disabled={busy} aria-label={`Skip ${label}`} onClick={()=>leave(file,index)}>Skip</button></div></li>;
     })}</ul>{known.photos.length>limit&&<button className="secondary-button" onClick={()=>setLimit(limit+STEP)}>Show more ({known.photos.length-limit} left)</button>}</>:<p>No more photos to suggest.</p>)}

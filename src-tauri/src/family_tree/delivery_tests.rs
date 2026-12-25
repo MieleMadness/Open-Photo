@@ -970,3 +970,85 @@ fn heic_and_video_previews_are_bound_to_the_same_checks() {
         assert_eq!(answer, Err(Code::InvalidRecord));
     }
 }
+
+/// Replaces the content, but keeps the size and the time.
+#[cfg(windows)]
+fn swap(path: &std::path::Path, bytes: &[u8]) {
+    let time = path.metadata().unwrap().modified().unwrap();
+    assert_eq!(path.metadata().unwrap().len(), bytes.len() as u64);
+    fs::write(path, bytes).unwrap();
+    let handle = fs::File::options().write(true).open(path).unwrap();
+    handle.set_modified(time).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn a_kept_preview_is_shown_only_after_the_file_is_read_again() {
+    use crate::{cache_disk, source_version::READS};
+    let linked = LinkedFolder::new();
+    let album = &linked.album;
+    let _cache = cache_disk::test_directory(album.at("preview-cache"));
+    let [version, _] = pictures(album);
+    let (source, file) = (album.at("First/one.bmp"), album.text("Linked/one.bmp"));
+    let real = fs::canonicalize(&source).unwrap();
+    let show = |version: Option<&str>| {
+        READS.set(0);
+        let shown = preview(album, &file, version, || {});
+        (shown, READS.get())
+    };
+    let first = show(Some(&version)).0.unwrap();
+    let red = fs::read(&source).unwrap();
+    let blue = fs::read(album.at("Elsewhere/one.bmp")).unwrap();
+
+    // Kept in memory. The file is read before and after the look into the cache.
+    let forget = || {
+        let key = format!("oriented-v3:{}:{version}:320", real.display());
+        assert!(crate::cache().lock().unwrap().0.remove(&key).is_some());
+    };
+    for in_memory in [true, false] {
+        if !in_memory {
+            forget();
+        }
+        let (shown, reads) = show(Some(&version));
+        assert_eq!((shown.as_ref(), reads), (Ok(&first), 2), "{in_memory}");
+        // Other content of the same size and time gets nothing that is kept for this version.
+        swap(&source, &blue);
+        assert_eq!(show(Some(&version)).0, Err(Code::InvalidRecord));
+        let other = show(None).0.unwrap();
+        assert_ne!(other.version, version);
+        assert_ne!(other.image, first.image);
+        swap(&source, &red);
+    }
+
+    // A kept video frame, without the tools that could make another one.
+    let clip = album.at("First/one.mp4");
+    fs::write(&clip, b"first clip").unwrap();
+    let video = album.text("Linked/one.mp4");
+    let version = crate::source_version::read(&clip).unwrap();
+    let key = format!(
+        "video-frame-v3:{}:{}:{version}:320:poster",
+        crate::video_engine::VERSION,
+        fs::canonicalize(&clip).unwrap().display()
+    );
+    cache_disk::write(&key, b"kept frame");
+    let (folder, engine) = (album.text("Linked"), album.at("no-engine"));
+    let poster = |wanted: Option<&str>| {
+        let made = album.family.with(|store| {
+            store.preview(
+                || album.family.fixture.exclusions(),
+                &folder,
+                &video,
+                wanted,
+                |root, file, version| super::commands::render(Some(&engine), root, file, version),
+            )
+        });
+        made.map(|made| made.value).map_err(|error| error.code)
+    };
+    let shown = poster(Some(&version)).unwrap();
+    assert_eq!(shown.image, "data:image/png;base64,a2VwdCBmcmFtZQ==");
+    swap(&clip, b"other clip");
+    assert_eq!(poster(Some(&version)), Err(Code::InvalidRecord));
+    assert_eq!(poster(None), Err(Code::InvalidRecord));
+    swap(&clip, b"first clip");
+    assert_eq!(poster(Some(&version)), Ok(shown));
+}
