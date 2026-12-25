@@ -3,6 +3,11 @@
 - Reveal a saved photo or video in Windows Explorer from the library grid or list. The action is available by right-click and keyboard.
 - Close the menu when focus leaves or the item disappears. Switching layouts during a settings save no longer leaves Open File Location disabled.
 
+## Unreleased — Exports
+
+- Remove an unfinished photo or video export that a crash left behind. This happens during later exports to the same folder, and only when a private creation record and the file's identity both match and the file stayed unchanged for a day. Any other file is kept.
+- Another program can no longer replace the temporary file of a photo or video export while it is written. Cancelling or finishing an export never deletes or publishes a file that took its name. On drives other than local NTFS, a cancelled or failed export can leave its temporary file, emptied where possible.
+
 ## Unreleased — Shared AI
 
 - Answer typed searches while photos are being recognized. A search no longer waits for the current photo, which took about 13 s on the CPU, and the photo is not started again. See [measurements](docs/LARGE_LIBRARY_INDEXING_11B.md#searches-while-photos-are-recognized).

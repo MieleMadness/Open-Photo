@@ -2912,3 +2912,7 @@ fn generated_hour_uhd_playback() {
         crate::video_project::fingerprint(&source, || false).unwrap()
     );
 }
+
+#[cfg(windows)]
+#[path = "export_encoder_tests.rs"]
+mod export_encoder_tests;

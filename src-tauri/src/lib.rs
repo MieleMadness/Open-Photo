@@ -64,6 +64,8 @@ mod crossfade_staging;
 #[cfg(windows)]
 mod crossfade_windows_guard;
 mod edit_export;
+#[cfg(windows)]
+mod export_records;
 #[cfg(test)]
 mod family_tree;
 mod geo;
@@ -1403,6 +1405,8 @@ pub fn run() {
         .plugin(updater)
         .setup(|app| {
             use tauri::Manager;
+            #[cfg(windows)]
+            export_records::enable();
             let directory = if cfg!(debug_assertions) {
                 std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/ai-models")
             } else {

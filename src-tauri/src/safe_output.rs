@@ -8,16 +8,69 @@ use std::{
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+/// Remove abandoned exports that creation records prove the app made in this folder.
+pub(crate) fn recover_exports(folder: &Path) {
+    #[cfg(windows)]
+    if let Some(root) = crate::export_records::root() {
+        if !crate::vault::excluded_path(folder) {
+            crate::export_records::recover(root, folder, crate::export_records::QUIET);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = folder;
+}
+
 pub(crate) struct StagedOutput {
     temporary: PathBuf,
     destination: PathBuf,
     file: Option<File>,
     verified_closed: bool,
+    /// Set for exports. Only this file may then be published or removed.
+    #[cfg(windows)]
+    owned: Option<crate::export_records::Owned>,
+    /// Only for a file whose identity is proven.
+    #[cfg(windows)]
+    record: Option<crate::export_records::Record>,
 }
 
 impl StagedOutput {
     pub fn new(destination: &Path) -> Result<Self, String> {
         Self::prepare(destination, false, crate::vault::excluded_path)
+    }
+    /// An output in a folder the user chose. A file abandoned by a crash is removed by a later
+    /// export to that folder, but only when a creation record proves that the app made it.
+    /// Nothing can take the staging path while the export writes, and cancelling, failing and
+    /// publishing leave a file alone that takes it after that.
+    #[cfg(windows)]
+    pub(crate) fn new_export(destination: &Path) -> Result<Self, String> {
+        Self::new_recorded(destination, crate::export_records::root())
+    }
+    #[cfg(not(windows))]
+    pub(crate) fn new_export(destination: &Path) -> Result<Self, String> {
+        Self::new(destination)
+    }
+    #[cfg(windows)]
+    pub(crate) fn new_recorded(destination: &Path, records: Option<&Path>) -> Result<Self, String> {
+        Self::new_held(destination, records, crate::export_records::Owned::hold)
+    }
+    #[cfg(windows)]
+    pub(crate) fn new_held(
+        destination: &Path,
+        records: Option<&Path>,
+        hold: impl FnOnce(&File) -> crate::export_records::Owned,
+    ) -> Result<Self, String> {
+        use crate::export_records::{recover, Owned, Record, QUIET};
+        let mut output = Self::create(destination, false, true, crate::vault::excluded_path)?;
+        output.owned = output.file.as_ref().map(hold);
+        if let (Some(root), Some(folder), Some(file)) =
+            (records, output.temporary.parent(), output.file.as_ref())
+        {
+            recover(root, folder, QUIET);
+            if matches!(output.owned, Some(Owned::Proven(_))) {
+                output.record = Record::create(root, folder, &output.temporary, file);
+            }
+        }
+        Ok(output)
     }
     pub(crate) fn new_ciphertext(target: &crate::vault::CiphertextTarget) -> Result<Self, String> {
         Self::prepare(target.path(), true, crate::vault::excluded_path)
@@ -25,6 +78,15 @@ impl StagedOutput {
     fn prepare(
         destination: &Path,
         ciphertext: bool,
+        private: impl Fn(&Path) -> bool,
+    ) -> Result<Self, String> {
+        Self::create(destination, ciphertext, false, private)
+    }
+    /// `protect`: refuse to share deletion while the file is open.
+    fn create(
+        destination: &Path,
+        ciphertext: bool,
+        protect: bool,
         private: impl Fn(&Path) -> bool,
     ) -> Result<Self, String> {
         let parent = fs::canonicalize(
@@ -49,21 +111,41 @@ impl StagedOutput {
             ".openphoto-{}-{stamp}-{sequence}.tmp",
             std::process::id()
         ));
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .map_err(|e| e.to_string())?;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(windows)]
+        if protect {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+            // FFmpeg opens the path itself, reading and writing.
+            options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+        }
+        #[cfg(not(windows))]
+        let _ = protect;
+        let file = options.open(&temporary).map_err(|e| e.to_string())?;
         Ok(Self {
             temporary,
             destination,
             file: Some(file),
             verified_closed: false,
+            #[cfg(windows)]
+            owned: None,
+            #[cfg(windows)]
+            record: None,
         })
     }
 
     pub fn file(&mut self) -> &mut File {
         self.file.as_mut().expect("output is open until commit")
+    }
+    fn close(&mut self) {
+        let file = self.file.take();
+        #[cfg(windows)]
+        if let (Some(owned), Some(file)) = (self.owned.as_mut(), file) {
+            owned.release(file);
+        }
+        #[cfg(not(windows))]
+        drop(file);
     }
 
     /// Native encoders may write only this unique, already-owned staging file.
@@ -77,7 +159,7 @@ impl StagedOutput {
         verify: impl FnOnce(&Path) -> Result<(), String>,
     ) -> Result<(), String> {
         self.file().sync_all().map_err(|e| e.to_string())?;
-        self.file.take();
+        self.close();
         verify(&self.temporary)?;
         self.verified_closed = true;
         Ok(())
@@ -88,7 +170,17 @@ impl StagedOutput {
         } else if !self.verified_closed {
             return Err("Staged output has not passed closed-file verification".into());
         }
-        self.file.take();
+        self.close();
+        // From here the file may become the user's, so no record may refer to it.
+        #[cfg(windows)]
+        if let Some(record) = self.record.take() {
+            record.retire();
+        }
+        #[cfg(windows)]
+        if let Some(owned) = self.owned.as_ref() {
+            owned.publish(&self.temporary, &self.destination)?;
+            return Ok(self.destination.clone());
+        }
         publish(&self.temporary, &self.destination).map_err(|e| e.to_string())?;
         Ok(self.destination.clone())
     }
@@ -96,7 +188,18 @@ impl StagedOutput {
 
 impl Drop for StagedOutput {
     fn drop(&mut self) {
-        self.file.take();
+        let file = self.file.take();
+        #[cfg(windows)]
+        if let Some(owned) = self.owned.take() {
+            // Keep the record when another program blocks removal, so a later export can retry.
+            if owned.discard(file, &self.temporary) {
+                if let Some(record) = self.record.take() {
+                    record.retire();
+                }
+            }
+            return;
+        }
+        drop(file);
         let _ = fs::remove_file(&self.temporary);
     }
 }
