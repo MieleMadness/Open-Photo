@@ -2,7 +2,7 @@
 //! do not disturb each other, and an answer about files belongs to the workspace of now.
 use super::{
     photo_tests::Album,
-    photos::{Exclusions, Moved, Owner, State},
+    photos::{resolve, Exclusions, Moved, Owner, Scope, State},
     store::Store,
     store_tests::{exclude, include_all, Fixture},
     tests::switch,
@@ -347,4 +347,168 @@ fn a_save_that_meets_an_unfinished_exclusion_is_refused() {
     assert_eq!(late.unwrap_err().code, Code::Busy);
     other.execute_batch("COMMIT").unwrap();
     assert_eq!(family.dump(), before);
+}
+
+/// Another name for a folder, as a drive or folder link that can get another target.
+#[cfg(windows)]
+fn junction(name: &std::path::Path, target: &std::path::Path) {
+    let _ = fs::remove_dir(name);
+    let made = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .args([name, target])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+}
+
+#[test]
+fn an_excluded_folder_that_returns_during_a_request_stays_private() {
+    let album = Album::new();
+    let family = &album.family;
+    let avery = family.person("Avery");
+    let file = album.file("Pictures/one.jpg", "one");
+    let link = album.link(&avery, &file);
+    family.change(serde_json::json!({"change":"portrait","person":avery,"photo":link}));
+    let (before, folder) = (family.dump(), album.text("More"));
+    let away = |name: &str| (album.at(name), album.at(&format!("{name} offline")));
+    let drives = [away("Pictures"), away("More")];
+    // The folders are away when the request starts, and back before it looks at a file.
+    let ask = || {
+        family.with(|store| {
+            file_requests(store, &family.dataset, &avery, &file, &folder, &|| {
+                for (here, gone) in &drives {
+                    fs::rename(here, gone).unwrap();
+                }
+                let seen = family.fixture.exclusions();
+                for (here, gone) in &drives {
+                    fs::rename(gone, here).unwrap();
+                }
+                seen
+            })
+        })
+    };
+    album.exclude("Pictures");
+    album.exclude("More");
+    assert_eq!(
+        ask(),
+        [
+            ("photos", Err(Code::WorkspaceChanged)),
+            ("portraits", Err(Code::WorkspaceChanged)),
+            ("people_in", Err(Code::WorkspaceChanged)),
+            // Refused by name already: the chosen file or folder is an excluded one.
+            ("link", Err(Code::InvalidRecord)),
+            ("relink", Err(Code::InvalidRecord)),
+        ]
+    );
+    assert_eq!(family.dump(), before);
+    let owner = Owner::Person(avery.clone());
+    assert_eq!(
+        album.page_of(&owner, false, 0).photos[0].state,
+        State::Excluded
+    );
+    // A returning folder that is not excluded refuses nothing.
+    album.include_all();
+    let wrong: Vec<_> = ask().into_iter().filter(|(_, it)| it.is_err()).collect();
+    assert_eq!(wrong, []);
+}
+
+#[test]
+fn a_file_is_excluded_by_name_when_its_folder_could_not_be_found_at_first() {
+    let album = Album::new();
+    let avery = album.family.person("Avery");
+    let file = album.file("Pictures/one.jpg", "one");
+    album.link(&avery, &file);
+    let mut found = album.page_of(&Owner::Person(avery), false, 0).photos;
+    assert_eq!(found[0].state, State::Available);
+    album.exclude("Pictures");
+    let (here, gone) = (album.at("Pictures"), album.at("Offline"));
+    fs::rename(&here, &gone).unwrap();
+    let seen = album.family.fixture.exclusions().unwrap();
+    fs::rename(&gone, &here).unwrap();
+    // Even if the folder left again before the last check, its file was not shown.
+    let scope = Scope::new(vec![album.text("Pictures")], seen);
+    resolve(&mut found, &scope);
+    assert_eq!(found[0].state, State::Excluded);
+}
+
+#[cfg(windows)]
+#[test]
+fn an_excluded_folder_that_leads_elsewhere_during_a_request_refuses_it() {
+    let album = Album::new();
+    let family = &album.family;
+    let avery = family.person("Avery");
+    let file = album.file("Pictures/one.jpg", "one");
+    let link = album.link(&avery, &file);
+    family.change(serde_json::json!({"change":"portrait","person":avery,"photo":link}));
+    let (before, folder) = (family.dump(), album.text("More"));
+    let (private, elsewhere) = (album.at("Private"), album.at("Elsewhere"));
+    fs::create_dir(&elsewhere).unwrap();
+    album.exclude("Private");
+    // The excluded folder is another name for the one with the photo, or its parent.
+    for first in [None, Some(&elsewhere)] {
+        for then in [album.at("Pictures"), family.fixture.0.clone()] {
+            let late = family.with(|store| {
+                file_requests(store, &family.dataset, &avery, &file, &folder, &|| {
+                    let _ = fs::remove_dir(&private);
+                    if let Some(first) = first {
+                        junction(&private, first);
+                    }
+                    let seen = family.fixture.exclusions();
+                    junction(&private, &then);
+                    seen
+                })
+            });
+            let wrong: Vec<_> = late
+                .into_iter()
+                .filter(|(_, answer)| *answer != Err(Code::WorkspaceChanged))
+                .collect();
+            assert_eq!(wrong, [], "{first:?} {then:?}");
+        }
+    }
+    assert_eq!(family.dump(), before);
+
+    // One that stays where it is, or stays away, refuses nothing.
+    for last in [Some(&elsewhere), None] {
+        let _ = fs::remove_dir(&private);
+        if let Some(last) = last {
+            junction(&private, last);
+        }
+        let answers = family.with(|store| {
+            file_requests(store, &family.dataset, &avery, &file, &folder, &|| {
+                family.fixture.exclusions()
+            })
+        });
+        let wrong: Vec<_> = answers.into_iter().filter(|(_, it)| it.is_err()).collect();
+        assert_eq!(wrong, [], "{last:?}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn links_do_not_follow_a_move_into_a_folder_that_just_became_excluded() {
+    let album = Album::new();
+    let family = &album.family;
+    let avery = family.person("Avery");
+    let old = album.file("Pictures/one.jpg", "same");
+    album.link(&avery, &old);
+    fs::rename(&old, album.at("More/one.jpg")).unwrap();
+    let (before, to, private) = (family.dump(), album.text("More"), album.at("Private"));
+    album.exclude("Private");
+    let late = family.with(|store| {
+        store.relink_photos(
+            || {
+                let seen = family.fixture.exclusions();
+                junction(&private, &album.at("More"));
+                seen
+            },
+            &family.dataset,
+            &old,
+            &to,
+        )
+    });
+    assert_eq!(late.unwrap_err().code, Code::WorkspaceChanged);
+    assert_eq!(family.dump(), before);
+    fs::remove_dir(&private).unwrap();
+    let moved = album.relink(&family.dataset, &old, &to).unwrap();
+    assert_eq!((moved.moved, moved.not_found, moved.kept), (1, 0, 0));
 }
