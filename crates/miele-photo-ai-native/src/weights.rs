@@ -1,5 +1,6 @@
 //! CPU projections for the pinned Q8 text and vision models. Decode one weight
 //! matrix when its activation is ready, then let ORT run float32 MatMul.
+pub(super) mod ahead;
 mod packed;
 mod vision;
 use super::graph::{field, integer, node};
@@ -88,10 +89,11 @@ pub(super) fn load(
     name: &str,
     unpadded: bool,
     per_image_arena: bool,
+    mapped: Option<&ahead::Mapped>,
 ) -> Result<Session, String> {
     // The full bundle has already been verified. Check the exact bytes we use
     // again before transforming them. Keep large weights external.
-    let (layout, input) = match name {
+    let (mut layout, input) = match name {
         "model_quantized.onnx" => (packed::TEXT_LAYOUT, &inputs.text),
         "vision_encoder_quantized.onnx" => (
             packed::vision_layout(unpadded, per_image_arena),
@@ -99,6 +101,7 @@ pub(super) fn load(
         ),
         _ => return Err(INVALID.into()),
     };
+    layout.mapped = mapped.cloned();
     super::ordinary(&folder.join(name), true)?;
     let graph = rewrite(&input.bytes, layout.pin)?;
     let ops = OperatorDomain::new(DOMAIN).map_err(|e| e.to_string())?;

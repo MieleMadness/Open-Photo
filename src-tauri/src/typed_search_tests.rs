@@ -175,7 +175,7 @@ impl Library {
         ))
         .unwrap();
         let waited = ms(start);
-        let read = || {
+        let read = |ready: &dyn Fn() -> bool| {
             let step = Instant::now();
             let reading = crate::ai_work_gate::saved_results(|| false);
             let text = ocr_from(
@@ -188,7 +188,14 @@ impl Library {
             let people =
                 people_from(&self.scoped("people.sqlite"), &roots, query, || false).unwrap();
             drop(reading);
-            (text, people, ms(step))
+            let spent = ms(step);
+            let index = (!ready()).then(|| {
+                let reading = || crate::ai_work_gate::saved_results(ready);
+                let db = self.scoped("photos.sqlite");
+                map_vectors(&db, ready, reading).unwrap();
+                db
+            });
+            (text, people, index, spent)
         };
         let encode = || {
             let step = Instant::now();
@@ -197,10 +204,11 @@ impl Library {
                 .values;
             (vector, ms(step))
         };
-        let ((text, people, mut lookups), (vector, model)) = search::beside_query(read, encode);
+        let ((text, people, index, mut lookups), (vector, model)) =
+            search::beside_query(read, encode);
         let step = Instant::now();
         let reading = crate::ai_work_gate::saved_results(|| false);
-        let db = self.scoped("photos.sqlite");
+        let db = index.unwrap_or_else(|| self.scoped("photos.sqlite"));
         let photos = semantic_from(&db, &roots, &vector, || false).unwrap();
         let videos = video_semantic_from(&db, &roots, &vector, || false).unwrap();
         drop(reading);
@@ -218,6 +226,51 @@ impl Library {
 fn writable(path: &Path) -> bool {
     // Opening changes nothing, and nothing is written.
     std::fs::OpenOptions::new().write(true).open(path).is_ok()
+}
+
+/// An index that was opened early gives the same results, also for a photo that
+/// was recognized meanwhile, and blocks no writer.
+#[test]
+fn an_index_prepared_before_the_query_shows_later_results() {
+    let folder =
+        std::env::temp_dir().join(format!("openphoto-prepared-{}", crate::video_project::id()));
+    std::fs::create_dir(&folder).unwrap();
+    let _cleanup = Disposable(folder.clone());
+    let library = Library(folder, "DELETE");
+    library.fill(20);
+    let roots = ["r".to_owned()];
+    let query = vec![1.0_f32; 512];
+    let blob: Vec<u8> = query.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let find = |db: &Connection| -> Vec<_> {
+        let photos = semantic_from(db, &roots, &query, || false).unwrap();
+        let videos = video_semantic_from(db, &roots, &query, || false).unwrap();
+        let all = photos.evidence.into_iter().chain(videos.evidence);
+        all.map(|item| (item.path, item.score, item.timestamp_seconds))
+            .collect()
+    };
+    // Prepared completely, and stopped before the first row.
+    for (stop, path) in [(false, "r/000003.jpg"), (true, "r/000004.jpg")] {
+        let prepared = library.scoped("photos.sqlite");
+        let batches = std::cell::Cell::new(0);
+        let reading = || Some(batches.set(batches.get() + 1));
+        map_vectors(&prepared, || stop, reading).unwrap();
+        // One batch for each table, or stopped in the first one.
+        assert_eq!(batches.get(), if stop { 1 } else { 2 });
+        let start = Instant::now();
+        library
+            .open("photos.sqlite")
+            .execute(
+                "UPDATE semantic_embeddings SET vector=?1 WHERE path=?2",
+                params![blob, path],
+            )
+            .unwrap();
+        assert!(start.elapsed() < Duration::from_secs(2), "no SQLite wait");
+        let found = find(&prepared);
+        assert!(found
+            .iter()
+            .any(|(at, score, _)| at == path && *score > 0.9));
+        assert_eq!(found, find(&library.scoped("photos.sqlite")));
+    }
 }
 
 /// Recognition verifies the whole source while its result is staged. Searches go
@@ -571,7 +624,7 @@ fn typed_search_while_photos_are_recognized() {
             ));
             if permits.is_some() {
                 while !late() {
-                    let read = || {
+                    let read = |_: &dyn Fn() -> bool| {
                         let Some(_reading) = crate::ai_work_gate::saved_results(late) else {
                             return;
                         };

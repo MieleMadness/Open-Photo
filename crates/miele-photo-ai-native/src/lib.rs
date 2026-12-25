@@ -507,6 +507,8 @@ pub struct Session {
     /// The GPU has prepared both graphs for the shared shape.
     #[cfg(all(windows, feature = "directml"))]
     gpu_shape_ready: bool,
+    /// Reads memory of `text`, so it must stay above it and be dropped first.
+    _ahead: Option<weights::ahead::ReadAhead>,
     text: ort::session::Session,
     vision: Option<ort::session::Session>,
     per_image_arena: bool,
@@ -658,6 +660,8 @@ impl Session {
             }
             Ok(builder)
         };
+        // Only beside the other helpers of a text-only session.
+        let mapped = parsing.is_some().then(weights::ahead::Mapped::default);
         let load = |name: &str, threads: usize| -> Result<ort::session::Session, String> {
             let mut builder = make_builder(threads, name == "vision_encoder_quantized.onnx")?;
             if name == "vision_encoder_quantized.onnx" && options.managed_vision() {
@@ -693,6 +697,7 @@ impl Session {
                     name,
                     options.unpadded_vision,
                     options.use_per_image_arena(),
+                    mapped.as_ref(),
                 );
             }
             builder
@@ -706,13 +711,14 @@ impl Session {
         let mut gpu = GpuStatus::default();
         #[cfg(all(windows, feature = "directml", not(feature = "diagnostics")))]
         let directory: Option<&Path> = None;
-        let (text, vision, tokenizer) = if options.parallel_setup() {
-            startup::parallel(
+        let (text, vision, tokenizer, ahead) = if options.parallel_setup() {
+            let (text, vision, tokenizer) = startup::parallel(
                 &mut check,
                 || startup::measure(text),
                 || startup::measure(|| cpu().map(Some)),
                 tokenizer,
-            )?
+            )?;
+            (text, vision, tokenizer, None)
         } else {
             check(Checkpoint::LoadText)?;
             #[cfg(all(windows, feature = "directml"))]
@@ -737,6 +743,12 @@ impl Session {
             })?;
             #[cfg(not(all(windows, feature = "directml")))]
             let text = startup::measure(text)?;
+            // SAFETY: declared after `text` here, and above it in `Session`, so the
+            // helper is always joined before the weights are released.
+            let ahead = mapped
+                .as_ref()
+                .filter(|_| parsing.as_ref().is_some_and(|p| p.one_helper_ended()))
+                .and_then(|mapped| unsafe { mapped.read_ahead() });
             let vision = startup::measure(|| {
                 if !options.with_vision {
                     return Ok(None);
@@ -778,7 +790,7 @@ impl Session {
                 Some(parsing) => parsing.finish(&mut check)?,
                 None => tokenizer()?,
             };
-            (text, vision, tokenizer)
+            (text, vision, tokenizer, ahead)
         };
         drop(verified.inputs);
         check(Checkpoint::Ready)?;
@@ -789,6 +801,7 @@ impl Session {
             gpu,
             #[cfg(all(windows, feature = "directml"))]
             gpu_shape_ready: false,
+            _ahead: ahead,
             text: text.value,
             vision: vision.value,
             per_image_arena: options.use_per_image_arena(),
