@@ -159,7 +159,7 @@ fn storage_failures_have_stable_codes() {
     let create = || run(&fixture, "one", |store| store.create());
     let add = |name: &'static str| run(&fixture, "one", move |store| store.add_dataset(name));
     let backup = |path: PathBuf| run(&fixture, "one", move |store| store.backup(&path));
-    let restore = |path: PathBuf| run(&fixture, "one", move |store| store.restore(&path));
+    let restore = |path: PathBuf| run(&fixture, "one", move |store| store.restore(&path, None));
     let snapshot = fixture.0.join("backup.sqlite");
 
     assert_eq!(code(add("Too early")), Code::NoTree);

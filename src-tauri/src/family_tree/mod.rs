@@ -14,6 +14,7 @@ mod gedcom_import;
 mod graph;
 mod photos;
 mod profiles;
+mod sealed;
 mod snapshot;
 mod store;
 
@@ -271,6 +272,8 @@ fn create_person(
     scope.publish(tx, id)
 }
 
+#[cfg(all(test, windows))]
+mod backup_integrity_tests;
 #[cfg(test)]
 mod command_tests;
 #[cfg(test)]

@@ -430,7 +430,7 @@ fn read(held: &File, name: &str) -> Option<Entry> {
 }
 
 /// The directory itself, never a link to one. The handle stops it from being replaced.
-fn plain_directory(path: &Path) -> Option<File> {
+pub(crate) fn plain_directory(path: &Path) -> Option<File> {
     let held = OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
@@ -514,7 +514,12 @@ fn dependable(file: &File) -> bool {
 }
 /// Delete the object behind this handle, whatever its path now refers to.
 fn delete(file: &File) -> bool {
-    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    delete_on_close(file, true)
+}
+/// Have Windows delete the object behind this handle when its last handle closes, or take that
+/// back. Until then nobody else can open it. The handle needs `DELETE` access.
+pub(crate) fn delete_on_close(file: &File, delete: bool) -> bool {
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: delete };
     // SAFETY: the handle is live and the buffer has the exact documented type and size.
     unsafe {
         SetFileInformationByHandle(
@@ -540,6 +545,21 @@ fn delete_now(file: &File) -> bool {
         ) != 0
     };
     deleted || delete(file)
+}
+/// Give the object behind this handle another name in its folder. An existing name is an error.
+/// `destination` is that name with the folder's canonical path, for drives that need it.
+pub(crate) fn rename_beside(file: &File, destination: &Path) -> std::io::Result<()> {
+    let name = destination.file_name().ok_or(ErrorKind::InvalidInput)?;
+    let bare = rename(file, &name.encode_wide().collect::<Vec<_>>());
+    if !matches!(&bare, Err(error) if error.kind() != ErrorKind::AlreadyExists) {
+        return bare;
+    }
+    let mut full: Vec<u16> = destination.as_os_str().encode_wide().collect();
+    if !full.starts_with(&r"\\?\".encode_utf16().collect::<Vec<_>>()) {
+        return bare;
+    }
+    full[1] = u16::from(b'?');
+    rename(file, &full)
 }
 /// Rename the object behind this handle: a bare name keeps its folder, any other name must be a
 /// full NT path. An existing name is an error.

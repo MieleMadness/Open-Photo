@@ -34,7 +34,7 @@ kamadak-exif = "0.6"
 nom-exif = "3.8"
 raw-files = "0.5"
 opener = { version = "0.8", features = ["reveal"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.32", features = ["bundled", "serialize"] }
 sha2 = "0.10"
 zeroize = "1.9.1"
 dirs = "5"

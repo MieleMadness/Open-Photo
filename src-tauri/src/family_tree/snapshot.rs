@@ -1,38 +1,73 @@
 //! Verified, no-overwrite copies for the test-gated genealogy store.
+//!
+//! A copy is made in memory. The chosen backup is read once, and those bytes are what gets
+//! checked, reviewed, updated and saved. SQLite never opens the staging file, so it leaves no
+//! recovery files beside it and cannot be led to another file there.
 use super::{
-    check_integrity, check_owner, check_schema, Code, Error, WorkspaceScope, APPLICATION_ID,
-    SCHEMA_VERSION,
+    check_integrity, check_owner, check_schema, configure,
+    sealed::{open_steady, Sealed},
+    Code, Error, WorkspaceScope, APPLICATION_ID, SCHEMA_VERSION,
 };
-use crate::safe_output::StagedOutput;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{ffi, serialize::OwnedData, Connection, DatabaseName};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
+    ptr::NonNull,
 };
+
+/// SQLite keeps at most this much in memory by default.
+const LIMIT: u64 = 1 << 30;
 
 pub(super) const REJECTED: Error = Error::new(
     Code::InvalidSnapshot,
     "Choose a complete Family Tree backup.",
 );
-const ELSEWHERE: Error = Error::new(
-    Code::OtherWorkspace,
-    "This backup is from another workspace or computer. Confirm before restoring it here.",
-);
 const NEWER: Error = Error::new(
     Code::NewerDatabase,
     "A newer version of Open-Photo saved this backup. Update the app to restore it.",
 );
+pub(super) const DIFFERENT: Error = Error::new(
+    Code::RecordChanged,
+    "This is not the backup that was reviewed. Nothing was restored. Choose the backup again.",
+);
+const TOO_LARGE: Error = Error::new(Code::Failed, "A Family Tree backup can hold up to 1 GB.");
+
+/// What someone has to confirm before a backup from another workspace is restored.
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct Review {
+    /// Stands for the exact content that was checked, in the workspace that asked.
+    pub(super) fingerprint: String,
+}
 
 pub(super) fn backup(
     db: &Connection,
     scope: &WorkspaceScope,
     output: &Path,
 ) -> Result<PathBuf, Error> {
-    validate(db, scope)?;
-    stage_snapshot(db, scope, output, false)?.publish()
+    let bytes = {
+        // One read transaction, so the checked and the copied state are the same.
+        let tx = db.unchecked_transaction()?;
+        validate(&tx, scope)?;
+        let pages: i64 = tx.pragma_query_value(None, "page_count", |row| row.get(0))?;
+        let size: i64 = tx.pragma_query_value(None, "page_size", |row| row.get(0))?;
+        if pages.saturating_mul(size) as u64 > LIMIT {
+            return Err(TOO_LARGE);
+        }
+        let mut bytes = tx.serialize(DatabaseName::Main)?.to_vec();
+        // The copy includes what a write-ahead log held. It is a standalone file itself.
+        bytes
+            .get_mut(18..20)
+            .ok_or(Error::FAILED)?
+            .copy_from_slice(&[1, 1]);
+        bytes
+    };
+    stage(&in_memory(&bytes)?, scope, output)?.publish()
 }
 
+/// Restores a backup of this workspace. One from elsewhere needs a review first.
+#[cfg(test)]
 pub(super) fn restore(
     snapshot: &Path,
     scope: &WorkspaceScope,
@@ -41,48 +76,97 @@ pub(super) fn restore(
     stage_restore(snapshot, scope, output)?.publish()
 }
 
-/// As `restore`, after someone confirmed a backup from another workspace. Only the
-/// restored copy gets this workspace as its owner.
-pub(super) fn adopt(
-    snapshot: &Path,
-    scope: &WorkspaceScope,
-    output: &Path,
-) -> Result<PathBuf, Error> {
-    stage_from(snapshot, scope, output, true)?.publish()
-}
-
+#[cfg(test)]
 pub(super) fn stage_restore<'a>(
     snapshot: &Path,
     scope: &'a WorkspaceScope<'a>,
     output: &Path,
 ) -> Result<PendingSnapshot<'a>, Error> {
-    stage_from(snapshot, scope, output, false)
+    Source::open(snapshot, scope)?.stage(scope, output, None)
 }
 
-fn stage_from<'a>(
-    snapshot: &Path,
-    scope: &'a WorkspaceScope<'a>,
-    output: &Path,
-    adopt: bool,
-) -> Result<PendingSnapshot<'a>, Error> {
-    // Name the chosen file as the problem, not the live tree or its folder.
-    let source = open_read_only(snapshot)
-        .and_then(|source| {
-            let version = version(&source)?;
-            if version > SCHEMA_VERSION {
-                return Err(NEWER);
-            }
-            validate_as(&source, version)?;
-            if !adopt && owner(&source)? != scope.id {
-                return Err(ELSEWHERE);
-            }
-            Ok(source)
-        })
-        .map_err(|error| match error.code {
-            Code::Busy | Code::NewerDatabase | Code::OtherWorkspace => error,
+/// A chosen backup, read once and checked. The file is not opened again.
+pub(super) struct Source {
+    db: Connection,
+    owner: String,
+    fingerprint: String,
+}
+
+impl Source {
+    pub(super) fn open(path: &Path, scope: &WorkspaceScope<'_>) -> Result<Self, Error> {
+        // Name the chosen file as the problem, not the live tree or its folder.
+        Self::read(path, scope, LIMIT).map_err(|error| match error.code {
+            Code::Busy | Code::NewerDatabase => error,
+            _ if error == TOO_LARGE => error,
             _ => REJECTED,
+        })
+    }
+
+    pub(super) fn read(path: &Path, scope: &WorkspaceScope<'_>, limit: u64) -> Result<Self, Error> {
+        const SHARING_VIOLATION: i32 = 32;
+        let file = open_steady(path).map_err(|error| match error.raw_os_error() {
+            Some(SHARING_VIOLATION) if cfg!(windows) => Error::BUSY,
+            _ => error.into(),
         })?;
-    stage_snapshot(&source, scope, output, adopt)
+        // Nobody can start a write now, so this also covers an interrupted earlier one.
+        check_snapshot_path(path)?;
+        if file.metadata()?.len() > limit {
+            return Err(TOO_LARGE);
+        }
+        let mut bytes = Vec::new();
+        file.take(limit + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > limit {
+            return Err(TOO_LARGE);
+        }
+        // Accept only the standalone rollback format that `backup` writes. A write-ahead log
+        // database can have committed records outside this file.
+        if !bytes.starts_with(b"SQLite format 3\0") || bytes.get(18..20) != Some(&[1, 1]) {
+            return Err(REJECTED);
+        }
+        let mut hash = Sha256::new();
+        hash.update(b"open-photo family tree review 1\0");
+        hash.update((scope.id.len() as u64).to_le_bytes());
+        hash.update(scope.id.as_bytes());
+        hash.update(&bytes);
+        let fingerprint = format!("{:x}", hash.finalize());
+        let db = in_memory(&bytes)?;
+        let version = version(&db)?;
+        if version > SCHEMA_VERSION {
+            return Err(NEWER);
+        }
+        validate_as(&db, version)?;
+        Ok(Self {
+            owner: owner(&db)?,
+            db,
+            fingerprint,
+        })
+    }
+
+    /// `None` for a backup of this workspace, which needs no confirmation.
+    pub(super) fn review(&self, scope: &WorkspaceScope<'_>) -> Option<Review> {
+        (self.owner != scope.id).then(|| Review {
+            fingerprint: self.fingerprint.clone(),
+        })
+    }
+
+    /// `reviewed` is the fingerprint that someone confirmed. It must stand for exactly this
+    /// content and workspace. Only the copy in memory gets the workspace as its owner.
+    pub(super) fn stage<'a>(
+        mut self,
+        scope: &'a WorkspaceScope<'a>,
+        output: &Path,
+        reviewed: Option<&str>,
+    ) -> Result<PendingSnapshot<'a>, Error> {
+        if reviewed.map_or(self.owner != scope.id, |seen| seen != self.fingerprint) {
+            return Err(DIFFERENT);
+        }
+        self.db.execute(
+            "UPDATE main.family_owner SET workspace_id=?1 WHERE singleton=1 AND workspace_id<>?1",
+            [&scope.id],
+        )?;
+        super::migrate(&mut self.db, scope)?;
+        stage(&self.db, scope, output)
+    }
 }
 
 // A snapshot is one complete database. Never interpret a recovery file as a
@@ -113,23 +197,28 @@ pub(super) fn check_snapshot_path(path: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-fn open_read_only(path: &Path) -> Result<Connection, Error> {
-    check_snapshot_path(path)?;
-    // Opening a WAL database can create companions even on a read-only
-    // connection. Accept only the standalone rollback format from VACUUM INTO.
-    let mut header = [0u8; 20];
-    fs::File::open(path)?.read_exact(&mut header)?;
-    if &header[..16] != b"SQLite format 3\0" || header[18..20] != [1, 1] {
-        return Err(REJECTED);
-    }
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    db.pragma_update(None, "trusted_schema", false)?;
+/// A private copy of a standalone database file.
+fn in_memory(bytes: &[u8]) -> Result<Connection, Error> {
+    // SAFETY: SQLite allocated the buffer with room for every byte, and it does not overlap.
+    // From then on SQLite owns and frees it.
+    let data = unsafe {
+        let buffer = NonNull::new(ffi::sqlite3_malloc64(bytes.len() as u64).cast::<u8>())
+            .ok_or(Error::FAILED)?;
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.as_ptr(), bytes.len());
+        OwnedData::from_raw_nonnull(buffer, bytes.len())
+    };
+    let mut db = Connection::open_in_memory()?;
+    configure(&db)?;
+    // Family details must not reach a temporary file while the copy is compacted.
+    db.pragma_update(None, "temp_store", "MEMORY")?;
+    db.deserialize(DatabaseName::Main, data, false)?;
     Ok(db)
 }
 
+/// A checked copy beside its destination. Dropping it cancels and removes only that copy.
 pub(super) struct PendingSnapshot<'a> {
     scope: &'a WorkspaceScope<'a>,
-    staged: StagedOutput,
+    sealed: Sealed,
     destination: PathBuf,
 }
 
@@ -137,45 +226,27 @@ impl PendingSnapshot<'_> {
     pub(super) fn publish(self) -> Result<PathBuf, Error> {
         self.scope.publish_checked(|| {
             check_snapshot_path(&self.destination)?;
-            self.staged.commit().map_err(|_| Error::DESTINATION)
+            self.sealed.publish().map_err(|_| Error::DESTINATION)
         })
     }
 }
 
-fn stage_snapshot<'a>(
-    source: &Connection,
+/// `copy` is a private database in memory that is ready to be saved.
+fn stage<'a>(
+    copy: &Connection,
     scope: &'a WorkspaceScope<'a>,
     output: &Path,
-    adopt: bool,
 ) -> Result<PendingSnapshot<'a>, Error> {
     check_snapshot_path(output)?;
-    let mut staged = StagedOutput::new(output).map_err(|_| Error::DESTINATION)?;
-    let destination = staged
-        .temporary_path()
-        .with_file_name(output.file_name().ok_or(Error::DESTINATION)?);
-    check_snapshot_path(staged.temporary_path())?;
-    let temporary = staged.temporary_path().to_str().ok_or(Error::DESTINATION)?;
-    source.execute("VACUUM INTO ?1", [temporary])?;
-    if adopt || version(source)? < SCHEMA_VERSION {
-        // Only the copy is updated. The chosen backup stays as it was.
-        let mut copy = Connection::open_with_flags(temporary, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        if adopt {
-            copy.execute(
-                "UPDATE main.family_owner SET workspace_id=?1 WHERE singleton=1",
-                [&scope.id],
-            )?;
-        }
-        super::migrate(&mut copy, scope)?;
-    }
-    staged.verify_closed(|path| {
-        open_read_only(path)
-            .and_then(|copy| validate(&copy, scope).map_err(Error::from))
-            .map_err(|error| error.message.into())
-    })?;
+    // Leaves out what SQLite keeps of deleted records in free space.
+    copy.execute_batch("VACUUM")?;
+    validate(copy, scope)?;
+    let sealed = Sealed::write(output, &copy.serialize(DatabaseName::Main)?)
+        .map_err(|_| Error::DESTINATION)?;
     Ok(PendingSnapshot {
         scope,
-        staged,
-        destination,
+        sealed,
+        destination: output.to_owned(),
     })
 }
 

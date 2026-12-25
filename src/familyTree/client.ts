@@ -6,7 +6,7 @@ import {isDatasets,isEvent,isGedcomExport,isGedcomPreview,isGraph,isPeople,isPho
 
 const ACTIVE="openphoto.activeWorkspace";
 // Matches `Code` in src-tauri/src/family_tree/error.rs.
-const CODES=["workspace_changed","workspace_unavailable","no_tree","tree_exists","newer_database","unreadable_database","recovery_files","busy","invalid_record","record_changed","invalid_snapshot","other_workspace","destination_unavailable","failed"] as const;
+const CODES=["workspace_changed","workspace_unavailable","no_tree","tree_exists","newer_database","unreadable_database","recovery_files","busy","invalid_record","record_changed","invalid_snapshot","destination_unavailable","failed"] as const;
 /** `settings_unsaved` is raised here, before a request is sent. */
 export type FamilyTreeErrorCode=typeof CODES[number]|"settings_unsaved";
 export type FamilyTreeError={code:FamilyTreeErrorCode;message:string};
@@ -23,6 +23,9 @@ const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof va
 const isBoolean=(value:unknown):value is boolean=>typeof value==="boolean";
 const isId=(value:unknown):value is string=>typeof value==="string"&&!!value;
 const isNothing=(value:unknown):value is null=>value===null;
+/** Stands for the exact content of a backup from elsewhere, as it was checked for this workspace. */
+export type BackupReview={fingerprint:string};
+const isRestored=(value:unknown):value is BackupReview|null=>value===null||(record(value)&&isId(value.fingerprint));
 
 /** Only the native error shape is shown. Other rejections can contain a local path. */
 function nativeError(error:unknown):FamilyTreeError{
@@ -110,8 +113,8 @@ export function openFamilyTree(workspaceId:string){
     /** `withhold` hides everyone without a recorded death or burial. */
     exportGedcom:(dataset:string,destination:string,withhold:boolean)=>request("family_tree_gedcom_export",{dataset,destination,withhold},isGedcomExport),
     backup:(destination:string)=>request("family_tree_backup",{destination},isNothing),
-    /** `other_workspace` asks for a confirmation. Send it again with `elsewhere` after that. */
-    restore:(source:string,elsewhere=false)=>request("family_tree_restore",{source,elsewhere},isNothing),
+    /** `null` when restored. A review asks for a confirmation first; pass its fingerprint after that. */
+    restore:(source:string,reviewed?:string)=>request("family_tree_restore",{source,reviewed:reviewed??null},isRestored),
   };
 }
 export type FamilyTreeSession=ReturnType<typeof openFamilyTree>;

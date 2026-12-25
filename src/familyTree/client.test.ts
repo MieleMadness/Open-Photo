@@ -47,8 +47,8 @@ it("sends the view's workspace with every command and returns each answer",async
     [()=>tree.linkPhoto("dataset-1",{event:"e1"},"C:\\Pictures\\one.jpg"),"family_tree_link_photo",{dataset:"dataset-1",owner:{event:"e1"},file:"C:\\Pictures\\one.jpg"},"l1"],
     [()=>tree.change("dataset-1",{change:"merge",person:"p2",into:"p1"}),"family_tree_change",{dataset:"dataset-1",change:{change:"merge",person:"p2",into:"p1"}},"p1"],
     [()=>tree.backup("Z:\\copy.sqlite"),"family_tree_backup",{destination:"Z:\\copy.sqlite"},null],
-    [()=>tree.restore("Z:\\copy.sqlite"),"family_tree_restore",{source:"Z:\\copy.sqlite",elsewhere:false},null],
-    [()=>tree.restore("Z:\\copy.sqlite",true),"family_tree_restore",{source:"Z:\\copy.sqlite",elsewhere:true},null],
+    [()=>tree.restore("Z:\\copy.sqlite"),"family_tree_restore",{source:"Z:\\copy.sqlite",reviewed:null},{fingerprint:"a1"}],
+    [()=>tree.restore("Z:\\copy.sqlite","a1"),"family_tree_restore",{source:"Z:\\copy.sqlite",reviewed:"a1"},null],
   ];
   for(const [index,[run,command,args,value]] of cases.entries()){
     const reply=run();await sent(index+1);

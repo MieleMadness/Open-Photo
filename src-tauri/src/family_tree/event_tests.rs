@@ -257,7 +257,7 @@ fn long_timelines_are_paged_quickly_and_snapshots_keep_events() {
     let fixture = Fixture::new();
     let (settings, root) = (fixture.settings(), fixture.root());
     let store = Store::new(&root, &settings, "one");
-    store.restore(&copy).unwrap();
+    store.restore(&copy, None).unwrap();
     assert_eq!(store.query(dump).unwrap().value, family.dump());
 }
 

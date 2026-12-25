@@ -719,7 +719,7 @@ fn snapshots_carry_profiles_links_merges_and_evidence() {
     let fixture = Fixture::new();
     let (settings, root) = (fixture.settings(), fixture.root());
     let store = Store::new(&root, &settings, "one");
-    store.restore(&copy).unwrap();
+    store.restore(&copy, None).unwrap();
     assert_eq!(store.query(dump).unwrap().value, family.dump());
 }
 

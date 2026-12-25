@@ -18,7 +18,6 @@ pub enum Code {
     InvalidRecord,
     RecordChanged,
     InvalidSnapshot,
-    OtherWorkspace,
     DestinationUnavailable,
     Failed,
 }

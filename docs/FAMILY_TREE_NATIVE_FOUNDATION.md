@@ -223,5 +223,17 @@ A person's photos can offer "Suggestions from People". Someone chooses which nam
 - **Unchanged.** Restore never replaces a tree. The backup is a plain SQLite file, and the page says that it is not encrypted.
 - **Every new schema version** needs its step in the test `a_backup_from_any_earlier_version_can_be_restored`.
 
-- **From elsewhere.** A backup of another workspace, for example from a computer that was lost, is first refused with `other_workspace`. The page then explains what will happen and asks. `family_tree_restore` with `elsewhere` makes this workspace the owner of the restored copy only. All other checks stay the same, and the earlier rule that a snapshot belongs to one workspace still holds without that confirmation.
+- **From elsewhere.** A backup of another workspace, for example from a computer that was lost, restores nothing at first. The page explains what will happen and asks. After that, this workspace becomes the owner of the restored copy only. The next section describes what the confirmation covers.
 - **Photos after a move.** Links keep their old folder and show as not found until someone uses "Find its folder".
+
+## December 25, 2026 — what a confirmation covers, and protected staging (#143)
+
+Codex's review found two gaps. The second confirmation sent only a path and a yes, so a backup replaced in between would have been restored without a review. Snapshots were also staged and opened by path several times, so another program could swap the file.
+
+- **One read.** `snapshot.rs` reads the chosen backup once, while no program can write to it. Those bytes are checked, reviewed, updated in memory and saved. The file is not opened again. A backup that another program has open for writing is refused as busy.
+- **Confirmation.** For a backup from elsewhere, `family_tree_restore` answers with a fingerprint instead of an error. It is a SHA-256 of the workspace ID and every byte of the backup. The page sends it back as `reviewed`. Any other content, or another workspace, gets `record_changed` and nothing is restored. The `other_workspace` code and the `elsewhere` argument are gone.
+- **Staging.** SQLite no longer opens the staging file. The copy is built and compacted in memory. `sealed.rs` then creates one file with a handle that shares nothing, writes it, reads it back and renames it through that same handle. Another program cannot replace, change, link or read it before it is published, and an existing name is still an error.
+- **Cancelling and crashes.** Windows is told to delete the staging file when the handle closes, until the moment it is published. A cancelled, refused or crashed copy therefore leaves no family details beside the destination. No file is ever found or removed by its name, so there is no cleanup of other files.
+- **New trees** use the same path. The `family-tree-v1` folder is held while a tree is added, so it cannot be swapped for a link.
+- **Limits.** A backup can hold up to 1 GB, because the copy is made in memory and needs several times its size there. A power loss while a copy is staged can leave the temporary file. After publication the backup is an ordinary file that other programs can change. The check for recovery files beside the destination and the rename are two steps.
+- `rusqlite` has its `serialize` feature on. No dependency was added.

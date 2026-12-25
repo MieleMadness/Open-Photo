@@ -10,6 +10,7 @@ use super::{
     graph::{graph, Graph},
     photos::{Moved, Owner, Photos, Portrait, Shown},
     profiles::{self, Change, Dataset, People, Profile, Source},
+    snapshot::Review,
     store::{default_root, Delivery, Store},
 };
 use rusqlite::Connection;
@@ -312,16 +313,17 @@ pub async fn family_tree_backup(workspace: String, destination: String) -> Reply
     .await
 }
 
-/// `elsewhere` says that someone confirmed a backup from another workspace.
+/// `null` when the tree is restored. A backup from another workspace restores nothing and answers
+/// what to confirm. Send its fingerprint as `reviewed` after that.
 #[tauri::command]
-pub async fn family_tree_restore(workspace: String, source: String, elsewhere: bool) -> Reply<()> {
+pub async fn family_tree_restore(
+    workspace: String,
+    source: String,
+    reviewed: Option<String>,
+) -> Reply<Option<Review>> {
     deliver(workspace, live, move |store| {
         let source = absolute(&source, super::snapshot::REJECTED)?;
-        if elsewhere {
-            store.adopt(source)
-        } else {
-            store.restore(source)
-        }
+        store.restore(source, reviewed.as_deref())
     })
     .await
 }

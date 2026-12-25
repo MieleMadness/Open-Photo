@@ -245,13 +245,13 @@ fn orphaned_recovery_files_block_a_replacement_tree() {
         let pending = sidecar(&store.path(), suffix);
         fs::write(&pending, b"pending recovery").unwrap();
         assert!(store.create().is_err());
-        assert!(store.restore(&backup).is_err());
+        assert!(store.restore(&backup, None).is_err());
         assert!(store.read(|_| Ok(())).is_err());
         assert_eq!(fs::read(&pending).unwrap(), b"pending recovery");
         assert_eq!(files(&root), 1);
         fs::remove_file(pending).unwrap();
     }
-    store.restore(&backup).unwrap();
+    store.restore(&backup, None).unwrap();
 }
 
 #[test]
@@ -288,14 +288,14 @@ fn restore_fills_an_empty_workspace_and_never_replaces_a_tree() {
     store.backup(&backup).unwrap();
     store.add_person(&dataset, "Casey").unwrap();
     assert!(store
-        .restore(&backup)
+        .restore(&backup, None)
         .unwrap_err()
         .message
         .contains("already has"));
     assert_eq!(names(&store, "persons"), ["Avery", "Casey"]);
 
     fs::remove_file(store.path()).unwrap();
-    store.restore(&backup).unwrap();
+    store.restore(&backup, None).unwrap();
     // The restored tree keeps its identities and accepts new records.
     store.add_person(&dataset, "Blake").unwrap();
     assert_eq!(names(&store, "persons"), ["Avery", "Blake"]);
@@ -412,25 +412,27 @@ fn a_backup_from_any_earlier_version_can_be_restored() {
         // Another workspace takes it only after a confirmation, whatever its version.
         switch(&settings, "two");
         let other = Store::new(&root, &settings, "two");
-        let refused = other.restore(&backup).unwrap_err().code;
+        let asked = other.restore(&backup, None);
         assert!(!other.path().exists());
         if version > SCHEMA_VERSION {
-            assert_eq!(refused, Code::NewerDatabase);
-            assert_eq!(other.adopt(&backup).unwrap_err().code, refused);
+            assert_eq!(asked.unwrap_err().code, Code::NewerDatabase);
+            let confirmed = other.restore(&backup, Some("anything"));
+            assert_eq!(confirmed.unwrap_err().code, Code::NewerDatabase);
             assert!(!other.path().exists());
         } else {
-            assert_eq!(refused, Code::OtherWorkspace);
-            other.adopt(&backup).unwrap();
+            let review = asked.unwrap().value.unwrap();
+            let restored = other.restore(&backup, Some(&review.fingerprint));
+            assert_eq!(restored.unwrap().value, None);
             assert_eq!(names(&other, "persons"), ["Avery"]);
             other.add_person("original", "Added").unwrap();
         }
         switch(&settings, "one");
         if version > SCHEMA_VERSION {
-            let error = store.restore(&backup).unwrap_err();
+            let error = store.restore(&backup, None).unwrap_err();
             assert_eq!(error.code, Code::NewerDatabase);
             assert!(!store.path().exists());
         } else {
-            store.restore(&backup).unwrap();
+            store.restore(&backup, None).unwrap();
             assert_eq!(names(&store, "datasets"), ["Original"]);
             let now: i64 = store
                 .query(|db| db.pragma_query_value(None, "user_version", |row| row.get(0)))
@@ -460,18 +462,24 @@ fn a_confirmed_backup_from_elsewhere_never_replaces_a_tree() {
     let two = Store::new(&root, &settings, "two");
     two.create().unwrap();
     two.add_dataset("Second").unwrap();
-    let before = fs::read(two.path()).unwrap();
-    assert_eq!(two.adopt(&backup).unwrap_err().code, Code::TreeExists);
-    assert_eq!(fs::read(two.path()).unwrap(), before);
-    fs::remove_file(two.path()).unwrap();
+    let (before, tree) = (fs::read(two.path()).unwrap(), two.path());
+    let aside = fixture.0.join("second.sqlite");
+    fs::rename(&tree, &aside).unwrap();
+    let review = two.restore(&backup, None).unwrap().value.unwrap();
+    // The other tree returns between the question and the answer.
+    fs::rename(&aside, &tree).unwrap();
+    let confirm = |source: &Path| two.restore(source, Some(&review.fingerprint));
+    assert_eq!(confirm(&backup).unwrap_err().code, Code::TreeExists);
+    assert_eq!(fs::read(&tree).unwrap(), before);
+    fs::remove_file(&tree).unwrap();
 
     // A confirmation does not accept a damaged file.
     let damaged = fixture.0.join("damaged.sqlite");
     fs::write(&damaged, &saved[..saved.len() / 2]).unwrap();
-    assert_eq!(two.adopt(&damaged).unwrap_err().code, Code::InvalidSnapshot);
+    assert_eq!(confirm(&damaged).unwrap_err().code, Code::InvalidSnapshot);
     assert!(!two.path().exists());
 
-    two.adopt(&backup).unwrap();
+    confirm(&backup).unwrap();
     assert_eq!(names(&two, "datasets"), ["First"]);
     two.add_dataset("Only here").unwrap();
     // The restored tree is this workspace's own from now on.

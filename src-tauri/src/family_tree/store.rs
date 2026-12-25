@@ -6,7 +6,8 @@
 //! so SQLite coordinates separate app instances and recovers interrupted writes.
 use super::{
     check_store, configure, create_dataset, create_person, gedcom_export, gedcom_import, migrate,
-    photos, profiles, snapshot, Code, Error, WorkspaceScope, APPLICATION_ID, SCHEMA_VERSION,
+    photos, profiles, sealed, snapshot, Code, Error, WorkspaceScope, APPLICATION_ID,
+    SCHEMA_VERSION,
 };
 use rusqlite::{Connection, OpenFlags};
 use sha2::{Digest, Sha256};
@@ -95,20 +96,20 @@ impl<'a> Store<'a> {
     }
 
     /// Publish a complete database or nothing. An existing tree is never replaced.
-    fn publish_new(
-        &self,
-        publish: impl FnOnce(&Path) -> Result<PathBuf, Error>,
-    ) -> Result<(), Error> {
+    fn publish_new<T>(&self, publish: impl FnOnce(&Path) -> Result<T, Error>) -> Result<T, Error> {
         const KEPT: Error = Error::new(
             Code::TreeExists,
             "This workspace already has a family tree. It was kept.",
         );
         fs::create_dir_all(self.root)?;
+        // The folder that is checked here is the one that receives the tree.
+        let pinned = sealed::pin(self.root);
         if self.exists()? {
             return Err(KEPT);
         }
+        let _pinned = pinned.ok_or(Error::FAILED)?;
         match publish(&self.path()) {
-            Ok(_) => Ok(()),
+            Ok(done) => Ok(done),
             // Nobody chose this destination. Another window may have filled it.
             Err(error) if error.code == Code::DestinationUnavailable => {
                 Err(if self.exists()? { KEPT } else { Error::FAILED })
@@ -347,17 +348,25 @@ impl<'a> Store<'a> {
         }
     }
 
-    /// Bring a verified snapshot back into a workspace that has no tree.
-    pub(super) fn restore(&self, source: &Path) -> Result<Delivery<()>, Error> {
+    /// Bring a verified snapshot back into a workspace that has no tree. A backup from another
+    /// workspace is only described at first. `reviewed` is the fingerprint that someone
+    /// confirmed after that, and any other content is refused.
+    pub(super) fn restore(
+        &self,
+        source: &Path,
+        reviewed: Option<&str>,
+    ) -> Result<Delivery<Option<snapshot::Review>>, Error> {
         let scope = self.admit()?;
-        self.publish_new(|path| snapshot::restore(source, &scope, path))?;
-        Ok(self.deliver(()))
-    }
-
-    /// The same for a backup from another workspace, once someone confirmed it.
-    pub(super) fn adopt(&self, source: &Path) -> Result<Delivery<()>, Error> {
-        let scope = self.admit()?;
-        self.publish_new(|path| snapshot::adopt(source, &scope, path))?;
-        Ok(self.deliver(()))
+        self.publish_new(|path| {
+            let source = snapshot::Source::open(source, &scope)?;
+            if reviewed.is_none() {
+                if let Some(review) = source.review(&scope) {
+                    return scope.publish_checked(|| Ok(Some(review)));
+                }
+            }
+            source.stage(&scope, path, reviewed)?.publish()?;
+            Ok(None)
+        })
+        .map(|review| self.deliver(review))
     }
 }
