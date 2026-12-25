@@ -4,6 +4,7 @@ pub(super) mod ahead;
 mod packed;
 mod vision;
 use super::graph::{field, integer, node};
+use super::held::{HeldFile, Mapping};
 use ort::{
     operator::{
         ComputeContext, Kernel, KernelContext, Operator, OperatorDomain, OperatorInput,
@@ -14,7 +15,7 @@ use ort::{
     Error,
 };
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 pub(super) const DOMAIN: &str = "org.openphoto";
 pub(super) struct PinnedGraph {
@@ -39,6 +40,7 @@ const VISION: PinnedGraph = PinnedGraph {
     original: "bb0de2df53a2448a32dc7908a187c168c8afd514d4d6f674f7f46024875fa4e3",
     streamed: "202d7812646e2b1b5aaab2218101320d04e9ddbf87b767dc58f442456c16574b",
 };
+pub(super) const TEXT_DATA: &str = "onnx/model_quantized.onnx_data";
 const BLOCK: usize = 32;
 const INVALID: &str = "Unexpected Gemma Q8 projection";
 
@@ -67,7 +69,7 @@ impl Inputs {
             "onnx/model_quantized.onnx" if options.stream_text_weights => {
                 Some((&mut self.text.bytes, TEXT.size))
             }
-            "onnx/model_quantized.onnx_data" if options.stream_text_weights => {
+            TEXT_DATA if options.stream_text_weights => {
                 Some((&mut self.text.constants, packed::TEXT_LAYOUT.constant_bytes))
             }
             "onnx/vision_encoder_quantized.onnx" if vision => {
@@ -82,6 +84,12 @@ impl Inputs {
     }
 }
 
+/// The packed text weights, in memory that owns the verified file. Nothing is copied.
+pub(super) fn map_text(file: &HeldFile) -> Option<Arc<Mapping>> {
+    let (offset, length) = packed::TEXT_LAYOUT.packed_range();
+    Mapping::new(file, offset, length).map(Arc::new)
+}
+
 pub(super) fn load(
     builder: SessionBuilder,
     inputs: &Inputs,
@@ -89,19 +97,22 @@ pub(super) fn load(
     name: &str,
     unpadded: bool,
     per_image_arena: bool,
-    mapped: Option<&ahead::Mapped>,
+    text_weights: Option<&Arc<Mapping>>,
 ) -> Result<Session, String> {
     // The full bundle has already been verified. Check the exact bytes we use
     // again before transforming them. Keep large weights external.
-    let (mut layout, input) = match name {
-        "model_quantized.onnx" => (packed::TEXT_LAYOUT, &inputs.text),
+    let (layout, input) = match name {
+        "model_quantized.onnx" => {
+            let mut layout = packed::TEXT_LAYOUT;
+            layout.owned = text_weights.cloned();
+            (layout, &inputs.text)
+        }
         "vision_encoder_quantized.onnx" => (
             packed::vision_layout(unpadded, per_image_arena),
             &inputs.vision,
         ),
         _ => return Err(INVALID.into()),
     };
-    layout.mapped = mapped.cloned();
     super::ordinary(&folder.join(name), true)?;
     let graph = rewrite(&input.bytes, layout.pin)?;
     let ops = OperatorDomain::new(DOMAIN).map_err(|e| e.to_string())?;
@@ -351,6 +362,36 @@ mod tests {
         for graph in [only_verify.inputs.text, only_verify.inputs.vision] {
             assert!(graph.bytes.is_empty() && graph.constants.is_empty());
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "reads only the verified model"]
+    fn an_overlapped_load_owns_the_exact_text_weights() {
+        use std::io::{Read, Seek, SeekFrom};
+        let root = std::path::PathBuf::from(std::env::var_os("OPENPHOTO_GEMMA_BUNDLE").unwrap());
+        let streamed = crate::SessionOptions::new(false, 1)
+            .unwrap()
+            .with_streamed_text_weights();
+        let mapped = |options| {
+            crate::verify_files(&root, |_| Ok(()), Some(options))
+                .unwrap()
+                .text_weights
+        };
+        // Without both options the runtime keeps using its own mapping.
+        assert!(mapped(streamed.with_held_files()).is_none());
+        assert!(mapped(streamed.with_overlapped_query_load()).is_none());
+        // Every other owner of the file is gone when this returns.
+        let weights = mapped(streamed.with_held_files().with_overlapped_query_load()).unwrap();
+        let path = root.join(TEXT_DATA);
+        let writer = std::fs::OpenOptions::new().write(true).open(&path);
+        assert!(writer.is_err());
+        let (offset, length) = packed::TEXT_LAYOUT.packed_range();
+        let mut file = std::fs::File::open(&path).unwrap();
+        file.seek(SeekFrom::Start(offset)).unwrap();
+        let mut expected = vec![0; length];
+        file.read_exact(&mut expected).unwrap();
+        assert!(weights.bytes() == expected);
     }
 
     #[test]

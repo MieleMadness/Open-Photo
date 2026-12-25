@@ -1,10 +1,11 @@
-//! Brings the mapped text weights into memory ahead of the first query. The
-//! runtime maps them from the verified file, and the first use of every 4 KiB
-//! page interrupts the encoder. A helper thread takes most of those interruptions.
+//! Brings the mapped text weights into memory ahead of the first query. The first
+//! use of every 4 KiB page interrupts the encoder. A helper thread takes most of
+//! those interruptions. It shares ownership of the memory it reads.
+use crate::held::Mapping;
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, OnceLock,
+        Arc,
     },
     thread::JoinHandle,
 };
@@ -13,45 +14,27 @@ const PAGE: usize = 4096;
 /// Ask for a stop once per this many pages, 1 MiB.
 const STEP: usize = 256;
 
-/// Address and length of the weights of one session, once a kernel has seen them.
-#[derive(Clone, Default)]
-pub(crate) struct Mapped(Arc<OnceLock<(usize, usize)>>);
-impl Mapped {
-    pub(super) fn record(&self, bytes: &[u8]) {
-        let _ = self.0.set((bytes.as_ptr() as usize, bytes.len()));
-    }
-    #[cfg(any(test, feature = "diagnostics"))]
-    pub(super) fn is(&self, bytes: &[u8]) -> bool {
-        self.0.get() == Some(&(bytes.as_ptr() as usize, bytes.len()))
-    }
-    /// None if there is nothing to read or no thread. The first query then reads
-    /// every page itself.
-    ///
-    /// # Safety
-    /// The session that owns the weights must outlive the returned value.
-    pub(crate) unsafe fn read_ahead(&self) -> Option<ReadAhead> {
-        let &(address, length) = self.0.get()?;
+/// Never detached. Dropping it stops the thread and waits for it.
+pub(crate) struct ReadAhead {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+impl ReadAhead {
+    /// None if there is no thread. The first query then reads every page itself.
+    pub(crate) fn start(weights: Arc<Mapping>) -> Option<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
         let thread = std::thread::Builder::new()
             .name("query-weights".into())
             .spawn(move || {
-                // SAFETY: the owner keeps the weights until this thread is joined.
-                let bytes = unsafe { std::slice::from_raw_parts(address as *const u8, length) };
-                touch(bytes, &stopped);
+                touch(weights.bytes(), &stopped);
             })
             .ok()?;
-        Some(ReadAhead {
+        Some(Self {
             stop,
             thread: Some(thread),
         })
     }
-}
-
-/// Never detached. Dropping it stops the thread and waits for it.
-pub(crate) struct ReadAhead {
-    stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
 }
 impl Drop for ReadAhead {
     fn drop(&mut self) {
@@ -89,23 +72,22 @@ mod tests {
         assert_eq!(touch(&[], &AtomicBool::new(false)), 0);
     }
 
+    #[cfg(windows)]
     #[test]
-    fn only_recorded_weights_are_read_and_the_thread_ends_with_its_owner() {
-        let mapped = Mapped::default();
-        // SAFETY: nothing was recorded.
-        assert!(unsafe { mapped.read_ahead() }.is_none());
-        let bytes = vec![1; PAGE * STEP * 4];
-        mapped.record(&bytes);
-        assert!(mapped.is(&bytes) && !mapped.is(&bytes[1..]));
-        // SAFETY: `bytes` is dropped after the thread was joined.
-        let ahead = unsafe { mapped.read_ahead() }.unwrap();
+    fn the_thread_owns_what_it_reads_and_ends_with_its_owner() {
+        let file = crate::held::Generated::new("ahead", &[1; 1 << 20]);
+        let weights = Arc::new(Mapping::new(&file.held(), 4097, 1_000_000).unwrap());
+        let left = Arc::downgrade(&weights);
+        // No other owner remains, whether or not the thread has started to read.
+        let ahead = ReadAhead::start(weights).unwrap();
         let stop = ahead.stop.clone();
         drop(ahead);
         assert!(
             stop.load(Ordering::Relaxed),
             "asked to stop, not only joined"
         );
-        // The thread held the only other reference.
         assert_eq!(Arc::strong_count(&stop), 1);
+        assert!(left.upgrade().is_none());
+        assert!(file.writable());
     }
 }

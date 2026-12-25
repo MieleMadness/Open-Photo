@@ -11,6 +11,7 @@ use std::{
 #[cfg(all(windows, feature = "directml"))]
 mod directml_probe;
 mod graph;
+mod held;
 mod overlap;
 mod startup;
 mod tokenizer;
@@ -501,13 +502,13 @@ pub struct Session {
     root: PathBuf,
     /// Every verified file, opened so that nothing can change it. Empty when the
     /// host did not ask for this or when it was not possible.
-    held: Vec<fs::File>,
+    held: Vec<held::HeldFile>,
     #[cfg(all(windows, feature = "directml"))]
     gpu: GpuStatus,
     /// The GPU has prepared both graphs for the shared shape.
     #[cfg(all(windows, feature = "directml"))]
     gpu_shape_ready: bool,
-    /// Reads memory of `text`, so it must stay above it and be dropped first.
+    /// Shares ownership of the text weights with `text`.
     _ahead: Option<weights::ahead::ReadAhead>,
     text: ort::session::Session,
     vision: Option<ort::session::Session>,
@@ -660,8 +661,7 @@ impl Session {
             }
             Ok(builder)
         };
-        // Only beside the other helpers of a text-only session.
-        let mapped = parsing.is_some().then(weights::ahead::Mapped::default);
+        let text_weights = verified.text_weights;
         let load = |name: &str, threads: usize| -> Result<ort::session::Session, String> {
             let mut builder = make_builder(threads, name == "vision_encoder_quantized.onnx")?;
             if name == "vision_encoder_quantized.onnx" && options.managed_vision() {
@@ -697,7 +697,7 @@ impl Session {
                     name,
                     options.unpadded_vision,
                     options.use_per_image_arena(),
-                    mapped.as_ref(),
+                    text_weights.as_ref(),
                 );
             }
             builder
@@ -721,6 +721,11 @@ impl Session {
             (text, vision, tokenizer, None)
         } else {
             check(Checkpoint::LoadText)?;
+            let read_ahead = || {
+                parsing.as_ref().filter(|p| p.one_helper_ended())?;
+                weights::ahead::ReadAhead::start(text_weights.clone()?)
+            };
+            let ahead = read_ahead();
             #[cfg(all(windows, feature = "directml"))]
             let text = startup::measure(|| {
                 let Some(adapter) = options.vision_adapter.filter(|_| options.text_on_gpu) else {
@@ -743,12 +748,7 @@ impl Session {
             })?;
             #[cfg(not(all(windows, feature = "directml")))]
             let text = startup::measure(text)?;
-            // SAFETY: declared after `text` here, and above it in `Session`, so the
-            // helper is always joined before the weights are released.
-            let ahead = mapped
-                .as_ref()
-                .filter(|_| parsing.as_ref().is_some_and(|p| p.one_helper_ended()))
-                .and_then(|mapped| unsafe { mapped.read_ahead() });
+            let ahead = ahead.or_else(read_ahead);
             let vision = startup::measure(|| {
                 if !options.with_vision {
                     return Ok(None);
@@ -1230,7 +1230,10 @@ pub fn verify_bundle_checked(
 }
 
 struct VerifiedFiles {
-    held: Vec<fs::File>,
+    held: Vec<held::HeldFile>,
+    /// The packed text weights of the verified file. Only for an overlapped load
+    /// with held files. Otherwise the runtime maps them by itself.
+    text_weights: Option<std::sync::Arc<held::Mapping>>,
     root: PathBuf,
     tokenizer: Vec<u8>,
     /// Set instead of `tokenizer` when a helper already parses the verified bytes.
@@ -1275,31 +1278,10 @@ fn bundle_layout(root: &Path) -> Result<(PathBuf, Manifest), String> {
     Ok((root, manifest))
 }
 
-/// Refuse later writers, deletion and renaming where the system supports it. The
-/// second value is false if another program already has the file open for that.
-fn open_artifact(path: &Path, hold: bool) -> std::io::Result<(fs::File, bool)> {
-    #[cfg(windows)]
-    if hold {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_SHARE_READ: u32 = 1;
-        const ERROR_SHARING_VIOLATION: i32 = 32;
-        match fs::OpenOptions::new()
-            .read(true)
-            .share_mode(FILE_SHARE_READ)
-            .open(path)
-        {
-            Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => {}
-            file => return file.map(|file| (file, true)),
-        }
-    }
-    let _ = hold;
-    fs::File::open(path).map(|file| (file, false))
-}
-
 /// One file whose size and SHA-256 match the pinned manifest.
 struct VerifiedFile {
     /// Kept open without write sharing, if the host asked and it was possible.
-    held: Option<fs::File>,
+    held: Option<held::HeldFile>,
     #[cfg(feature = "diagnostics")]
     artifact: Option<startup::verification::Artifact>,
 }
@@ -1332,12 +1314,12 @@ fn verify_file(
     timed!(check, check(Checkpoint::ArtifactRead)?);
     let path = root.join(&entry.path);
     timed!(path, ordinary(&path, true)?);
-    let (mut file, holding) = timed!(open, {
-        let (file, holding) = open_artifact(&path, hold).map_err(|e| e.to_string())?;
-        if file.metadata().map_err(|e| e.to_string())?.len() != entry.bytes {
+    let mut file = timed!(open, {
+        let file = held::Opened::open(&path, hold).map_err(|e| e.to_string())?;
+        if file.size().map_err(|e| e.to_string())? != entry.bytes {
             return Err(format!("Gemma artifact size mismatch: {}", entry.path));
         }
-        (file, holding)
+        file
     });
     if let Some((target, size)) = &mut capture {
         timed!(
@@ -1382,12 +1364,7 @@ fn verify_file(
     if bytes != entry.bytes || format!("{:x}", hash.finalize()) != entry.sha256 {
         return Err(format!("Gemma artifact checksum mismatch: {}", entry.path));
     }
-    let held = if holding {
-        Some(file)
-    } else {
-        timed!(close, drop(file));
-        None
-    };
+    let held = timed!(close, file.into_held());
     Ok(VerifiedFile {
         held,
         #[cfg(feature = "diagnostics")]
@@ -1443,6 +1420,13 @@ fn verify_files(
     if verified.len() != manifest.files.len() {
         return Err("Incomplete Gemma verification".into());
     }
+    let text_weights = session
+        .filter(|options| options.stream_text_weights && parsing.is_some())
+        .and_then(|_| {
+            let mut files = manifest.files.iter().zip(&verified);
+            let (_, file) = files.find(|(entry, _)| entry.path == weights::TEXT_DATA)?;
+            weights::map_text(file.held.as_ref()?)
+        });
     #[cfg(feature = "diagnostics")]
     let artifacts = verified
         .iter_mut()
@@ -1450,6 +1434,7 @@ fn verify_files(
         .collect();
     Ok(VerifiedFiles {
         held: verified.into_iter().filter_map(|file| file.held).collect(),
+        text_weights,
         root,
         tokenizer,
         parsing,

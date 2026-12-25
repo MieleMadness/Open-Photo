@@ -251,8 +251,11 @@ fn overlapped_load_rejects_every_changed_file_and_stops_when_cancelled() {
                     returns.push(start.elapsed().saturating_sub(limit).as_millis());
                 }
             }
-            flip(&files[0].path, 0);
-            flip(&files[0].path, 0);
+            // The weights also have a mapping of their own and a thread reading it.
+            for path in [&files[0].path, "onnx/model_quantized.onnx_data"] {
+                flip(path, 0);
+                flip(path, 0);
+            }
         }
         println!("CANCEL {name}, ms to return for every 20 ms: {returns:?}");
         assert!(returns.len() >= 5);
