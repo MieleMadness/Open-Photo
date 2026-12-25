@@ -67,6 +67,23 @@ export function FamilyPhotos({session,dataset,owner:given,name,merged,onPortrait
     const files=typeof chosen==="string"?[chosen]:chosen??[];
     if(files.length&&alive.current)await run(files.map(file=>()=>session.linkPhoto(dataset,owner,file)),saved=>saved===1?"1 file linked.":`${saved} files linked.`);
   }
+  /** Every link into the moved folder follows, also those of other people. */
+  async function follow(photo:LinkedPhoto){
+    let to:string|string[]|null;
+    try{to=await open({directory:true,title:`Choose the folder that holds ${nameOf(photo.path)} now`});}
+    catch{if(alive.current)setError("The folder window could not be opened.");return;}
+    if(typeof to!=="string"||!alive.current)return;
+    setBusy(true);setError("");setMessage("");
+    const reply=await session.relinkPhotos(dataset,photo.path,to);
+    if(!alive.current||reply.state==="dropped")return;
+    await load(shown?.photos.length);
+    if(!alive.current)return;
+    setBusy(false);
+    if(reply.state==="error"){setError(reply.error.message);return;}
+    const {moved,not_found,kept}=reply.value,left=not_found+kept;
+    if(moved){setMessage(`${moved===1?"1 link now points":`${moved} links now point`} to the new folder.`);onPortrait?.();}
+    if(left||!moved)setError(`${left===1?"1 link stays as it was":left?`${left} links stay as they were`:"Nothing was changed"}, because the same file was not found there${kept?" or is already linked":""}.`);
+  }
   const archive=(photo:LinkedPhoto,archived:boolean)=>run([()=>session.change(dataset,{change:"archive",record:kind==="person"?"photo":"event_photo",edit:{id:photo.id,revision:photo.revision},archived})],()=>archived?"Link removed. The file was not changed.":"Link restored.");
 
   const stand=async(photo:string|null)=>{await run([()=>session.change(dataset,{change:"portrait",person:id,photo})],()=>photo?`This is now the portrait of ${name}.`:`${name} has no portrait now.`);if(alive.current)onPortrait?.();};
@@ -78,6 +95,7 @@ export function FamilyPhotos({session,dataset,owner:given,name,merged,onPortrait
       return <li key={photo.id}><div className="family-photo">{photo.state==="available"?<LibraryThumbnail grid root={photo.folder} photo={media(photo)} maxEdge={320}/>:<p>{PROBLEM[photo.state]}</p>}</div>
         <p title={photo.path}>{file}</p>{photo.id===portrait&&<p>Portrait</p>}{source&&<p>Linked to {source}</p>}
         <div className="family-tree-actions">{photo.state==="changed"&&<button className="text-button" disabled={busy} aria-label={`Confirm ${file} again`} onClick={()=>void run([()=>session.linkPhoto(dataset,as(photo.owner),photo.path)],()=>"The current file is confirmed.")}>Confirm again</button>}
+          {(photo.state==="missing"||photo.state==="folder_removed")&&<button className="text-button" disabled={busy} aria-label={`Find the folder of ${file}`} onClick={()=>void follow(photo)}>Find its folder</button>}
           <button className="text-button" disabled={busy} aria-label={`Remove link to ${file}`} onClick={()=>void archive(photo,true).then(()=>{if(photo.id===portrait)onPortrait?.();})}>Remove link</button>
           {kind==="person"&&(photo.id===portrait?<button className="text-button" disabled={busy} aria-label={`Stop using ${file} as the portrait`} onClick={()=>void stand(null)}>Stop using as portrait</button>:photo.state==="available"&&<button className="text-button" disabled={busy} aria-label={`Use ${file} as the portrait`} onClick={()=>void stand(photo.id)}>Use as portrait</button>)}</div></li>;
     })}</ul>}

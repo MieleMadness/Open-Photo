@@ -64,3 +64,16 @@ it("uses one linked photo as the portrait until it is taken back",async()=>{
   await press("Stop using one.jpg as the portrait");await screen.findByText("Avery has no portrait now.");
   expect(tree.changes.map(change=>change.change==="portrait"&&change.photo!==null)).toEqual([true,false]);
 });
+
+it("follows a moved folder and says how many links stay",async()=>{
+  for(const name of ["a","b"]){await session.linkPhoto("d",{person:avery},`${P}${name}.jpg`);tree.files.set(`${P}${name}.jpg`,"missing");}
+  show();
+  vi.mocked(open).mockResolvedValue("D:\\Elsewhere");await press("Find the folder of a.jpg");
+  expect((await screen.findByRole("alert")).textContent).toMatch(/^Choose a folder inside this workspace/);
+  vi.mocked(open).mockResolvedValue(P+"Empty");await press("Find the folder of a.jpg");
+  await screen.findByText("2 links stay as they were, because the same file was not found there.");
+  vi.mocked(open).mockResolvedValue(P+"New");await press("Find the folder of a.jpg");
+  await screen.findByText("1 link now points to the new folder.");await screen.findByText("1 link stays as it was, because the same file was not found there.");
+  expect(screen.queryByRole("button",{name:"Find the folder of a.jpg"})).toBeNull();
+  expect(vi.mocked(open).mock.calls[0][0]).toMatchObject({directory:true});
+});

@@ -248,6 +248,19 @@ impl<'a> Store<'a> {
         photos::link(&mut db, &scope, &media, dataset, owner, file).map(|id| self.deliver(id))
     }
 
+    pub(super) fn relink_photos(
+        &self,
+        excluded: &[String],
+        dataset: &str,
+        file: &str,
+        to: &str,
+    ) -> Result<Delivery<photos::Moved>, Error> {
+        let scope = self.admit()?;
+        let mut db = self.require(&scope)?;
+        let media = self.media(excluded)?;
+        photos::relink(&mut db, &scope, &media, dataset, file, to).map(|all| self.deliver(all))
+    }
+
     pub(super) fn photos(
         &self,
         excluded: &[String],

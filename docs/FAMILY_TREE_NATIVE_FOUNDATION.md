@@ -136,7 +136,7 @@ Schema version 4 adds `photo_links`. `photos.rs` makes and reads the links, and 
 - **Merges.** Links do not move. The kept profile shows them with the name they were made for, and undoing the merge returns them.
 - **Snapshots** carry the links. On another computer they show as unresolved until the same folder is in the workspace.
 
-Not covered yet: suggested face matches, and showing family members in File Details. Moving a workspace folder leaves links unresolved, and there is no bulk way to point them to the new folder.
+Not covered yet: suggested face matches, and showing family members in File Details.
 
 ## December 25, 2026 — family in numbers (second part of F7)
 
@@ -186,3 +186,12 @@ Schema version 6 adds `portraits`. A portrait is one of the photos already linke
 - **Registration.** `family_tree_portraits` joins the unregistered commands.
 
 Not covered yet: cropping to a face, portraits on the printed chart, and use in the installed app.
+
+## December 25, 2026 — following a moved folder (third part of F4)
+
+A profile or event offers "Find its folder" for a linked file that is missing or whose folder left the workspace. `family_tree_relink_photos` then points links to the chosen folder.
+
+- **Reach.** Equal folder names above the old and new place also count as moved. Choosing the new `Trips/2019` therefore finds the rest of `Trips` too. Links of all people and events in this family tree follow, including removed links.
+- **Same content only.** A file must have the size and SHA-256 of the linked one. Its date may differ. A file with other content, a file not found, and a place that is already linked leave the link as it was, and the page says how many.
+- **Limits.** The new folder must be inside the workspace and not excluded. Links that still work, and changed files, are left alone. Files are only read, and all links are saved in one step.
+- **Registration.** `family_tree_relink_photos` joins the unregistered commands.

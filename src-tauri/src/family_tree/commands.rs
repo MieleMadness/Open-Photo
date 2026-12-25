@@ -8,7 +8,7 @@ use super::{
     gedcom_export::Exported,
     gedcom_import::Preview,
     graph::{graph, Graph},
-    photos::{Owner, Photos, Portrait},
+    photos::{Moved, Owner, Photos, Portrait},
     profiles::{self, Change, Dataset, People, Profile, Source},
     store::{default_root, Delivery, Store},
 };
@@ -216,6 +216,22 @@ pub async fn family_tree_link_photo(
     deliver(workspace, live, move |store| {
         let excluded = crate::ai_index::exclusions(&requested)?;
         store.link_photo(&excluded, &dataset, &owner, &file)
+    })
+    .await
+}
+
+/// Follow a moved folder. `file` is a linked file and `to` the folder it is in now.
+#[tauri::command]
+pub async fn family_tree_relink_photos(
+    workspace: String,
+    dataset: String,
+    file: String,
+    to: String,
+) -> Reply<Moved> {
+    let requested = workspace.clone();
+    deliver(workspace, live, move |store| {
+        let excluded = crate::ai_index::exclusions(&requested)?;
+        store.relink_photos(&excluded, &dataset, &file, &to)
     })
     .await
 }

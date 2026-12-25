@@ -1,5 +1,5 @@
 use super::{
-    photos::{Owner, Photos, Portrait, State},
+    photos::{Moved, Owner, Photos, Portrait, State},
     profile_tests::{archive, dump, merge, unmerge, Family},
     store::Store,
     store_tests::Fixture,
@@ -91,6 +91,11 @@ impl Album {
             .with(|store| store.portraits(&self.excluded, &self.family.dataset, &people))
             .unwrap()
             .value
+    }
+    fn relink(&self, dataset: &str, file: &str, to: &str) -> Result<Moved, Error> {
+        self.family
+            .with(|store| store.relink_photos(&self.excluded, dataset, file, to))
+            .map(|all| all.value)
     }
     fn states(&self, person: &str) -> Vec<State> {
         let photos = self.page(person, false, 0).photos;
@@ -417,4 +422,90 @@ fn version_five_trees_gain_portraits() {
         store.query(structure).unwrap().value,
         fresh.with(|store| store.query(structure)).unwrap().value
     );
+}
+
+#[test]
+fn links_follow_a_moved_folder_only_to_the_same_content() {
+    let mut album = Album::new();
+    let [avery, casey] = ["Avery", "Casey"].map(|name| album.family.person(name));
+    fs::create_dir_all(album.at("Pictures/Trips/2019")).unwrap();
+    let one = album.file("Pictures/Trips/2019/one.jpg", "first");
+    let two = album.file("Pictures/Trips/two.jpg", "second");
+    let edited = album.file("Pictures/Trips/edited.jpg", "before");
+    let lost = album.file("Pictures/Trips/lost.jpg", "lost");
+    let stays = album.file("Pictures/stays.jpg", "stays");
+    let portrait = album.link(&avery, &one);
+    for file in [&two, &edited, &lost, &stays] {
+        album.link(&avery, file);
+    }
+    album.link(&casey, &one);
+    let chosen = serde_json::json!({"change":"portrait","person":avery,"photo":portrait});
+    album.family.change(chosen);
+
+    fs::rename(album.at("Pictures/Trips"), album.at("More/Trips")).unwrap();
+    // The same size, so only the content tells them apart.
+    album.file("More/Trips/edited.jpg", "after!");
+    fs::remove_file(album.at("More/Trips/lost.jpg")).unwrap();
+    let dataset = album.family.dataset.clone();
+    let to = album.text("More/Trips/2019");
+    let before = album.family.dump();
+    // Outside the workspace, not a folder, excluded, or another family.
+    fs::create_dir(album.at("Elsewhere")).unwrap();
+    for wrong in ["Elsewhere", "More/Trips/two.jpg", "More/none"] {
+        assert!(album.relink(&dataset, &one, &album.text(wrong)).is_err());
+    }
+    album.excluded = vec![album.text("More")];
+    assert!(album.relink(&dataset, &one, &to).is_err());
+    album.excluded.clear();
+    let nothing = Moved {
+        moved: 0,
+        not_found: 0,
+        kept: 0,
+    };
+    assert_eq!(album.relink("another", &one, &to).unwrap(), nothing);
+    assert_eq!(album.family.dump(), before);
+
+    // Choosing the new 2019 folder also finds its neighbours in Trips.
+    assert_eq!(
+        album.relink(&dataset, &one, &to).unwrap(),
+        Moved {
+            moved: 3,
+            not_found: 1,
+            kept: 1
+        }
+    );
+    assert_eq!(album.states(&casey), [State::Available]);
+    let states = album.states(&avery);
+    let count = |state| states.iter().filter(|one| **one == state).count();
+    assert_eq!((count(State::Available), count(State::Missing)), (3, 2));
+    let shown = album.portraits(&[&avery]);
+    assert_eq!(shown[0].photo.id, portrait);
+    assert_eq!(shown[0].photo.path, album.text("More/Trips/2019/one.jpg"));
+    assert_eq!(shown[0].photo.state, State::Available);
+    assert_eq!(
+        fs::read_to_string(album.at("More/Trips/edited.jpg")).unwrap(),
+        "after!"
+    );
+}
+
+#[test]
+fn a_moved_link_does_not_replace_one_that_is_already_there() {
+    let album = Album::new();
+    let avery = album.family.person("Avery");
+    let old = album.file("Pictures/Trips/one.jpg", "same");
+    album.link(&avery, &old);
+    let new = album.file("More/one.jpg", "same");
+    album.link(&avery, &new);
+    fs::remove_file(&old).unwrap();
+    let before = album.family.dump();
+    let result = album.relink(&album.family.dataset, &old, &album.text("More"));
+    assert_eq!(
+        result.unwrap(),
+        Moved {
+            moved: 0,
+            not_found: 0,
+            kept: 1
+        }
+    );
+    assert_eq!(album.family.dump(), before);
 }

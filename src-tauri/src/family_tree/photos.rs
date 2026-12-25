@@ -11,7 +11,7 @@ use super::{
 use crate::ai_index::normalized;
 use rusqlite::{Connection, TransactionBehavior};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -33,6 +33,10 @@ const EVENT: Error = Error::new(
 const UNLINKED: Error = Error::new(
     Code::InvalidRecord,
     "Link this photo to the person before using it as their portrait.",
+);
+const NEW_FOLDER: Error = Error::new(
+    Code::InvalidRecord,
+    "Choose a folder inside this workspace. If it is not there yet, add it to the workspace first.",
 );
 const UNREAD: Error = Error::new(
     Code::InvalidRecord,
@@ -196,6 +200,153 @@ pub(super) fn link(
         |row| row.get(0),
     )?;
     workspace.publish(tx, id)
+}
+
+/// How many links now point to the new place, and how many unresolved ones do not.
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct Moved {
+    pub(super) moved: usize,
+    /// No file at the matching place.
+    pub(super) not_found: usize,
+    /// A file is there, but it is not the linked one, or it is already linked.
+    pub(super) kept: usize,
+}
+
+struct Unresolved {
+    table: &'static str,
+    id: String,
+    revision: i64,
+    version: String,
+    inside: String,
+}
+
+/// Point unresolved links to the place their folder moved to. `file` is one linked file
+/// and `to` is the folder that holds it now. Equal folder names above both also count
+/// as moved, so its neighbours are found as well. Only a file with the same content is
+/// accepted. The record keeps its ID, so a portrait stays.
+pub(super) fn relink(
+    db: &mut Connection,
+    workspace: &WorkspaceScope,
+    scope: &Scope,
+    dataset: &str,
+    file: &str,
+    to: &str,
+) -> Result<Moved, Error> {
+    let target = fs::canonicalize(to).map_err(|_| NEW_FOLDER)?;
+    let known = |folder: &String| fs::canonicalize(folder).is_ok_and(|it| target.starts_with(it));
+    if !target.is_dir() || !scope.folders.iter().any(known) {
+        return Err(NEW_FOLDER);
+    }
+    if scope.excludes(&target) {
+        return Err(EXCLUDED);
+    }
+    let file = file.replace('\\', "/");
+    let mut from = file.rsplit_once('/').ok_or(NEW_FOLDER)?.0;
+    let to = to.replace('\\', "/");
+    let mut to = to.trim_end_matches('/');
+    while let (Some((above, name)), Some((new_above, new_name))) =
+        (from.rsplit_once('/'), to.rsplit_once('/'))
+    {
+        if name.is_empty() || normalized(name) != normalized(new_name) {
+            break;
+        }
+        (from, to) = (above, new_above);
+    }
+
+    let mut links = Vec::new();
+    for table in ["photo_links", "event_photos"] {
+        let mut statement = db.prepare(&format!(
+            "SELECT id,revision,version,folder,path FROM main.{table} WHERE dataset_id=?1"
+        ))?;
+        let mut rows = statement.query([dataset])?;
+        while let Some(row) = rows.next()? {
+            let (folder, path): (String, String) = (row.get(3)?, row.get(4)?);
+            let whole = format!("{}/{path}", folder.replace('\\', "/").trim_end_matches('/'));
+            let Some(inside) = below(&whole, from) else {
+                continue;
+            };
+            let version: String = row.get(2)?;
+            let whole = whole.replace('/', std::path::MAIN_SEPARATOR_STR);
+            if matches!(
+                scope.state(&folder, &whole, &version),
+                State::Missing | State::FolderRemoved
+            ) {
+                links.push(Unresolved {
+                    table,
+                    id: row.get(0)?,
+                    revision: row.get(1)?,
+                    inside: inside.into(),
+                    version,
+                });
+            }
+        }
+    }
+
+    let mut result = Moved {
+        moved: 0,
+        not_found: 0,
+        kept: 0,
+    };
+    let mut found = Vec::new();
+    // Several people can share a file, so read each one once.
+    let mut read = HashMap::<PathBuf, Option<String>>::new();
+    for link in links {
+        let new = format!("{to}/{}", link.inside).replace('/', std::path::MAIN_SEPARATOR_STR);
+        let Ok((folder, path, file)) = scope.locate(&new) else {
+            result.not_found += 1;
+            continue;
+        };
+        // A different size is a different file, so it is not read.
+        let bytes = link
+            .version
+            .split(':')
+            .nth(1)
+            .and_then(|it| it.parse().ok());
+        if bytes != file.metadata().ok().map(|meta| meta.len()) {
+            result.kept += 1;
+            continue;
+        }
+        let version = read
+            .entry(file)
+            .or_insert_with_key(|file| crate::source_version::read(file).ok());
+        let content = crate::source_version::content;
+        match version {
+            Some(new) if content(new).is_some() && content(new) == content(&link.version) => {
+                found.push((link, folder, path, new.clone()));
+            }
+            _ => result.kept += 1,
+        }
+    }
+
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    check_store(&tx, workspace)?;
+    for (link, folder, path, version) in found {
+        // Skips a link that changed meanwhile, or a place this owner is already linked to.
+        let changed = tx.execute(
+            &format!(
+                "UPDATE OR IGNORE main.{} SET folder=?1,path=?2,version=?3,revision=revision+1
+                 WHERE dataset_id=?4 AND id=?5 AND revision=?6",
+                link.table
+            ),
+            rusqlite::params![folder, path, version, dataset, link.id, link.revision],
+        )?;
+        result.moved += changed;
+        result.kept += 1 - changed;
+    }
+    workspace.publish(tx, result)
+}
+
+/// The part of `path` below `folder`, compared as Windows does.
+fn below<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
+    let mut rest = path;
+    for name in folder.split('/') {
+        let (first, after) = rest.split_once('/')?;
+        if first.to_lowercase() != name.to_lowercase() {
+            return None;
+        }
+        rest = after;
+    }
+    Some(rest)
 }
 
 /// Links of an event, or of a person and everyone shown as them. States are filled in later.

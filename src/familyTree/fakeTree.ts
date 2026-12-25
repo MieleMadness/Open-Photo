@@ -71,6 +71,13 @@ export function fakeTree(){
       if(known){known.archived=false;known.revision++;return ok(known.id);}
       const added={id:id("photo"),owner:key,folder:"C:\\Pictures",path:file,version:"source-v1:1:2:3:a",archived:false,revision:1};rows[table].push(added);return ok(added.id);
     },
+    relinkPhotos:(_,file,to)=>{
+      if(!to.startsWith("C:\\Pictures\\"))return Promise.resolve({state:"error",error:{code:"invalid_record",message:"Choose a folder inside this workspace. If it is not there yet, add it to the workspace first."}});
+      // Only the asked file is found.
+      const lost=[...rows.photo,...rows.event_photo].filter(item=>files.get(item.path as string)==="missing"),same=to.endsWith("Empty")?[]:lost.filter(item=>item.path===file);
+      for(const item of same){item.path=to+"\\"+file.split("\\").at(-1);item.revision++;}
+      return ok({moved:same.length,not_found:lost.length-same.length,kept:0});
+    },
     previewGedcom:source=>source.endsWith("bad.ged")?Promise.resolve({state:"error",error:{code:"invalid_record",message:"This is not a complete GEDCOM file."}}):ok({fingerprint:"f1",people:1,couples:0,parents:2,facts:3,events:0,sources:1,assumed:1,private:1,left_out:[{item:"INDI.SEX",count:1},{item:"INDI._ODD",count:2}]}),
     importGedcom:(_,fingerprint,name)=>{if(fingerprint!=="f1")throw Error("not previewed");const item={id:id("dataset"),name};datasets.push(item);people.push({id:id("person"),name:"Imported person",biography:"",archived:false,revision:1});return ok(item.id);},
     exportGedcom:(_,destination,withhold)=>{exported.push({destination,withhold});return ok({people:shown().length,families:0,events:0,sources:0,withheld:withhold?1:0,left_out:[]});},

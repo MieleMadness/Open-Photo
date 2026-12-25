@@ -38,6 +38,8 @@ export type PhotoOwner={person:string}|{event:string};
 export type LinkedPhoto=Saved&{owner:string;folder:string;path:string;version:string;state:PhotoState};
 /** `person` is who they are shown as now. */
 export type Portrait={person:string;photo:LinkedPhoto};
+/** `kept` files have other content, or are already linked. */
+export type MovedPhotos={moved:number;not_found:number;kept:number};
 export type LinkedPhotos={total:number;photos:LinkedPhoto[]};
 
 /** `id` is the stored person, which a change repeats. `shown` is who they are now. */
@@ -105,6 +107,7 @@ export const isPeople=(value:unknown):value is People=>record(value)&&Number.isS
 const STATES:readonly unknown[]=["available","changed","missing","excluded","folder_removed"] satisfies PhotoState[];
 const linkedPhoto=(value:unknown):value is LinkedPhoto=>saved(value,"owner","folder","path","version")&&STATES.includes(value.state);
 export const isPhotos=(value:unknown):value is LinkedPhotos=>record(value)&&Number.isSafeInteger(value.total)&&list(value.photos,linkedPhoto);
+export const isMoved=(value:unknown):value is MovedPhotos=>record(value)&&[value.moved,value.not_found,value.kept].every(Number.isSafeInteger);
 export const isPortraits=(value:unknown):value is Portrait[]=>list(value,(item):item is Portrait=>texts(item,"person")&&linkedPhoto(item.photo));
 export const isEvent=(value:unknown):value is FamilyEvent|null=>value===null||(saved(value,"kind","title","place","detail","certainty")&&date(value.started)&&date(value.ended)
   &&list(value.people,(item):item is FamilyEvent["people"][number]=>texts(item,"id")&&listed(item.shown))&&list(value.citations,citation));
