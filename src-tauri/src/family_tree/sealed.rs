@@ -13,6 +13,8 @@ use std::{
 pub(super) struct Sealed {
     file: fs::File,
     destination: PathBuf,
+    /// Windows accepted that this file is deleted when the handle closes.
+    armed: bool,
     named: bool,
 }
 
@@ -52,11 +54,12 @@ impl Sealed {
         let mut sealed = Self {
             file,
             destination,
+            armed: false,
             named: false,
         };
         // Until it is published, Windows deletes the file when this handle closes, also when the
         // app crashes. A drive that refuses this still gets the deletion in `drop`.
-        crate::export_records::delete_on_close(&sealed.file, true);
+        sealed.armed = mark(&sealed.file, true);
         sealed.file.write_all(bytes)?;
         sealed.file.sync_all()?;
         sealed.file.rewind()?;
@@ -70,9 +73,12 @@ impl Sealed {
 
     /// Give this exact file its final name. An existing name is an error.
     pub(super) fn publish(mut self) -> io::Result<PathBuf> {
-        use crate::export_records::{delete_on_close, rename_beside};
-        delete_on_close(&self.file, false);
-        rename_beside(&self.file, &self.destination)?;
+        // Windows would still delete the file after a success message, so this has to work. Where
+        // the deletion was never accepted, there is nothing to take back.
+        if !mark(&self.file, false) && self.armed {
+            return Err(io::Error::other("the file is still marked for deletion"));
+        }
+        rename(&self.file, &self.destination)?;
         // It is the user's file from here on.
         self.named = true;
         Ok(self.destination.clone())
@@ -82,10 +88,69 @@ impl Sealed {
 #[cfg(windows)]
 impl Drop for Sealed {
     fn drop(&mut self) {
-        if !self.named && !crate::export_records::delete_on_close(&self.file, true) {
+        if !self.named && !mark(&self.file, true) {
             // The empty file stays, without family details.
             let _ = self.file.set_len(0);
         }
+    }
+}
+
+/// Ask Windows to delete this file when it closes, or take that back. False when it refused.
+#[cfg(windows)]
+fn mark(file: &fs::File, delete: bool) -> bool {
+    #[cfg(test)]
+    if fault::refuses(delete) {
+        return false;
+    }
+    crate::export_records::delete_on_close(file, delete)
+}
+
+/// Give this file its final name through its handle.
+#[cfg(windows)]
+fn rename(file: &fs::File, destination: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if fault::renames_marked_files() {
+        use crate::export_records::delete_on_close;
+        assert!(delete_on_close(file, false));
+        let renamed = crate::export_records::rename_beside(file, destination);
+        assert!(delete_on_close(file, true));
+        return renamed;
+    }
+    crate::export_records::rename_beside(file, destination)
+}
+
+/// Drives that refuse `mark`. Only the answer is made up: the file keeps the state that Windows
+/// last accepted for it.
+#[cfg(all(test, windows))]
+pub(super) mod fault {
+    use std::cell::Cell;
+
+    #[derive(Clone, Copy, PartialEq)]
+    pub(in crate::family_tree) enum Refuse {
+        /// Setting the flag, as on a drive that does not support it.
+        Setting,
+        /// Taking it back, after it was set.
+        Clearing,
+        Both,
+    }
+    thread_local!(static REFUSED: Cell<Option<Refuse>> = const { Cell::new(None) });
+
+    pub(super) fn refuses(delete: bool) -> bool {
+        REFUSED.get().is_some_and(|refused| {
+            refused == Refuse::Both || (refused == Refuse::Setting) == delete
+        })
+    }
+    /// Local NTFS does not rename a file that is marked for deletion, which would hide a missed
+    /// refusal. This drive renames it and still deletes it afterwards.
+    pub(super) fn renames_marked_files() -> bool {
+        REFUSED.get() == Some(Refuse::Clearing)
+    }
+    /// Applies to this thread until `work` returns.
+    pub(in crate::family_tree) fn during<T>(refused: Refuse, work: impl FnOnce() -> T) -> T {
+        REFUSED.set(Some(refused));
+        let done = work();
+        REFUSED.set(None);
+        done
     }
 }
 

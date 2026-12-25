@@ -1,7 +1,10 @@
 //! Other programs interfere with backups and restores. All people and files are invented.
 use super::{
     commands::deliver,
-    sealed::pin,
+    sealed::{
+        fault::{during, Refuse},
+        pin,
+    },
     snapshot::{self, Source},
     store::Store,
     store_tests::{sidecar, Fixture},
@@ -268,6 +271,83 @@ fn a_published_copy_is_an_ordinary_file_that_the_app_leaves_alone() {
     assert_eq!(store.restore(&moved, None).unwrap().value, None);
     assert_eq!(families(&store.path()), ["Kept"]);
     assert_eq!(fs::read(&moved).unwrap(), bytes);
+}
+
+#[test]
+fn a_copy_that_windows_would_still_delete_is_not_reported_as_saved() {
+    let fixture = Fixture::new();
+    let (settings, root) = (fixture.settings(), fixture.root());
+    let store = Store::new(&root, &settings, "one");
+    let failing = |work: &dyn Fn() -> Result<(), Error>| during(Refuse::Clearing, work);
+
+    assert_eq!(failing(&|| store.create().map(drop)), Err(Error::FAILED));
+    assert_eq!(files(&root), 0);
+    store.create().unwrap();
+    store.add_dataset("Kept").unwrap();
+    let live = fs::read(store.path()).unwrap();
+
+    let outbox = fixture.0.join("outbox");
+    fs::create_dir(&outbox).unwrap();
+    let output = outbox.join("backup.sqlite");
+    let backup = || store.backup(&output).map(drop);
+    assert_eq!(failing(&backup), Err(Error::DESTINATION));
+    assert_eq!(files(&outbox), 0);
+    assert_eq!(fs::read(store.path()).unwrap(), live);
+    // The same name works once the drive accepts it, and is then safe from a later failure.
+    backup().unwrap();
+    let saved = fs::read(&output).unwrap();
+    assert_eq!(failing(&backup), Err(Error::DESTINATION));
+    assert_eq!(files(&outbox), 1);
+    assert_eq!(fs::read(&output).unwrap(), saved);
+
+    // A restore of an own backup, and of a reviewed one from elsewhere.
+    fs::remove_file(store.path()).unwrap();
+    let foreign = saved_by(&fixture, "lost-pc", "Reviewed", "foreign.sqlite");
+    let review = store.restore(&foreign, None).unwrap().value.unwrap();
+    for (chosen, reviewed, family) in [
+        (&output, None, "Kept"),
+        (&foreign, Some(review.fingerprint.as_str()), "Reviewed"),
+    ] {
+        let before = fs::read(chosen).unwrap();
+        let restore = || store.restore(chosen, reviewed).map(drop);
+        assert_eq!(failing(&restore), Err(Error::FAILED));
+        assert_eq!(files(&root), 0);
+        restore().unwrap();
+        assert_eq!(families(&store.path()), [family]);
+        assert_eq!(fs::read(chosen).unwrap(), before);
+        fs::remove_file(store.path()).unwrap();
+    }
+}
+
+#[test]
+fn a_drive_that_never_took_the_deletion_can_still_hold_a_backup() {
+    let fixture = Fixture::new();
+    let settings = fixture.settings();
+    let scope = admit(&settings);
+    let chosen = saved_by(&fixture, "one", "Own", "chosen.sqlite");
+    let folder = fixture.0.join("outbox");
+    fs::create_dir(&folder).unwrap();
+    for (index, refused) in [Refuse::Setting, Refuse::Both].into_iter().enumerate() {
+        let output = folder.join(format!("restored-{index}.sqlite"));
+        during(refused, || snapshot::restore(&chosen, &scope, &output)).unwrap();
+        // Every handle is closed by now, so a pending deletion would have happened.
+        assert_eq!(families(&output), ["Own"]);
+        assert_eq!(files(&folder), index + 1);
+    }
+
+    // A name that was just taken is kept. The unpublished copy cannot be deleted here, so it
+    // stays without its content.
+    let taken = folder.join("taken.sqlite");
+    let failed = during(Refuse::Both, || {
+        let pending = snapshot::stage_restore(&chosen, &scope, &taken).unwrap();
+        fs::write(&taken, OTHER).unwrap();
+        pending.publish()
+    });
+    assert_eq!(failed, Err(Error::DESTINATION));
+    assert_eq!(fs::read(&taken).unwrap(), OTHER);
+    let left = staged(&folder);
+    assert_eq!((left.len(), files(&folder)), (1, 4));
+    assert_eq!(fs::metadata(&left[0]).unwrap().len(), 0);
 }
 
 #[test]
