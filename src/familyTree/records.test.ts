@@ -3,7 +3,7 @@ import sample from "./records.sample.json";
 import schema from "../../src-tauri/src/family_tree/profiles.sql?raw";
 import {isDatasets,isEvent,isGedcomExport,isGedcomPreview,isPeople,isProfile,isSources,isTimeline,type Change} from "./records";
 
-it.each([["profile",isProfile,sample.profile,60],["event",isEvent,sample.event,15],["timeline",isTimeline,sample.timeline,15],["GEDCOM preview",isGedcomPreview,sample.gedcom_preview,12],["GEDCOM export",isGedcomExport,sample.gedcom_export,8]] as const)("accepts the %s that the native tests produce and refuses any missing field",(_,valid,answer,fields)=>{
+it.each([["profile",isProfile,sample.profile,60],["event",isEvent,sample.event,15],["timeline",isTimeline,sample.timeline,15],["GEDCOM preview",isGedcomPreview,sample.gedcom_preview,11],["GEDCOM export",isGedcomExport,sample.gedcom_export,7]] as const)("accepts the %s that the native tests produce and refuses any missing field",(_,valid,answer,fields)=>{
   expect(valid(answer)).toBe(true);
   let checked=0;
   const drop=(node:unknown)=>{

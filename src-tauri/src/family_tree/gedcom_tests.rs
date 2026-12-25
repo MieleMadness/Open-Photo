@@ -153,7 +153,8 @@ fn a_file_from_another_program_is_previewed_then_saved_as_its_own_family() {
     assert_eq!(avery.person.name, "Avery Example");
     assert_eq!(avery.person.biography, "First line\nSecond line with a@b");
     assert_eq!(avery.names[0].value, "Ave");
-    let [birth, death, work] = &avery.facts[..] else {
+    // Dated facts come first.
+    let [birth, work, death] = &avery.facts[..] else {
         panic!("{:?}", avery.facts)
     };
     assert_eq!(birth.date.as_ref().unwrap().to_string(), "1890-03-12");
