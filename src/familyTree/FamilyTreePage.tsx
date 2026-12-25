@@ -8,6 +8,7 @@ import {FamilyTreeView} from "./FamilyTreeView";
 import {kinshipText} from "./kinship";
 import {indexFamily} from "./layout";
 import type {Certainty,Change,Citation,Dataset,Edit,Ending,Fact,FactKind,FamilyDate,Graph,NameKind,ParentKind,ParentLink,PartnerKind,Partnership,PersonName,Profile,RecordKind,Source} from "./records";
+import {familyStatistics} from "./statistics";
 import "./familyTree.css";
 
 type Form=Omit<Parameters<typeof TaskForm>[0],"onClose">;
@@ -182,6 +183,7 @@ export function FamilyTreePage({workspace}:{workspace:string}){
           <button className="secondary-button" onClick={()=>void direct({change:"archive",record:"person",edit:{id:person.id,revision:person.revision},archived:true},`${person.name} archived. Nothing was deleted.`)}>Archive person</button></div>
       </aside>}
     </div>}
+    {graph&&people.length>0&&<Numbers graph={graph}/>}
     <Archived session={session} dataset={dataset} version={graph} onRestore={async(id)=>{const reply=await session.current?.profile(dataset,id);const item=reply&&take(reply);if(item)await direct({change:"archive",record:"person",edit:{id,revision:item.person.revision},archived:false},`${item.person.name} restored.`,id);}}/>
     {dialog}</>;
 }
@@ -192,6 +194,18 @@ function Related({graph,person,name,others}:{graph:Graph;person:string;name:stri
   const lines=useMemo(()=>index.people.has(other)&&index.people.has(person)?kinshipText(index,person,other):[],[index,person,other]);
   return <section><header><h3>Relationship</h3></header><label className="family-tree-related">How is {name} related to <select value={other} onChange={event=>setOther(event.target.value)}><option value="">Choose a person</option>{others.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
     <div role="status">{lines.map(line=><p key={line}>{line}</p>)}</div></section>;
+}
+
+const round=(value:number)=>value.toLocaleString(undefined,{maximumFractionDigits:1});
+/** Counts from the recorded links and dates. */
+function Numbers({graph}:{graph:Graph}){
+  const facts=useMemo(()=>familyStatistics(graph),[graph]),{lifespans,children}=facts;
+  const rows:[string,string][]=[["People",round(facts.people)],["Couples",round(facts.couples)],["Generations in the longest line",round(facts.generations)]];
+  if(facts.earliest!==null)rows.push(["Earliest recorded birth",String(facts.earliest)]);
+  if(children)rows.push(["Children per parent, on average",`${round(children.average)}, from ${round(children.parents)} ${children.parents===1?"parent":"parents"}`]);
+  if(lifespans)rows.push(["Age at death, on average",`${round(lifespans.average)} years, from ${round(lifespans.people)} ${lifespans.people===1?"person":"people"}`],["Youngest and oldest at death",`${lifespans.shortest} and ${lifespans.longest} years`]);
+  return <details className="family-tree-archived"><summary>Family in numbers</summary><dl>{rows.map(([term,value])=><div key={term}><dt>{term}</dt><dd>{value}</dd></div>)}</dl>
+    <p>Only recorded dates and links count. Ages can be one year too high when only a year is known.{facts.unusable>0&&` ${facts.unusable} ${facts.unusable===1?"person is":"people are"} left out because a date is a range or a limit, or the dates are out of order.`}</p></details>;
 }
 
 function Archived({session,dataset,version,onRestore}:{session:{current:FamilyTreeSession|null};dataset:string;version:unknown;onRestore:(id:string)=>Promise<void>}){

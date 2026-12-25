@@ -122,7 +122,7 @@ Before activation, in addition to the F1 list: add the sidebar entry behind an o
 - **Missing parents.** With one shared parent and another parent not recorded, the answer is "sibling or half-sibling".
 - **Limits.** The search stops at 20,000 lines, 60 generations or 12 answers, and says that there may be more.
 
-Not covered yet: the certainty of each link, statistics, geography and printable charts.
+Not covered yet: the certainty of each link, geography and printable charts.
 
 ## December 25, 2026 — linked photos and videos (first part of F4)
 
@@ -137,3 +137,7 @@ Schema version 4 adds `photo_links`. `photos.rs` makes and reads the links, and 
 - **Snapshots** carry the links. On another computer they show as unresolved until the same folder is in the workspace.
 
 Not covered yet: suggested face matches, choosing a portrait, and showing family members in File Details. Moving a workspace folder leaves links unresolved, and there is no bulk way to point them to the new folder.
+
+## December 25, 2026 — family in numbers (second part of F7)
+
+`src/familyTree/statistics.ts` counts people, couples, generations, children per parent and ages at death from the tree graph. Merged people count once. Ages use exact or "about" dates only, and the page says how many people were left out. Nothing here describes health or causes of death.

@@ -87,6 +87,14 @@ it("explains how two people are related",async()=>{
   await screen.findByText("Pat is a parent of Avery.");
 });
 
+it("sums up the family from recorded facts",async()=>{
+  await begin();
+  await press("Add a fact");await fill({Kind:"birth",Date:"1900"},"Save");await closed();
+  await press("Add a fact");await fill({Kind:"death",Date:"1970"},"Save");await closed();
+  const numbers=(await screen.findByText("Family in numbers")).closest("details")!;
+  await waitFor(()=>expect(numbers.textContent).toContain("70 years, from 1 person"));
+});
+
 it("finds people by name and reports nobody",async()=>{
   await begin();
   const box=screen.getByLabelText("Find a person");

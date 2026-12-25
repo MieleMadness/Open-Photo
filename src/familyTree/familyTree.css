@@ -53,3 +53,7 @@
 .family-photo {aspect-ratio:4/3;display:grid;place-items:center;overflow:hidden;background:var(--surface-muted);border-radius:var(--radius-sm)}
 .family-photo>p {padding:var(--space-2)}
 .family-photo .photo-image {width:100%;height:100%;object-fit:cover}
+.family-tree-archived dl {display:grid;gap:var(--space-2);margin:var(--space-3) 0}
+.family-tree-archived dl div {display:flex;flex-wrap:wrap;gap:var(--space-2)}
+.family-tree-archived dt {min-width:240px;color:var(--muted)}
+.family-tree-archived dd {margin:0}
