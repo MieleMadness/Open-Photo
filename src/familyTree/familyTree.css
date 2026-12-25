@@ -1,0 +1,49 @@
+.family-tree {display:flex;flex-direction:column;gap:var(--space-3);min-height:0;height:100%}
+.family-tree-tools {display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-4)}
+.family-tree-tools label {display:inline-flex;align-items:center;gap:var(--space-2)}
+.family-tree-zoom {display:flex;align-items:center;gap:var(--space-1);margin-left:auto}
+.family-tree-zoom output {min-width:44px;text-align:center;font-variant-numeric:tabular-nums}
+.family-tree-stage {flex:1;min-height:280px;overflow:auto;border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surface-muted);cursor:grab}
+.family-tree-stage:active {cursor:grabbing}
+/* Centre a tree that is smaller than the view. Auto margins still allow scrolling to every edge. */
+.family-tree-stage {display:flex}
+.family-tree-sheet {flex:none;margin:auto;overflow:hidden}
+.family-tree-drawing {position:relative;transform-origin:0 0}
+.family-tree-drawing svg {position:absolute;inset:0}
+.family-tree-drawing path {fill:none;stroke:var(--muted);stroke-width:1.5}
+.family-tree-drawing path[data-kind="adoptive"] {stroke-dasharray:8 4}
+.family-tree-drawing path[data-kind="step"],.family-tree-drawing path[data-kind="guardian"] {stroke-dasharray:2 4}
+.family-tree-drawing path[data-kind="couple"] {stroke:var(--primary);stroke-width:2.5}
+.family-tree-drawing path[data-ended] {stroke-dasharray:3 4}
+.family-tree-card {position:absolute;display:flex;align-items:center;gap:10px;padding:8px 10px;text-align:left;color:var(--text);background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--radius-md);transition:border-color var(--motion-fast) var(--ease-standard)}
+.family-tree-card:hover {border-color:var(--primary)}
+.family-tree-card[data-focus] {border:2px solid var(--primary);background:var(--primary-soft)}
+.family-tree-portrait {flex:none;display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--primary-soft);color:var(--accent-text);font-weight:700;text-transform:uppercase}
+.family-tree-card[data-focus] .family-tree-portrait {background:var(--surface)}
+.family-tree-text {min-width:0;display:grid;line-height:1.3}
+.family-tree-text strong,.family-tree-text small {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.family-tree-text small,.family-tree-hint,.family-tree-empty {color:var(--muted);font-size:var(--type-caption)}
+.family-tree-text .family-tree-note {color:var(--accent-text)}
+@media (prefers-reduced-motion:reduce) {.family-tree-card {transition:none}}
+.family-tree-page {display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,360px);gap:var(--space-5);align-items:start}
+.family-tree-main {display:flex;flex-direction:column;gap:var(--space-3);height:max(420px,calc(100vh - 260px));position:sticky;top:0}
+.family-tree-main .family-tree {flex:1}
+.family-tree-search {position:relative}
+.family-tree-search label {display:flex;align-items:center;gap:var(--space-2)}
+.family-tree-search input {flex:1;max-width:360px}
+.family-tree-search>div {position:absolute;z-index:2;top:100%;left:0;width:min(420px,100%);max-height:300px;overflow:auto;padding:var(--space-3);background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--radius-md);box-shadow:var(--shadow-hover)}
+.family-tree-status {min-height:1.5em;color:var(--success-text)}
+.family-tree-family {display:inline-flex;align-items:center;gap:var(--space-2)}
+.family-tree-start {max-width:var(--content-readable);display:grid;gap:var(--space-3);justify-items:start}
+.family-tree-profile {display:grid;gap:var(--space-4);padding:var(--space-4);background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-lg);overflow-wrap:anywhere}
+.family-tree-profile:focus {outline:none}
+.family-tree-profile header {display:flex;justify-content:space-between;align-items:baseline;gap:var(--space-3)}
+.family-tree-profile ul,.family-tree-search ul,.family-tree-archived ul {list-style:none;margin:var(--space-2) 0 0;padding:0;display:grid;gap:var(--space-2)}
+.family-tree-profile li {padding-top:var(--space-2);border-top:1px solid var(--line)}
+.family-tree-profile li p {color:var(--muted);font-size:var(--type-caption)}
+.family-tree-biography {white-space:pre-wrap}
+.family-tree-actions {display:flex;flex-wrap:wrap;gap:var(--space-3)}
+.family-tree-profile details li,.family-tree-archived li {display:flex;justify-content:space-between;gap:var(--space-3)}
+@media (max-width:1100px) {.family-tree-page {grid-template-columns:minmax(0,1fr)}.family-tree-main {position:static;height:480px}}
+:is(.family-tree-page,.family-tree-archived) .text-button {padding:0;border:0;background:none;color:var(--accent-text);text-align:left;text-decoration:underline;text-underline-offset:3px}
+:is(.family-tree-page,.family-tree-archived) .text-button:hover {text-decoration-thickness:2px}
