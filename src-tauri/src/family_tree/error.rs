@@ -16,6 +16,7 @@ pub enum Code {
     RecoveryFiles,
     Busy,
     InvalidRecord,
+    RecordChanged,
     InvalidSnapshot,
     DestinationUnavailable,
     Failed,
@@ -59,7 +60,7 @@ impl From<rusqlite::Error> for Error {
             Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) => Self::UNREADABLE,
             Some(ErrorCode::ConstraintViolation) => Self::new(
                 Code::InvalidRecord,
-                "Use a name of 1 to 200 characters and a record from this family tree.",
+                "Use a name of 1 to 200 characters, shorten long text and choose records from this family tree.",
             ),
             // The schema, owner and integrity checks report a mismatch this way.
             None if matches!(

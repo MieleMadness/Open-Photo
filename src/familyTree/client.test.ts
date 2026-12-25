@@ -4,6 +4,7 @@ import {projectSaveState} from "../projectSession";
 import * as userData from "../userData";
 import nativeErrors from "../../src-tauri/src/family_tree/error.rs?raw";
 import {openFamilyTree} from "./client";
+import sample from "./records.sample.json";
 // Use the desktop settings path, where saves are queued and awaited.
 vi.hoisted(()=>{(window as unknown as Record<string,unknown>).__TAURI_INTERNALS__={};});
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
@@ -26,11 +27,17 @@ afterEach(()=>{vi.restoreAllMocks();});
 
 it("sends the view's workspace with every command and returns each answer",async()=>{
   const tree=openFamilyTree("one");
-  const cases:[()=>Promise<unknown>,string,Record<string,string>,unknown][]=[
+  const cases:[()=>Promise<unknown>,string,Record<string,unknown>,unknown][]=[
     [tree.status,"family_tree_status",{},false],
     [tree.create,"family_tree_create",{},null],
     [()=>tree.addDataset("Fictional"),"family_tree_add_dataset",{name:"Fictional"},"dataset-1"],
     [()=>tree.addPerson("dataset-1","Avery"),"family_tree_add_person",{dataset:"dataset-1",name:"Avery"},"person-1"],
+    [tree.datasets,"family_tree_datasets",{},[{id:"dataset-1",name:"Fictional"}]],
+    [()=>tree.people("dataset-1",{text:"av",offset:200}),"family_tree_people",{dataset:"dataset-1",text:"av",archived:false,offset:200},{total:201,people:[{id:"person-1",name:"Avery"}]}],
+    [()=>tree.profile("dataset-1","person-1"),"family_tree_profile",{dataset:"dataset-1",person:"person-1"},sample.profile],
+    [()=>tree.graph("dataset-1"),"family_tree_graph",{dataset:"dataset-1"},{people:[{id:"p1",name:"Avery",born:null,died:null}],parents:[],couples:[]}],
+    [()=>tree.sources("dataset-1"),"family_tree_sources",{dataset:"dataset-1"},[]],
+    [()=>tree.change("dataset-1",{change:"merge",person:"p2",into:"p1"}),"family_tree_change",{dataset:"dataset-1",change:{change:"merge",person:"p2",into:"p1"}},"p1"],
     [()=>tree.backup("Z:\\copy.sqlite"),"family_tree_backup",{destination:"Z:\\copy.sqlite"},null],
     [()=>tree.restore("Z:\\copy.sqlite"),"family_tree_restore",{source:"Z:\\copy.sqlite"},null],
   ];

@@ -1,0 +1,73 @@
+/** Family Tree records as the native module sends and accepts them. */
+
+export type Certainty="unknown"|"certain"|"probable"|"uncertain"|"disputed";
+export type NameKind="birth"|"married"|"nickname"|"religious"|"other";
+export type FactKind="birth"|"death"|"burial"|"residence"|"migration"|"occupation"|"education"|"other";
+export type ParentKind="biological"|"adoptive"|"guardian"|"step";
+export type PartnerKind="marriage"|"partnership";
+export type Ending="none"|"unknown"|"divorce"|"annulment"|"separation"|"death";
+/** `start` and `end` are `YYYY`, `YYYY-MM` or `YYYY-MM-DD`. Only `between` has an end. */
+export type FamilyDate={qualifier:"exact"|"about"|"before"|"after"|"between";start:string;end?:string|null};
+
+type Saved={id:string;archived:boolean;revision:number};
+export type Dataset={id:string;name:string};
+export type Listed={id:string;name:string};
+export type People={total:number;people:Listed[]};
+export type Person=Saved&{name:string;biography:string};
+export type Source=Saved&{title:string;detail:string};
+export type Citation=Saved&{source:string;title:string;detail:string};
+type Evident=Saved&{certainty:Certainty;citations:Citation[]};
+export type PersonName=Evident&{person:string;kind:NameKind;value:string};
+export type Fact=Evident&{person:string;kind:FactKind;date:FamilyDate|null;place:string;detail:string};
+type Period={started:FamilyDate|null;ended:FamilyDate|null;detail:string};
+/** `parent` and `child` are the stored people. `relative` is the other one as shown now. */
+export type ParentLink=Evident&Period&{parent:string;child:string;relative:Listed;kind:ParentKind};
+export type Partnership=Evident&Period&{people:[string,string];relative:Listed;kind:PartnerKind;ending:Ending};
+/** Archived records are included and marked. `merged` lists everyone shown as this person. */
+export type Profile={person:Person;merged:Person[];names:PersonName[];facts:Fact[];parents:ParentLink[];children:ParentLink[];partnerships:Partnership[]};
+
+/** Everyone who is shown, with each link once. `ended` means no period is current. */
+export type TreePerson={id:string;name:string;born:FamilyDate|null;died:FamilyDate|null};
+export type Graph={people:TreePerson[];parents:{parent:string;child:string;kind:ParentKind}[];couples:{people:[string,string];kind:PartnerKind;ended:boolean}[]};
+
+/** The record and revision a view is editing. Leave it out to add a record. */
+export type Edit={id:string;revision:number};
+export type RecordKind="person"|"name"|"fact"|"parent_link"|"partnership"|"source"|"citation";
+export type Change=
+  |{change:"person";edit:Edit;name:string;biography:string}
+  |{change:"name";edit?:Edit;person:string;kind:NameKind;value:string;certainty:Certainty}
+  |{change:"fact";edit?:Edit;person:string;kind:FactKind;date:FamilyDate|null;place:string;detail:string;certainty:Certainty}
+  |{change:"parent_link";edit?:Edit;parent:string;child:string;kind:ParentKind;started:FamilyDate|null;ended:FamilyDate|null;detail:string;certainty:Certainty}
+  |{change:"partnership";edit?:Edit;people:[string,string];kind:PartnerKind;started:FamilyDate|null;ended:FamilyDate|null;ending:Ending;detail:string;certainty:Certainty}
+  |{change:"source";edit?:Edit;title:string;detail:string}
+  |{change:"citation";edit?:Edit;source:string;record:"name"|"fact"|"parent_link"|"partnership";target:string;detail:string}
+  |{change:"archive";record:RecordKind;edit:Edit;archived:boolean}
+  |{change:"merge";person:string;into:string}
+  |{change:"unmerge";person:string};
+
+const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==="object"&&!Array.isArray(value);
+const texts=(value:unknown,...keys:string[]):value is Record<string,unknown>=>record(value)&&keys.every(key=>typeof value[key]==="string");
+const list=<T>(value:unknown,item:(value:unknown)=>value is T):value is T[]=>Array.isArray(value)&&value.every(item);
+const saved=(value:unknown,...keys:string[]):value is Record<string,unknown>=>
+  texts(value,"id",...keys)&&typeof value.archived==="boolean"&&Number.isSafeInteger(value.revision);
+const date=(value:unknown)=>value===null||texts(value,"qualifier","start");
+const listed=(value:unknown):value is Listed=>texts(value,"id","name");
+const person=(value:unknown):value is Person=>saved(value,"name","biography");
+const citation=(value:unknown):value is Citation=>saved(value,"source","title","detail");
+const evident=(value:unknown,...keys:string[]):value is Record<string,unknown>=>saved(value,"kind","certainty",...keys)&&list(value.citations,citation);
+const personName=(value:unknown):value is PersonName=>evident(value,"person","value");
+const fact=(value:unknown):value is Fact=>evident(value,"person","place","detail")&&date(value.date);
+const related=(value:unknown,...keys:string[]):value is Record<string,unknown>=>evident(value,"detail",...keys)&&date(value.started)&&date(value.ended)&&listed(value.relative);
+const parentLink=(value:unknown):value is ParentLink=>related(value,"parent","child");
+const pair=(value:unknown):value is [string,string]=>Array.isArray(value)&&value.length===2&&value.every(id=>typeof id==="string");
+const partnership=(value:unknown):value is Partnership=>related(value,"ending")&&pair(value.people);
+
+export const isDatasets=(value:unknown):value is Dataset[]=>list(value,listed);
+export const isSources=(value:unknown):value is Source[]=>list(value,(item):item is Source=>saved(item,"title","detail"));
+export const isPeople=(value:unknown):value is People=>record(value)&&Number.isSafeInteger(value.total)&&list(value.people,listed);
+export const isGraph=(value:unknown):value is Graph=>record(value)
+  &&list(value.people,(item):item is TreePerson=>texts(item,"id","name")&&date(item.born)&&date(item.died))
+  &&list(value.parents,(item):item is Graph["parents"][number]=>texts(item,"parent","child","kind"))
+  &&list(value.couples,(item):item is Graph["couples"][number]=>texts(item,"kind")&&pair(item.people)&&typeof item.ended==="boolean");
+export const isProfile=(value:unknown):value is Profile|null=>value===null||(record(value)&&person(value.person)&&list(value.merged,person)
+  &&list(value.names,personName)&&list(value.facts,fact)&&list(value.parents,parentLink)&&list(value.children,parentLink)&&list(value.partnerships,partnership));
