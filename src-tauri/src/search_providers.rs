@@ -112,6 +112,9 @@ pub(crate) fn ocr(
     cancelled: impl Fn() -> bool,
 ) -> Result<Batch, String> {
     {
+        let Some(_reading) = crate::ai_work_gate::saved_results(&cancelled) else {
+            return Ok(Batch::default());
+        };
         let db = crate::ai_ocr::database()?;
         attach_current(&db, &crate::index::current_database_path()?)?;
         if !prepare_scope_until(&db, excluded, &cancelled)? {
@@ -242,6 +245,9 @@ pub(crate) fn people(
     cancelled: impl Fn() -> bool,
 ) -> Result<Batch, String> {
     {
+        let Some(_reading) = crate::ai_work_gate::saved_results(&cancelled) else {
+            return Ok(Batch::default());
+        };
         let db = crate::ai_faces::database()?;
         attach_current(&db, &crate::index::current_database_path()?)?;
         if !prepare_scope_until(&db, excluded, &cancelled)? {
@@ -348,6 +354,9 @@ pub(crate) fn semantic(
     cancelled: impl Fn() -> bool,
 ) -> Result<Batch, String> {
     {
+        let Some(_reading) = crate::ai_work_gate::saved_results(&cancelled) else {
+            return Ok(Batch::default());
+        };
         let db = crate::ai_embeddings::database()?;
         attach_current(&db, &crate::index::current_database_path()?)?;
         if !prepare_scope_until(&db, excluded, &cancelled)? {

@@ -174,6 +174,7 @@ impl Library {
         ))
         .unwrap();
         let step = Instant::now();
+        let reading = crate::ai_work_gate::saved_results(|| false);
         let text = ocr_from(
             &self.scoped("text.sqlite"),
             &roots,
@@ -182,6 +183,7 @@ impl Library {
         )
         .unwrap();
         let people = people_from(&self.scoped("people.sqlite"), &roots, query, || false).unwrap();
+        drop(reading);
         let mut lookups = ms(step);
         let step = Instant::now();
         let vector = crate::ai_text::run_semantic_text_checked(query, Some("cpu"), |_| Ok(()))
@@ -189,9 +191,11 @@ impl Library {
             .values;
         let model = ms(step);
         let step = Instant::now();
+        let reading = crate::ai_work_gate::saved_results(|| false);
         let db = self.scoped("photos.sqlite");
         let photos = semantic_from(&db, &roots, &vector, || false).unwrap();
         let videos = video_semantic_from(&db, &roots, &vector, || false).unwrap();
+        drop(reading);
         lookups += ms(step);
         drop(permits);
         let times = [ms(start), model, lookups];
@@ -206,6 +210,56 @@ impl Library {
 fn writable(path: &Path) -> bool {
     // Opening changes nothing, and nothing is written.
     std::fs::OpenOptions::new().write(true).open(path).is_ok()
+}
+
+/// Recognition verifies the whole source while its result is staged. Searches go
+/// on meanwhile, see the old result, and only the short commit waits for them.
+#[test]
+fn a_staged_result_blocks_no_search_and_its_commit_waits_and_checks_again() {
+    let folder =
+        std::env::temp_dir().join(format!("openphoto-staged-{}", crate::video_project::id()));
+    std::fs::create_dir(&folder).unwrap();
+    let _cleanup = Disposable(folder.clone());
+    let library = Library(folder.clone(), "DELETE");
+    library.fill(20);
+    let query = vec![1.0_f32; 512];
+    let blob: Vec<u8> = query.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let search = || {
+        let db = library.scoped("photos.sqlite");
+        let found = semantic_from(&db, &["r".to_owned()], &query, || false).unwrap();
+        found.evidence.iter().any(|item| item.score > 0.9)
+    };
+    let writer = library.open("photos.sqlite");
+    let staged = writer.unchecked_transaction().unwrap();
+    staged
+        .execute(
+            "UPDATE semantic_embeddings SET vector=?1 WHERE path='r/000003.jpg'",
+            [&blob],
+        )
+        .unwrap();
+    let start = Instant::now();
+    assert!(!search(), "not committed yet");
+    assert!(start.elapsed() < Duration::from_secs(2), "no SQLite wait");
+
+    let root = folder.to_str().unwrap().to_owned();
+    let source = folder.join("source.jpg");
+    std::fs::write(&source, b"generated").unwrap();
+    let path = source.to_str().unwrap().to_owned();
+    let version = crate::source_version::capture(&root, &path).unwrap();
+    let slot =
+        |cancelled: bool| crate::ai_index::commit_slot(&root, &path, &version, move || cancelled);
+    assert!(slot(true).unwrap().is_none(), "Pause commits nothing");
+    let reading = crate::ai_work_gate::saved_results(|| false).unwrap();
+    std::thread::scope(|scope| {
+        let changed = scope.spawn(|| slot(false).map(|slot| slot.is_some()));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!changed.is_finished(), "the commit waits for the search");
+        std::fs::write(&source, b"edited while waiting").unwrap();
+        drop(reading);
+        assert!(changed.join().unwrap().unwrap_err().contains("changed"));
+    });
+    staged.commit().unwrap();
+    assert!(search());
 }
 
 #[test]

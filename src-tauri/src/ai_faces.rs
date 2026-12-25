@@ -1285,6 +1285,8 @@ fn index_batch_blocking(
                 match staged.and_then(|pending| {
                     pending
                         .map(|prepared| {
+                            let _committing =
+                                crate::ai_index::commit_slot(&root, &path, &version, || false)?;
                             publication.commit(|| {
                                 let count = prepared.existing_faces;
                                 prepared.commit()?;
@@ -1719,7 +1721,7 @@ impl IndexWorker {
         if processed != modified {
             return Err("The source changed during indexing; Sync the library again".into());
         }
-        FacePublication {
+        let prepared = FacePublication {
             root,
             path,
             modified,
@@ -1728,8 +1730,13 @@ impl IndexWorker {
             faces: &records,
             version: &version,
         }
-        .stage(&mut self.db)?
-        .commit_if_current(fence)
+        .stage(&mut self.db)?;
+        let Some(_committing) =
+            crate::ai_index::commit_slot(root, path, &version, || fence.cancelled())?
+        else {
+            return Ok(false);
+        };
+        prepared.commit_if_current(fence)
     }
 }
 

@@ -1,4 +1,12 @@
 //! Admission for workspace search, one-shot commands and background AI units.
+//!
+//! Three locks, always taken in this order: `mutex`, `search`, `results`.
+//! - `mutex`: recognition. One background unit or one direct command at a time.
+//! - `search`: the one foreground model group. A typed search or a direct command.
+//! - `results`: a search reads saved results, or recognition commits new ones.
+//!
+//! A typed search does not take `mutex`. It runs beside the photo that is being
+//! recognized, so it neither waits for that photo nor makes it start again.
 use std::{
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -10,12 +18,19 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 
 const PLAYBACK_GRACE: Duration = Duration::from_millis(1500);
 const POLL: Duration = Duration::from_millis(25);
+/// Reading or committing saved results is short, so look again soon.
+const RESULTS_POLL: Duration = Duration::from_millis(5);
 
 #[derive(Default)]
 struct Gate {
     mutex: Arc<Mutex<()>>,
+    search: Arc<Mutex<()>>,
+    results: Arc<Mutex<()>>,
     retained: Arc<Mutex<()>>,
+    /// Direct commands that wait for recognition to finish its unit.
     waiting: AtomicUsize,
+    /// Typed searches, from their request until they end.
+    searching: AtomicUsize,
     media: AtomicUsize,
     playback_until: std::sync::Mutex<Option<Instant>>,
 }
@@ -52,6 +67,19 @@ impl Drop for Waiting {
     fn drop(&mut self) {
         self.0.waiting.fetch_sub(1, Ordering::SeqCst);
     }
+}
+struct Searching(Arc<Gate>);
+impl Drop for Searching {
+    fn drop(&mut self) {
+        self.0.searching.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+/// Held through a whole typed search. No new background unit starts meanwhile,
+/// and no other foreground model loads.
+#[must_use]
+pub(crate) struct SearchPermit {
+    _slot: OwnedMutexGuard<()>,
+    _searching: Searching,
 }
 fn global() -> &'static Arc<Gate> {
     static GATE: OnceLock<Arc<Gate>> = OnceLock::new();
@@ -108,11 +136,13 @@ impl Gate {
         }
     }
     fn can_start_background(&self) -> bool {
-        self.waiting.load(Ordering::SeqCst) == 0 && !self.media_active_at(Instant::now())
+        self.waiting.load(Ordering::SeqCst) == 0
+            && self.searching.load(Ordering::SeqCst) == 0
+            && !self.media_active_at(Instant::now())
     }
     /// Acquire before inference admission, and retain until every owned model drops.
     /// Foreground work never waits on this slot: one retained group may coexist
-    /// with the single foreground group protected by `mutex`.
+    /// with the single foreground group protected by `search`.
     fn retained(&self, cancelled: impl Fn() -> bool) -> Option<OwnedMutexGuard<()>> {
         loop {
             if cancelled() {
@@ -137,24 +167,53 @@ impl Gate {
             .foreground(|| false)
             .await
             .ok_or("AI admission cancelled")?;
-        tauri::async_runtime::spawn_blocking(move || {
-            // The worker, not the caller's future, owns admission through completion.
-            let _permit = permit;
-            work()
-        })
-        .await
-        .map_err(|e| format!("AI worker failed: {e}"))?
+        // Only now, so that searches continue while this command waits for a photo.
+        let models = self.search.clone().lock_owned().await;
+        run_admitted((models, permit), work).await
+    }
+    async fn run_search<T: Send + 'static>(
+        self: &Arc<Self>,
+        work: impl FnOnce() -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        let permit = self
+            .search(|| false)
+            .await
+            .ok_or("AI admission cancelled")?;
+        run_admitted(permit, work).await
     }
     async fn admitted(
         self: &Arc<Self>,
         scope: Arc<Mutex<()>>,
         cancelled: impl Fn() -> bool,
-    ) -> Option<(OwnedMutexGuard<()>, OwnedMutexGuard<()>)> {
+    ) -> Option<(OwnedMutexGuard<()>, SearchPermit)> {
         // Register globally before the per-window gate, so an older window request's
         // final scope handoff cannot let another background unit pass a waiting search.
-        let inference = self.foreground(&cancelled).await?;
+        let search = self.search(&cancelled).await?;
         let scope = lock_cancelled(scope, cancelled).await?;
-        Some((scope, inference))
+        Some((scope, search))
+    }
+    async fn search(self: &Arc<Self>, cancelled: impl Fn() -> bool) -> Option<SearchPermit> {
+        if cancelled() {
+            return None;
+        }
+        self.searching.fetch_add(1, Ordering::SeqCst);
+        let searching = Searching(self.clone());
+        let slot = lock_cancelled(self.search.clone(), cancelled).await?;
+        Some(SearchPermit {
+            _slot: slot,
+            _searching: searching,
+        })
+    }
+    fn saved_results(&self, cancelled: impl Fn() -> bool) -> Option<OwnedMutexGuard<()>> {
+        loop {
+            if cancelled() {
+                return None;
+            }
+            if let Ok(guard) = self.results.clone().try_lock_owned() {
+                return Some(guard);
+            }
+            std::thread::sleep(RESULTS_POLL);
+        }
     }
     async fn foreground(
         self: &Arc<Self>,
@@ -188,11 +247,32 @@ impl Gate {
         }
     }
 }
+async fn run_admitted<P: Send + 'static, T: Send + 'static>(
+    permit: P,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        // The worker, not the caller's future, owns admission through completion.
+        let _permit = permit;
+        work()
+    })
+    .await
+    .map_err(|e| format!("AI worker failed: {e}"))?
+}
+/// A workspace search: the window's own gate, then the foreground model group.
 pub(crate) async fn foreground(
     scope: Arc<Mutex<()>>,
     cancelled: impl Fn() -> bool,
-) -> Option<(OwnedMutexGuard<()>, OwnedMutexGuard<()>)> {
+) -> Option<(OwnedMutexGuard<()>, SearchPermit)> {
     global().admitted(scope, cancelled).await
+}
+/// Blocking-worker only. A search holds this while it reads saved results, and
+/// recognition while it commits new ones, so neither waits inside SQLite. Prepare
+/// and verify a result first: a staged SQLite transaction does not stop readers.
+/// Take it before any indexing control lock, never during inference or while a
+/// source file is read, and never twice.
+pub(crate) fn saved_results(cancelled: impl Fn() -> bool) -> Option<OwnedMutexGuard<()>> {
+    global().saved_results(cancelled)
 }
 /// A blocking worker can already be processing a large photo when playback
 /// starts. Let the decoder preempt that CPU work between admission checks.
@@ -294,7 +374,7 @@ pub(crate) async fn direct<T: Send + 'static>(
 pub(crate) async fn direct_query<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    global().run_direct(work).await
+    global().run_search(work).await
 }
 
 #[cfg(test)]
