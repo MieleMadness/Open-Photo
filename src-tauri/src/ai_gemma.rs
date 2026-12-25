@@ -143,6 +143,10 @@ impl GemmaSession {
     ) -> Result<Self, String> {
         Self::load_checked(root, device, false, 1, check)
     }
+    /// The bundle still is the one that this session verified. See the engine.
+    pub(crate) fn still_verified(&self) -> bool {
+        self.inner.still_verified()
+    }
     pub(crate) fn new_checked(
         root: &Path,
         device: Option<&str>,
@@ -165,6 +169,14 @@ impl GemmaSession {
     ) -> Result<miele_photo_ai_native::SessionOptions, String> {
         let options = miele_photo_ai_native::SessionOptions::new(with_vision, threads)?;
         crate::ai_runtime::normalized_device(device)?;
+        if !with_vision {
+            // Typed searches. The same values as the plain graph, about nine times
+            // sooner on one thread, and little memory while the model waits.
+            return Ok(options
+                .with_streamed_text_weights()
+                .without_cpu_arena()
+                .with_held_files());
+        }
         Ok(options)
     }
 

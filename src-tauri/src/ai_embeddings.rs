@@ -516,8 +516,10 @@ pub async fn ai_search_semantic_text(
 ) -> Result<Vec<SemanticMatch>, String> {
     crate::ai_gemma::validate_query(&query)?;
     crate::ai_runtime::normalized_device(device.as_deref())?;
-    crate::ai_work_gate::direct(move || search_semantic_text_blocking(root, query, limit, device))
-        .await
+    crate::ai_work_gate::direct_query(move || {
+        search_semantic_text_blocking(root, query, limit, device)
+    })
+    .await
 }
 fn search_semantic_text_blocking(
     root: String,

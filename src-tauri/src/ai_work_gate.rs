@@ -282,6 +282,18 @@ pub(crate) fn batch_unit(cancelled: impl Fn() -> bool) -> Option<OwnedMutexGuard
 pub(crate) async fn direct<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
+    global()
+        .run_direct(move || {
+            // The kept query model counts as the one foreground model group.
+            crate::ai_text::release_query_model();
+            work()
+        })
+        .await
+}
+/// Like `direct`, for work that uses no other model than the query model.
+pub(crate) async fn direct_query<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     global().run_direct(work).await
 }
 

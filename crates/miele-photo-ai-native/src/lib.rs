@@ -95,6 +95,7 @@ pub struct SessionOptions {
     balance_cpu: bool,
     larger_vision_blocks: bool,
     parallel_cpu_load: bool,
+    hold_files: bool,
     #[cfg(all(windows, feature = "directml"))]
     vision_adapter: Option<GpuAdapter>,
     #[cfg(all(windows, feature = "directml"))]
@@ -126,6 +127,7 @@ impl SessionOptions {
             balance_cpu: false,
             larger_vision_blocks: false,
             parallel_cpu_load: false,
+            hold_files: false,
             #[cfg(all(windows, feature = "directml"))]
             vision_adapter: None,
             #[cfg(all(windows, feature = "directml"))]
@@ -245,6 +247,15 @@ impl SessionOptions {
     #[must_use]
     pub fn with_streamed_vision_weights(mut self) -> Self {
         self.stream_vision_weights = true;
+        self
+    }
+
+    /// Keep the verified files open while the session lives, and refuse writers.
+    /// A host can then use the session again without reading the bundle again.
+    /// See [`Session::still_verified`].
+    #[must_use]
+    pub fn with_held_files(mut self) -> Self {
+        self.hold_files = true;
         self
     }
 
@@ -474,6 +485,10 @@ pub struct GpuStatus {
 }
 
 pub struct Session {
+    root: PathBuf,
+    /// Every verified file, opened so that nothing can change it. Empty when the
+    /// host did not ask for this or when it was not possible.
+    held: Vec<fs::File>,
     #[cfg(all(windows, feature = "directml"))]
     gpu: GpuStatus,
     /// The GPU has prepared both graphs for the shared shape.
@@ -750,6 +765,8 @@ impl Session {
         drop(verified.inputs);
         check(Checkpoint::Ready)?;
         Ok(Self {
+            root,
+            held: verified.held,
             #[cfg(all(windows, feature = "directml"))]
             gpu,
             #[cfg(all(windows, feature = "directml"))]
@@ -783,6 +800,14 @@ impl Session {
     #[cfg(all(windows, feature = "directml"))]
     pub fn gpu_status(&self) -> &GpuStatus {
         &self.gpu
+    }
+
+    /// True if the bundle on disk is still the one this session verified in full.
+    /// The held files cannot be written, replaced or deleted, so only their
+    /// number and the folder contents are checked. False without held files.
+    pub fn still_verified(&self) -> bool {
+        self.held.len() == pinned_manifest().files.len()
+            && bundle_layout(&self.root).is_ok_and(|(root, _)| root == self.root)
     }
 
     pub fn has_vision(&self) -> bool {
@@ -1174,6 +1199,7 @@ pub fn verify_bundle_checked(
 }
 
 struct VerifiedFiles {
+    held: Vec<fs::File>,
     root: PathBuf,
     tokenizer: Vec<u8>,
     inputs: weights::Inputs,
@@ -1181,14 +1207,8 @@ struct VerifiedFiles {
     artifacts: Vec<startup::verification::Artifact>,
 }
 
-// Session construction can consume the exact bytes that passed verification.
-// Standalone verification still streams every file without keeping a copy.
-fn verify_files(
-    root: &Path,
-    mut check: impl FnMut(Checkpoint) -> Result<(), String>,
-    session: Option<SessionOptions>,
-) -> Result<VerifiedFiles, String> {
-    check(Checkpoint::VerifyBundle)?;
+/// Only ordinary paths and exactly the listed names. Contents are not read.
+fn bundle_layout(root: &Path) -> Result<(PathBuf, Manifest), String> {
     let root = std::path::absolute(root).map_err(|e| e.to_string())?;
     ordinary(&root, false)?;
     let manifest = pinned_manifest();
@@ -1219,6 +1239,41 @@ fn verify_files(
             return Err("Unlisted Gemma bundle artifact".into());
         }
     }
+    Ok((root, manifest))
+}
+
+/// Refuse later writers, deletion and renaming where the system supports it. The
+/// second value is false if another program already has the file open for that.
+fn open_artifact(path: &Path, hold: bool) -> std::io::Result<(fs::File, bool)> {
+    #[cfg(windows)]
+    if hold {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        const ERROR_SHARING_VIOLATION: i32 = 32;
+        match fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(path)
+        {
+            Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => {}
+            file => return file.map(|file| (file, true)),
+        }
+    }
+    let _ = hold;
+    fs::File::open(path).map(|file| (file, false))
+}
+
+// Session construction can consume the exact bytes that passed verification.
+// Standalone verification still streams every file without keeping a copy.
+fn verify_files(
+    root: &Path,
+    mut check: impl FnMut(Checkpoint) -> Result<(), String>,
+    session: Option<SessionOptions>,
+) -> Result<VerifiedFiles, String> {
+    check(Checkpoint::VerifyBundle)?;
+    let (root, manifest) = bundle_layout(root)?;
+    let hold = session.is_some_and(|options| options.hold_files);
+    let mut held = Vec::new();
     let mut tokenizer = Vec::new();
     let mut inputs = weights::Inputs::default();
     #[cfg(feature = "diagnostics")]
@@ -1243,12 +1298,12 @@ fn verify_files(
         timed!(check, check(Checkpoint::ArtifactRead)?);
         let path = root.join(&entry.path);
         timed!(path, ordinary(&path, true)?);
-        let mut file = timed!(open, {
-            let file = fs::File::open(&path).map_err(|e| e.to_string())?;
+        let (mut file, holding) = timed!(open, {
+            let (file, holding) = open_artifact(&path, hold).map_err(|e| e.to_string())?;
             if file.metadata().map_err(|e| e.to_string())?.len() != entry.bytes {
                 return Err(format!("Gemma artifact size mismatch: {}", entry.path));
             }
-            file
+            (file, holding)
         });
         let mut capture = match session {
             Some(_) if entry.path == "tokenizer.json" => Some((
@@ -1301,13 +1356,18 @@ fn verify_files(
         if bytes != entry.bytes || format!("{:x}", hash.finalize()) != entry.sha256 {
             return Err(format!("Gemma artifact checksum mismatch: {}", entry.path));
         }
-        timed!(close, drop(file));
+        if holding {
+            held.push(file);
+        } else {
+            timed!(close, drop(file));
+        }
         #[cfg(feature = "diagnostics")]
         if let Some(timer) = timer {
             artifacts.push(timer.finish(bytes, capture.map_or(0, |(target, _)| target.len())));
         }
     }
     Ok(VerifiedFiles {
+        held,
         root,
         tokenizer,
         inputs,

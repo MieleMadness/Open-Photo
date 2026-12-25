@@ -1,7 +1,9 @@
-import {useCallback,useEffect,useMemo,useState} from "react";
+import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {flushSettings} from "./userData";
 import {mediaIdentity,parseSearch,rankSearch,projectLiveEvidence,type SearchEvidence,type SearchMedia} from "./unifiedSearch";
+// Shorter than the time the app keeps an unused query model loaded.
+const PREPARE_AGAIN_MS=60_000;
 type NativeResponse={evidence:SearchEvidence[];warnings:string[];cancelled:boolean};
 /** Keep one completed view while a newer query is debounced or awaiting evidence. */
 export function useUnifiedSearch({photos,root,workspace,query,tags,ratings,aiEnabled,desktop,device,indexing,refresh,livePairs}:{photos:SearchMedia[]|undefined;root:string;workspace:string;query:string;tags:Record<string,string[]>;ratings:Record<string,number>;aiEnabled:boolean;desktop:boolean;device:string;indexing:boolean;refresh:number;livePairs?:Map<string,SearchMedia>}){
@@ -12,6 +14,14 @@ export function useUnifiedSearch({photos,root,workspace,query,tags,ratings,aiEna
   // slow searches never finish while indexing runs. The next revision follows afterwards.
   const [searching,setSearching]=useState(refresh);
   const [completed,setCompleted]=useState<{context:string;photos:SearchMedia[]|undefined;query:string;evidence:SearchEvidence[];warnings:string[];refresh:number;indexing:boolean}|null>(null);
+  // Load the query model while the user is still typing. It is only a head start, so errors
+  // are left to the search itself.
+  const prepared=useRef(-Infinity),searchesMeaning=desktop&&!!workspace&&aiEnabled&&!indexing&&!!photos&&!parsed.error&&!!parsed.text;
+  useEffect(()=>{
+    if(!searchesMeaning||performance.now()-prepared.current<PREPARE_AGAIN_MS)return;
+    prepared.current=performance.now();
+    void invoke("prepare_workspace_search",{device}).catch(()=>{});
+  },[searchesMeaning,query,device]);
   useEffect(()=>{
     if(!photos||parsed.error||!query.trim()){setPending(false);if(!query.trim())setCompleted(null);return;}
     setPending(true);

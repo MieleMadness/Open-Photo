@@ -310,6 +310,10 @@ pub fn ai_import_model(
 pub fn ai_remove_model(kind: String) -> Result<bool, String> {
     let name = model_name(&kind)?;
     let destination = model_directory()?.join(name);
+    if kind.starts_with("semantic") {
+        // A kept query model protects its files.
+        crate::ai_text::release_query_model();
+    }
     match fs::remove_file(&destination) {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
