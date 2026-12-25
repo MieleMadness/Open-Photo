@@ -349,7 +349,7 @@ fn typed_search_end_to_end_latency_and_kept_model_safety() {
         warm_up(Duration::from_millis(20)),
     );
     assert!(
-        stopped >= 20.0 && stopped < whole,
+        stopped >= 20.0 && stopped < whole * 0.75,
         "{stopped} of {whole} ms"
     );
 
@@ -571,14 +571,26 @@ fn typed_search_while_photos_are_recognized() {
             ));
             if permits.is_some() {
                 while !late() {
-                    let result =
+                    let read = || {
+                        let Some(_reading) = crate::ai_work_gate::saved_results(late) else {
+                            return;
+                        };
+                        let (roots, query) = (["r".to_owned()], QUERIES[4]);
+                        let db = library.scoped("text.sqlite");
+                        ocr_from(&db, &roots, &search::terms(query), late).unwrap();
+                        let db = library.scoped("people.sqlite");
+                        people_from(&db, &roots, query, late).unwrap();
+                    };
+                    let encode = || {
                         crate::ai_text::run_semantic_text_checked(QUERIES[4], Some("cpu"), |_| {
                             if late() {
                                 Err("cancelled".into())
                             } else {
                                 Ok(())
                             }
-                        });
+                        })
+                    };
+                    let ((), result) = search::beside_query(read, encode);
                     assert!(result.is_ok() || late());
                 }
             }
