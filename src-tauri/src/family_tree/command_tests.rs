@@ -38,6 +38,12 @@ fn commands_fit_the_window_handler_without_being_registered() {
         super::commands::family_tree_create,
         super::commands::family_tree_add_dataset,
         super::commands::family_tree_add_person,
+        super::commands::family_tree_datasets,
+        super::commands::family_tree_people,
+        super::commands::family_tree_profile,
+        super::commands::family_tree_graph,
+        super::commands::family_tree_sources,
+        super::commands::family_tree_change,
         super::commands::family_tree_backup,
         super::commands::family_tree_restore,
     ]);

@@ -2,10 +2,11 @@
 import {invoke} from "@tauri-apps/api/core";
 import {trackProjectWork} from "../projectSession";
 import {flushSettings,readSetting,subscribeSettingChanges} from "../userData";
+import {isDatasets,isGraph,isPeople,isProfile,isSources,type Change} from "./records";
 
 const ACTIVE="openphoto.activeWorkspace";
 // Matches `Code` in src-tauri/src/family_tree/error.rs.
-const CODES=["workspace_changed","workspace_unavailable","no_tree","tree_exists","newer_database","unreadable_database","recovery_files","busy","invalid_record","invalid_snapshot","destination_unavailable","failed"] as const;
+const CODES=["workspace_changed","workspace_unavailable","no_tree","tree_exists","newer_database","unreadable_database","recovery_files","busy","invalid_record","record_changed","invalid_snapshot","destination_unavailable","failed"] as const;
 /** `settings_unsaved` is raised here, before a request is sent. */
 export type FamilyTreeErrorCode=typeof CODES[number]|"settings_unsaved";
 export type FamilyTreeError={code:FamilyTreeErrorCode;message:string};
@@ -42,7 +43,7 @@ export function openFamilyTree(workspaceId:string){
   // Also covers a session opened for a workspace that was never selected.
   const showing=()=>open&&readSetting(ACTIVE)===workspaceId;
 
-  async function request<T>(command:string,args:Record<string,string>,valid:(value:unknown)=>value is T,latest=false):Promise<FamilyTreeReply<T>>{
+  async function request<T>(command:string,args:Record<string,unknown>,valid:(value:unknown)=>value is T,latest=false):Promise<FamilyTreeReply<T>>{
     if(!open)return DROPPED;
     const order=++issued;
     // An older status must not replace what a later request already established.
@@ -77,6 +78,15 @@ export function openFamilyTree(workspaceId:string){
     create:()=>request("family_tree_create",{},isNothing),
     addDataset:(name:string)=>request("family_tree_add_dataset",{name},isId),
     addPerson:(dataset:string,name:string)=>request("family_tree_add_person",{dataset,name},isId),
+    datasets:()=>request("family_tree_datasets",{},isDatasets),
+    /** Up to 200 people by name. Pass the number already shown to continue. */
+    people:(dataset:string,{text="",archived=false,offset=0}={})=>request("family_tree_people",{dataset,text,archived,offset},isPeople),
+    /** `null` when this dataset has no such person. */
+    profile:(dataset:string,person:string)=>request("family_tree_profile",{dataset,person},isProfile),
+    graph:(dataset:string)=>request("family_tree_graph",{dataset},isGraph),
+    sources:(dataset:string)=>request("family_tree_sources",{dataset},isSources),
+    /** The answer is the ID of the saved record. */
+    change:(dataset:string,change:Change)=>request("family_tree_change",{dataset,change},isId),
     backup:(destination:string)=>request("family_tree_backup",{destination},isNothing),
     restore:(source:string)=>request("family_tree_restore",{source},isNothing),
   };

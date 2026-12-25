@@ -49,7 +49,7 @@ export function ErrorNotice({title,error,children}:{title:string;error:unknown;c
   return <section className="feedback feedback-error" role="alert"><strong>{title}</strong><p>Try again. Your original media has not been changed.</p><details><summary>Show details</summary><p className="break-anywhere">{String(error)}</p></details>{children&&<div className="feedback-actions">{children}</div>}</section>;
 }
 
-type Field={name:string;label:string;value?:string;type?:"text"|"number";min?:number;max?:number;step?:number|"any";required?:boolean;options?:{value:string;label:string}[]};
+type Field={name:string;label:string;value?:string;type?:"text"|"number";min?:number;max?:number;step?:number|"any";required?:boolean;rows?:number;maxLength?:number;hint?:string;options?:{value:string;label:string}[]};
 export function TaskForm({title,description,fields,onClose,onSubmit,submitLabel="Save"}:{title:string;description?:string;fields:Field[];onClose:()=>void;onSubmit:(values:Record<string,string>)=>void|Promise<void>;submitLabel?:string}){
   const [values,setValues]=useState(()=>Object.fromEntries(fields.map(f=>[f.name,f.value||""])));
   const [error,setError]=useState(""),[busy,setBusy]=useState(false);const working=useRef(false),id=useId();
@@ -65,8 +65,9 @@ export function TaskForm({title,description,fields,onClose,onSubmit,submitLabel=
     working.current=true;setBusy(true);setError("");
     try{await trackProjectWork(()=>Promise.resolve(onSubmit(clean)));if(active.current)onClose();}catch(cause){if(active.current)setError(String(cause));}finally{working.current=false;if(active.current)setBusy(false);}
   }}><fieldset className="form-fields" disabled={busy}>{fields.map((field,index)=><label key={field.name} htmlFor={`${id}-${field.name}`}>{field.label}{field.options?
-    <select id={`${id}-${field.name}`} value={values[field.name]} onChange={event=>setValues({...values,[field.name]:event.target.value})}>{field.options.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:
-    <input id={`${id}-${field.name}`} data-initial-focus={index===0?"":undefined} type={field.type||"text"} required={field.required!==false} min={field.min} max={field.max} step={field.type==="number"?(field.step??1):undefined} maxLength={field.type!=="number"?200:undefined} aria-invalid={error&&!values[field.name].trim()?true:undefined} aria-describedby={error?`${id}-error`:undefined} value={values[field.name]} onChange={event=>{setValues({...values,[field.name]:event.target.value});setError("");}}/>}</label>)}</fieldset>
+    <select id={`${id}-${field.name}`} value={values[field.name]} onChange={event=>setValues({...values,[field.name]:event.target.value})}>{field.options.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:field.rows?
+    <textarea id={`${id}-${field.name}`} data-initial-focus={index===0?"":undefined} rows={field.rows} maxLength={field.maxLength} required={field.required!==false} value={values[field.name]} onChange={event=>{setValues({...values,[field.name]:event.target.value});setError("");}}/>:
+    <input id={`${id}-${field.name}`} data-initial-focus={index===0?"":undefined} type={field.type||"text"} required={field.required!==false} min={field.min} max={field.max} step={field.type==="number"?(field.step??1):undefined} maxLength={field.type!=="number"?field.maxLength??200:undefined} aria-invalid={error&&!values[field.name].trim()?true:undefined} aria-describedby={error?`${id}-error`:undefined} value={values[field.name]} onChange={event=>{setValues({...values,[field.name]:event.target.value});setError("");}}/>}{field.hint&&<small>{field.hint}</small>}</label>)}</fieldset>
     {error&&<p id={`${id}-error`} role="alert" className="field-error">{error}</p>}<div className="feedback-actions"><button className="secondary-button" type="button" disabled={busy} onClick={onClose}>Cancel</button><button className="primary-button" type="submit" disabled={busy}>{busy?"Saving…":submitLabel}</button></div>
   </form></Modal>;
 }

@@ -82,3 +82,44 @@ Before activation:
 No command lists datasets or people yet. Reading records for display belongs with profiles in F2.
 
 On December 24 all 34 focused native tests passed on Windows, seven of them new. Warnings-denied all-target Clippy, the format check on these files and TypeScript also passed. The 14 new client tests passed. Removing any one of seven client checks, including the away-and-back, ordering and workspace label checks, makes at least one test fail. The full native suite was not rerun.
+
+## December 25, 2026 — profiles, relationships and evidence (F2)
+
+Branch `claude/139-family-profiles` starts from `codex/roadmap-integration-1224` at `1877b05`. It moves the schema to version 3 and adds `profiles.rs`, `date.rs` and `profiles.sql`, five commands and typed records for the client. **The module is still compiled for tests only and no command is registered.**
+
+- **Records.** A person has a preferred name, a biography, other names and facts such as birth, residence or occupation. Names, facts and relationships each carry a certainty and can cite sources. Archive replaces deletion, and archived records can be restored.
+- **Dates.** A date is a year, a year and month, or a full day. It can be exact, about, before, after or between two dates. An impossible day, or an end that is certainly before its start, is refused. Dates follow the Gregorian calendar, so a Julian leap day such as 29 February 1700 belongs in the detail text.
+- **Relationships.** Parents are biological, adoptive, guardian or step. Marriages and partnerships are separate records for each period, with the way they ended. Biological and adoptive links may not form a loop. Guardian and step links are not lines of descent, because a grown child can become a parent's guardian.
+- **Datasets.** Every reference includes the dataset, and the database itself refuses a link into another family.
+- **Edits.** Each edit names the revision it was made from. An older view gets the new `record_changed` code and nothing is saved.
+- **Merging duplicates.** A merge is one row and moves nothing, as with People. Both people's names, biographies, facts, links and sources appear in one profile, each still marked with its original person. Undo removes the row and keeps later corrections. A merge is refused between relatives or if it would create a loop. If the kept person was merged later, that merge must be undone first.
+
+Decisions for review:
+
+- Two merged people can each have a link to the same parent. Both stay, because each has its own evidence. The tree view needs to draw them as one line.
+- A person can have more than two biological parents recorded, because sources can disagree.
+- A snapshot saved by a version 2 test build is refused by restore. Live version 2 databases migrate. No released app has created either.
+- **For F4:** there are no links to photos or AI people yet, so there is nothing to block during a merge. When links are added, save the original person ID and never move a link during a merge.
+
+## December 25, 2026 — tree view and profile page (F3)
+
+`src/familyTree/` now holds a page that starts a tree, adds families and people, edits every record from F2, and draws the tree. **Nothing in the app opens it yet.** It becomes reachable when the native commands are registered and a sidebar entry is added.
+
+- **Graph.** `family_tree_graph` returns current people and links only. Merged people appear once and repeated links are combined. Where sources disagree, the card shows the best supported birth and death date.
+- **Layout.** Ancestors stand above the chosen person and descendants below, with partners beside them. Every branch has its own columns, so cards cannot overlap. Someone reached by two lines is expanded once and marked at the other place. The drawing stops at 600 cards and marks people who have more relatives.
+- **View.** One to eight generations, a biological-only filter, zoom, fit and return to the chosen person. Drag or scroll to move. The arrow keys follow relatives through one Tab stop. Colors use the existing light, dark and accent tokens.
+- **Page.** A refused save keeps the form and what was typed. Removed records, archived people and merges can be restored from the page. Cards show initials, because portraits need the photo links of F4.
+- **Shared form.** `TaskForm` in `Ui.tsx` gained optional multi-line fields, hints and length limits. Existing forms are unchanged.
+
+Before activation, in addition to the F1 list: add the sidebar entry behind an optional setting, open the page with the workspace ID as its `key`, and check it with a screen reader and in the installed app after a restart.
+
+## December 25, 2026 — how two people are related (first part of F7)
+
+`src/familyTree/kinship.ts` works out the relationship from the recorded links, and the profile page shows it in sentences.
+
+- **Covered:** direct lines, siblings, aunts and uncles, cousins with removals, partners, and relatives through one partner. Every separate line is listed when families meet more than once.
+- **Descent only.** Biological and adoptive links count, and adoption is named. Guardians and step-parents do not count as descent.
+- **Missing parents.** With one shared parent and another parent not recorded, the answer is "sibling or half-sibling".
+- **Limits.** The search stops at 20,000 lines, 60 generations or 12 answers, and says that there may be more.
+
+Not covered yet: the certainty of each link, statistics, geography and printable charts.

@@ -5,8 +5,8 @@
 //! that happens to be active when it runs. Connections last for one operation,
 //! so SQLite coordinates separate app instances and recovers interrupted writes.
 use super::{
-    check_store, configure, create_dataset, create_person, migrate, snapshot, Code, Error,
-    WorkspaceScope, APPLICATION_ID, SCHEMA_VERSION,
+    check_store, configure, create_dataset, create_person, migrate, profiles, snapshot, Code,
+    Error, WorkspaceScope, APPLICATION_ID, SCHEMA_VERSION,
 };
 use rusqlite::{Connection, OpenFlags};
 use sha2::{Digest, Sha256};
@@ -15,6 +15,11 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
 };
+
+const NO_TREE: Error = Error::new(
+    Code::NoTree,
+    "Create a family tree in this workspace first.",
+);
 
 /// The live location. Nothing is created here until a person starts a tree.
 pub(super) fn default_root() -> Result<PathBuf, Error> {
@@ -143,10 +148,7 @@ impl<'a> Store<'a> {
     }
 
     fn require(&self, scope: &WorkspaceScope) -> Result<Connection, Error> {
-        self.open(scope)?.ok_or(Error::new(
-            Code::NoTree,
-            "Create a family tree in this workspace first.",
-        ))
+        self.open(scope)?.ok_or(NO_TREE)
     }
 
     fn deliver<T>(&self, value: T) -> Delivery<T> {
@@ -207,6 +209,24 @@ impl<'a> Store<'a> {
     pub(super) fn add_person(&self, dataset: &str, name: &str) -> Result<Delivery<String>, Error> {
         let scope = self.admit()?;
         create_person(&mut self.require(&scope)?, &scope, dataset, name).map(|id| self.deliver(id))
+    }
+
+    /// Like `read`, for views that need a tree to exist.
+    pub(super) fn query<T>(
+        &self,
+        query: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    ) -> Result<Delivery<T>, Error> {
+        self.read(query)?.ok_or(NO_TREE)
+    }
+
+    pub(super) fn change(
+        &self,
+        dataset: &str,
+        change: &profiles::Change,
+    ) -> Result<Delivery<String>, Error> {
+        let scope = self.admit()?;
+        profiles::apply(&mut self.require(&scope)?, &scope, dataset, change)
+            .map(|id| self.deliver(id))
     }
 
     pub(super) fn backup(&self, output: &Path) -> Result<Delivery<()>, Error> {

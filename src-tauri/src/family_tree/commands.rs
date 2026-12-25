@@ -4,6 +4,8 @@
 //! repeats that ID so the view can drop one that arrives after a switch.
 use super::{
     error::{Code, Error},
+    graph::{graph, Graph},
+    profiles::{self, Change, Dataset, People, Profile, Source},
     store::{default_root, Delivery, Store},
 };
 use rusqlite::Connection;
@@ -75,6 +77,69 @@ pub async fn family_tree_add_person(
 ) -> Reply<String> {
     deliver(workspace, live, move |store| {
         store.add_person(&dataset, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn family_tree_datasets(workspace: String) -> Reply<Vec<Dataset>> {
+    deliver(workspace, live, |store| store.query(profiles::datasets)).await
+}
+
+/// One page of people by name. `text` narrows it, and `offset` continues it.
+#[tauri::command]
+pub async fn family_tree_people(
+    workspace: String,
+    dataset: String,
+    text: String,
+    archived: bool,
+    offset: usize,
+) -> Reply<People> {
+    deliver(workspace, live, move |store| {
+        store.query(|db| profiles::people(db, &dataset, &text, archived, offset))
+    })
+    .await
+}
+
+/// `null` when this dataset has no such person.
+#[tauri::command]
+pub async fn family_tree_profile(
+    workspace: String,
+    dataset: String,
+    person: String,
+) -> Reply<Option<Profile>> {
+    deliver(workspace, live, move |store| {
+        store.query(|db| profiles::profile(db, &dataset, &person))
+    })
+    .await
+}
+
+/// Everyone who is shown, with their links, for drawing a tree.
+#[tauri::command]
+pub async fn family_tree_graph(workspace: String, dataset: String) -> Reply<Graph> {
+    deliver(workspace, live, move |store| {
+        store.query(|db| graph(db, &dataset))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn family_tree_sources(workspace: String, dataset: String) -> Reply<Vec<Source>> {
+    deliver(workspace, live, move |store| {
+        store.query(|db| profiles::sources(db, &dataset))
+    })
+    .await
+}
+
+/// Add, edit, archive, merge or undo a merge. The answer is the record's ID.
+#[tauri::command]
+pub async fn family_tree_change(
+    workspace: String,
+    dataset: String,
+    change: Change,
+) -> Reply<String> {
+    deliver(workspace, live, move |store| {
+        store.change(&dataset, &change)
     })
     .await
 }

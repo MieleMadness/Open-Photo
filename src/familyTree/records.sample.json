@@ -1,0 +1,35 @@
+{
+  "profile": {
+    "person": {"id": "p1", "name": "Avery", "biography": "Invented.", "archived": false, "revision": 2},
+    "merged": [{"id": "p2", "name": "A.", "biography": "", "archived": false, "revision": 1}],
+    "names": [{"id": "n1", "person": "p1", "kind": "birth", "value": "Avery Early", "certainty": "probable", "archived": true, "revision": 1, "citations": []}],
+    "facts": [{
+      "id": "f1", "person": "p2", "kind": "residence", "date": {"qualifier": "between", "start": "1890", "end": "1895-06"},
+      "place": "Harbor", "detail": "", "certainty": "disputed", "archived": false, "revision": 1,
+      "citations": [{"id": "c1", "source": "s1", "title": "Book", "detail": "Page 4", "archived": false, "revision": 1}]
+    }],
+    "parents": [{
+      "id": "l1", "parent": "p3", "child": "p1", "relative": {"id": "p3", "name": "Casey"}, "kind": "adoptive",
+      "started": {"qualifier": "about", "start": "1892", "end": null}, "ended": null, "detail": "",
+      "certainty": "certain", "archived": false, "revision": 1, "citations": []
+    }],
+    "children": [],
+    "partnerships": [{
+      "id": "m1", "people": ["p1", "p4"], "relative": {"id": "p4", "name": "Drew"}, "kind": "marriage",
+      "started": null, "ended": null, "ending": "divorce", "detail": "", "certainty": "unknown",
+      "archived": false, "revision": 3, "citations": []
+    }]
+  },
+  "changes": [
+    {"change": "person", "edit": {"id": "p1", "revision": 1}, "name": "Avery", "biography": ""},
+    {"change": "name", "person": "p1", "kind": "nickname", "value": "Av", "certainty": "certain"},
+    {"change": "fact", "edit": {"id": "f1", "revision": 1}, "person": "p1", "kind": "education", "date": {"qualifier": "before", "start": "1900"}, "place": "", "detail": "", "certainty": "uncertain"},
+    {"change": "parent_link", "parent": "p3", "child": "p1", "kind": "guardian", "started": null, "ended": null, "detail": "", "certainty": "unknown"},
+    {"change": "partnership", "people": ["p1", "p4"], "kind": "partnership", "started": null, "ended": null, "ending": "none", "detail": "", "certainty": "probable"},
+    {"change": "source", "title": "Book", "detail": ""},
+    {"change": "citation", "source": "s1", "record": "parent_link", "target": "l1", "detail": ""},
+    {"change": "archive", "record": "partnership", "edit": {"id": "m1", "revision": 3}, "archived": true},
+    {"change": "merge", "person": "p2", "into": "p1"},
+    {"change": "unmerge", "person": "p2"}
+  ]
+}
