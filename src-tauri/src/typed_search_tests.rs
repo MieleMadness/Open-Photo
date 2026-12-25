@@ -252,7 +252,10 @@ fn an_index_prepared_before_the_query_shows_later_results() {
     for (stop, path) in [(false, "r/000003.jpg"), (true, "r/000004.jpg")] {
         let prepared = library.scoped("photos.sqlite");
         let batches = std::cell::Cell::new(0);
-        let reading = || Some(batches.set(batches.get() + 1));
+        let reading = || {
+            batches.set(batches.get() + 1);
+            Some(())
+        };
         map_vectors(&prepared, || stop, reading).unwrap();
         // One batch for each table, or stopped in the first one.
         assert_eq!(batches.get(), if stop { 1 } else { 2 });

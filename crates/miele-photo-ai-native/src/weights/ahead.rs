@@ -20,6 +20,7 @@ impl Mapped {
     pub(super) fn record(&self, bytes: &[u8]) {
         let _ = self.0.set((bytes.as_ptr() as usize, bytes.len()));
     }
+    #[cfg(any(test, feature = "diagnostics"))]
     pub(super) fn is(&self, bytes: &[u8]) -> bool {
         self.0.get() == Some(&(bytes.as_ptr() as usize, bytes.len()))
     }

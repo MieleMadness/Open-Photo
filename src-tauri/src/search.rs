@@ -35,7 +35,7 @@ pub(crate) fn beside_query<L: Send, Q>(
     std::thread::scope(|scope| {
         let reading = std::thread::Builder::new()
             .name("search-lookups".into())
-            .spawn_scoped(scope, &lookups);
+            .spawn_scoped(scope, lookups);
         let encoded = encode();
         ready.store(true, Ordering::Relaxed);
         let found = match reading {
