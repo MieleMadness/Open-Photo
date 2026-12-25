@@ -232,7 +232,7 @@ fn typed_search_end_to_end_latency_and_kept_model_safety() {
     }
     // The model starts to load with the first character, and the search is sent
     // 400 ms after the last one. Pasted text has only that head start. A short
-    // word adds about 600 ms of typing.
+    // word adds about 600 ms of typing, and two words about 1,100 ms.
     let prepared = |head_start: u64| -> Vec<[f64; 3]> {
         (0..20)
             .map(|i| {
@@ -249,7 +249,7 @@ fn typed_search_end_to_end_latency_and_kept_model_safety() {
             })
             .collect()
     };
-    let (pasted, typed) = (prepared(400), prepared(1000));
+    let (pasted, word, words) = (prepared(400), prepared(1000), prepared(1500));
 
     // Nothing can change the verified files while the model is kept.
     assert!(!writable(&weights));
@@ -297,6 +297,6 @@ fn typed_search_end_to_end_latency_and_kept_model_safety() {
     println!(
         "RESULT {}",
         serde_json::json!({ "photos": count, "medianP95Max": true,
-            "cold": summary(&cold), "warm": summary(&warm), "firstAfterPaste": summary(&pasted), "firstAfterTyping": summary(&typed) })
+            "cold": summary(&cold), "warm": summary(&warm), "firstAfterPaste": summary(&pasted), "firstAfterOneWord": summary(&word), "firstAfterTwoWords": summary(&words) })
     );
 }

@@ -52,7 +52,7 @@ The full GPU mode used 7.3 to 8.0 CPU-seconds for eight photos, including startu
 
 **In the app session.** An optimized build of the app's own recognition session took 461 ms per photo over five photos of the same shape. It used 915 MiB of dedicated GPU memory. Closing the session took 0.31 s and returned that to 0 MiB.
 
-**Search text stays on CPU.** A typed query took 57 to 59 ms on four CPU threads after the first one, and 285 to 434 ms on the GPU, which recompiles for each query length.
+**Search text stays on CPU.** A typed query took 57 to 59 ms on four CPU threads with the model loaded, and 285 to 434 ms on the GPU, which recompiles for each query length. The app uses one thread, see [typed searches](LARGE_LIBRARY_INDEXING_11B.md#typed-searches).
 
 ### Batches
 
