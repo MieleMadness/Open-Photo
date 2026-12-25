@@ -95,7 +95,14 @@ pub(super) fn reindexed_groups(
         next,
         &version,
     )?;
-    let (tx, groups) = stage_people_groups(&mut db, embedder_key, &[root.into()], None, &[])?;
+    let (tx, groups) = stage_people_groups(
+        &mut db,
+        embedder_key,
+        &[root.into()],
+        None,
+        &[],
+        &Default::default(),
+    )?;
     assert_eq!(
         groups
             .iter()
@@ -670,6 +677,7 @@ fn staged_grouping_preserves_reviewed_identity_and_keeps_new_links_transactional
         std::slice::from_ref(&fixture.root),
         None,
         &[],
+        &Default::default(),
     )
     .unwrap();
     assert_eq!(groups.len(), 2);
@@ -714,6 +722,7 @@ fn ambiguous_face_gets_a_separate_group_and_reviewed_link_survives() {
         std::slice::from_ref(&fixture.root),
         None,
         &[],
+        &Default::default(),
     )
     .unwrap();
     assert_eq!(groups.len(), 5);
