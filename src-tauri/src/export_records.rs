@@ -9,11 +9,10 @@
 //!   handle with the record and notes when the file last changed. A later export deletes it
 //!   through such a handle if it stayed unchanged for a day. A path is never deleted.
 //! - Without a record, or with any difference, the file stays.
-//! - A live export follows the same rule: `Owned` pins the created file, so cancel, failure and
-//!   publication act only on that file and never on one that took its name.
+//! - A live export follows the same rule: `Owned` proves which file was created, so cancel,
+//!   failure and publication act only on that file and never on one that took its name.
 use serde::{Deserialize, Serialize};
 use std::{
-    ffi::OsStr,
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Read, Seek, Write},
     os::windows::{
@@ -35,14 +34,15 @@ use windows_sys::Win32::{
     },
     Storage::FileSystem::{
         FileBasicInfo, FileDispositionInfo, FileDispositionInfoEx, FileRemoteProtocolInfo,
-        GetFileInformationByHandleEx, GetVolumeInformationByHandleW, ReOpenFile,
-        SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE,
-        FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
-        FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO,
-        FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO,
-        FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_FLAG_WRITE_THROUGH, FILE_READ_ATTRIBUTES, FILE_REMOTE_PROTOCOL_INFO,
-        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        GetFileInformationByHandle, GetFileInformationByHandleEx, GetVolumeInformationByHandleW,
+        ReOpenFile, SetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, DELETE,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_READONLY,
+        FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO, FILE_DISPOSITION_FLAG_DELETE,
+        FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_WRITE_THROUGH,
+        FILE_READ_ATTRIBUTES, FILE_REMOTE_PROTOCOL_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE,
     },
     System::IO::IO_STATUS_BLOCK,
 };
@@ -90,20 +90,114 @@ struct Entry {
     found: Option<i64>,
 }
 
-/// The staging file of a live export, whatever name it has now. The handle comes from the one
-/// that created the file, never from a path. While it is open Windows cannot give the file's ID
-/// to another file. It asks for no data access, so it blocks no encoder, verifier or rename.
-pub(crate) struct Owned {
-    _pinned: File,
-    id: ObjectId,
+/// The staging file of a live export.
+///
+/// While the export writes, its creating handle refuses delete sharing. Windows then refuses to
+/// rename, replace or delete the file, or to rename a folder above it, so its path cannot lead
+/// FFmpeg to another file. That handle must close before the file can be published or deleted.
+/// This type covers the moment after that.
+pub(crate) enum Owned {
+    /// Local NTFS: the exact file, whatever name it has now.
+    Proven(Pinned),
+    /// Any other drive. Its file IDs can be missing, or pass to another file, so the file is
+    /// published only if it still matches what was seen last, and is never deleted by its name.
+    Unproven(Option<Seen>),
 }
 impl Owned {
-    pub(crate) fn hold(created: &File) -> Option<Self> {
+    pub(crate) fn hold(created: &File) -> Self {
+        Pinned::hold(created).map_or(Self::Unproven(None), Self::Proven)
+    }
+    /// Close the creating handle. The path is no longer protected from here on.
+    pub(crate) fn release(&mut self, created: File) {
+        if let Self::Unproven(seen) = self {
+            *seen = Seen::of(&created);
+        }
+    }
+    /// Give the created file its final name in the same folder, without replacing anything.
+    pub(crate) fn publish(&self, staging: &Path, destination: &Path) -> Result<(), String> {
+        match self {
+            Self::Proven(pinned) => pinned.publish(staging, destination),
+            Self::Unproven(seen) => seen
+                .as_ref()
+                .ok_or("This drive cannot show which file is the export; nothing was saved")?
+                .publish(staging, destination),
+        }
+    }
+    /// End an unpublished export. True when nothing is left that the app made.
+    pub(crate) fn discard(self, created: Option<File>, staging: &Path) -> bool {
+        match self {
+            Self::Proven(pinned) => {
+                drop(created);
+                pinned.remove(staging)
+            }
+            Self::Unproven(_) => {
+                // Free the space through the creating handle. The empty file stays.
+                if let Some(file) = created {
+                    let _ = file.set_len(0);
+                }
+                false
+            }
+        }
+    }
+}
+
+/// What a drive without dependable identity reports about a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Seen {
+    volume: u32,
+    index: (u32, u32),
+    size: (u32, u32),
+}
+impl Seen {
+    fn of(file: &File) -> Option<Self> {
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: the handle is live and the buffer has the exact documented type.
+        let read = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut info) };
+        let index = (info.nFileIndexHigh, info.nFileIndexLow);
+        // Zero and all ones both mean that the drive has no index for the file.
+        (read != 0 && index != (0, 0) && index != (u32::MAX, u32::MAX)).then_some(Self {
+            volume: info.dwVolumeSerialNumber,
+            index,
+            size: (info.nFileSizeHigh, info.nFileSizeLow),
+        })
+    }
+    fn publish(&self, staging: &Path, destination: &Path) -> Result<(), String> {
+        // Without delete sharing, the path stays fixed from the check to the rename.
+        let file = OpenOptions::new()
+            .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_WRITE_THROUGH)
+            .open(staging)
+            .map_err(|e| e.to_string())?;
+        if Self::of(&file) != Some(*self) {
+            return Err(REPLACED.into());
+        }
+        // Network drives may not support a bare name, so give the full one as MoveFileEx does.
+        let mut name: Vec<u16> = destination.as_os_str().encode_wide().collect();
+        let verbatim: Vec<u16> = r"\\?\".encode_utf16().collect();
+        if !name.starts_with(&verbatim) {
+            return Err("Choose an existing output folder".into());
+        }
+        name[1] = u16::from(b'?');
+        rename(&file, &name).map_err(|e| e.to_string())
+    }
+}
+const REPLACED: &str = "Another program replaced the unfinished export; nothing was saved";
+
+/// The handle comes from the one that created the file, never from a path. While it is open
+/// Windows cannot give the file's ID to another file. It asks for no data access, so it blocks
+/// no encoder, verifier or rename of the file, but the folders above it cannot be renamed.
+pub(crate) struct Pinned {
+    _held: File,
+    id: ObjectId,
+}
+impl Pinned {
+    fn hold(created: &File) -> Option<Self> {
         if !dependable(created) {
             return None;
         }
         // SAFETY: the handle is live. A valid result is a new handle that only `File` owns.
-        let pinned = unsafe {
+        let held = unsafe {
             let handle = ReOpenFile(
                 created.as_raw_handle(),
                 FILE_READ_ATTRIBUTES,
@@ -115,15 +209,11 @@ impl Owned {
             }
             File::from_raw_handle(handle)
         };
-        let (id, _) = object(&pinned, false)?;
-        Some(Self {
-            _pinned: pinned,
-            id,
-        })
+        let (id, _) = object(&held, false)?;
+        Some(Self { _held: held, id })
     }
-    /// Give the created file its final name in the same folder, without replacing anything.
     /// The handle that proved the identity does the rename, so nothing can be swapped in between.
-    pub(crate) fn publish(&self, staging: &Path, destination: &Path) -> Result<(), String> {
+    fn publish(&self, staging: &Path, destination: &Path) -> Result<(), String> {
         let file = OpenOptions::new()
             .access_mode(DELETE | FILE_READ_ATTRIBUTES)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
@@ -131,14 +221,14 @@ impl Owned {
             .open(staging)
             .map_err(|e| e.to_string())?;
         if object(&file, false).map(|(id, _)| id) != Some(self.id) {
-            return Err("Another program replaced the unfinished export; nothing was saved".into());
+            return Err(REPLACED.into());
         }
         let name = destination.file_name().ok_or("Choose an output filename")?;
-        rename(&file, name).map_err(|e| e.to_string())
+        rename(&file, &name.encode_wide().collect::<Vec<_>>()).map_err(|e| e.to_string())
     }
     /// Delete the created file if it still has its staging name. True when nothing is left there
     /// that the app made, so its record has no further use.
-    pub(crate) fn remove(&self, staging: &Path) -> bool {
+    fn remove(&self, staging: &Path) -> bool {
         // Without delete sharing, the file cannot be renamed between the check and the deletion.
         let file = match OpenOptions::new()
             .access_mode(DELETE | FILE_READ_ATTRIBUTES)
@@ -451,15 +541,15 @@ fn delete_now(file: &File) -> bool {
     };
     deleted || delete(file)
 }
-/// Rename the object behind this handle within its own folder. An existing name is an error.
-fn rename(file: &File, name: &OsStr) -> std::io::Result<()> {
-    let name: Vec<u16> = name.encode_wide().collect();
+/// Rename the object behind this handle: a bare name keeps its folder, any other name must be a
+/// full NT path. An existing name is an error.
+fn rename(file: &File, name: &[u16]) -> std::io::Result<()> {
     let offset = std::mem::offset_of!(FILE_RENAME_INFORMATION, FileName);
     let size = (offset + name.len() * 2).max(std::mem::size_of::<FILE_RENAME_INFORMATION>());
     let mut buffer = vec![0u64; size.div_ceil(8)];
     let mut status = IO_STATUS_BLOCK::default();
     // SAFETY: the zeroed u64 storage is aligned and large enough for the structure and the whole
-    // name. Zero means no replacement and, with a bare name, the folder the file is in. The
+    // name. Zero means no replacement and no other root folder. The
     // handle and both buffers live through this synchronous call.
     let result = unsafe {
         let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();

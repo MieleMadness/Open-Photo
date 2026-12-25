@@ -6,7 +6,7 @@
 ## Unreleased — Exports
 
 - Remove an unfinished photo or video export that a crash left behind. This happens during later exports to the same folder, and only when a private creation record and the file's identity both match and the file stayed unchanged for a day. Any other file is kept.
-- Cancelling or finishing an export on a local NTFS drive no longer deletes or publishes another file that took the name of its temporary file.
+- Another program can no longer replace the temporary file of a photo or video export while it is written. Cancelling or finishing an export never deletes or publishes a file that took its name. On drives other than local NTFS, a cancelled or failed export can leave its temporary file, emptied where possible.
 
 ## Unreleased — Shared AI
 

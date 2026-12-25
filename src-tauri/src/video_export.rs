@@ -249,7 +249,7 @@ fn export_pipeline(
             required.div_ceil(1024 * 1024)
         ));
     }
-    let staged = crate::safe_output::StagedOutput::new_export(request.destination)?;
+    let mut staged = crate::safe_output::StagedOutput::new_export(request.destination)?;
     let temporary = staged.temporary_path().to_owned();
     let result = (|| {
         let mut compiled = prepare(&temporary, control.clone())?;
@@ -272,7 +272,8 @@ fn export_pipeline(
             },
         )?;
         check_cancel(control.as_ref())?;
-        let bytes = fs::metadata(&temporary).map_err(|e| e.to_string())?.len();
+        // Measured through the handle that created the file, so this is what FFmpeg wrote to it.
+        let bytes = staged.file().metadata().map_err(|e| e.to_string())?.len();
         control.update(Stage::CheckingOutput, Some(0.9), bytes);
         let info = video_render::validate_output(request.engine, plan, &temporary, || {
             control.cancelled()
