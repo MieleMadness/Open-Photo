@@ -548,6 +548,8 @@ fn delete_now(file: &File) -> bool {
 }
 /// Give the object behind this handle another name in its folder. An existing name is an error.
 /// `destination` is that name with the folder's canonical path, for drives that need it.
+// Only Family Tree uses this, and it is still compiled for tests only. Remove with that gate.
+#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn rename_beside(file: &File, destination: &Path) -> std::io::Result<()> {
     let name = destination.file_name().ok_or(ErrorKind::InvalidInput)?;
     let bare = rename(file, &name.encode_wide().collect::<Vec<_>>());
