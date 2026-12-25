@@ -538,7 +538,7 @@ fn an_expired_record_is_forgotten_without_touching_its_file_or_an_active_export(
 }
 
 #[test]
-fn only_media_exports_are_recorded_and_other_writers_never_clean_up() {
+fn only_listed_exports_are_recorded_and_other_writers_never_clean_up() {
     let f = Fixture::new();
     fs::write(f.folder.join("photo.jpg"), b"synthetic photo").unwrap();
     let abandoned = f.abandon_due(); // Any recorded output in this folder would remove it.
@@ -576,7 +576,12 @@ fn only_media_exports_are_recorded_and_other_writers_never_clean_up() {
     callers.sort();
     assert_eq!(
         callers,
-        ["crossfade_publish.rs", "edit_export.rs", "video_export.rs"]
+        [
+            "crossfade_publish.rs",
+            "edit_export.rs",
+            "gedcom_export.rs", // Its test shows that the record holds no family details.
+            "video_export.rs"
+        ]
     );
 }
 

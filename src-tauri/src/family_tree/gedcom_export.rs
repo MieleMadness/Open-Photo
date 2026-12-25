@@ -735,16 +735,33 @@ impl Page<'_> {
 }
 
 /// Write a new file and never replace one. The text is read back before it is kept.
+/// Only the file created here can be published or removed. Its creation record holds no family
+/// details, chosen filename or path.
 pub(super) fn save(
     text: &str,
     scope: &WorkspaceScope<'_>,
     destination: &Path,
 ) -> Result<(), Error> {
+    publish(
+        stage(text, || StagedOutput::new_export(destination))?,
+        scope,
+    )
+}
+
+/// Dropping the result cancels the export.
+pub(super) fn stage(
+    text: &str,
+    create: impl FnOnce() -> Result<StagedOutput, String>,
+) -> Result<StagedOutput, Error> {
     parse(text).map_err(|_| Error::FAILED)?;
-    let mut staged = StagedOutput::new(destination).map_err(|_| PLACE)?;
+    let mut staged = create().map_err(|_| PLACE)?;
     staged
         .file()
         .write_all(text.as_bytes())
         .map_err(|_| PLACE)?;
+    Ok(staged)
+}
+
+pub(super) fn publish(staged: StagedOutput, scope: &WorkspaceScope<'_>) -> Result<(), Error> {
     scope.publish_checked(|| staged.commit().map(|_| ()).map_err(|_| PLACE))
 }

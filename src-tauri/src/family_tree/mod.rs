@@ -275,6 +275,8 @@ fn create_person(
 mod command_tests;
 #[cfg(test)]
 mod event_tests;
+#[cfg(all(test, windows))]
+mod gedcom_save_tests;
 #[cfg(test)]
 mod gedcom_tests;
 #[cfg(test)]
