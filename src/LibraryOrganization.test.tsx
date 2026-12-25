@@ -263,7 +263,7 @@ it("creates a new collection from the same action",async()=>{
   await act(async()=>{});
   choose("Collection name","Trip");submit("Create");
   await screen.findByText(/Created "Trip" with 1 file/);
-  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
   expect(saved("collections").at(-1)).toMatchObject({workspaceId:"home",name:"Trip",paths:[`${HOME}\\three.gif`]});
 });
 
