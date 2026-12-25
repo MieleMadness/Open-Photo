@@ -2,6 +2,7 @@ import {useEffect,useMemo,useRef,useState} from "react";
 import {open} from "@tauri-apps/plugin-dialog";
 import {LibraryThumbnail} from "../LibraryThumbnail";
 import type {FamilyTreeSession} from "./client";
+import {FamilySuggestions} from "./FamilySuggestions";
 import type {LinkedPhoto,LinkedPhotos,PhotoOwner,PhotoState} from "./records";
 
 const EXTENSIONS=["jpg","jpeg","png","webp","gif","tif","tiff","bmp","heic","heif","avif","dng","cr2","cr3","nef","arw","raf","iiq","mov","mp4","m4v","avi","mkv","webm"];
@@ -19,7 +20,7 @@ export function media(photo:LinkedPhoto){
 }
 
 /** Photos and videos that someone chose for a person or an event. Give it the owner's ID as its `key`. */
-export function FamilyPhotos({session,dataset,owner:given,name,merged,onPortrait}:{session:FamilyTreeSession;dataset:string;owner:PhotoOwner;name:string;/** Names of people shown as this person. */merged?:Map<string,string>;/** The portrait of this person changed. */onPortrait?:()=>void}){
+export function FamilyPhotos({session,dataset,owner:given,name,merged,onPortrait,recognised}:{session:FamilyTreeSession;dataset:string;owner:PhotoOwner;name:string;/** Names of people shown as this person. */merged?:Map<string,string>;/** The portrait of this person changed. */onPortrait?:()=>void;/** Where to look for recognised people. Leave it out while recognition is off. */recognised?:{workspace:string;roots:string[]}}){
   const [shown,setShown]=useState<LinkedPhotos|null>(null),[removed,setRemoved]=useState<LinkedPhotos|null>(null);
   const [error,setError]=useState(""),[message,setMessage]=useState(""),[portrait,setPortrait]=useState<string|null>(null),[busy,setBusy]=useState(false);
   const kind="person" in given?"person":"event",id="person" in given?given.person:given.event;
@@ -52,13 +53,14 @@ export function FamilyPhotos({session,dataset,owner:given,name,merged,onPortrait
     let saved=0,problem="";
     for(const step of steps){
       const reply=await step();
-      if(!alive.current||reply.state==="dropped")return;
+      if(!alive.current||reply.state==="dropped")return 0;
       if(reply.state==="ok")saved++;else problem=reply.error.message;
     }
     await load(shown?.photos.length);
-    if(!alive.current)return;
+    if(!alive.current)return 0;
     setBusy(false);setMessage(saved?done(saved):"");
     if(problem)setError(steps.length>1?`${steps.length-saved} of ${steps.length} files were not linked. ${problem}`:problem);
+    return saved;
   }
   async function choose(){
     let chosen:string[]|string|null;
@@ -100,6 +102,7 @@ export function FamilyPhotos({session,dataset,owner:given,name,merged,onPortrait
           {kind==="person"&&(photo.id===portrait?<button className="text-button" disabled={busy} aria-label={`Stop using ${file} as the portrait`} onClick={()=>void stand(null)}>Stop using as portrait</button>:photo.state==="available"&&<button className="text-button" disabled={busy} aria-label={`Use ${file} as the portrait`} onClick={()=>void stand(photo.id)}>Use as portrait</button>)}</div></li>;
     })}</ul>}
     {shown&&shown.photos.length<shown.total&&<button className="secondary-button" disabled={busy} onClick={()=>void load(shown.photos.length+1)}>Show more ({shown.total-shown.photos.length} left)</button>}
+    {recognised&&kind==="person"&&<FamilySuggestions session={session} dataset={dataset} person={id} name={name} {...recognised} busy={busy} onLink={async file=>await run([()=>session.linkPhoto(dataset,owner,file)],()=>"1 file linked.")>0}/>}
     {removed&&removed.total>0&&<details><summary>Removed links ({removed.total})</summary><ul>{removed.photos.map(photo=><li key={photo.id}><span>{nameOf(photo.path)}</span><button className="text-button" disabled={busy} aria-label={`Restore link to ${nameOf(photo.path)}`} onClick={()=>void archive(photo,false)}>Restore</button></li>)}</ul></details>}
   </section>;
 }

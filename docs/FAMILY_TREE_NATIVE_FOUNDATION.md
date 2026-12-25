@@ -136,7 +136,7 @@ Schema version 4 adds `photo_links`. `photos.rs` makes and reads the links, and 
 - **Merges.** Links do not move. The kept profile shows them with the name they were made for, and undoing the merge returns them.
 - **Snapshots** carry the links. On another computer they show as unresolved until the same folder is in the workspace.
 
-Not covered yet: suggested face matches, and showing family members in File Details.
+Not covered yet: showing family members in File Details.
 
 ## December 25, 2026 — family in numbers (second part of F7)
 
@@ -195,3 +195,12 @@ A profile or event offers "Find its folder" for a linked file that is missing or
 - **Same content only.** A file must have the size and SHA-256 of the linked one. Its date may differ. A file with other content, a file not found, and a place that is already linked leave the link as it was, and the page says how many.
 - **Limits.** The new folder must be inside the workspace and not excluded. Links that still work, and changed files, are left alone. Files are only read, and all links are saved in one step.
 - **Registration.** `family_tree_relink_photos` joins the unregistered commands.
+
+## December 25, 2026 — suggestions from People (fourth part of F4)
+
+A person's photos can offer "Suggestions from People". Someone chooses which named person in People this is, then links or skips each photo.
+
+- **Nothing by itself.** People is read only when the section is opened. No one is chosen in advance. Named people who are in the most linked photos come first, with the number shown. Each photo needs its own Link, which makes the same checks as any other link.
+- **Separate identities.** Who it was in People is not saved, and nothing in People is renamed, merged or tied to the family tree. A face never adds a relationship. A skipped photo can be offered again next time, but a removed link is not.
+- **No new native code.** It uses the existing `ai_people_groups`, which keeps excluded folders and hidden people out. As on the People page, reading groups can save new unnamed groups there.
+- **For Codex:** give `FamilyTreePage` the workspace's folders as `recognitionRoots` only while face recognition is on. Without it the section is not shown.
