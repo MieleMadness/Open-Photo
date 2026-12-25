@@ -39,8 +39,8 @@ pub struct Delivery<T> {
 }
 
 /// Reads the excluded folders of the admitted workspace when they are needed.
-pub(super) trait Excluded: FnOnce() -> Result<Vec<String>, String> {}
-impl<F: FnOnce() -> Result<Vec<String>, String>> Excluded for F {}
+pub(super) trait Excluded: FnOnce() -> Result<photos::Exclusions, String> {}
+impl<F: FnOnce() -> Result<photos::Exclusions, String>> Excluded for F {}
 
 pub(super) struct Store<'a> {
     root: &'a Path,
@@ -251,10 +251,11 @@ impl<'a> Store<'a> {
     }
 
     /// `excluded` finds the folders that this workspace leaves out. Only call this after
-    /// admission, so that a folder excluded later refuses the request.
+    /// admission, so that a folder excluded later refuses the request. Finish the request
+    /// with the scope's own `answer` or `publish`, which notice other app processes too.
     fn media(&self, excluded: impl Excluded) -> Result<photos::Scope, Error> {
         let folders = crate::user_data::workspace_roots_from(self.settings, self.workspace)?;
-        Ok(photos::Scope::new(folders, &excluded()?))
+        Ok(photos::Scope::new(folders, excluded()?))
     }
 
     pub(super) fn link_photo(
@@ -297,8 +298,9 @@ impl<'a> Store<'a> {
                 photos::photos(db, dataset, owner, archived, offset)
             })?
             .ok_or(NO_TREE)?;
-        photos::resolve(&mut found.photos, &self.media(excluded)?);
-        self.answer(&scope, found)
+        let media = self.media(excluded)?;
+        photos::resolve(&mut found.photos, &media);
+        media.answer(&scope, self.deliver(found))
     }
 
     /// Without a family tree there is nobody to show, which is not an error here.
@@ -310,7 +312,7 @@ impl<'a> Store<'a> {
         let scope = self.admit()?;
         let media = self.media(excluded)?;
         let found = self.look(&scope, |db| photos::people_in(db, &media, file))?;
-        self.answer(&scope, found.unwrap_or_default())
+        media.answer(&scope, self.deliver(found.unwrap_or_default()))
     }
 
     pub(super) fn portraits(
@@ -324,8 +326,9 @@ impl<'a> Store<'a> {
             .look(&scope, |db| photos::portraits(db, dataset, people))?
             .ok_or(NO_TREE)?;
         let all = found.iter_mut().map(|portrait| &mut portrait.photo);
-        photos::resolve(all, &self.media(excluded)?);
-        self.answer(&scope, found)
+        let media = self.media(excluded)?;
+        photos::resolve(all, &media);
+        media.answer(&scope, self.deliver(found))
     }
 
     /// Reads the chosen file and saves nothing.

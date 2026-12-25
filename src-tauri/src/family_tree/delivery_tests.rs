@@ -2,15 +2,15 @@
 //! do not disturb each other, and an answer about files belongs to the workspace of now.
 use super::{
     photo_tests::Album,
-    photos::{Owner, State},
+    photos::{Exclusions, Moved, Owner, State},
     store::Store,
-    store_tests::Fixture,
+    store_tests::{exclude, include_all, Fixture},
     tests::switch,
     *,
 };
 use std::fs;
 
-type Folders = Result<Vec<String>, String>;
+type Folders = Result<Exclusions, String>;
 
 /// Every request that looks at library files. The answers are only compared by their code.
 fn file_requests(
@@ -108,7 +108,7 @@ fn family_tree_requests_never_change_the_saved_settings() {
             &avery,
             &file,
             album.at("More").to_str().unwrap(),
-            &|| Ok(Vec::new()),
+            &|| family.fixture.exclusions(),
         ) {
             assert_eq!(answer, Ok(()), "{name}");
         }
@@ -143,7 +143,7 @@ fn answers_about_files_are_withheld_when_the_workspace_changes_meanwhile() {
     let late = ask(&|| {
         switch(&other, "two");
         switch(&other, "one");
-        Ok(Vec::new())
+        family.fixture.exclusions()
     });
     let wrong: Vec<_> = late
         .into_iter()
@@ -162,7 +162,7 @@ fn answers_about_files_are_withheld_when_the_workspace_changes_meanwhile() {
                         [],
                     )
                     .unwrap();
-                Ok(Vec::new())
+                family.fixture.exclusions()
             },
             &family.dataset,
             &Owner::Person(avery.clone()),
@@ -201,4 +201,150 @@ fn a_request_for_another_workspace_never_reads_its_excluded_folders() {
         .filter(|(_, answer)| *answer != Err(Code::WorkspaceChanged))
         .collect();
     assert_eq!(wrong, []);
+}
+
+#[test]
+fn a_folder_excluded_by_another_app_process_withholds_answers_and_saves() {
+    let album = Album::new();
+    let family = &album.family;
+    let avery = family.person("Avery");
+    let file = album.file("Pictures/one.jpg", "one");
+    let link = album.link(&avery, &file);
+    family.change(serde_json::json!({"change":"portrait","person":avery,"photo":link}));
+    let (before, folder) = (family.dump(), album.text("More"));
+    let ask = |excluded: &dyn Fn() -> Folders| {
+        family.with(|store| file_requests(store, &family.dataset, &avery, &file, &folder, excluded))
+    };
+    let reads = std::cell::Cell::new(0);
+    // The request has read the folders. A real second process then excludes one.
+    let late = ask(&|| {
+        reads.set(reads.get() + 1);
+        album.include_all();
+        let seen = family.fixture.exclusions();
+        let done = family.fixture.spawn("exclude").wait_with_output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+        seen
+    });
+    let wrong: Vec<_> = late
+        .into_iter()
+        .filter(|(_, answer)| *answer != Err(Code::WorkspaceChanged))
+        .collect();
+    assert_eq!(wrong, []);
+    // Each request was made once. Nothing repeated it.
+    assert_eq!(reads.get(), 5);
+    assert_eq!(family.dump(), before);
+
+    // The next request sees the exclusion, and nothing stays locked.
+    let owner = Owner::Person(avery.clone());
+    let page = || album.page_of(&owner, false, 0).photos[0].state;
+    assert_eq!(page(), State::Excluded);
+    album.include_all();
+    assert_eq!(page(), State::Available);
+}
+
+#[test]
+fn links_do_not_follow_a_move_into_a_folder_that_was_just_excluded() {
+    let album = Album::new();
+    let family = &album.family;
+    let avery = family.person("Avery");
+    let old = album.file("Pictures/one.jpg", "same");
+    album.link(&avery, &old);
+    fs::rename(&old, album.at("More/one.jpg")).unwrap();
+    let (before, to) = (family.dump(), album.text("More"));
+    let late = family.with(|store| {
+        store.relink_photos(
+            || {
+                let seen = family.fixture.exclusions();
+                album.exclude("More");
+                seen
+            },
+            &family.dataset,
+            &old,
+            &to,
+        )
+    });
+    assert_eq!(late.unwrap_err().code, Code::WorkspaceChanged);
+    assert_eq!(family.dump(), before);
+    album.include_all();
+    let moved = album.relink(&family.dataset, &old, &to).unwrap();
+    assert_eq!(
+        moved,
+        Moved {
+            moved: 1,
+            not_found: 0,
+            kept: 0
+        }
+    );
+}
+
+#[test]
+fn indexing_and_other_workspaces_do_not_refuse_requests_about_files() {
+    let album = Album::new();
+    let family = &album.family;
+    let avery = family.person("Avery");
+    let file = album.file("Pictures/one.jpg", "one");
+    let (folder, other) = (album.text("More"), family.fixture.queue());
+    let answers = family.with(|store| {
+        file_requests(store, &family.dataset, &avery, &file, &folder, &|| {
+            let seen = family.fixture.exclusions();
+            exclude(&other, "two", &album.text("Pictures"));
+            other
+                .execute_batch(
+                    "INSERT OR REPLACE INTO jobs(workspace,root,path,service) VALUES('one','r','p','ocr')",
+                )
+                .unwrap();
+            seen
+        })
+    });
+    let wrong: Vec<_> = answers.into_iter().filter(|(_, it)| it.is_err()).collect();
+    assert_eq!(wrong, []);
+}
+
+#[test]
+fn a_folder_cannot_be_excluded_between_the_last_check_and_the_save() {
+    let fixture = Fixture::new();
+    let other = fixture.queue();
+    other
+        .busy_timeout(std::time::Duration::from_millis(50))
+        .unwrap();
+    let add = || other.execute("INSERT INTO exclusions VALUES('one','C:/Late')", []);
+    let seen = fixture.exclusions().unwrap();
+    let held = seen.hold().unwrap();
+    assert_eq!(Error::from(add().unwrap_err()), Error::BUSY);
+    drop(held);
+    add().unwrap();
+    assert_eq!(seen.hold().map(drop), Err(Error::CHANGED));
+    assert_eq!(seen.check(), Err(Error::CHANGED));
+    // Neither refusal keeps the lock.
+    include_all(&other);
+    assert_eq!(seen.check(), Ok(()));
+}
+
+#[test]
+fn a_save_that_meets_an_unfinished_exclusion_is_refused() {
+    let album = Album::new();
+    let family = &album.family;
+    let avery = family.person("Avery");
+    let file = album.file("Pictures/one.jpg", "one");
+    let (before, other) = (family.dump(), family.fixture.queue());
+    let late = family.with(|store| {
+        store.link_photo(
+            || {
+                let queue = family.fixture.queue();
+                queue
+                    .busy_timeout(std::time::Duration::from_millis(50))
+                    .unwrap();
+                let seen = Exclusions::read(queue, "one");
+                other.execute_batch("BEGIN IMMEDIATE").unwrap();
+                exclude(&other, "one", &album.text("Pictures"));
+                seen
+            },
+            &family.dataset,
+            &Owner::Person(avery.clone()),
+            &file,
+        )
+    });
+    assert_eq!(late.unwrap_err().code, Code::Busy);
+    other.execute_batch("COMMIT").unwrap();
+    assert_eq!(family.dump(), before);
 }

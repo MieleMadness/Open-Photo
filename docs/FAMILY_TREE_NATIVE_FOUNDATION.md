@@ -253,4 +253,16 @@ New tests also cover an update of an older tree that cannot be finished, two app
 Still true, and relevant before activation:
 
 - A setting that is really saved during a request, such as the volume or a rating, still refuses that request. The page then shows a message with Reload, and the File Details row says "Could not be read".
-- A folder excluded in a second app window is not noticed by a request that already read the list. Only the next request sees it.
+- A folder excluded in a second app process during a request was not noticed. This is fixed, see the next section.
+
+## December 25, 2026 — folders excluded by another app process (#138, #141)
+
+Excluded folders are saved with the AI queue, not with the settings. A request that had already read them did not notice when a second app process excluded a folder, so it could still show or link a file from there.
+
+- **Reads.** Linked photos, portraits and the File Details row compare the excluded folders once more as the last step, after the files were looked at. If they differ, the answer is withheld.
+- **Saves.** Linking a file and following a moved folder make the same comparison and keep other processes from changing the excluded folders until the save is committed. An exclusion therefore comes either before the save, which is then refused, or after it.
+- **What the person sees.** `workspace_changed`, as for a workspace switch, or `busy` when an exclusion is being saved for longer than five seconds. Nothing is saved and nothing is repeated automatically.
+- **What does not refuse a request.** Indexing progress in the same database, and exclusions of another workspace. Only the list of this workspace is compared.
+- **Newer settings.** `user_data::open` set the version number back to 1 when a newer version had saved the settings. It now refuses unknown versions before it writes anything, and the app shows its existing recovery screen. This applies to the whole app, not only to Family Tree. Versions of Open-Photo before this change still set the number back.
+
+An exclusion saved after the last comparison of a read belongs to the next request. An answer that already left the native side is not taken back.

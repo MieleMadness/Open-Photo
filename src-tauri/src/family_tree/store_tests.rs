@@ -1,4 +1,5 @@
 use super::{
+    photos::Exclusions,
     store::{default_root, Store},
     tests::{seed_settings, switch},
     *,
@@ -30,7 +31,14 @@ impl Fixture {
     pub(super) fn root(&self) -> PathBuf {
         self.0.join("family-tree-v1")
     }
-    fn spawn(&self, step: &str) -> Child {
+    /// As each command opens the AI queue, which holds the excluded folders.
+    pub(super) fn queue(&self) -> Connection {
+        crate::ai_index::open(&self.0.join("ai-work.sqlite")).unwrap()
+    }
+    pub(super) fn exclusions(&self) -> Result<Exclusions, String> {
+        Exclusions::read(self.queue(), "one")
+    }
+    pub(super) fn spawn(&self, step: &str) -> Child {
         Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "family_tree::store_tests::separate_app_instance"])
             .env("OPENPHOTO_FAMILY_STORE_FIXTURE", &self.0)
@@ -67,6 +75,20 @@ fn names(store: &Store<'_>, table: &str) -> Vec<String> {
 
 fn files(directory: &Path) -> usize {
     fs::read_dir(directory).unwrap().count()
+}
+
+/// As `ai_index_exclude` saves it.
+pub(super) fn exclude(queue: &Connection, workspace: &str, folder: &str) {
+    queue
+        .execute(
+            "INSERT OR IGNORE INTO exclusions VALUES(?1,?2)",
+            [workspace, folder],
+        )
+        .unwrap();
+}
+
+pub(super) fn include_all(queue: &Connection) {
+    queue.execute("DELETE FROM exclusions", []).unwrap();
 }
 
 pub(super) fn sidecar(path: &Path, suffix: &str) -> PathBuf {
@@ -377,6 +399,10 @@ fn separate_app_instance() {
             )
             .unwrap();
             std::process::abort();
+        }
+        "exclude" => {
+            let folder = fixture.0.join("Pictures");
+            exclude(&fixture.queue(), "one", folder.to_str().unwrap());
         }
         name => {
             store.create().unwrap();

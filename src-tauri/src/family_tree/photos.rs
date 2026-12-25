@@ -8,8 +8,8 @@ use super::{
     profiles::{Editor, Merges, Record},
     Code, Error, WorkspaceScope,
 };
-use crate::ai_index::normalized;
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+use crate::ai_index::{exclusions_from, normalized};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
@@ -98,22 +98,81 @@ pub struct Portrait {
     pub(super) photo: Photo,
 }
 
+/// The excluded folders that one request relies on. Another app process can change them
+/// without touching the settings or this process's policy number, so they are compared
+/// once more before the request ends. Other work in the same database does not matter.
+pub(super) struct Exclusions {
+    queue: Connection,
+    workspace: String,
+    folders: Vec<String>,
+}
+
+impl Exclusions {
+    pub(super) fn read(queue: Connection, workspace: &str) -> Result<Self, String> {
+        Ok(Self {
+            folders: exclusions_from(&queue, workspace)?,
+            workspace: workspace.into(),
+            queue,
+        })
+    }
+
+    pub(super) fn check(&self) -> Result<(), Error> {
+        if exclusions_from(&self.queue, &self.workspace)? != self.folders {
+            return Err(Error::CHANGED);
+        }
+        Ok(())
+    }
+
+    /// As `check`, and nobody can exclude a folder until the result is dropped.
+    pub(super) fn hold(&self) -> Result<Transaction<'_>, Error> {
+        let held = Transaction::new_unchecked(&self.queue, TransactionBehavior::Immediate)?;
+        self.check()?;
+        Ok(held)
+    }
+}
+
 /// What this workspace may show at the moment.
 pub(super) struct Scope {
     folders: Vec<String>,
+    seen: Exclusions,
     /// Real locations. A folder that is not there cannot contain a readable file.
     excluded: Vec<PathBuf>,
 }
 
 impl Scope {
-    pub(super) fn new(folders: Vec<String>, excluded: &[String]) -> Self {
+    pub(super) fn new(folders: Vec<String>, seen: Exclusions) -> Self {
         Self {
             folders,
-            excluded: excluded
+            excluded: seen
+                .folders
                 .iter()
                 .filter_map(|folder| fs::canonicalize(folder).ok())
                 .collect(),
+            seen,
         }
+    }
+
+    /// The last check of an answer about files, after they were looked at.
+    pub(super) fn answer<T>(&self, workspace: &WorkspaceScope, value: T) -> Result<T, Error> {
+        workspace.publish_checked(|| {
+            self.seen.check()?;
+            Ok(value)
+        })
+    }
+
+    /// Save, unless a folder was excluded since the request read them. One that is
+    /// excluded at this moment comes after the commit.
+    fn publish<T>(
+        &self,
+        workspace: &WorkspaceScope,
+        tx: Transaction<'_>,
+        value: T,
+    ) -> Result<T, Error> {
+        workspace.publish_checked(|| {
+            let _held = self.seen.hold()?;
+            tx.commit()?;
+            Ok(value)
+        })
     }
 
     fn excludes(&self, file: &Path) -> bool {
@@ -199,7 +258,7 @@ pub(super) fn link(
         [dataset, id, &folder, &path, &version],
         |row| row.get(0),
     )?;
-    workspace.publish(tx, id)
+    scope.publish(workspace, tx, id)
 }
 
 /// How many links now point to the new place, and how many unresolved ones do not.
@@ -333,7 +392,7 @@ pub(super) fn relink(
         result.moved += changed;
         result.kept += 1 - changed;
     }
-    workspace.publish(tx, result)
+    scope.publish(workspace, tx, result)
 }
 
 /// The part of `path` below `folder`, compared as Windows does.

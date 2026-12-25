@@ -2,7 +2,7 @@ use super::{
     photos::{Moved, Owner, Photos, Portrait, Shown, State},
     profile_tests::{archive, dump, merge, unmerge, Family},
     store::Store,
-    store_tests::Fixture,
+    store_tests::{exclude, include_all, Fixture},
     *,
 };
 use std::{fs, path::PathBuf};
@@ -10,14 +10,12 @@ use std::{fs, path::PathBuf};
 /// A family beside two disposable library folders. The files only look like media.
 pub(super) struct Album {
     pub(super) family: Family,
-    excluded: Vec<String>,
 }
 
 impl Album {
     pub(super) fn new() -> Self {
         let album = Self {
             family: Family::new(),
-            excluded: Vec::new(),
         };
         for folder in ["Pictures/Trips", "More"] {
             fs::create_dir_all(album.at(folder)).unwrap();
@@ -29,7 +27,7 @@ impl Album {
         path.split('/')
             .fold(self.family.fixture.0.clone(), |all, part| all.join(part))
     }
-    fn text(&self, path: &str) -> String {
+    pub(super) fn text(&self, path: &str) -> String {
         self.at(path).to_str().unwrap().into()
     }
     pub(super) fn folders(&self, folders: &[&str]) {
@@ -42,6 +40,12 @@ impl Album {
                 [saved],
             )
             .unwrap();
+    }
+    pub(super) fn exclude(&self, folder: &str) {
+        exclude(&self.family.fixture.queue(), "one", &self.text(folder));
+    }
+    pub(super) fn include_all(&self) {
+        include_all(&self.family.fixture.queue());
     }
     pub(super) fn file(&self, path: &str, content: &str) -> String {
         fs::write(self.at(path), content).unwrap();
@@ -62,7 +66,9 @@ impl Album {
         file: &str,
     ) -> Result<String, Error> {
         self.family
-            .with(|store| store.link_photo(|| Ok(self.excluded.clone()), dataset, owner, file))
+            .with(|store| {
+                store.link_photo(|| self.family.fixture.exclusions(), dataset, owner, file)
+            })
             .map(|id| id.value)
     }
     pub(super) fn link(&self, person: &str, file: &str) -> String {
@@ -75,7 +81,7 @@ impl Album {
         self.family
             .with(|store| {
                 store.photos(
-                    || Ok(self.excluded.clone()),
+                    || self.family.fixture.exclusions(),
                     &self.family.dataset,
                     owner,
                     archived,
@@ -89,14 +95,20 @@ impl Album {
         let people: Vec<String> = people.iter().map(|id| (*id).clone()).collect();
         self.family
             .with(|store| {
-                store.portraits(|| Ok(self.excluded.clone()), &self.family.dataset, &people)
+                store.portraits(
+                    || self.family.fixture.exclusions(),
+                    &self.family.dataset,
+                    &people,
+                )
             })
             .unwrap()
             .value
     }
-    fn relink(&self, dataset: &str, file: &str, to: &str) -> Result<Moved, Error> {
+    pub(super) fn relink(&self, dataset: &str, file: &str, to: &str) -> Result<Moved, Error> {
         self.family
-            .with(|store| store.relink_photos(|| Ok(self.excluded.clone()), dataset, file, to))
+            .with(|store| {
+                store.relink_photos(|| self.family.fixture.exclusions(), dataset, file, to)
+            })
             .map(|all| all.value)
     }
     fn states(&self, person: &str) -> Vec<State> {
@@ -146,7 +158,7 @@ fn people_and_photos_link_many_to_many_without_touching_the_files() {
 
 #[test]
 fn unresolved_sources_are_named_and_never_relinked() {
-    let mut album = Album::new();
+    let album = Album::new();
     let avery = album.family.person("Avery");
     let file = album.file("Pictures/Trips/one.jpg", "original");
     album.link(&avery, &file);
@@ -162,9 +174,9 @@ fn unresolved_sources_are_named_and_never_relinked() {
     fs::rename(&moved, &file).unwrap();
     assert_eq!(album.states(&avery), [State::Available]);
 
-    album.excluded = vec![album.text("Pictures/Trips")];
+    album.exclude("Pictures/Trips");
     assert_eq!(album.states(&avery), [State::Excluded]);
-    album.excluded.clear();
+    album.include_all();
     album.folders(&["More"]);
     assert_eq!(album.states(&avery), [State::FolderRemoved]);
     album.folders(&["Pictures"]);
@@ -199,7 +211,7 @@ fn a_stored_path_cannot_lead_out_of_its_folder() {
 
 #[test]
 fn only_workspace_media_and_people_of_this_family_can_be_linked() {
-    let mut album = Album::new();
+    let album = Album::new();
     let [avery, hidden] = ["Avery", "Hidden"].map(|name| album.family.person(name));
     album.family.change(archive("person", &hidden, 1, true));
     let other = album
@@ -210,7 +222,7 @@ fn only_workspace_media_and_people_of_this_family_can_be_linked() {
     let own = album.family.dataset.clone();
     let good = album.file("Pictures/one.jpg", "one");
     let secret = album.file("Pictures/Trips/two.jpg", "two");
-    album.excluded = vec![album.text("Pictures/Trips")];
+    album.exclude("Pictures/Trips");
     let saved = album.family.dump();
     for (dataset, person, file) in [
         (&own, &avery, album.file("outside.jpg", "x")),
@@ -226,7 +238,7 @@ fn only_workspace_media_and_people_of_this_family_can_be_linked() {
     }
     assert_eq!(album.family.dump(), saved);
     // A nested workspace folder owns its files.
-    album.excluded.clear();
+    album.include_all();
     album.folders(&["Pictures", "Pictures/Trips"]);
     album.link(&avery, &album.text("Pictures/Trips/two.jpg"));
     assert_eq!(
@@ -293,7 +305,7 @@ fn long_lists_are_paged_and_snapshots_keep_links() {
     // Without the folder, a restored link is kept and shown as unresolved.
     let page = store
         .photos(
-            || Ok(Vec::new()),
+            || fixture.exclusions(),
             &album.family.dataset,
             &Owner::Person(avery),
             false,
@@ -329,7 +341,7 @@ fn version_three_trees_gain_photo_links() {
     drop(old);
     let page = store
         .photos(
-            || Ok(Vec::new()),
+            || fixture.exclusions(),
             "original",
             &Owner::Person("kept-id".into()),
             false,
@@ -347,7 +359,7 @@ fn version_three_trees_gain_photo_links() {
 
 #[test]
 fn a_portrait_is_a_linked_photo_that_survives_merges_and_removals() {
-    let mut album = Album::new();
+    let album = Album::new();
     let [avery, copy, casey] = ["Avery", "A.", "Casey"].map(|name| album.family.person(name));
     let one = album.file("Pictures/one.jpg", "first");
     let two = album.file("Pictures/Trips/two.jpg", "second");
@@ -390,7 +402,7 @@ fn a_portrait_is_a_linked_photo_that_survives_merges_and_removals() {
     );
     album.file("Pictures/one.jpg", "different content");
     assert_eq!(album.portraits(&[&avery])[0].photo.state, State::Changed);
-    album.excluded = vec![album.text("Pictures")];
+    album.exclude("Pictures");
     assert_eq!(album.portraits(&[&avery])[0].photo.state, State::Excluded);
 }
 
@@ -427,7 +439,7 @@ fn version_five_trees_gain_portraits() {
         .change("original", &serde_json::from_value(change).unwrap())
         .unwrap();
     let found = store
-        .portraits(|| Ok(Vec::new()), "original", &["kept-id".into()])
+        .portraits(|| fixture.exclusions(), "original", &["kept-id".into()])
         .unwrap();
     assert_eq!(found.value[0].photo.state, State::FolderRemoved);
     let fresh = Family::new();
@@ -440,7 +452,7 @@ fn version_five_trees_gain_portraits() {
 
 #[test]
 fn links_follow_a_moved_folder_only_to_the_same_content() {
-    let mut album = Album::new();
+    let album = Album::new();
     let [avery, casey] = ["Avery", "Casey"].map(|name| album.family.person(name));
     fs::create_dir_all(album.at("Pictures/Trips/2019")).unwrap();
     let one = album.file("Pictures/Trips/2019/one.jpg", "first");
@@ -468,9 +480,9 @@ fn links_follow_a_moved_folder_only_to_the_same_content() {
     for wrong in ["Elsewhere", "More/Trips/two.jpg", "More/none"] {
         assert!(album.relink(&dataset, &one, &album.text(wrong)).is_err());
     }
-    album.excluded = vec![album.text("More")];
+    album.exclude("More");
     assert!(album.relink(&dataset, &one, &to).is_err());
-    album.excluded.clear();
+    album.include_all();
     let nothing = Moved {
         moved: 0,
         not_found: 0,
@@ -526,7 +538,7 @@ fn a_moved_link_does_not_replace_one_that_is_already_there() {
 
 #[test]
 fn a_file_names_the_family_members_confirmed_in_it() {
-    let mut album = Album::new();
+    let album = Album::new();
     let [avery, copy, casey] = ["Avery", "A.", "Casey"].map(|name| album.family.person(name));
     let one = album.file("Pictures/Trips/One.jpg", "first");
     let two = album.file("More/two.jpg", "second");
@@ -536,7 +548,7 @@ fn a_file_names_the_family_members_confirmed_in_it() {
     let shown = |album: &Album, file: &str| -> Vec<String> {
         let found: Vec<Shown> = album
             .family
-            .with(|store| store.people_in(|| Ok(album.excluded.clone()), file))
+            .with(|store| store.people_in(|| album.family.fixture.exclusions(), file))
             .unwrap()
             .value;
         assert!(found.iter().all(|one| one.dataset == album.family.dataset));
@@ -556,9 +568,9 @@ fn a_file_names_the_family_members_confirmed_in_it() {
     album.folders(&["Pictures", "Pictures/Trips"]);
     assert_eq!(shown(&album, &one), ["A."]);
     // A replaced, excluded or outside file names nobody.
-    album.excluded = vec![album.text("Pictures/Trips")];
+    album.exclude("Pictures/Trips");
     assert_eq!(shown(&album, &one), [""; 0]);
-    album.excluded.clear();
+    album.include_all();
     album.file("Pictures/Trips/One.jpg", "something else");
     assert_eq!(shown(&album, &one), [""; 0]);
     assert_eq!(shown(&album, &two), [""; 0]);
@@ -571,7 +583,7 @@ fn a_workspace_without_a_tree_names_nobody() {
     let store = Store::new(&root, &settings, "one");
     assert_eq!(
         store
-            .people_in(|| Ok(Vec::new()), "C:/any.jpg")
+            .people_in(|| fixture.exclusions(), "C:/any.jpg")
             .unwrap()
             .value,
         []

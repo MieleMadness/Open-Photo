@@ -235,8 +235,10 @@ mod run_tests;
 #[cfg(test)]
 #[path = "ai_scale_tests.rs"]
 mod scale_tests;
-fn db() -> Result<Connection, String> {
-    let path = crate::index::database_path()?.with_file_name("ai-work.sqlite");
+pub(crate) fn db() -> Result<Connection, String> {
+    open(&crate::index::database_path()?.with_file_name("ai-work.sqlite"))
+}
+pub(crate) fn open(path: &std::path::Path) -> Result<Connection, String> {
     let db = Connection::open(path).map_err(|e| e.to_string())?;
     db.busy_timeout(Duration::from_secs(5))
         .map_err(|e| e.to_string())?;
@@ -287,7 +289,7 @@ fn within(path: &str, parent: &str) -> bool {
 pub(crate) fn exclusions(workspace: &str) -> Result<Vec<String>, String> {
     exclusions_from(&db()?, workspace)
 }
-fn exclusions_from(db: &Connection, workspace: &str) -> Result<Vec<String>, String> {
+pub(crate) fn exclusions_from(db: &Connection, workspace: &str) -> Result<Vec<String>, String> {
     let mut stmt = db
         .prepare("SELECT folder FROM exclusions WHERE workspace=?1")
         .map_err(|e| e.to_string())?;
