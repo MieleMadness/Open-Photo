@@ -8,16 +8,18 @@ export const SHEET={width:964,height:640} as const;
 /** Smaller text than this is hard to read, so the chart continues on more sheets. */
 const SMALLEST=.6,TILED=.8;
 
-export type Sheet={x:number;y:number;width:number;height:number;scale:number};
-/** The whole chart on one sheet when it stays readable, otherwise a grid of sheets without the empty ones. */
+export type Sheet={x:number;y:number;width:number;height:number;scale:number;/** From 1, when there are several. */row?:number;column?:number};
+/** Room for the borders of cards on the edge. */
+const EDGE=2;
+/** The whole chart on one sheet when it stays readable. Otherwise sheets that overlap, so every card is whole on one of them. */
 export function sheets(layout:TreeLayout):Sheet[]{
-  const one=Math.min(1,SHEET.width/layout.width,SHEET.height/layout.height);
-  if(one>=SMALLEST)return [{x:0,y:0,width:layout.width,height:layout.height,scale:one}];
-  const width=SHEET.width/TILED,height=SHEET.height/TILED,used=new Map<string,Sheet>();
-  // A card on an edge is drawn on every sheet it touches.
-  for(const card of layout.cards)for(const right of [0,CARD.width])for(const low of [0,CARD.height]){
-    const column=Math.floor((card.x+right)/width),row=Math.floor((card.y+low)/height);
-    used.set(`${row} ${column}`,{x:column*width,y:row*height,width,height,scale:TILED});
+  const all={x:-EDGE,y:-EDGE,width:layout.width+EDGE*2,height:layout.height+EDGE*2};
+  const one=Math.min(1,SHEET.width/all.width,SHEET.height/all.height);
+  if(one>=SMALLEST)return [{...all,scale:one}];
+  const width=SHEET.width/TILED,height=SHEET.height/TILED,across=width-CARD.width-EDGE*2,down=height-CARD.height-EDGE*2,used=new Map<string,Sheet>();
+  for(const card of layout.cards){
+    const column=Math.floor(card.x/across),row=Math.floor(card.y/down);
+    used.set(`${row} ${column}`,{x:column*across-EDGE,y:row*down-EDGE,width,height,scale:TILED,row:row+1,column:column+1});
   }
   return [...used.values()].sort((a,b)=>a.y-b.y||a.x-b.x);
 }
@@ -60,7 +62,7 @@ export function PrintChart({layout,focus,title,onDone}:{layout:TreeLayout;focus:
   },[]); // eslint-disable-line react-hooks/exhaustive-deps
   const pages=sheets(layout),byKey=new Map(layout.cards.map(card=>[card.key,card]));
   return createPortal(<div className="family-print" aria-hidden="true"><style>{"@page{size:landscape;margin:10mm}"}</style>
-    {pages.map((sheet,index)=><section key={index}><header>{title}{pages.length>1&&` · Sheet ${index+1} of ${pages.length}, row ${Math.round(sheet.y/sheet.height)+1}, column ${Math.round(sheet.x/sheet.width)+1}`}</header>
+    {pages.map((sheet,index)=><section key={index}><header>{title}{pages.length>1&&` · Sheet ${index+1} of ${pages.length}, row ${sheet.row}, column ${sheet.column}`}</header>
       <svg width={sheet.width*sheet.scale} height={sheet.height*sheet.scale} viewBox={`${sheet.x} ${sheet.y} ${sheet.width} ${sheet.height}`}>
         {layout.lines.map(line=><path key={line.key} d={linePath(line,byKey)} data-kind={line.kind} data-ended={line.ended||undefined}/>)}
         {layout.cards.filter(card=>card.x<sheet.x+sheet.width&&card.x+CARD.width>sheet.x&&card.y<sheet.y+sheet.height&&card.y+CARD.height>sheet.y).map(card=><Person key={card.key} card={card} focus={focus}/>)}

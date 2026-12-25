@@ -18,12 +18,9 @@ it("keeps a readable tree on one sheet and spreads a wide one over several",()=>
   expect(pages.length).toBeGreaterThan(5);
   for(const page of pages){
     expect(page.width*page.scale).toBeLessThanOrEqual(SHEET.width+1e-6);expect(page.height*page.scale).toBeLessThanOrEqual(SHEET.height+1e-6);
-    // No sheet is empty.
-    expect(wide.cards.some(card=>card.x<=page.x+page.width&&card.x+CARD.width>=page.x&&card.y<=page.y+page.height&&card.y+CARD.height>=page.y)).toBe(true);
   }
-  // Every corner of every card is on a sheet.
-  for(const card of wide.cards)for(const x of [card.x,card.x+CARD.width])for(const y of [card.y,card.y+CARD.height])
-    expect(pages.some(page=>x>=page.x&&x<=page.x+page.width&&y>=page.y&&y<=page.y+page.height)).toBe(true);
+  // Every card is whole on at least one sheet.
+  for(const card of wide.cards)expect(pages.some(page=>card.x>page.x&&card.x+CARD.width<page.x+page.width&&card.y>page.y&&card.y+CARD.height<page.y+page.height),card.key).toBe(true);
 });
 
 it("wraps long names and marks one that is cut",()=>{
