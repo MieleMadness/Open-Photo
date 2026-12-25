@@ -64,3 +64,5 @@
 .family-event ul {list-style:none;margin:0;padding:0;display:grid;gap:var(--space-1)}
 .family-event .family-tree-biography {color:var(--text)}
 .family-tree-archived .family-photos {grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:var(--space-3)}
+.family-event>ul>li {display:flex;flex-wrap:wrap;justify-content:space-between;gap:var(--space-1) var(--space-3)}
+.family-tree-profile :is(.family-timeline,.family-photos)>li {border-top:0;padding-top:0}
