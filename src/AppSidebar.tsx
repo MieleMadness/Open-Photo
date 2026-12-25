@@ -1,11 +1,11 @@
 import {useEffect,useId,useRef,useState} from "react";
-import {Info,ChevronRight,Images,Layers3,Moon,PanelLeftClose,PanelLeftOpen,Sun,type LucideIcon} from "lucide-react";
+import {Info,ChevronRight,Images,Layers3,Monitor,Moon,PanelLeftClose,PanelLeftOpen,Sun,type LucideIcon} from "lucide-react";
 import type {Workspace} from "./libraryWorkspace";
 import {readSetting,saveSetting} from "./userData";
 
 type Item<T extends string>={id:T;title:string;icon:LucideIcon;group?:string};
 /** Items show under their group, in the order given. Items without a group stay at the bottom. */
-type Props<T extends string>={items:Item<T>[];view:T;onNavigate:(view:T)=>void;workspaces:Workspace[];workspace:string;onWorkspace:(id:string)=>void;onCreateWorkspace:()=>void;theme:string;onTheme:(theme:"light"|"dark")=>void;version:string;onVault?:()=>void};
+type Props<T extends string>={items:Item<T>[];view:T;onNavigate:(view:T)=>void;workspaces:Workspace[];workspace:string;onWorkspace:(id:string)=>void;onCreateWorkspace:()=>void;theme:string;onTheme:(theme:"light"|"dark"|"system")=>void;version:string;onVault?:()=>void};
 /** Width is an explicit app preference. Compact rows never stretch with the window height. */
 export function AppSidebar<T extends string>({items,view,onNavigate,workspaces,workspace,onWorkspace,onCreateWorkspace,theme,onTheme,version,onVault}:Props<T>){
   const [collapsed,setCollapsed]=useState(()=>readSetting("openphoto.sidebarCollapsed")==="true");
@@ -26,7 +26,7 @@ export function AppSidebar<T extends string>({items,view,onNavigate,workspaces,w
       <div className="nav-groups">{groups.map((group,index)=><div key={group} className="nav-group" role="group" aria-labelledby={`${labelId}-${index}`}><span id={`${labelId}-${index}`} className="sidebar-label nav-group-label">{group}</span>{items.filter(item=>item.group===group).map(entry)}</div>)}</div>
       {bottom.length>0&&<div className="nav-group nav-bottom" role="group" aria-label="Folders and settings">{bottom.map(entry)}</div>}
     </nav>
-    <div className="sidebar-theme" aria-label="Appearance"><span className="sidebar-label">APPEARANCE</span><div className="theme-options sidebar-theme-options">{([{id:"light",label:"Light",Icon:Sun},{id:"dark",label:"Dark",Icon:Moon}] as const).map(({id,label,Icon})=><button key={id} className={theme===id?"theme-option selected":"theme-option"} onClick={()=>onTheme(id)} title={label} aria-label={label} aria-pressed={theme===id}><Icon size={16}/><span className="theme-label">{label}</span></button>)}</div></div>
+    <div className="sidebar-theme" role="group" aria-label="Appearance"><span className="sidebar-label">APPEARANCE</span><div className="theme-options sidebar-theme-options">{([{id:"light",label:"Light",Icon:Sun},{id:"dark",label:"Dark",Icon:Moon},{id:"system",label:"System",hint:"Follow the Windows setting",Icon:Monitor}] as {id:"light"|"dark"|"system";label:string;hint?:string;Icon:LucideIcon}[]).map(({id,label,hint,Icon})=><button key={id} className={theme===id?"theme-option selected":"theme-option"} onClick={()=>onTheme(id)} title={hint||label} aria-label={label} aria-pressed={theme===id}><Icon size={16}/><span className="theme-label">{label}</span></button>)}</div></div>
     {collapsed?versionButton:<div className="sidebar-footer">Open-Photo {versionButton}</div>}
   </aside>;
 }
