@@ -138,3 +138,17 @@ it("shows a storage problem without offering to start a second tree",async()=>{
   expect((await screen.findByRole("alert")).textContent).toContain("A newer version saved this.");
   expect(screen.queryByRole("button",{name:"Start a family tree"})).toBeNull();
 });
+
+it("shows nothing of the earlier workspace after a switch, even while the new one loads or fails",async()=>{
+  const page=render(<FamilyTreePage workspace="one"/>);
+  await press("Start a family tree");await press("Add a family");await fill({"Family name":"Example family"});await closed();
+  await press("Add a person");await fill({Name:"Avery"});await closed();await profile("Avery");
+  let answer!:(reply:unknown)=>void;const second=fakeTree(),status=new Promise(resolve=>{answer=resolve;});
+  mocks.open.mockImplementation((id:string)=>({...second.session(id),status:()=>status}));
+  page.rerender(<FamilyTreePage workspace="two"/>);
+  expect(mocks.open).toHaveBeenLastCalledWith("two");
+  expect(document.body.textContent).not.toMatch(/Avery|Example family/);
+  answer({state:"error",error:{code:"unreadable_database",message:"This family tree could not be read."}});
+  expect((await screen.findByRole("alert")).textContent).toContain("could not be read");
+  expect(document.body.textContent).not.toMatch(/Avery|Example family/);
+});

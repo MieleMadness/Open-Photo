@@ -36,8 +36,11 @@ const certainty=(value:Certainty="unknown")=>({name:"certainty",label:"How sure 
 const dateField=(name:string,label:string,value:FamilyDate|null=null)=>({name,label,value:dateEntry(value),required:false,maxLength:60,hint:DATE_HELP});
 const detail=(value="")=>({name:"detail",label:"Notes",value,required:false,rows:3,maxLength:2000});
 
-/** The Family Tree of one workspace. Give it a `key` of the workspace ID, so a switch starts afresh. */
-export function FamilyTreePage({workspace,recognitionRoots}:{workspace:string;/** The workspace's folders, only while face recognition is turned on. */recognitionRoots?:string[]}){
+type PageProps={workspace:string;/** The workspace's folders, only while face recognition is turned on. */recognitionRoots?:string[]};
+/** The Family Tree of one workspace. A switch starts afresh, so nobody from the earlier one stays on screen. */
+export function FamilyTreePage(props:PageProps){return <WorkspaceTree key={props.workspace} {...props}/>;}
+
+function WorkspaceTree({workspace,recognitionRoots}:PageProps){
   const session=useRef<FamilyTreeSession|null>(null);
   const [exists,setExists]=useState<boolean|null>(null),[datasets,setDatasets]=useState<Dataset[]>([]),[dataset,setDataset]=useState("");
   const [graph,setGraph]=useState<Graph|null>(null),[sources,setSources]=useState<Source[]>([]),[focus,setFocus]=useState(""),[profile,setProfile]=useState<Profile|null>(null);
