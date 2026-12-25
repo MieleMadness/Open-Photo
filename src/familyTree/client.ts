@@ -2,7 +2,7 @@
 import {invoke} from "@tauri-apps/api/core";
 import {trackProjectWork} from "../projectSession";
 import {flushSettings,readSetting,subscribeSettingChanges} from "../userData";
-import {isDatasets,isEvent,isGedcomExport,isGedcomPreview,isGraph,isPeople,isPhotos,isMoved,isPlaces,isPortraits,isProfile,isShown,isSources,isTimeline,type Change,type PhotoOwner} from "./records";
+import {isDatasets,isEvent,isGedcomExport,isGedcomPreview,isGraph,isPeople,isPhotos,isMoved,isPlaces,isPortraits,isPreview,isProfile,isShown,isSources,isTimeline,type Change,type PhotoOwner} from "./records";
 
 const ACTIVE="openphoto.activeWorkspace";
 // Matches `Code` in src-tauri/src/family_tree/error.rs.
@@ -100,8 +100,10 @@ export function openFamilyTree(workspaceId:string){
     photoPeople:(root:string,path:string)=>request("family_tree_photo_people",{root,path},isShown),
     /** Whoever has no portrait is not in the answer. */
     portraits:(dataset:string,people:string[])=>request("family_tree_portraits",{dataset,people},isPortraits),
-    /** Links one chosen file, or confirms its current content. */
-    linkPhoto:(dataset:string,owner:PhotoOwner,file:string)=>request("family_tree_link_photo",{dataset,owner,file},isId),
+    /** One file that an answer named, checked again. `version` is the confirmed one of a link. */
+    preview:(folder:string,path:string,version?:string)=>request("family_tree_preview",{folder,path,version:version??null},isPreview),
+    /** Links one chosen file, or confirms its current content. With the version that a preview showed, any other content is refused. */
+    linkPhoto:(dataset:string,owner:PhotoOwner,file:string,shown?:string)=>request("family_tree_link_photo",{dataset,owner,file,shown:shown??null},isId),
     /** The answer is the ID of the saved record. */
     /** `file` is a linked file that was not found, and `to` the folder it is in now. */
     relinkPhotos:(dataset:string,file:string,to:string)=>request("family_tree_relink_photos",{dataset,file,to},isMoved),

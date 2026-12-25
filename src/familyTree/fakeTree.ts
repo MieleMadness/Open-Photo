@@ -8,6 +8,8 @@ export function fakeTree(){
   const datasets:Dataset[]=[],people:Stored[]=[],rows:Record<string,Stored[]>={name:[],fact:[],parent_link:[],partnership:[],source:[],citation:[],photo:[],event:[],event_citation:[],event_photo:[]},merges=new Map<string,string>(),portraits=new Map<string,string|null>();
   /** What the native code would find on disk, by path. */
   const files=new Map<string,PhotoState>();
+  /** The content there, by path, when a test changes it. */
+  const contents=new Map<string,string>(),content=(path:string)=>contents.get(path)??"source-v1:1:2:3:a";
   const exported:{destination:string;withhold:boolean}[]=[];
   const changes:Change[]=[],refuse:{message?:string}={};
   const ok=<T,>(value:T):Promise<FamilyTreeReply<T>>=>Promise.resolve({state:"ok",value});
@@ -64,13 +66,15 @@ export function fakeTree(){
     photos:(_,owner,{archived=false,offset=0}={})=>{const [table,key]=ownerOf(owner),own=merges.get(key)??key,all=rows[table].filter(item=>item.archived===archived&&(merges.get(item.owner as string)??item.owner)===own).map(item=>({...item,state:files.get(item.path as string)??"available"})) as unknown as LinkedPhoto[];return ok({total:all.length,photos:all.slice(offset,offset+60)});},
     photoPeople:()=>ok([]),
     portraits:(_,wanted)=>ok(wanted.flatMap(person=>{const item=rows.photo.find(one=>one.id===portraits.get(person)&&!one.archived);return item?[{person,photo:{...item,state:files.get(item.path as string)??"available"} as unknown as LinkedPhoto}]:[];})),
-    linkPhoto:(_,owner,file)=>{
+    preview:(_,path,version)=>(files.get(path)??"available")!=="available"||(version&&version!==content(path))?Promise.resolve({state:"error",error:{code:"invalid_record",message:"This file cannot be shown."}}):ok({version:content(path),image:`data:image/png;base64,${btoa(content(path))}`}),
+    linkPhoto:(_,owner,file,shown)=>{
       const [table,key]=ownerOf(owner);
+      if(shown&&shown!==content(file))return Promise.resolve({state:"error",error:{code:"record_changed",message:"This is no longer the file that was shown, so it was not linked. Check it again."}});
       if(!file.startsWith("C:\\Pictures\\"))return Promise.resolve({state:"error",error:{code:"invalid_record",message:"Choose a photo or video in one of this workspace's folders."}});
       files.set(file,"available");
       const known=rows[table].find(item=>item.owner===key&&item.path===file);
       if(known){known.archived=false;known.revision++;return ok(known.id);}
-      const added={id:id("photo"),owner:key,folder:"C:\\Pictures",path:file,version:"source-v1:1:2:3:a",archived:false,revision:1};rows[table].push(added);return ok(added.id);
+      const added={id:id("photo"),owner:key,folder:"C:\\Pictures",path:file,version:content(file),archived:false,revision:1};rows[table].push(added);return ok(added.id);
     },
     relinkPhotos:(_,file,to)=>{
       if(!to.startsWith("C:\\Pictures\\"))return Promise.resolve({state:"error",error:{code:"invalid_record",message:"Choose a folder inside this workspace. If it is not there yet, add it to the workspace first."}});
@@ -84,5 +88,5 @@ export function fakeTree(){
     exportGedcom:(_,destination,withhold)=>{exported.push({destination,withhold});return ok({people:shown().length,families:0,events:0,sources:0,withheld:withhold?1:0,left_out:[]});},
     change,backup:()=>ok(null),restore:()=>ok(null),
   });
-  return {session,changes,refuse,files,exported};
+  return {session,changes,refuse,files,contents,exported};
 }

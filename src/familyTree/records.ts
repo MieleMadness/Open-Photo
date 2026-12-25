@@ -111,6 +111,9 @@ const linkedPhoto=(value:unknown):value is LinkedPhoto=>saved(value,"owner","fol
 export const isPhotos=(value:unknown):value is LinkedPhotos=>record(value)&&Number.isSafeInteger(value.total)&&list(value.photos,linkedPhoto);
 export const isShown=(value:unknown):value is ShownPerson[]=>list(value,(item):item is ShownPerson=>texts(item,"family","name","dataset","id"));
 export const isMoved=(value:unknown):value is MovedPhotos=>record(value)&&[value.moved,value.not_found,value.kept].every(Number.isSafeInteger);
+/** An image address, or the encoded file for HEIC. */
+export type FilePreview={version:string;image:string};
+export const isPreview=(value:unknown):value is FilePreview=>texts(value,"version","image");
 export const isPortraits=(value:unknown):value is Portrait[]=>list(value,(item):item is Portrait=>texts(item,"person")&&linkedPhoto(item.photo));
 export const isEvent=(value:unknown):value is FamilyEvent|null=>value===null||(saved(value,"kind","title","place","detail","certainty")&&date(value.started)&&date(value.ended)
   &&list(value.people,(item):item is FamilyEvent["people"][number]=>texts(item,"id")&&listed(item.shown))&&list(value.citations,citation));

@@ -45,7 +45,7 @@ fn file_requests(
         (
             "link",
             store
-                .link_photo(excluded, dataset, &owner, file)
+                .link_photo(excluded, dataset, &owner, file, None)
                 .map(drop)
                 .map_err(code),
         ),
@@ -342,6 +342,7 @@ fn a_save_that_meets_an_unfinished_exclusion_is_refused() {
             &family.dataset,
             &Owner::Person(avery.clone()),
             &file,
+            None,
         )
     });
     assert_eq!(late.unwrap_err().code, Code::Busy);
@@ -649,7 +650,7 @@ impl LinkedFolder {
         let during = change.clone();
         let answer = self.save(
             move || during(),
-            |db, workspace, scope| photos::link(db, workspace, scope, dataset, &avery, &file),
+            |db, workspace, scope| photos::link(db, workspace, scope, dataset, &avery, &file, None),
         );
         answers.push(("link", answer));
 
@@ -756,7 +757,298 @@ fn a_workspace_folder_that_led_elsewhere_before_the_first_look_is_judged_as_it_i
     assert_eq!(people.unwrap().value, []);
     let link = album
         .family
-        .with(|store| store.link_photo(late, &album.family.dataset, &owner, &file));
+        .with(|store| store.link_photo(late, &album.family.dataset, &owner, &file, None));
     assert_eq!(link.unwrap_err().code, Code::InvalidRecord);
     assert_eq!(album.family.dump(), before);
+}
+
+/// Asks as the page does after an answer named the file. `during` happens between the
+/// checks and the end of the request, while the preview is made.
+#[cfg(windows)]
+fn preview(
+    album: &Album,
+    file: &str,
+    version: Option<&str>,
+    during: impl FnOnce(),
+) -> Result<photos::Preview, Code> {
+    let folder = album.text("Linked");
+    let made = album.family.with(|store| {
+        store.preview(
+            || album.family.fixture.exclusions(),
+            &folder,
+            file,
+            version,
+            |root, file, version| {
+                let image = super::commands::render(None, root, file, version);
+                during();
+                image
+            },
+        )
+    });
+    made.map(|made| made.value).map_err(|error| error.code)
+}
+
+/// Real pictures for `LinkedFolder`. The one in `Private` is an exact copy, with its time.
+#[cfg(windows)]
+fn pictures(album: &Album) -> [String; 2] {
+    let paint = |path: &str, color| {
+        image::RgbImage::from_pixel(8, 8, image::Rgb(color))
+            .save(album.at(path))
+            .unwrap();
+    };
+    for (path, color) in [
+        ("First/one.bmp", [255, 0, 0]),
+        ("Elsewhere/one.bmp", [0, 0, 255]),
+    ] {
+        paint(path, color);
+    }
+    let (first, copy) = (album.at("First/one.bmp"), album.at("Private/one.bmp"));
+    fs::copy(&first, &copy).unwrap();
+    let time = first.metadata().unwrap().modified().unwrap();
+    let handle = fs::File::options().write(true).open(&copy).unwrap();
+    handle.set_modified(time).unwrap();
+    ["First/one.bmp", "Elsewhere/one.bmp"]
+        .map(|path| crate::source_version::read(&album.at(path)).unwrap())
+}
+
+#[cfg(windows)]
+#[test]
+fn a_preview_after_an_answer_shows_neither_an_excluded_nor_another_file() {
+    let linked = LinkedFolder::new();
+    let album = &linked.album;
+    let _cache = crate::cache_disk::test_directory(album.at("preview-cache"));
+    let [version, other] = pictures(album);
+    let (name, file) = (album.at("Linked"), album.text("Linked/one.bmp"));
+    let shown = preview(album, &file, Some(&version), || {}).unwrap();
+    assert!(shown.image.starts_with("data:image/png;base64,"));
+    assert_eq!(shown.version, version);
+    assert_eq!(preview(album, &file, None, || {}).as_ref(), Ok(&shown));
+
+    // The folder link leads to the excluded folder now. The general preview shows that file,
+    // with the confirmed version and without one.
+    junction(&name, &album.at("Private"));
+    for wanted in [Some(&version), None] {
+        let general =
+            crate::preview_image_sync(album.text("Linked"), file.clone(), 320, wanted.cloned());
+        assert_eq!(general.as_ref(), Ok(&shown.image));
+        let answer = preview(album, &file, wanted.map(String::as_str), || {});
+        assert_eq!(answer, Err(Code::InvalidRecord));
+    }
+
+    // Another file is never shown for a link. Without a version, the answer says which it is.
+    junction(&name, &album.at("Elsewhere"));
+    let answer = preview(album, &file, Some(&version), || {});
+    assert_eq!(answer, Err(Code::InvalidRecord));
+    let answer = preview(album, &file, None, || {}).unwrap();
+    assert_eq!(answer.version, other);
+    assert_ne!(answer.image, shown.image);
+
+    // Excluded by its own folder, out of the workspace folder, or no longer in the workspace.
+    junction(&name, &album.at("First"));
+    album.exclude("First");
+    let refused = || preview(album, &file, Some(&version), || {});
+    assert_eq!(refused(), Err(Code::InvalidRecord));
+    album.include_all();
+    assert_eq!(refused().as_ref(), Ok(&shown));
+    let outside = preview(album, &album.text("First/one.bmp"), None, || {});
+    assert!(outside.is_ok(), "the same real folder");
+    let outside = preview(album, &album.text("Elsewhere/one.bmp"), None, || {});
+    assert_eq!(outside, Err(Code::InvalidRecord));
+    album.folders(&["More"]);
+    assert_eq!(refused(), Err(Code::InvalidRecord));
+    album.folders(&["Linked"]);
+    switch(&album.family.settings, "two");
+    assert_eq!(refused(), Err(Code::WorkspaceChanged));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_preview_is_withheld_when_its_file_becomes_private_while_it_is_made() {
+    let linked = LinkedFolder::new();
+    let album = &linked.album;
+    let _cache = crate::cache_disk::test_directory(album.at("preview-cache"));
+    let [version, _] = pictures(album);
+    let (name, first) = (album.at("Linked"), album.at("First"));
+    let file = album.text("Linked/one.bmp");
+    let other = album.family.fixture.settings();
+    let changes: [(&str, &dyn Fn()); 5] = [
+        ("private", &|| junction(&name, &album.at("Private"))),
+        ("another", &|| junction(&name, &album.at("Elsewhere"))),
+        ("away", &|| fs::remove_dir(&name).unwrap()),
+        ("excluded", &|| album.exclude("First")),
+        ("switched", &|| {
+            switch(&other, "two");
+            switch(&other, "one");
+        }),
+    ];
+    for (change, during) in changes {
+        for wanted in [Some(version.as_str()), None] {
+            junction(&name, &first);
+            album.include_all();
+            let answer = preview(album, &file, wanted, during);
+            assert_eq!(answer, Err(Code::WorkspaceChanged), "{change} {wanted:?}");
+        }
+    }
+    junction(&name, &first);
+    album.include_all();
+    // A link inside the workspace folder can lead elsewhere too, while the folder stays.
+    let (inner, deep) = (album.at("First/Inner"), album.text("Linked/Inner/one.bmp"));
+    for folder in ["First/A", "First/B"] {
+        fs::create_dir(album.at(folder)).unwrap();
+        fs::copy(album.at("First/one.bmp"), album.at(folder).join("one.bmp")).unwrap();
+    }
+    junction(&inner, &album.at("First/A"));
+    assert!(preview(album, &deep, None, || {}).is_ok());
+    let answer = preview(album, &deep, None, || {
+        junction(&inner, &album.at("First/B"))
+    });
+    assert_eq!(answer, Err(Code::WorkspaceChanged));
+    assert!(preview(album, &file, Some(&version), || {}).is_ok());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_suggested_file_is_linked_only_as_it_was_shown() {
+    let linked = LinkedFolder::new();
+    let album = &linked.album;
+    let _cache = crate::cache_disk::test_directory(album.at("preview-cache"));
+    let [version, _] = pictures(album);
+    let file = album.text("Linked/one.bmp");
+    let owner = Owner::Person(linked.casey.clone());
+    let shown = preview(album, &file, None, || {}).unwrap().version;
+    assert_eq!(shown, version);
+    let link = || {
+        album.family.with(|store| {
+            store.link_photo(
+                || album.family.fixture.exclusions(),
+                &album.family.dataset,
+                &owner,
+                &file,
+                Some(&shown),
+            )
+        })
+    };
+    let before = album.family.dump();
+    for (target, code) in [
+        ("Elsewhere", Code::RecordChanged),
+        ("Private", Code::InvalidRecord),
+    ] {
+        junction(&album.at("Linked"), &album.at(target));
+        assert_eq!(link().unwrap_err().code, code, "{target}");
+        assert_eq!(album.family.dump(), before);
+    }
+    junction(&album.at("Linked"), &album.at("First"));
+    link().unwrap();
+    let page = album.page_of(&owner, false, 0).photos;
+    assert!(page
+        .iter()
+        .any(|it| it.path == file && it.version == version));
+}
+
+#[cfg(windows)]
+#[test]
+fn heic_and_video_previews_are_bound_to_the_same_checks() {
+    let linked = LinkedFolder::new();
+    let album = &linked.album;
+    for name in ["one.heic", "one.mp4"] {
+        for folder in ["First", "Private"] {
+            album.file(&format!("{folder}/{name}"), folder);
+        }
+    }
+    let heic = album.text("Linked/one.heic");
+    let shown = preview(album, &heic, None, || {}).unwrap();
+    assert_eq!(shown.image, "Rmlyc3Q=", "the file for the view to decode");
+    // Without its tools a video has no preview, and the answer names no path or cause.
+    let video = album.text("Linked/one.mp4");
+    assert_eq!(
+        preview(album, &video, None, || {}),
+        Err(Code::InvalidRecord)
+    );
+    junction(&album.at("Linked"), &album.at("Private"));
+    for file in [heic, video] {
+        let answer = preview(album, &file, None, || panic!("the file was read"));
+        assert_eq!(answer, Err(Code::InvalidRecord));
+    }
+}
+
+/// Replaces the content, but keeps the size and the time.
+#[cfg(windows)]
+fn swap(path: &std::path::Path, bytes: &[u8]) {
+    let time = path.metadata().unwrap().modified().unwrap();
+    assert_eq!(path.metadata().unwrap().len(), bytes.len() as u64);
+    fs::write(path, bytes).unwrap();
+    let handle = fs::File::options().write(true).open(path).unwrap();
+    handle.set_modified(time).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn a_kept_preview_is_shown_only_after_the_file_is_read_again() {
+    use crate::{cache_disk, source_version::READS};
+    let linked = LinkedFolder::new();
+    let album = &linked.album;
+    let _cache = cache_disk::test_directory(album.at("preview-cache"));
+    let [version, _] = pictures(album);
+    let (source, file) = (album.at("First/one.bmp"), album.text("Linked/one.bmp"));
+    let real = fs::canonicalize(&source).unwrap();
+    let show = |version: Option<&str>| {
+        READS.set(0);
+        let shown = preview(album, &file, version, || {});
+        (shown, READS.get())
+    };
+    let first = show(Some(&version)).0.unwrap();
+    let red = fs::read(&source).unwrap();
+    let blue = fs::read(album.at("Elsewhere/one.bmp")).unwrap();
+
+    // Kept in memory. The file is read before and after the look into the cache.
+    let forget = || {
+        let key = format!("oriented-v3:{}:{version}:320", real.display());
+        assert!(crate::cache().lock().unwrap().0.remove(&key).is_some());
+    };
+    for in_memory in [true, false] {
+        if !in_memory {
+            forget();
+        }
+        let (shown, reads) = show(Some(&version));
+        assert_eq!((shown.as_ref(), reads), (Ok(&first), 2), "{in_memory}");
+        // Other content of the same size and time gets nothing that is kept for this version.
+        swap(&source, &blue);
+        assert_eq!(show(Some(&version)).0, Err(Code::InvalidRecord));
+        let other = show(None).0.unwrap();
+        assert_ne!(other.version, version);
+        assert_ne!(other.image, first.image);
+        swap(&source, &red);
+    }
+
+    // A kept video frame, without the tools that could make another one.
+    let clip = album.at("First/one.mp4");
+    fs::write(&clip, b"first clip").unwrap();
+    let video = album.text("Linked/one.mp4");
+    let version = crate::source_version::read(&clip).unwrap();
+    let key = format!(
+        "video-frame-v3:{}:{}:{version}:320:poster",
+        crate::video_engine::VERSION,
+        fs::canonicalize(&clip).unwrap().display()
+    );
+    cache_disk::write(&key, b"kept frame");
+    let (folder, engine) = (album.text("Linked"), album.at("no-engine"));
+    let poster = |wanted: Option<&str>| {
+        let made = album.family.with(|store| {
+            store.preview(
+                || album.family.fixture.exclusions(),
+                &folder,
+                &video,
+                wanted,
+                |root, file, version| super::commands::render(Some(&engine), root, file, version),
+            )
+        });
+        made.map(|made| made.value).map_err(|error| error.code)
+    };
+    let shown = poster(Some(&version)).unwrap();
+    assert_eq!(shown.image, "data:image/png;base64,a2VwdCBmcmFtZQ==");
+    swap(&clip, b"other clip");
+    assert_eq!(poster(Some(&version)), Err(Code::InvalidRecord));
+    assert_eq!(poster(None), Err(Code::InvalidRecord));
+    swap(&clip, b"first clip");
+    assert_eq!(poster(Some(&version)), Ok(shown));
 }

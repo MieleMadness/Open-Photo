@@ -6,10 +6,10 @@ import {saveSetting} from "../userData";
 import {openFamilyTree,type FamilyTreeSession} from "./client";
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
 
-/** Each native command with its arguments, as Tauri expects them from a view. */
+/** Each native command with its arguments, as Tauri expects them from a view. Tauri adds the app handle itself. */
 const native=new Map([...commandSource.matchAll(/#\[tauri::command\]\s*pub async fn (\w+)\(([^)]*)\)/g)].map(([,name,list])=>
-  [name,new Map(list.split(",").map(item=>item.trim()).filter(Boolean).map(item=>{
-    const [key,type]=item.split(/:\s*/);
+  [name,new Map(list.split(",").map(item=>item.trim()).filter(item=>item&&!item.endsWith("tauri::AppHandle")).map(item=>{
+    const [key,type]=item.split(/:\s+/);
     return [key.replace(/_(\w)/g,(_,letter:string)=>letter.toUpperCase()),type] as const;
   }))] as const));
 const text=(value:unknown)=>typeof value==="string",whole=(value:unknown)=>Number.isSafeInteger(value)&&(value as number)>=0;
@@ -25,7 +25,8 @@ const calls:{[K in Method]:Parameters<FamilyTreeSession[K]>[]}={
   people:[["d"],["d",{text:"a",archived:true,offset:200}]],profile:[["d","p"]],graph:[["d"]],sources:[["d"]],
   timeline:[["d"],["d",{person:"p",archived:true,offset:200}]],places:[["d"]],event:[["d","e"]],
   photos:[["d",{person:"p"}],["d",{person:"p"},{archived:true,offset:60}]],photoPeople:[["C:\\Pictures","one.jpg"]],portraits:[["d",["p"]]],
-  linkPhoto:[["d",{person:"p"},"C:\\Pictures\\one.jpg"]],relinkPhotos:[["d","C:\\Old\\one.jpg","C:\\New"]],change:[["d",{change:"merge",person:"p",into:"q"}]],
+  preview:[["C:\\Pictures","C:\\Pictures\\one.jpg"],["C:\\Pictures","C:\\Pictures\\one.jpg","v"]],
+  linkPhoto:[["d",{person:"p"},"C:\\Pictures\\one.jpg"],["d",{person:"p"},"C:\\Pictures\\one.jpg","v"]],relinkPhotos:[["d","C:\\Old\\one.jpg","C:\\New"]],change:[["d",{change:"merge",person:"p",into:"q"}]],
   previewGedcom:[["C:\\one.ged"]],importGedcom:[["C:\\one.ged","f","Example"]],exportGedcom:[["d","C:\\one.ged",true]],
   backup:[["C:\\one.sqlite"]],restore:[["C:\\one.sqlite"],["C:\\one.sqlite","f"]],
 };

@@ -10,7 +10,7 @@ use std::{
 };
 
 pub struct PosterJobs {
-    library: Arc<tokio::sync::Semaphore>,
+    pub(crate) library: Arc<tokio::sync::Semaphore>,
     player: Arc<tokio::sync::Semaphore>,
 }
 impl Default for PosterJobs {
@@ -94,7 +94,7 @@ pub(crate) fn poster(
     frame_at(engine, root, path, max_edge, None, None)
 }
 
-fn frame_at(
+pub(crate) fn frame_at(
     engine: &Path,
     root: &str,
     path: &str,
