@@ -8,14 +8,14 @@ use super::{
 use serde_json::{json, Value};
 
 /// A tree in a disposable folder. Changes are written as the view sends them.
-struct Family {
-    fixture: Fixture,
-    settings: Connection,
-    dataset: String,
+pub(super) struct Family {
+    pub(super) fixture: Fixture,
+    pub(super) settings: Connection,
+    pub(super) dataset: String,
 }
 
 impl Family {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let fixture = Fixture::new();
         let settings = fixture.settings();
         let root = fixture.root();
@@ -28,11 +28,11 @@ impl Family {
             dataset,
         }
     }
-    fn with<T>(&self, work: impl FnOnce(&Store<'_>) -> T) -> T {
+    pub(super) fn with<T>(&self, work: impl FnOnce(&Store<'_>) -> T) -> T {
         let root = self.fixture.root();
         work(&Store::new(&root, &self.settings, "one"))
     }
-    fn person(&self, name: &str) -> String {
+    pub(super) fn person(&self, name: &str) -> String {
         self.with(|store| store.add_person(&self.dataset, name))
             .unwrap()
             .value
@@ -45,7 +45,7 @@ impl Family {
     fn attempt(&self, change: Value) -> Result<String, Error> {
         self.try_in(&self.dataset, change)
     }
-    fn change(&self, change: Value) -> String {
+    pub(super) fn change(&self, change: Value) -> String {
         self.attempt(change).unwrap()
     }
     /// The refused change must also leave every table as it was.
@@ -70,13 +70,13 @@ impl Family {
             .map(|person| person.name)
             .collect()
     }
-    fn dump(&self) -> Vec<String> {
+    pub(super) fn dump(&self) -> Vec<String> {
         self.with(|store| store.query(dump)).unwrap().value
     }
 }
 
 /// Every row of every table, as text.
-fn dump(db: &Connection) -> rusqlite::Result<Vec<String>> {
+pub(super) fn dump(db: &Connection) -> rusqlite::Result<Vec<String>> {
     let tables: Vec<String> = db
         .prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")?
         .query_map([], |row| row.get(0))?
@@ -105,13 +105,13 @@ fn couple(one: &str, other: &str, kind: &str, started: Value, ended: Value, endi
 fn exact(start: &str) -> Value {
     json!({"qualifier":"exact","start":start})
 }
-fn merge(person: &str, into: &str) -> Value {
+pub(super) fn merge(person: &str, into: &str) -> Value {
     json!({"change":"merge","person":person,"into":into})
 }
-fn unmerge(person: &str) -> Value {
+pub(super) fn unmerge(person: &str) -> Value {
     json!({"change":"unmerge","person":person})
 }
-fn archive(record: &str, id: &str, revision: i64, archived: bool) -> Value {
+pub(super) fn archive(record: &str, id: &str, revision: i64, archived: bool) -> Value {
     json!({"change":"archive","record":record,"edit":{"id":id,"revision":revision},"archived":archived})
 }
 

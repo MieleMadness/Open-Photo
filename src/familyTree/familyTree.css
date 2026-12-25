@@ -48,3 +48,8 @@
 :is(.family-tree-page,.family-tree-archived) .text-button {padding:0;border:0;background:none;color:var(--accent-text);text-align:left;text-decoration:underline;text-underline-offset:3px}
 :is(.family-tree-page,.family-tree-archived) .text-button:hover {text-decoration-thickness:2px}
 .family-tree-related {display:grid;gap:var(--space-2)}
+.family-tree-profile .family-photos {grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:var(--space-3)}
+.family-photos li {display:grid;align-content:start;gap:var(--space-1)}
+.family-photo {aspect-ratio:4/3;display:grid;place-items:center;overflow:hidden;background:var(--surface-muted);border-radius:var(--radius-sm)}
+.family-photo>p {padding:var(--space-2)}
+.family-photo .photo-image {width:100%;height:100%;object-fit:cover}

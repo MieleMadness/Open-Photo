@@ -30,9 +30,15 @@ export type Profile={person:Person;merged:Person[];names:PersonName[];facts:Fact
 export type TreePerson={id:string;name:string;born:FamilyDate|null;died:FamilyDate|null};
 export type Graph={people:TreePerson[];parents:{parent:string;child:string;kind:ParentKind}[];couples:{people:[string,string];kind:PartnerKind;ended:boolean}[]};
 
+/** `available` means that size and time still match. A preview checks the content. */
+export type PhotoState="available"|"changed"|"missing"|"excluded"|"folder_removed";
+/** `person` is who the link was made for, also after a merge. */
+export type LinkedPhoto=Saved&{person:string;folder:string;path:string;version:string;state:PhotoState};
+export type LinkedPhotos={total:number;photos:LinkedPhoto[]};
+
 /** The record and revision a view is editing. Leave it out to add a record. */
 export type Edit={id:string;revision:number};
-export type RecordKind="person"|"name"|"fact"|"parent_link"|"partnership"|"source"|"citation";
+export type RecordKind="person"|"name"|"fact"|"parent_link"|"partnership"|"source"|"citation"|"photo";
 export type Change=
   |{change:"person";edit:Edit;name:string;biography:string}
   |{change:"name";edit?:Edit;person:string;kind:NameKind;value:string;certainty:Certainty}
@@ -65,6 +71,9 @@ const partnership=(value:unknown):value is Partnership=>related(value,"ending")&
 export const isDatasets=(value:unknown):value is Dataset[]=>list(value,listed);
 export const isSources=(value:unknown):value is Source[]=>list(value,(item):item is Source=>saved(item,"title","detail"));
 export const isPeople=(value:unknown):value is People=>record(value)&&Number.isSafeInteger(value.total)&&list(value.people,listed);
+const STATES:readonly unknown[]=["available","changed","missing","excluded","folder_removed"] satisfies PhotoState[];
+export const isPhotos=(value:unknown):value is LinkedPhotos=>record(value)&&Number.isSafeInteger(value.total)
+  &&list(value.photos,(item):item is LinkedPhoto=>saved(item,"person","folder","path","version")&&STATES.includes(item.state));
 export const isGraph=(value:unknown):value is Graph=>record(value)
   &&list(value.people,(item):item is TreePerson=>texts(item,"id","name")&&date(item.born)&&date(item.died))
   &&list(value.parents,(item):item is Graph["parents"][number]=>texts(item,"parent","child","kind"))

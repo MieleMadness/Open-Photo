@@ -1,11 +1,13 @@
 /** A small in-memory Family Tree for interface tests. It follows the native answers, not the native rules. */
 import type {FamilyTreeReply,FamilyTreeSession} from "./client";
-import type {Change,Citation,Dataset,Graph,Listed,Profile,Source} from "./records";
+import type {Change,Citation,Dataset,Graph,LinkedPhoto,Listed,PhotoState,Profile,Source} from "./records";
 
 type Stored={id:string;revision:number;archived:boolean;[key:string]:unknown};
 export function fakeTree(){
   let exists=false,count=0;
-  const datasets:Dataset[]=[],people:Stored[]=[],rows:Record<string,Stored[]>={name:[],fact:[],parent_link:[],partnership:[],source:[],citation:[]},merges=new Map<string,string>();
+  const datasets:Dataset[]=[],people:Stored[]=[],rows:Record<string,Stored[]>={name:[],fact:[],parent_link:[],partnership:[],source:[],citation:[],photo:[]},merges=new Map<string,string>();
+  /** What the native code would find on disk, by path. */
+  const files=new Map<string,PhotoState>();
   const changes:Change[]=[],refuse:{message?:string}={};
   const ok=<T,>(value:T):Promise<FamilyTreeReply<T>>=>Promise.resolve({state:"ok",value});
   const id=(kind:string)=>`${kind}${++count}`;
@@ -44,7 +46,15 @@ export function fakeTree(){
     datasets:()=>ok([...datasets]),
     people:(_,{text="",archived=false}={})=>{const list=(archived?people.filter(person=>person.archived):shown()).filter(person=>(person.name as string).toLowerCase().includes(text.toLowerCase())).map(person=>({id:person.id,name:person.name as string}));return ok({total:list.length,people:list});},
     profile:(_,key)=>ok(structuredClone(profile(key))),graph:()=>ok(graph()),sources:()=>ok(structuredClone(rows.source) as unknown as Source[]),
+    photos:(_,person,{archived=false,offset=0}={})=>{const own=merges.get(person)??person,all=rows.photo.filter(item=>item.archived===archived&&(merges.get(item.person as string)??item.person)===own).map(item=>({...item,state:files.get(item.path as string)??"available"})) as unknown as LinkedPhoto[];return ok({total:all.length,photos:all.slice(offset,offset+60)});},
+    linkPhoto:(_,person,file)=>{
+      if(!file.startsWith("C:\\Pictures\\"))return Promise.resolve({state:"error",error:{code:"invalid_record",message:"Choose a photo or video in one of this workspace's folders."}});
+      files.set(file,"available");
+      const known=rows.photo.find(item=>item.person===person&&item.path===file);
+      if(known){known.archived=false;known.revision++;return ok(known.id);}
+      const added={id:id("photo"),person,folder:"C:\\Pictures",path:file,version:"source-v1:1:2:3:a",archived:false,revision:1};rows.photo.push(added);return ok(added.id);
+    },
     change,backup:()=>ok(null),restore:()=>ok(null),
   });
-  return {session,changes,refuse};
+  return {session,changes,refuse,files};
 }

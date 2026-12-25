@@ -5,8 +5,8 @@
 //! that happens to be active when it runs. Connections last for one operation,
 //! so SQLite coordinates separate app instances and recovers interrupted writes.
 use super::{
-    check_store, configure, create_dataset, create_person, migrate, profiles, snapshot, Code,
-    Error, WorkspaceScope, APPLICATION_ID, SCHEMA_VERSION,
+    check_store, configure, create_dataset, create_person, migrate, photos, profiles, snapshot,
+    Code, Error, WorkspaceScope, APPLICATION_ID, SCHEMA_VERSION,
 };
 use rusqlite::{Connection, OpenFlags};
 use sha2::{Digest, Sha256};
@@ -227,6 +227,38 @@ impl<'a> Store<'a> {
         let scope = self.admit()?;
         profiles::apply(&mut self.require(&scope)?, &scope, dataset, change)
             .map(|id| self.deliver(id))
+    }
+
+    fn media(&self, excluded: &[String]) -> Result<photos::Scope, Error> {
+        let folders = crate::user_data::workspace_roots_from(self.settings, self.workspace)?;
+        Ok(photos::Scope::new(folders, excluded))
+    }
+
+    /// `excluded` lists the folders that this workspace leaves out.
+    pub(super) fn link_photo(
+        &self,
+        excluded: &[String],
+        dataset: &str,
+        person: &str,
+        file: &str,
+    ) -> Result<Delivery<String>, Error> {
+        let scope = self.admit()?;
+        let mut db = self.require(&scope)?;
+        let media = self.media(excluded)?;
+        photos::link(&mut db, &scope, &media, dataset, person, file).map(|id| self.deliver(id))
+    }
+
+    pub(super) fn photos(
+        &self,
+        excluded: &[String],
+        dataset: &str,
+        person: &str,
+        archived: bool,
+        offset: usize,
+    ) -> Result<Delivery<photos::Photos>, Error> {
+        let mut found = self.query(|db| photos::photos(db, dataset, person, archived, offset))?;
+        photos::resolve(&mut found.value, &self.media(excluded)?);
+        Ok(found)
     }
 
     pub(super) fn backup(&self, output: &Path) -> Result<Delivery<()>, Error> {

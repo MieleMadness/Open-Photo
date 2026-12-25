@@ -3,6 +3,7 @@ import {ErrorNotice,TaskForm} from "../Ui";
 import {PageHeading} from "../PageHeading";
 import {openFamilyTree,type FamilyTreeReply,type FamilyTreeSession} from "./client";
 import {DATE_HELP,dateEntry,dateText,readDate} from "./dates";
+import {FamilyPhotos} from "./FamilyPhotos";
 import {FamilyTreeView} from "./FamilyTreeView";
 import {kinshipText} from "./kinship";
 import {indexFamily} from "./layout";
@@ -173,6 +174,7 @@ export function FamilyTreePage({workspace}:{workspace:string}){
         {group("Parents",links(profile.parents,"Parent"),"Add a parent",()=>relative(`Add a parent of ${person.name}`,person.id,parentFields(),(other,values)=>save(parentChange(other,person.id,values))))}
         {group("Partners",profile.partnerships.filter(item=>!item.archived).map(item=>row("partnership",item,go(item.relative.id,item.relative.name),`partner ${item.relative.name}`,[PARTNER[item.kind],period(item),item.ending!=="none"&&ENDING[item.ending],item.detail],()=>setForm({title:`Edit ${PARTNER[item.kind].toLowerCase()} with ${item.relative.name}`,fields:coupleFields(item),onSubmit:async values=>{await save(coupleChange(item.people,values,item));await done("Relationship saved.");}}))),"Add a partner",()=>relative(`Add a partner of ${person.name}`,person.id,coupleFields(),(other,values)=>save(coupleChange([person.id,other],values))))}
         {group("Children",links(profile.children,"Child"),"Add a child",()=>relative(`Add a child of ${person.name}`,person.id,parentFields(),(other,values)=>save(parentChange(person.id,other,values))))}
+        {session.current&&<FamilyPhotos key={`photos ${person.id} ${profile.merged.map(item=>item.id).join(" ")}`} session={session.current} dataset={dataset} person={person.id} name={person.name} merged={new Map(profile.merged.map(item=>[item.id,item.name]))}/>}
         {graph&&people.length>1&&<Related key={person.id} graph={graph} person={person.id} name={person.name} others={others(person.id)}/>}
         {profile.merged.length>0&&<section><header><h3>Merged into {person.name}</h3></header><ul>{profile.merged.map(item=><li key={item.id}><div><strong>{item.name}</strong>{item.biography&&<p>{item.biography}</p>}</div><div className="family-tree-actions"><button className="text-button" aria-label={`Undo merge of ${item.name}`} onClick={()=>void direct({change:"unmerge",person:item.id},`${item.name} is separate again.`)}>Undo merge</button></div></li>)}</ul></section>}
         {removed.length>0&&<details><summary>Removed records ({removed.length})</summary><ul>{removed.map(({record,item,label})=><li key={item.id}><span>{label}</span><button className="text-button" aria-label={`Restore ${label}`} onClick={()=>void archive(record,item,false,label)}>Restore</button></li>)}</ul></details>}

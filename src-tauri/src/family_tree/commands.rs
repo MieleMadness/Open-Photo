@@ -5,6 +5,7 @@
 use super::{
     error::{Code, Error},
     graph::{graph, Graph},
+    photos::Photos,
     profiles::{self, Change, Dataset, People, Profile, Source},
     store::{default_root, Delivery, Store},
 };
@@ -127,6 +128,39 @@ pub async fn family_tree_graph(workspace: String, dataset: String) -> Reply<Grap
 pub async fn family_tree_sources(workspace: String, dataset: String) -> Reply<Vec<Source>> {
     deliver(workspace, live, move |store| {
         store.query(|db| profiles::sources(db, &dataset))
+    })
+    .await
+}
+
+/// One page of the photos and videos linked to a person. Looking changes no link.
+#[tauri::command]
+pub async fn family_tree_photos(
+    workspace: String,
+    dataset: String,
+    person: String,
+    archived: bool,
+    offset: usize,
+) -> Reply<Photos> {
+    let requested = workspace.clone();
+    deliver(workspace, live, move |store| {
+        let excluded = crate::ai_index::exclusions(&requested)?;
+        store.photos(&excluded, &dataset, &person, archived, offset)
+    })
+    .await
+}
+
+/// Link one chosen file, or confirm its current content for an existing link.
+#[tauri::command]
+pub async fn family_tree_link_photo(
+    workspace: String,
+    dataset: String,
+    person: String,
+    file: String,
+) -> Reply<String> {
+    let requested = workspace.clone();
+    deliver(workspace, live, move |store| {
+        let excluded = crate::ai_index::exclusions(&requested)?;
+        store.link_photo(&excluded, &dataset, &person, &file)
     })
     .await
 }

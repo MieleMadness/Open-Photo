@@ -2,7 +2,7 @@
 import {invoke} from "@tauri-apps/api/core";
 import {trackProjectWork} from "../projectSession";
 import {flushSettings,readSetting,subscribeSettingChanges} from "../userData";
-import {isDatasets,isGraph,isPeople,isProfile,isSources,type Change} from "./records";
+import {isDatasets,isGraph,isPeople,isPhotos,isProfile,isSources,type Change} from "./records";
 
 const ACTIVE="openphoto.activeWorkspace";
 // Matches `Code` in src-tauri/src/family_tree/error.rs.
@@ -85,6 +85,10 @@ export function openFamilyTree(workspaceId:string){
     profile:(dataset:string,person:string)=>request("family_tree_profile",{dataset,person},isProfile),
     graph:(dataset:string)=>request("family_tree_graph",{dataset},isGraph),
     sources:(dataset:string)=>request("family_tree_sources",{dataset},isSources),
+    /** Up to 60 linked photos and videos. Looking at them changes no link. */
+    photos:(dataset:string,person:string,{archived=false,offset=0}={})=>request("family_tree_photos",{dataset,person,archived,offset},isPhotos),
+    /** Links one chosen file, or confirms its current content. */
+    linkPhoto:(dataset:string,person:string,file:string)=>request("family_tree_link_photo",{dataset,person,file},isId),
     /** The answer is the ID of the saved record. */
     change:(dataset:string,change:Change)=>request("family_tree_change",{dataset,change},isId),
     backup:(destination:string)=>request("family_tree_backup",{destination},isNothing),

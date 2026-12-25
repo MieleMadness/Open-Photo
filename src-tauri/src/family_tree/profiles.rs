@@ -97,6 +97,7 @@ pub enum Record {
     Partnership,
     Source,
     Citation,
+    Photo,
 }
 
 impl Record {
@@ -109,6 +110,7 @@ impl Record {
             Self::Partnership => "partnerships",
             Self::Source => "sources",
             Self::Citation => "citations",
+            Self::Photo => "photo_links",
         }
     }
 }
@@ -194,9 +196,9 @@ pub enum Change {
 
 type Column<'a> = (&'static str, &'a dyn ToSql);
 
-struct Editor<'a> {
-    tx: &'a Transaction<'a>,
-    dataset: &'a str,
+pub(super) struct Editor<'a> {
+    pub(super) tx: &'a Transaction<'a>,
+    pub(super) dataset: &'a str,
 }
 
 pub(super) fn apply(
@@ -458,7 +460,7 @@ impl Editor<'_> {
     }
 
     /// New records belong to someone who is shown. Existing ones keep their person.
-    fn require_person(&self, edit: &Option<Edit>, person: &str) -> Result<(), Error> {
+    pub(super) fn require_person(&self, edit: &Option<Edit>, person: &str) -> Result<(), Error> {
         if edit.is_none()
             && (!self.is_open(Record::Person, person)? || self.merged_into(person)?.is_some())
         {
@@ -629,6 +631,20 @@ impl Merges {
             }
         }
         shown
+    }
+
+    /// The person shown for `person`, then everyone merged into them.
+    pub(super) fn members<'a>(&'a self, person: &'a str) -> Vec<&'a str> {
+        let shown = self.shown(person);
+        let mut members: Vec<&str> = self
+            .0
+            .keys()
+            .map(String::as_str)
+            .filter(|member| self.shown(member) == shown)
+            .collect();
+        members.sort_unstable();
+        members.insert(0, shown);
+        members
     }
 }
 
@@ -833,14 +849,7 @@ pub(super) fn profile(
 ) -> rusqlite::Result<Option<Profile>> {
     let merges = Merges::load(db, dataset)?;
     let shown = merges.shown(person);
-    let mut members: Vec<&str> = merges
-        .0
-        .keys()
-        .map(String::as_str)
-        .filter(|member| merges.shown(member) == shown)
-        .collect();
-    members.sort_unstable();
-    members.insert(0, shown);
+    let members = merges.members(person);
     let mut all = members
         .iter()
         .filter_map(|member| load_person(db, dataset, member).transpose())

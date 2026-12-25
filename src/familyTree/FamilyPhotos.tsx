@@ -1,0 +1,80 @@
+import {useEffect,useRef,useState} from "react";
+import {open} from "@tauri-apps/plugin-dialog";
+import {LibraryThumbnail} from "../LibraryThumbnail";
+import type {FamilyTreeSession} from "./client";
+import type {LinkedPhoto,LinkedPhotos,PhotoState} from "./records";
+
+const EXTENSIONS=["jpg","jpeg","png","webp","gif","tif","tiff","bmp","heic","heif","avif","dng","cr2","cr3","nef","arw","raf","iiq","mov","mp4","m4v","avi","mkv","webm"];
+const PROBLEM:Record<Exclude<PhotoState,"available">,string>={
+  changed:"This file changed after it was linked. Check it, then confirm it again.",
+  missing:"Not found. It may have moved, or its drive may be disconnected.",
+  excluded:"In a folder that this workspace excludes.",
+  folder_removed:"Its folder is no longer part of this workspace.",
+};
+const nameOf=(path:string)=>path.split(/[\\/]/).at(-1)||path;
+/** A version is `source-v1:bytes:seconds:nanoseconds:hash`. */
+function media(photo:LinkedPhoto){
+  const [,bytes,modified]=photo.version.split(":"),name=nameOf(photo.path);
+  return {path:photo.path,name,extension:name.split(".").at(-1)??"",bytes:Number(bytes)||0,modified_unix:Number(modified)||0,source_version:photo.version};
+}
+
+/** Photos and videos that someone chose for a person. Give it the shown person's ID as its `key`. */
+export function FamilyPhotos({session,dataset,person,name,merged}:{session:FamilyTreeSession;dataset:string;person:string;name:string;/** Names of people shown as this person. */merged:Map<string,string>}){
+  const [shown,setShown]=useState<LinkedPhotos|null>(null),[removed,setRemoved]=useState<LinkedPhotos|null>(null);
+  const [error,setError]=useState(""),[message,setMessage]=useState(""),[busy,setBusy]=useState(false);
+  const alive=useRef(true),turn=useRef(0);
+  async function load(count=0){
+    const own=++turn.current,keep=async(archived:boolean)=>{
+      const photos:LinkedPhoto[]=[];let total=0;
+      // Read again as many pages as were open.
+      do{
+        const reply=await session.photos(dataset,person,{archived,offset:photos.length});
+        if(!alive.current||own!==turn.current||reply.state==="dropped")return;
+        if(reply.state==="error"){setError(reply.error.message);return;}
+        total=reply.value.total;photos.push(...reply.value.photos);
+        if(!reply.value.photos.length)break;
+      }while(!archived&&photos.length<Math.min(count,total));
+      return {total,photos};
+    };
+    const [open,gone]=await Promise.all([keep(false),keep(true)]);
+    if(!alive.current||own!==turn.current)return;
+    if(open)setShown(open);if(gone)setRemoved(gone);
+  }
+  useEffect(()=>{alive.current=true;void load();return()=>{alive.current=false;};},[session,dataset,person]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Works through every item, so one refused file does not stop the others. */
+  async function run(steps:(()=>ReturnType<FamilyTreeSession["linkPhoto"]>)[],done:(saved:number)=>string){
+    setBusy(true);setError("");setMessage("");
+    let saved=0,problem="";
+    for(const step of steps){
+      const reply=await step();
+      if(!alive.current||reply.state==="dropped")return;
+      if(reply.state==="ok")saved++;else problem=reply.error.message;
+    }
+    await load(shown?.photos.length);
+    if(!alive.current)return;
+    setBusy(false);setMessage(saved?done(saved):"");
+    if(problem)setError(steps.length>1?`${steps.length-saved} of ${steps.length} files were not linked. ${problem}`:problem);
+  }
+  async function choose(){
+    let chosen:string[]|string|null;
+    try{chosen=await open({multiple:true,title:`Photos and videos of ${name}`,filters:[{name:"Photos and videos",extensions:EXTENSIONS}]});}
+    catch{if(alive.current)setError("The file window could not be opened.");return;}
+    const files=typeof chosen==="string"?[chosen]:chosen??[];
+    if(files.length&&alive.current)await run(files.map(file=>()=>session.linkPhoto(dataset,person,file)),saved=>saved===1?"1 file linked.":`${saved} files linked.`);
+  }
+  const archive=(photo:LinkedPhoto,archived:boolean)=>run([()=>session.change(dataset,{change:"archive",record:"photo",edit:{id:photo.id,revision:photo.revision},archived})],()=>archived?"Link removed. The file was not changed.":"Link restored.");
+
+  return <section aria-label={`Photos of ${name}`}><header><h3>Photos</h3><button className="text-button" disabled={busy} onClick={()=>void choose()}>Link photos</button></header>
+    <p role="status">{busy?"Working…":message}</p>{error&&<p role="alert">{error}</p>}
+    {shown&&shown.photos.length>0&&<ul className="family-photos">{shown.photos.map(photo=>{
+      const file=nameOf(photo.path),as=photo.person!==person&&merged.get(photo.person);
+      return <li key={photo.id}><div className="family-photo">{photo.state==="available"?<LibraryThumbnail grid root={photo.folder} photo={media(photo)} maxEdge={320}/>:<p>{PROBLEM[photo.state]}</p>}</div>
+        <p title={photo.path}>{file}</p>{as&&<p>Linked to {as}</p>}
+        <div className="family-tree-actions">{photo.state==="changed"&&<button className="text-button" disabled={busy} aria-label={`Confirm ${file} again`} onClick={()=>void run([()=>session.linkPhoto(dataset,photo.person,photo.path)],()=>"The current file is confirmed.")}>Confirm again</button>}
+          <button className="text-button" disabled={busy} aria-label={`Remove link to ${file}`} onClick={()=>void archive(photo,true)}>Remove link</button></div></li>;
+    })}</ul>}
+    {shown&&shown.photos.length<shown.total&&<button className="secondary-button" disabled={busy} onClick={()=>void load(shown.photos.length+1)}>Show more ({shown.total-shown.photos.length} left)</button>}
+    {removed&&removed.total>0&&<details><summary>Removed links ({removed.total})</summary><ul>{removed.photos.map(photo=><li key={photo.id}><span>{nameOf(photo.path)}</span><button className="text-button" disabled={busy} aria-label={`Restore link to ${nameOf(photo.path)}`} onClick={()=>void archive(photo,false)}>Restore</button></li>)}</ul></details>}
+  </section>;
+}

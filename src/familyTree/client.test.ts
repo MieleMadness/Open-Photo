@@ -37,6 +37,8 @@ it("sends the view's workspace with every command and returns each answer",async
     [()=>tree.profile("dataset-1","person-1"),"family_tree_profile",{dataset:"dataset-1",person:"person-1"},sample.profile],
     [()=>tree.graph("dataset-1"),"family_tree_graph",{dataset:"dataset-1"},{people:[{id:"p1",name:"Avery",born:null,died:null}],parents:[],couples:[]}],
     [()=>tree.sources("dataset-1"),"family_tree_sources",{dataset:"dataset-1"},[]],
+    [()=>tree.photos("dataset-1","person-1",{offset:60}),"family_tree_photos",{dataset:"dataset-1",person:"person-1",archived:false,offset:60},{total:61,photos:[{id:"l1",person:"person-1",folder:"C:\\Pictures",path:"C:\\Pictures\\one.jpg",version:"source-v1:1:2:3:a",state:"changed",archived:false,revision:1}]}],
+    [()=>tree.linkPhoto("dataset-1","person-1","C:\\Pictures\\one.jpg"),"family_tree_link_photo",{dataset:"dataset-1",person:"person-1",file:"C:\\Pictures\\one.jpg"},"l1"],
     [()=>tree.change("dataset-1",{change:"merge",person:"p2",into:"p1"}),"family_tree_change",{dataset:"dataset-1",change:{change:"merge",person:"p2",into:"p1"}},"p1"],
     [()=>tree.backup("Z:\\copy.sqlite"),"family_tree_backup",{destination:"Z:\\copy.sqlite"},null],
     [()=>tree.restore("Z:\\copy.sqlite"),"family_tree_restore",{source:"Z:\\copy.sqlite"},null],
