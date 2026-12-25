@@ -1,8 +1,9 @@
 //! Merge adjacent external projections in the verified CPU graphs. Keep the
 //! embeddings separate and decode a single matrix when its activation is ready.
 use super::{
-    field, name, node, take, ComputeContext, Error, Float32, Kernel, KernelContext, Operator,
-    OperatorInput, OperatorOutput, PinnedGraph, Sha256, Uint8, BLOCK, INVALID, TEXT, VISION,
+    field, name, node, take, Arc, ComputeContext, Error, Float32, Kernel, KernelContext, Mapping,
+    Operator, OperatorInput, OperatorOutput, PinnedGraph, Sha256, Uint8, BLOCK, INVALID, TEXT,
+    VISION,
 };
 use crate::graph::{attribute, number};
 use sha2::Digest;
@@ -23,6 +24,9 @@ pub(super) struct Layout {
     source: &'static str,
     op: &'static str,
     digest: &'static str,
+    /// The packed weights, if this process mapped them itself. The kernels then use
+    /// these bytes instead of the same range in the runtime's own mapping.
+    pub(super) owned: Option<Arc<Mapping>>,
 }
 
 pub(super) const TEXT_LAYOUT: Layout = Layout {
@@ -37,6 +41,7 @@ pub(super) const TEXT_LAYOUT: Layout = Layout {
     source: "text_projection_bytes",
     op: "UnpackTextQ8",
     digest: "1577e6d0f459db523ee3090593847b06d53dfe009b1de2f2e3eb5c306b5fc5c4",
+    owned: None,
 };
 
 pub(super) fn vision_layout(unpadded: bool, per_image_arena: bool) -> Layout {
@@ -56,6 +61,7 @@ pub(super) fn vision_layout(unpadded: bool, per_image_arena: bool) -> Layout {
             (true, false) => "a30a08b812a3df0c612ae1ed6b555c3807b84b9c266c4f39f9da49dbc3740b2c",
             (true, true) => "e03878044e626164f03b6ee873c81c16a47f374a9b50f4e80513e965919d9845",
         },
+        owned: None,
     }
 }
 
@@ -77,6 +83,10 @@ fn dimension(rest: &mut &[u8]) -> Result<usize, &'static str> {
 }
 
 impl Layout {
+    pub(super) fn packed_range(&self) -> (u64, usize) {
+        (self.start as u64, self.length)
+    }
+
     // Reconstruct the exact expected TensorProto, including the external
     // location, offset and length. Fail closed on gaps, overlaps or reordering.
     fn external(
@@ -265,8 +275,10 @@ impl Operator for Layout {
                 .and_then(|n| usize::try_from(n).ok())
                 .ok_or_else(|| Error::new(INVALID))
         };
-        Matrix::new(read("offset")?, read("rows")?, read("groups")?, self.length)
-            .map_err(Error::new)
+        let mut matrix = Matrix::new(read("offset")?, read("rows")?, read("groups")?, self.length)
+            .map_err(Error::new)?;
+        matrix.owned = self.owned.clone();
+        Ok(matrix)
     }
 }
 
@@ -276,6 +288,7 @@ pub(super) struct Matrix {
     groups: usize,
     blocks: usize,
     length: usize,
+    owned: Option<Arc<Mapping>>,
 }
 
 impl Matrix {
@@ -290,6 +303,7 @@ impl Matrix {
             groups,
             blocks,
             length,
+            owned: None,
         })
     }
 
@@ -325,6 +339,7 @@ impl Kernel for Matrix {
         if shape[..] != [self.length as i64] {
             return Err(Error::new(INVALID));
         }
+        let bytes = self.owned.as_ref().map_or(bytes, |weights| weights.bytes());
         let mut out = ctx
             .output(0, [self.rows as i64, (self.groups * BLOCK) as i64])?
             .ok_or_else(|| Error::new(INVALID))?;

@@ -85,7 +85,7 @@ pub(super) struct Helpers {
 /// The tokenizer file has passed verification and its bytes are being parsed.
 pub(super) struct Parsing {
     result: Receiver<Result<Loaded<tokenizers::Tokenizer>, String>>,
-    _threads: Threads,
+    threads: Threads,
 }
 
 impl Helpers {
@@ -130,10 +130,7 @@ impl Helpers {
         Some(Self {
             images,
             tokenizer,
-            parsing: Parsing {
-                result,
-                _threads: threads,
-            },
+            parsing: Parsing { result, threads },
         })
     }
 
@@ -154,6 +151,10 @@ impl Helpers {
     }
 }
 impl Parsing {
+    /// One helper has ended, so another one keeps the load at four threads.
+    pub(super) fn one_helper_ended(&self) -> bool {
+        self.threads.running.iter().any(JoinHandle::is_finished)
+    }
     pub(super) fn finish(
         self,
         check: &mut impl FnMut(Checkpoint) -> Result<(), String>,
@@ -170,23 +171,53 @@ mod tests {
     #[test]
     fn dropped_threads_are_all_stopped_before_any_is_joined() {
         let ended = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let stopping = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let mut threads = Threads::default();
-        let all = Arc::new(std::sync::Barrier::new(2));
         for _ in 0..2 {
-            let (seen, all) = (ended.clone(), all.clone());
+            let (seen, stopping) = (ended.clone(), stopping.clone());
             threads
                 .start(move |stop| {
                     while stopped(stop).is_ok() {
                         std::thread::sleep(Duration::from_millis(1));
                     }
-                    // Hangs if one thread is joined before the other is stopped.
-                    all.wait();
+                    // Stays alone if it is joined before the other is stopped. The
+                    // wait has a limit, so the test fails then instead of hanging.
+                    stopping.fetch_add(1, Ordering::SeqCst);
+                    let start = Instant::now();
+                    while stopping.load(Ordering::SeqCst) < 2 {
+                        if start.elapsed() > Duration::from_secs(30) {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
                     seen.fetch_add(1, Ordering::SeqCst);
                 })
                 .unwrap();
         }
         drop(threads);
         assert_eq!(ended.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_replacement_is_allowed_only_after_a_helper_has_ended() {
+        let mut threads = Threads::default();
+        let (end, ended) = channel::<()>();
+        threads
+            .start(move |stop| {
+                while stopped(stop).is_ok() && ended.try_recv().is_err() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            })
+            .unwrap();
+        let (_, result) = channel();
+        let parsing = Parsing { result, threads };
+        assert!(!parsing.one_helper_ended());
+        end.send(()).unwrap();
+        let start = Instant::now();
+        while !parsing.one_helper_ended() {
+            assert!(start.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     #[test]

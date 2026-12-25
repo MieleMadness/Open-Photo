@@ -366,7 +366,74 @@ pub(crate) fn people_with(
     }
     Ok(batch)
 }
+/// The photo and video index, opened for one search.
+pub(crate) struct PhotoIndex(Connection);
+impl PhotoIndex {
+    /// None once cancelled. Needs `saved_results`.
+    fn open(excluded: &[String], cancelled: impl Fn() -> bool) -> Result<Option<Self>, String> {
+        let db = crate::ai_embeddings::database()?;
+        attach_current(&db, &crate::index::current_database_path()?)?;
+        Ok(prepare_scope_until(&db, excluded, cancelled)?.then_some(Self(db)))
+    }
+    /// Fills the time until the query is ready. Results never depend on it: the
+    /// search still reads its own snapshot, and opens the index itself after None.
+    pub(crate) fn prepare(
+        excluded: &[String],
+        cancelled: impl Fn() -> bool,
+        ready: impl Fn() -> bool,
+    ) -> Option<Self> {
+        let stop = || cancelled() || ready();
+        let reading = || crate::ai_work_gate::saved_results(stop);
+        let index = {
+            let _reading = reading()?;
+            Self::open(excluded, &cancelled).ok()??
+        };
+        map_vectors(&index.0, stop, reading).ok()?;
+        Some(index)
+    }
+}
+/// Visits every stored vector once, so that the ranking finds the mapped pages in
+/// memory. Keeps no rows and no transaction. Recognition can commit between the
+/// short batches, because `reading` is released for longer than it polls.
+fn map_vectors<R>(
+    db: &Connection,
+    stop: impl Fn() -> bool,
+    reading: impl Fn() -> Option<R>,
+) -> rusqlite::Result<()> {
+    const ROWS: i64 = 4000;
+    map_file(db);
+    for table in ["semantic_embeddings", "video_frames"] {
+        let mut statement = db.prepare(&format!(
+            "SELECT rowid,length(+vector) FROM {table} WHERE rowid>?1 ORDER BY rowid LIMIT {ROWS}"
+        ))?;
+        let (mut last, mut count) = (i64::MIN, ROWS);
+        while count == ROWS {
+            count = 0;
+            let Some(held) = reading() else {
+                return Ok(());
+            };
+            let mut rows = statement.query([last])?;
+            while let Some(row) = rows.next()? {
+                if stop() {
+                    return Ok(());
+                }
+                last = row.get(0)?;
+                count += 1;
+            }
+            drop(rows);
+            drop(held);
+            for _ in 0..8 {
+                if stop() {
+                    return Ok(());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    }
+    Ok(())
+}
 pub(crate) fn semantic(
+    prepared: Option<PhotoIndex>,
     roots: &[String],
     vector: &[f32],
     excluded: &[String],
@@ -376,11 +443,13 @@ pub(crate) fn semantic(
         let Some(_reading) = crate::ai_work_gate::saved_results(&cancelled) else {
             return Ok(Batch::default());
         };
-        let db = crate::ai_embeddings::database()?;
-        attach_current(&db, &crate::index::current_database_path()?)?;
-        if !prepare_scope_until(&db, excluded, &cancelled)? {
+        let index = match prepared {
+            Some(index) => Some(index),
+            None => PhotoIndex::open(excluded, &cancelled)?,
+        };
+        let Some(PhotoIndex(db)) = index else {
             return Ok(Batch::default());
-        }
+        };
         let mut photos = semantic_from(&db, roots, vector, &cancelled)?;
         if cancelled() {
             return Ok(Batch::default());

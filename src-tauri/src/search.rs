@@ -2,7 +2,10 @@
 use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 
 pub(crate) const MAX_MATCHES: usize = 4096;
@@ -21,16 +24,20 @@ fn semantic_batch(
     lookup(&vector)
 }
 /// Reads the text and People indexes on a second thread while this one encodes the
-/// query. Neither needs the other. Both have ended when this returns.
+/// query. Neither needs the other. Both have ended when this returns. The lookups
+/// can ask whether the query is ready, and then stop any work that only fills time.
 pub(crate) fn beside_query<L: Send, Q>(
-    lookups: impl Fn() -> L + Sync,
+    lookups: impl Fn(&dyn Fn() -> bool) -> L + Sync,
     encode: impl FnOnce() -> Q,
 ) -> (L, Q) {
+    let ready = AtomicBool::new(false);
+    let lookups = || lookups(&|| ready.load(Ordering::Relaxed));
     std::thread::scope(|scope| {
         let reading = std::thread::Builder::new()
             .name("search-lookups".into())
-            .spawn_scoped(scope, &lookups);
+            .spawn_scoped(scope, lookups);
         let encoded = encode();
+        ready.store(true, Ordering::Relaxed);
         let found = match reading {
             Ok(reading) => reading
                 .join()
@@ -225,7 +232,6 @@ pub fn cancel_workspace_search(state: tauri::State<'_, SearchState>, request_id:
 /// Loads nothing when the model is already there or being loaded.
 #[tauri::command]
 pub async fn prepare_workspace_search(device: Option<String>) -> Result<(), String> {
-    use std::sync::atomic::{AtomicBool, Ordering};
     static PREPARING: AtomicBool = AtomicBool::new(false);
     struct Preparing;
     impl Drop for Preparing {
@@ -346,11 +352,17 @@ pub async fn search_workspace_evidence(
             })
             .map(|inferred| inferred.values)
         };
-        let (found, vector) = if include_semantic && !query.trim().is_empty() {
-            let (found, vector) = beside_query(lookups, encode);
-            (found, Some(vector))
+        let (found, photos, vector) = if include_semantic && !query.trim().is_empty() {
+            let read = |ready: &dyn Fn() -> bool| {
+                let found = lookups();
+                let photos =
+                    crate::search_providers::PhotoIndex::prepare(&excluded, cancelled, ready);
+                (found, photos)
+            };
+            let ((found, photos), vector) = beside_query(read, encode);
+            (found, photos, Some(vector))
         } else {
-            (lookups(), None)
+            (lookups(), None, None)
         };
         if cancelled() {
             return Ok(Response {
@@ -365,7 +377,9 @@ pub async fn search_workspace_evidence(
             let result = semantic_batch(
                 cancelled,
                 || vector,
-                |vector| crate::search_providers::semantic(&roots, vector, &excluded, cancelled),
+                |vector| {
+                    crate::search_providers::semantic(photos, &roots, vector, &excluded, cancelled)
+                },
             );
             append(&mut response, "Image content search", result);
         }
@@ -394,6 +408,30 @@ pub async fn search_workspace_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
+    /// Two sides that wait for each other, but never longer than a limit. Without
+    /// a helper thread one side runs alone, and the test fails instead of hanging.
+    #[derive(Default)]
+    struct Meeting(Mutex<usize>, std::sync::Condvar);
+    impl Meeting {
+        fn arrive(&self, limit: Duration) -> bool {
+            let mut arrived = self.0.lock().unwrap();
+            *arrived += 1;
+            self.1.notify_all();
+            let (arrived, _) = self
+                .1
+                .wait_timeout_while(arrived, limit, |arrived| *arrived < 2)
+                .unwrap();
+            *arrived == 2
+        }
+    }
+    #[test]
+    fn a_side_that_runs_alone_stops_waiting() {
+        let start = std::time::Instant::now();
+        assert!(!Meeting::default().arrive(Duration::from_millis(20)));
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
     #[test]
     fn unicode_search_matches_frontend_contract_and_preserves_excerpt_spelling() {
         assert_eq!(normalize_text("  ＣＡＦＥ\u{feff}ﬁ  "), "cafe fi");
@@ -408,21 +446,27 @@ mod tests {
 
     #[test]
     fn lookups_run_beside_the_query_and_a_panic_reaches_the_caller() {
-        let both = std::sync::Barrier::new(2);
+        let both = Meeting::default();
+        // Each side reports whether it met the other one while both were running.
         let (found, encoded) = beside_query(
-            || {
-                // Hangs unless both sides run at the same time.
-                both.wait();
-                vec![1]
-            },
-            || {
-                both.wait();
-                "vector"
-            },
+            |_| both.arrive(Duration::from_secs(30)),
+            || both.arrive(Duration::from_secs(30)),
         );
-        assert_eq!((found, encoded), (vec![1], "vector"));
-        let panicked = std::panic::catch_unwind(|| beside_query(|| panic!("lookup"), || ()));
+        assert!(found && encoded, "both sides must run at the same time");
+        let panicked = std::panic::catch_unwind(|| beside_query(|_| panic!("lookup"), || ()));
         assert!(panicked.is_err());
+        // The lookups learn when the query is ready.
+        let (seen, ()) = beside_query(
+            |ready| {
+                let start = std::time::Instant::now();
+                while !ready() && start.elapsed() < Duration::from_secs(30) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                ready()
+            },
+            || (),
+        );
+        assert!(seen);
     }
 
     #[test]

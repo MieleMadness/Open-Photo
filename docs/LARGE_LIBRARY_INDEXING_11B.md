@@ -147,6 +147,45 @@ Same generated library of 10,000 photos. "Now" is seven runs of 20 searches for 
 - **Results:** the values were identical to those of the old load for five test texts.
 - **Checks:** a load refused every one of the ten files after one changed byte at its start or end, and did not start the runtime.
 
+### Weights and photo index ready sooner
+
+Two steps after the model load still waited for memory. Both now use time in which a thread was free. The measurements above are from before this change.
+
+- **Query weights:** the first query took about 140 ms longer than the same query repeated, because each 4 KiB page of the mapped weights interrupts the encoder on first use. When the image weights are checked and that helper has ended, another helper reads one byte of each page in order. The load still has at most four threads. The load maps the weights itself, from the file handle that was held and verified. The encoder and the helper share ownership of that read-only memory, so it stays mapped and unchanged until both are done, and nothing is copied. If the file could not be held or no helper has ended, the query reads the pages itself, as before.
+- **Photo index:** after the query, opening the index and ranking 10,000 photos and 5,000 video frames took 49 ms. With the index open and its pages in memory, ranking takes 12 ms. The thread that reads the text and People indexes now prepares this one too while the query model is busy. It stops when the query is ready, and lets recognition save results between batches of 4,000 rows. Ranking still reads its own current snapshot.
+
+Generated library of 10,000 photos. Before and now ran in turn, four runs each, with 20 searches for each row, 200 with the model loaded and 10 during recognition.
+
+| Until results | Before, medians | Now, medians | Before, 95% | Now, 95% |
+| --- | ---: | ---: | ---: | ---: |
+| Nothing loaded | 633–644 ms | 552–608 ms | 743–755 ms | **659–710 ms**, one run 1,002 ms |
+| Pasted text | 262–276 ms | 204–207 ms, one run 472 ms | 371–378 ms | **308–317 ms**, one run 584 ms |
+| Model loaded | 155–156 ms | 155–162 ms, one run 240 ms | 234–240 ms | 215–232 ms, one run 320 ms |
+| Nothing loaded, during CPU recognition | 674–741 ms | 595–646 ms | 807–835 ms | **728–798 ms** |
+| Model loaded, during CPU recognition | 146–150 ms | 144 ms, one run 177 ms | 250–258 ms | 228–232 ms, one run 329 ms |
+
+- **Slow runs:** the 472, 584, 240 and 320 ms are from one run, which overlapped interface tests of another session. The 177 and 329 ms are from another such run. The 1,002 ms run began while the processor was at 96%. What caused that is not known.
+- **Engine only, with four busy threads beside it:** 1,199–1,241 ms before and 1,115–1,121 ms now at the median, two runs of 25 loads each. The load itself takes about twice as long then, and did not get faster.
+- **Target:** 500 ms at the 95th percentile is still missed with nothing loaded.
+- **Memory:** private memory is unchanged, at most 161 MiB in the search test and 951 MiB during recognition. The working set grew by 23 to 33 MiB, which are pages of the mapped files.
+- **Cancel:** within 28 ms, and 26 ms before, for searches cancelled 100 ms after they were sent.
+- **Results:** the values and the order were the same as before recognition started, in all 200 searches during recognition.
+- **Memory owned by the load:** the measurements above are from a version that read the runtime's own mapping. The table below compares it with the current one and with no helper.
+- **Tried and left out:** parsing the tokenizer file on two threads. It took 346 ms instead of 344 ms, and 921 ms instead of 776 ms beside four busy threads. About 220 ms of this is one call into the tokenizer library, which needs the whole file and runs on one thread.
+
+Nothing loaded, versions run in turn in two series. "No helper" was only in the first. The engine rows have three runs of 25 loads in each series, the search rows two or three runs of 20 searches.
+
+| | Runtime's mapping | Owned mapping, current | No helper |
+| --- | ---: | ---: | ---: |
+| First query after the load, median | 152–170 ms | 158–165 ms | 209–214 ms |
+| Load and first query, median | 523–572 ms | 534–545 ms | 581–590 ms |
+| First query, four busy threads, median | 281–315 ms | 285–294 ms | 347–408 ms |
+| Load and first query, four busy threads, median | 1,007–1,090 ms | 1,022–1,067 ms | 1,085–1,170 ms |
+| Until results, 10,000 photos, median | 532–555 ms | 544 ms, both runs | 591–637 ms |
+| Until results, 10,000 photos, 95% | 639–749 ms | 638–660 ms | 705–992 ms |
+
+The helper saves about 50 ms of the first query. Owning the memory made no measurable difference.
+
 ### Searches while photos are recognized
 
 These times are from before the change above.
@@ -209,6 +248,7 @@ Set the variables and run the built `open_photo_lib` test program with `--ignore
 | --- | --- |
 | `library_scale_storage_and_search` | `OPENPHOTO_SCALE_DIR`, `OPENPHOTO_SCALE_COUNT` (1,000 to 100,000). Each database stops at 1 GiB |
 | `typed_search_end_to_end_latency_and_kept_model_safety` | `OPENPHOTO_AI_BUNDLE_DIRECTORY`, `OPENPHOTO_TYPED_DIR`, `OPENPHOTO_TYPED_COUNT` (1,000 to 100,000) |
+| `profile_first_queries`, in `crates/miele-photo-ai-native` with `--test query_latency --features diagnostics` | `OPENPHOTO_GEMMA_BUNDLE`, optional `OPENPHOTO_QUERY_LOAD` (0 to 6 busy threads) |
 | `overlapped_load_rejects_every_changed_file_and_stops_when_cancelled`, in `crates/miele-photo-ai-native` with `--test admission` | `OPENPHOTO_GEMMA_BUNDLE`. Writes one copy of the bundle, 542 MB, and deletes it |
 | `typed_search_while_photos_are_recognized` | As above, with `OPENPHOTO_TYPED_DEVICE` (`cpu` or `auto`) and `OPENPHOTO_TYPED_SEARCHES` (4 to 200) |
 | `folder_at_the_media_limit_syncs_and_reopens` | `OPENPHOTO_SCALE_DIR` |
