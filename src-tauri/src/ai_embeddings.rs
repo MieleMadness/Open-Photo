@@ -608,6 +608,23 @@ pub(crate) struct IndexWorker {
 #[path = "ai_index_pass_tests.rs"]
 mod pass_tests;
 impl IndexWorker {
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        db: Connection,
+        device: &str,
+        fence: &crate::ai_index::GenerationFence,
+    ) -> Result<Self, String> {
+        initialize(&db)?;
+        let session = crate::ai_inference::semantic_image_session_checked(Some(device), || {
+            fence.inference_checkpoint()
+        })?;
+        Ok(Self {
+            db,
+            key: session.model_key(),
+            session,
+            encoded: 0,
+        })
+    }
     pub(crate) fn new(
         device: &str,
         fence: &crate::ai_index::GenerationFence,

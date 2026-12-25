@@ -49,12 +49,15 @@ fn unit(seed: usize, size: usize) -> Vec<u8> {
         .flat_map(|v| (v / norm).to_le_bytes())
         .collect()
 }
-struct Library(PathBuf);
+/// The folder and the journal mode. The app uses SQLite's default, DELETE.
+struct Library(PathBuf, &'static str);
+type Found = Vec<(String, String, f32)>;
 impl Library {
     fn open(&self, name: &str) -> Connection {
         let db = Connection::open(self.0.join(name)).unwrap();
         db.execute_batch(&format!(
-            "PRAGMA journal_mode=WAL; PRAGMA max_page_count={};",
+            "PRAGMA busy_timeout=5000; PRAGMA journal_mode={}; PRAGMA max_page_count={};",
+            self.1,
             MAX_DATABASE_BYTES / 4096
         ))
         .unwrap();
@@ -159,6 +162,10 @@ impl Library {
     }
     /// The steps of `search_workspace_evidence`: total, query model, lookups.
     fn typed(&self, query: &str) -> ([f64; 3], Vec<f32>) {
+        let (times, vector, _) = self.found(query);
+        (times, vector)
+    }
+    fn found(&self, query: &str) -> ([f64; 3], Vec<f32>, Found) {
         let roots = ["r".to_owned()];
         let start = Instant::now();
         let permits = tauri::async_runtime::block_on(crate::ai_work_gate::foreground(
@@ -167,14 +174,14 @@ impl Library {
         ))
         .unwrap();
         let step = Instant::now();
-        ocr_from(
+        let text = ocr_from(
             &self.scoped("text.sqlite"),
             &roots,
             &search::terms(query),
             || false,
         )
         .unwrap();
-        people_from(&self.scoped("people.sqlite"), &roots, query, || false).unwrap();
+        let people = people_from(&self.scoped("people.sqlite"), &roots, query, || false).unwrap();
         let mut lookups = ms(step);
         let step = Instant::now();
         let vector = crate::ai_text::run_semantic_text_checked(query, Some("cpu"), |_| Ok(()))
@@ -183,11 +190,17 @@ impl Library {
         let model = ms(step);
         let step = Instant::now();
         let db = self.scoped("photos.sqlite");
-        semantic_from(&db, &roots, &vector, || false).unwrap();
-        video_semantic_from(&db, &roots, &vector, || false).unwrap();
+        let photos = semantic_from(&db, &roots, &vector, || false).unwrap();
+        let videos = video_semantic_from(&db, &roots, &vector, || false).unwrap();
         lookups += ms(step);
         drop(permits);
-        ([ms(start), model, lookups], vector)
+        let times = [ms(start), model, lookups];
+        let found = [text, people, photos, videos]
+            .into_iter()
+            .flat_map(|batch| batch.evidence)
+            .map(|item| (item.root, item.path, item.score))
+            .collect();
+        (times, vector, found)
     }
 }
 fn writable(path: &Path) -> bool {
@@ -210,7 +223,7 @@ fn typed_search_end_to_end_latency_and_kept_model_safety() {
     crate::ai_models::configure_bundled_directory(bundle);
     std::fs::create_dir(&folder).expect("a new, disposable folder");
     let _cleanup = Disposable(folder.clone());
-    let library = Library(folder);
+    let library = Library(folder, "WAL");
     library.fill(count);
 
     let release = crate::ai_text::release_query_model;
@@ -299,4 +312,224 @@ fn typed_search_end_to_end_latency_and_kept_model_safety() {
         serde_json::json!({ "photos": count, "medianP95Max": true,
             "cold": summary(&cold), "warm": summary(&warm), "firstAfterPaste": summary(&pasted), "firstAfterOneWord": summary(&word), "firstAfterTwoWords": summary(&words) })
     );
+}
+
+/// A generated photo of about 12 megapixels. Every seed looks different.
+fn photo(seed: u32) -> Vec<u8> {
+    let mix = seed.wrapping_mul(2_654_435_761);
+    let image = image::RgbImage::from_fn(4000, 3000, |x, y| {
+        let block = ((x / 500 + y / 500 + seed) % 5 * 24) as u8;
+        image::Rgb(std::array::from_fn(|c| {
+            ((mix >> (8 * c + 8) & 127) as u8) + block + (x / 160) as u8
+        }))
+    });
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85)
+        .encode_image(&image)
+        .unwrap();
+    jpeg
+}
+struct Recognized {
+    path: String,
+    modified: i64,
+    bytes: u64,
+}
+/// Recognizes photos as the background worker does, until the fence is cancelled.
+fn recognize(
+    library: &Library,
+    photos: &[Recognized],
+    root: &str,
+    device: &str,
+    fence: &crate::ai_index::GenerationFence,
+    costs: &std::sync::Mutex<Vec<f64>>,
+) {
+    let _resident = crate::ai_work_gate::retained(|| fence.cancelled()).unwrap();
+    let startup = crate::ai_work_gate::background(|| fence.cancelled()).unwrap();
+    let mut worker =
+        crate::ai_embeddings::IndexWorker::for_test(library.open("photos.sqlite"), device, fence)
+            .unwrap();
+    drop(startup);
+    let forget = library.open("photos.sqlite");
+    for i in 0.. {
+        if i % photos.len() == 0 {
+            // Every photo needs the model again.
+            forget
+                .execute("DELETE FROM semantic_embeddings WHERE root=?1", [root])
+                .unwrap();
+        }
+        let photo = &photos[i % photos.len()];
+        let Some(_permit) = crate::ai_work_gate::background(|| fence.cancelled()) else {
+            return;
+        };
+        let start = Instant::now();
+        let saved = worker.process(root, &photo.path, photo.modified, photo.bytes, fence);
+        if fence.cancelled() {
+            return;
+        }
+        assert!(saved.unwrap(), "a search must not stop or repeat a photo");
+        costs.lock().unwrap().push(ms(start));
+        drop(_permit);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Typed searches while the real photo model works in the background.
+///   As above, and OPENPHOTO_TYPED_DEVICE=cpu|auto, OPENPHOTO_TYPED_SEARCHES (4 to 200)
+#[test]
+#[ignore = "verified local bundle, generated photos and disposable databases only"]
+fn typed_search_while_photos_are_recognized() {
+    let setting = |name: &str| std::env::var(name).unwrap();
+    let folder = PathBuf::from(setting("OPENPHOTO_TYPED_DIR"));
+    let count: usize = setting("OPENPHOTO_TYPED_COUNT").parse().unwrap();
+    let searches: usize = setting("OPENPHOTO_TYPED_SEARCHES").parse().unwrap();
+    let device = setting("OPENPHOTO_TYPED_DEVICE");
+    assert!((1000..=100_000).contains(&count) && (4..=200).contains(&searches));
+    crate::ai_models::configure_bundled_directory(setting("OPENPHOTO_AI_BUNDLE_DIRECTORY").into());
+    std::fs::create_dir(&folder).expect("a new, disposable folder");
+    let _cleanup = Disposable(folder.clone());
+    let library = Library(folder.clone(), "DELETE");
+    library.fill(count);
+
+    // Photos of another library, which the searches below must never return.
+    let root = folder.join("photos");
+    std::fs::create_dir(&root).unwrap();
+    let root = root.to_str().unwrap().to_owned();
+    let photos: Vec<Recognized> = (0..16)
+        .map(|i| {
+            let path = Path::new(&root).join(format!("{i:02}.jpg"));
+            std::fs::write(&path, photo(i)).unwrap();
+            let meta = path.metadata().unwrap();
+            let modified = meta
+                .modified()
+                .unwrap()
+                .duration_since(std::time::UNIX_EPOCH);
+            Recognized {
+                path: path.to_str().unwrap().to_owned(),
+                modified: modified.unwrap().as_secs() as i64,
+                bytes: meta.len(),
+            }
+        })
+        .collect();
+
+    // Results with nothing else running. Some photos match each text exactly.
+    let mut expected = Vec::new();
+    for (i, query) in QUERIES.iter().enumerate() {
+        let vector = library.typed(query).1;
+        let blob: Vec<u8> = vector.iter().flat_map(|v| v.to_le_bytes()).collect();
+        for copy in 0..3 {
+            let path = format!("r/{:06}.jpg", i * 10 + copy);
+            library
+                .open("photos.sqlite")
+                .execute(
+                    "UPDATE semantic_embeddings SET vector=?1 WHERE path=?2",
+                    params![blob, path],
+                )
+                .unwrap();
+        }
+    }
+    for query in QUERIES {
+        let (_, vector, found) = library.found(query);
+        assert!(found.len() >= 3 && found.iter().all(|(from, ..)| from == "r"));
+        expected.push((vector, found));
+    }
+
+    let (fence, stop) = crate::ai_index::test_generation_fence();
+    let costs = std::sync::Mutex::new(Vec::new());
+    let wait_for = |photos: usize| {
+        let end = Instant::now() + Duration::from_secs(300);
+        while costs.lock().unwrap().len() < photos {
+            assert!(Instant::now() < end, "recognition is stuck");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let release = crate::ai_text::release_query_model;
+    let (mut warm, mut cold, mut cancels) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut quiet, mut busy, mut stopped) = (Vec::new(), Vec::new(), 0.0);
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(|| recognize(&library, &photos, &root, &device, &fence, &costs));
+        // The first photo also prepares the model, so it is not counted.
+        wait_for(4);
+        quiet = costs.lock().unwrap()[1..].to_vec();
+        costs.lock().unwrap().clear();
+        let pause =
+            |i: usize| std::thread::sleep(Duration::from_millis(200 + i as u64 * 397 % 1300));
+        for i in 0..searches / 4 {
+            pause(i);
+            release();
+            let (times, vector, found) = library.found(QUERIES[i % 5]);
+            assert_eq!((vector, found), expected[i % 5]);
+            cold.push(times);
+        }
+        for i in 0..searches {
+            pause(i);
+            let (times, vector, found) = library.found(QUERIES[i % 5]);
+            assert_eq!((vector, found), expected[i % 5]);
+            warm.push(times);
+        }
+        busy = costs.lock().unwrap().clone();
+        // Cancelled 100 ms after it was sent, wherever it is by then.
+        for i in 0..8 {
+            pause(i);
+            if i % 2 == 0 {
+                release();
+            }
+            let sent = Instant::now();
+            let late = || sent.elapsed() >= Duration::from_millis(100);
+            let permits = tauri::async_runtime::block_on(crate::ai_work_gate::foreground(
+                Default::default(),
+                late,
+            ));
+            if permits.is_some() {
+                while !late() {
+                    let result =
+                        crate::ai_text::run_semantic_text_checked(QUERIES[4], Some("cpu"), |_| {
+                            if late() {
+                                Err("cancelled".into())
+                            } else {
+                                Ok(())
+                            }
+                        });
+                    assert!(result.is_ok() || late());
+                }
+            }
+            cancels.push(ms(sent) - 100.0);
+        }
+        let start = Instant::now();
+        stop();
+        worker.join().unwrap();
+        stopped = ms(start);
+    });
+    // What was recognized beside searches equals what is recognized alone.
+    let saved: Vec<u8> = library
+        .open("photos.sqlite")
+        .query_row(
+            "SELECT vector FROM semantic_embeddings WHERE root=?1 ORDER BY path LIMIT 1",
+            [&root],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let mut session = crate::ai_inference::semantic_image_session(Some(&device)).unwrap();
+    let alone = session
+        .image(crate::image_decode::decode(Path::new(&photos[0].path)).unwrap())
+        .unwrap();
+    let saved = crate::ai_embeddings::decode_f32(&saved).unwrap();
+    let difference = saved
+        .iter()
+        .zip(&alone)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f32::max);
+    let spread = |values: &[f64]| [0.5, 0.95, 1.0].map(|p| percentile(values, p));
+    let summary = |rows: &[[f64; 3]]| {
+        let part = |of: fn(&[f64; 3]) -> f64| spread(&rows.iter().map(of).collect::<Vec<_>>());
+        serde_json::json!({ "samples": rows.len(), "totalMs": part(|r| r[0]), "waitMs": part(|r| r[0] - r[1] - r[2]),
+            "modelMs": part(|r| r[1]), "lookupsMs": part(|r| r[2]) })
+    };
+    println!(
+        "RESULT {}",
+        serde_json::json!({ "photos": count, "device": session.device(), "medianP95Max": true,
+            "warm": summary(&warm), "cold": summary(&cold), "cancelMs": spread(&cancels), "stopMs": stopped,
+            "photoMsQuiet": spread(&quiet), "photoMsWithSearches": spread(&busy), "photosWithSearches": busy.len(),
+            "largestDifference": difference })
+    );
+    assert!(difference <= if session.device() == "cpu" { 0.0 } else { 1e-5 });
 }
