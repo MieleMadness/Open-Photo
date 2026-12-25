@@ -137,3 +137,15 @@ it("drops the person view when Local AI is turned off",async()=>{
   go("Settings");fireEvent.click(screen.getByRole("switch",{name:/Local AI/i}));go("Library");
   expect(screen.queryByText(/^Person:/)).toBeNull();expect(screen.getByText("80 items")).toBeTruthy();
 });
+
+it("shows a photo's tags and named people in File Details, without the names while Local AI is off",async()=>{
+  const native=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="read_managed_tags"?[{path:photos[0].path,tags:["Trips"]}]:command==="ai_photo_people"?["Ann"]:native(command,args));
+  await start();fireEvent.click(screen.getByText("photo-0.jpg"));
+  const row=(name:string)=>within(screen.getByRole("dialog",{name:"File details"})).queryByText(name,{selector:"dt"})?.nextElementSibling?.textContent;
+  await waitFor(()=>expect(row("Tags")).toBe("Trips"));expect(row("People")).toBe("Ann");
+  cleanup();localStorage.setItem("openphoto.ai.optin","false");vi.mocked(invoke).mockClear();
+  await start();fireEvent.click(screen.getByText("photo-0.jpg"));
+  await waitFor(()=>expect(row("Tags")).toBe("Trips"));expect(row("People")).toBeUndefined();
+  expect(vi.mocked(invoke).mock.calls.some(call=>call[0]==="ai_photo_people")).toBe(false);
+});

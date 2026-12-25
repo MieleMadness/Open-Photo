@@ -7,6 +7,7 @@ import {mapCaptureYears} from "./mapDiscovery";
 import {virtualRows} from "./virtualRows";
 import {useBrowsePosition} from "./useBrowsePosition";
 import {LibraryMonths} from "./LibraryMonths";
+import {PhotoLabels} from "./PhotoLabels";
 import {parseSearch} from "./unifiedSearch";
 import {LibraryThumbnail as PhotoThumb} from "./LibraryThumbnail";
 import {useScopedTask} from "./useScopedTask";
@@ -861,7 +862,7 @@ export default function App() {
           if (candidate) setSelected(candidate);
         }}
       />
-      {faceRescan}</div>}<Rating value={photoRatings[selected.path]||0} rate={value=>ratePhoto(selected.path,value)}/><dl><dt>Name</dt><dd>{selected.name}</dd><dt>Location</dt><dd className="break-anywhere">{selected.path}</dd><dt>File size</dt><dd>{formatBytes(selected.bytes)}</dd><dt>File format</dt><dd>{selected.extension.toUpperCase()}</dd><dt>Date used</dt><dd>{photoDate(selected).toLocaleString()}</dd><dt>Date source</dt><dd>{photoDateSource(selected)}</dd>{selected.capture_local&&<><dt>Embedded capture</dt><dd>{new Date(selected.capture_local).toLocaleString()}</dd></>}<dt>File modified</dt><dd>{selected.modified_unix ? new Date(selected.modified_unix*1000).toLocaleString() : "Unknown"}</dd></dl><FileLocation root={selected.libraryRoot||root} path={selected.path} extension={selected.extension} modified={selected.modified_unix} desktop={isDesktop}/>{fullScreenPreview&&showViewerFilmstrip&&<LibraryFilmstrip items={viewerItems} current={selected.path} onSelect={photo=>{if(photo.path!==selected.path)browsePhoto(photo);}} thumbnail={photo=><PhotoThumb root={photo.libraryRoot||root} photo={photo} maxEdge={160}/>}/>}<div className="details-foot"><ShieldCheck size={16}/> File opened read-only</div></Modal>}
+      {faceRescan}</div>}<Rating value={photoRatings[selected.path]||0} rate={value=>ratePhoto(selected.path,value)}/><dl><dt>Name</dt><dd>{selected.name}</dd><dt>Location</dt><dd className="break-anywhere">{selected.path}</dd><dt>File size</dt><dd>{formatBytes(selected.bytes)}</dd><dt>File format</dt><dd>{selected.extension.toUpperCase()}</dd><dt>Date used</dt><dd>{photoDate(selected).toLocaleString()}</dd><dt>Date source</dt><dd>{photoDateSource(selected)}</dd>{selected.capture_local&&<><dt>Embedded capture</dt><dd>{new Date(selected.capture_local).toLocaleString()}</dd></>}<dt>File modified</dt><dd>{selected.modified_unix ? new Date(selected.modified_unix*1000).toLocaleString() : "Unknown"}</dd>{isDesktop&&<PhotoLabels root={selected.libraryRoot||root} path={selected.path} workspace={activeWorkspace} people={aiOptIn} refresh={tagRefreshKey}/>}</dl><FileLocation root={selected.libraryRoot||root} path={selected.path} extension={selected.extension} modified={selected.modified_unix} desktop={isDesktop}/>{fullScreenPreview&&showViewerFilmstrip&&<LibraryFilmstrip items={viewerItems} current={selected.path} onSelect={photo=>{if(photo.path!==selected.path)browsePhoto(photo);}} thumbnail={photo=><PhotoThumb root={photo.libraryRoot||root} photo={photo} maxEdge={160}/>}/>}<div className="details-foot"><ShieldCheck size={16}/> File opened read-only</div></Modal>}
   </div></div></NoticeTarget.Provider></NoticeHostSetter.Provider>;
 }
 

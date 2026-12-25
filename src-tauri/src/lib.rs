@@ -1457,6 +1457,7 @@ pub fn run() {
             ai_faces::ai_face_index_status,
             ai_faces::ai_index_faces_batch,
             ai_faces::ai_people_groups,
+            ai_faces::ai_photo_people,
             ai_inference::ai_run_semantic_image,
             ai_preprocess::ai_prepare_image,
             ai_runtime::ai_runtime_status,
