@@ -37,5 +37,5 @@ export function FamilyBackup({session}:{session:FamilyTreeSession}){
 /** For a workspace without a family tree. */
 export function FamilyRestore({session,onRestored}:{session:FamilyTreeSession;onRestored:()=>void}){
   const {busy,run,notes}=useBackupWork();
-  return <><button className="secondary-button" disabled={!!busy} onClick={()=>void run(()=>open({multiple:false,directory:false,title:"Choose a Family Tree backup",filters:FILTERS}),"Checking and restoring the backup…",session.restore,onRestored)}>Restore a backup</button>{notes}</>;
+  return <div className="family-tree-restore"><button className="secondary-button" disabled={!!busy} onClick={()=>void run(()=>open({multiple:false,directory:false,title:"Choose a Family Tree backup",filters:FILTERS}),"Checking and restoring the backup…",session.restore,onRestored)}>Restore a backup</button>{notes}</div>;
 }
