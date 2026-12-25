@@ -11,6 +11,7 @@ use super::{
 use crate::ai_index::{allowed, exclusions_from, normalized};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
@@ -162,31 +163,63 @@ impl Exclusions {
 pub(super) struct Scope {
     folders: Vec<String>,
     seen: Exclusions,
+    /// Where each workspace folder was at its first use in this request. `None` if it
+    /// could not be found. Folders that no file needed are never looked up.
+    used: RefCell<HashMap<String, Option<PathBuf>>>,
 }
 
 impl Scope {
     pub(super) fn new(folders: Vec<String>, seen: Exclusions) -> Self {
-        Self { folders, seen }
+        Self {
+            folders,
+            seen,
+            used: RefCell::default(),
+        }
+    }
+
+    /// The whole request relies on the first location, also after a folder link got
+    /// another target. `check_places` then refuses the request.
+    fn place(&self, folder: &str) -> Option<PathBuf> {
+        let mut used = self.used.borrow_mut();
+        let place = used
+            .entry(folder.into())
+            .or_insert_with(|| fs::canonicalize(folder).ok());
+        place.clone()
+    }
+
+    /// An answer names files by their workspace folder. If that leads elsewhere now, the
+    /// same path is another file, perhaps an excluded one. Call this when
+    /// `Exclusions::check_places` says.
+    fn check_places(&self) -> Result<(), Error> {
+        self.seen.check_places()?;
+        let used = self.used.borrow();
+        if used
+            .iter()
+            .any(|(folder, place)| fs::canonicalize(folder).ok() != *place)
+        {
+            return Err(Error::CHANGED);
+        }
+        Ok(())
     }
 
     /// The last check of an answer about files, after they were looked at.
     pub(super) fn answer<T>(&self, workspace: &WorkspaceScope, value: T) -> Result<T, Error> {
-        self.seen.check_places()?;
+        self.check_places()?;
         workspace.publish_checked(|| {
             self.seen.check()?;
             Ok(value)
         })
     }
 
-    /// Save, unless the excluded folders or their locations changed since the request read
-    /// them. A folder that is excluded at this moment comes after the commit.
+    /// Save, unless the excluded folders, or the location of any folder that the request
+    /// used, changed meanwhile. A folder that is excluded at this moment comes after the commit.
     fn publish<T>(
         &self,
         workspace: &WorkspaceScope,
         tx: Transaction<'_>,
         value: T,
     ) -> Result<T, Error> {
-        self.seen.check_places()?;
+        self.check_places()?;
         workspace.publish_checked(|| {
             let _held = self.seen.hold()?;
             tx.commit()?;
@@ -200,12 +233,12 @@ impl Scope {
         let (folder, real) = self
             .folders
             .iter()
-            .filter_map(|folder| Some((folder, fs::canonicalize(folder).ok()?)))
+            .filter_map(|folder| Some((folder, self.place(folder)?)))
             .filter(|(_, real)| file.starts_with(real))
             .max_by_key(|(_, real)| real.components().count())
             .ok_or(OUTSIDE)?;
         // Also refuses private vault storage and files that are not media.
-        let file = crate::safe_media_path(folder, chosen).map_err(|_| OUTSIDE)?;
+        let file = crate::safe_media_path(&real.to_string_lossy(), chosen).map_err(|_| OUTSIDE)?;
         if self.seen.contain(chosen, &file) {
             return Err(EXCLUDED);
         }
@@ -223,14 +256,18 @@ impl Scope {
         if !self.folders.iter().any(same) {
             return State::FolderRemoved;
         }
+        let Some(real) = self.place(folder) else {
+            return State::Missing;
+        };
+        let real = real.to_string_lossy();
         // A stored path that leads out of its folder counts as missing.
-        let Ok(file) = crate::safe_media_path(folder, path) else {
+        let Ok(file) = crate::safe_media_path(&real, path) else {
             return State::Missing;
         };
         if self.seen.contain(path, &file) {
             return State::Excluded;
         }
-        match crate::source_version::same_stamp(folder, path, version) {
+        match crate::source_version::same_stamp(&real, &file.to_string_lossy(), version) {
             Ok(true) => State::Available,
             Ok(false) => State::Changed,
             Err(_) => State::Missing,
@@ -307,7 +344,7 @@ pub(super) fn relink(
     to: &str,
 ) -> Result<Moved, Error> {
     let target = fs::canonicalize(to).map_err(|_| NEW_FOLDER)?;
-    let known = |folder: &String| fs::canonicalize(folder).is_ok_and(|it| target.starts_with(it));
+    let known = |folder: &String| scope.place(folder).is_some_and(|it| target.starts_with(it));
     if !target.is_dir() || !scope.folders.iter().any(known) {
         return Err(NEW_FOLDER);
     }

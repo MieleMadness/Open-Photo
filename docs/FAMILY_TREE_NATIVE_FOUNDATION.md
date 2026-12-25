@@ -282,3 +282,20 @@ Limits:
 - File locations cannot be locked. A change after the comparison belongs to the next request, also for a save. The next request then shows the link as excluded.
 - Any excluded folder that returns or leaves during a request refuses it, even if it has nothing to do with the file.
 - A drive that does not answer is now asked twice for each request. For a save, the second time is while the family tree is locked for other saves, but not the settings or the AI queue.
+
+## December 25, 2026 — workspace folders that lead elsewhere (#141)
+
+A link stores the workspace folder and the path in it. If that folder is a folder link or a drive letter, the same stored path can lead to another file as soon as it gets another target. Before this change, a target that changed after a file was looked at, but before the answer or the save, went unnoticed. The path was then shown as available, or saved as a confirmed file, while it led to another file. That file could be in an excluded folder.
+
+- The request remembers where each workspace folder was when it first used it, or that it was not found, and uses only that location.
+- After its last look at a file, it compares these locations again, together with those of the excluded folders. If any of them differs, the answer is `workspace_changed` and nothing is saved.
+- This covers linked photos, portraits, the File Details row, linking a file and following a moved folder.
+- Linked photos and portraits only look up the folders of their own links. Another workspace folder that is away does not delay or refuse them. The other three requests need every workspace folder.
+
+Limits:
+
+- A folder that led elsewhere before its first use counts as it is then. The app cannot know which file the person saw earlier.
+- File locations cannot be locked. A change after the comparison belongs to the next request, also for a save. The next request then shows the link as changed, missing or excluded.
+- A folder that gets another target and then its first one back between the first use and the comparison is not noticed. Files outside the first location are never accepted meanwhile.
+- Replacing the files or folders at the same real location is not a changed target. The saved content version covers that for the next request.
+- The preview that opens a path after an answer is a separate request and must make its own checks.
