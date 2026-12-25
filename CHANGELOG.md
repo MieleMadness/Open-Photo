@@ -5,6 +5,8 @@
 
 ## Unreleased — Shared AI
 
+- Answer the first typed search in about 0.4 s, down from 0.54 s, with 10,000 generated photos and no search model loaded. 95% took 493 ms or less on a quiet PC. Typed search also uses about 45 MiB less memory. Every model file is still checked in full before each load. See [measurements](docs/LARGE_LIBRARY_INDEXING_11B.md#compact-tokenizer-reading-ahead-and-reused-query-memory).
+
 - Shorten the first typed search a little more. With 10,000 generated photos, the median fell from about 640 to 550–610 ms with no search model loaded, and from about 270 to 205 ms after pasting text. See [measurements](docs/LARGE_LIBRARY_INDEXING_11B.md#weights-and-photo-index-ready-sooner).
 
 - Answer the first typed search sooner. With 10,000 generated photos and no search model loaded, the median fell from about 1.15 s to 0.63–0.84 s. Searches with the model loaded are usually faster too. Every model file is still checked in full before each load. See [measurements](docs/LARGE_LIBRARY_INDEXING_11B.md#first-search-with-no-model-loaded).

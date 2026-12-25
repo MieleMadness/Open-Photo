@@ -186,6 +186,30 @@ Nothing loaded, versions run in turn in two series. "No helper" was only in the 
 
 The helper saves about 50 ms of the first query. Owning the memory made no measurable difference.
 
+### Compact tokenizer, reading ahead and reused query memory
+
+The measurements above are from before this change. Three costs of a first search were left, and none needed less checking:
+
+- **Tokenizer tables:** the library's model keeps separate strings for 262,144 tokens and both sides of 514,906 merges. The engine now keeps the same tables in a few flat allocations. The library still does normalization, added tokens and templates. A test against the pinned file compares every token, merge and rank with the library, and the encodings of every token and 60,000 random texts.
+- **Checking the text weights:** the file was read and hashed in turn. Now one thread reads up to three parts ahead while the caller hashes them. The whole file must still match its pinned SHA-256 before a graph loads. The load still has at most four threads.
+- **Query memory:** without an arena, Windows supplied about 550 MB of new, cleared pages for the decoded matrices of each query with a new length. Now an arena reuses a small part of that within the query and is emptied after it.
+
+Generated library of 10,000 photos. The two versions ran in turn, three runs each with 20 searches for each row and 200 with the model loaded. The rows during recognition and with busy threads are one run each.
+
+| | Before, median | Now, median | Before, 95% | Now, 95% |
+| --- | ---: | ---: | ---: | ---: |
+| Nothing loaded | 537–543 ms | 369–384 ms | 644–688 ms | **486–493 ms** |
+| Pasted text | 200–204 ms | 153–155 ms | 295–306 ms | 213–217 ms |
+| Model loaded | 153–154 ms | 152–154 ms | 210–213 ms | 214–217 ms |
+| Nothing loaded, during CPU recognition, 10 searches | 603 ms | 397 ms | 724 ms | **519 ms** |
+| Engine only, load and first query, four busy threads, 25 loads | 1,018 ms | 689 ms | 1,147 ms | **837 ms** |
+
+- **Target:** met with nothing loaded on a quiet PC, by 7 to 14 ms. Still missed during recognition and beside other busy programs.
+- **Memory:** private memory fell from 160–162 to 113–117 MiB in the search test, and from 948 to 869 MiB during recognition. The working set fell by about 50 MiB.
+- **Processor time** for the whole search test fell from about 159 to 142 s.
+- **Cost:** emptying the arena makes a repeated query of the same length about 3 to 12 ms slower in the engine. With the model loaded, 95% of searches took 2 to 5 ms longer.
+- **Results:** query values were identical bit for bit in the five test texts, and in all searches during recognition.
+
 ### Searches while photos are recognized
 
 These times are from before the change above.
@@ -222,7 +246,7 @@ How the kept model stays safe:
 
 | Target | Result |
 | --- | --- |
-| Indexed search under 500 ms at the 95th percentile | The photo lookup alone meets it at every size, 258 ms at 100,000 photos. A typed search meets it at 10,000 photos once the model is loaded, also while photos are recognized. It misses it in the cases listed under [Typed searches](#typed-searches) |
+| Indexed search under 500 ms at the 95th percentile | The photo lookup alone meets it at every size, 258 ms at 100,000 photos. A typed search meets it at 10,000 photos on a quiet PC, also with nothing loaded. It misses it in some cases listed under [Typed searches](#typed-searches) |
 | No repeated recognition of unchanged photos | Met in the test above |
 | Stop a search or recognition in under 500 ms | Search stops in less than 1 ms. Recognition is covered by [11A](https://github.com/MieleMadness/Open-Photo/issues/159) |
 | 10,000 photos on the GPU in under 3 hours | Not run end to end. The queue adds about 3.9 ms per item |
