@@ -11,6 +11,25 @@ impl Drop for Disposable {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+/// The most photos one run may use, about 1 MB each.
+const MAX_PHOTOS: u32 = 500;
+const EDITED_SEED: u32 = 9_000;
+const ADDED_SEED: u32 = 9_001;
+
+/// Distinct for every seed below 65,536. The color terms repeat after 256 seeds,
+/// so each further group of 256 also shifts the pattern and the blue level.
+fn photo(width: u32, height: u32, seed: u32) -> image::RgbImage {
+    let group = seed / 256;
+    image::RgbImage::from_fn(width, height, |x, y| {
+        let wave =
+            |scale: u32| (((x * scale + seed * 37) ^ (y * 3 + seed * 11 + group * 75)) % 256) as u8;
+        image::Rgb([
+            wave(1),
+            wave(2),
+            ((x + y) / 9 + seed * 53 + group * 29) as u8,
+        ])
+    })
+}
 fn write_photo(path: &Path, seed: u32) {
     // Runs of one shape, as a camera makes them, with a few portrait photos.
     let (width, height) = if seed % 8 == 7 {
@@ -18,12 +37,56 @@ fn write_photo(path: &Path, seed: u32) {
     } else {
         (1280, 960)
     };
-    image::RgbImage::from_fn(width, height, |x, y| {
-        let wave = |scale: u32| (((x * scale + seed * 37) ^ (y * 3 + seed * 11)) % 256) as u8;
-        image::Rgb([wave(1), wave(2), ((x + y) / 9 + seed * 53) as u8])
-    })
-    .save_with_format(path, image::ImageFormat::Jpeg)
-    .unwrap();
+    photo(width, height, seed)
+        .save_with_format(path, image::ImageFormat::Jpeg)
+        .unwrap();
+}
+
+/// The app reuses a result when the SHA-256 of the file is the same, so photos
+/// that must be encoded need different content. This compares decoded pixels,
+/// which also rules out photos that only differ in their file bytes.
+#[test]
+fn generated_photos_are_all_visibly_different() {
+    const SIDE: u32 = 32;
+    let decoded = |image: image::RgbImage| {
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+        image::load_from_memory(jpeg.get_ref()).unwrap().to_rgb8()
+    };
+    let sample = |seed| decoded(photo(SIDE, SIDE, seed));
+    // JPEG blocks are independent, so a small photo is exactly the corner of the
+    // full one. Different corners therefore prove different full photos.
+    for (width, height, seed) in [(1280, 960, 256), (960, 1280, 263)] {
+        let full = decoded(photo(width, height, seed));
+        let corner = image::imageops::crop_imm(&full, 0, 0, SIDE, SIDE).to_image();
+        assert!(corner == sample(seed), "the sample is not the corner");
+    }
+    let samples: Vec<_> = (0..MAX_PHOTOS)
+        .chain([EDITED_SEED, ADDED_SEED])
+        .map(|seed| (seed, sample(seed)))
+        .collect();
+    let (mut repeats, mut nearest) = (0, (f64::MAX, 0, 0));
+    for (i, (a, first)) in samples.iter().enumerate() {
+        for (b, second) in &samples[i + 1..] {
+            let total: u32 = first
+                .as_raw()
+                .iter()
+                .zip(second.as_raw())
+                .map(|(a, b)| u32::from(a.abs_diff(*b)))
+                .sum();
+            repeats += usize::from(total == 0);
+            let mean = f64::from(total) / first.as_raw().len() as f64;
+            if mean < nearest.0 {
+                nearest = (mean, *a, *b);
+            }
+        }
+    }
+    println!("nearest photos {nearest:?}, identical pairs {repeats}");
+    // Mean difference per color value, of 255. JPEG noise is far below this.
+    assert!(
+        repeats == 0 && nearest.0 >= 8.0,
+        "{repeats} identical pairs, nearest (difference, seed, seed) {nearest:?}"
+    );
 }
 
 #[test]
@@ -36,8 +99,7 @@ fn indexing_passes_encode_only_new_photos_across_restarts() {
         .parse()
         .unwrap();
     let device = std::env::var("OPENPHOTO_PASS_DEVICE").unwrap();
-    // At most 500 photos of about 1 MB each.
-    assert!((5..=500).contains(&count));
+    assert!((5..=MAX_PHOTOS).contains(&count));
     std::fs::create_dir(&folder).expect("a new, disposable folder");
     let _cleanup = Disposable(folder.clone());
     let photos = folder.join("photos");
@@ -105,8 +167,8 @@ fn indexing_passes_encode_only_new_photos_across_restarts() {
     std::fs::remove_file(name(3)).unwrap();
     assert_eq!(pass("moved, copied, new timestamp, deleted", usize::MAX), 0);
 
-    write_photo(&name(4), 9_000);
-    write_photo(&photos.join("new.jpg"), 9_001);
+    write_photo(&name(4), EDITED_SEED);
+    write_photo(&photos.join("new.jpg"), ADDED_SEED);
     assert_eq!(pass("one edited, one added", usize::MAX), 2);
 
     let db = Connection::open(folder.join("vectors.sqlite")).unwrap();
