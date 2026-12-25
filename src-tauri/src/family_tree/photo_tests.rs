@@ -242,8 +242,8 @@ fn links_stay_with_their_person_through_a_merge_and_can_be_removed_and_restored(
     // A merged person cannot gain links of their own.
     assert!(album.try_link(&album.family.dataset, &copy, &one).is_err());
     album.family.change(unmerge(&copy));
-    assert_eq!(people(&avery), [avery.clone()]);
-    assert_eq!(people(&copy), [copy.clone()]);
+    assert_eq!(people(&avery), std::slice::from_ref(&avery));
+    assert_eq!(people(&copy), std::slice::from_ref(&copy));
 
     album.family.change(archive("photo", &link, 1, true));
     assert_eq!(album.page(&copy, false, 0).total, 0);
