@@ -2,7 +2,7 @@
 //! It carries no evidence or biography, so a view can load a whole dataset.
 use super::{
     date::FamilyDate,
-    profiles::{FactKind, Merges, ParentKind, PartnerKind},
+    profiles::{Certainty, FactKind, Merges, ParentKind, PartnerKind},
 };
 use rusqlite::Connection;
 use std::collections::{BTreeMap, HashMap};
@@ -20,6 +20,8 @@ pub struct Descent {
     pub(super) parent: String,
     pub(super) child: String,
     pub(super) kind: ParentKind,
+    /// From the best supported record of this link.
+    pub(super) certainty: Certainty,
 }
 
 #[derive(Debug, PartialEq, serde::Serialize)]
@@ -80,8 +82,11 @@ pub(super) fn graph(db: &Connection, dataset: &str) -> rusqlite::Result<Graph> {
     let mut parents = Vec::new();
     let mut seen = HashMap::new();
     let mut links = db.prepare(
-        "SELECT parent_id,child_id,kind FROM main.parent_links
-         WHERE dataset_id=?1 AND archived=0 ORDER BY parent_id,child_id,kind,id",
+        "SELECT parent_id,child_id,kind,certainty FROM main.parent_links
+         WHERE dataset_id=?1 AND archived=0
+         ORDER BY CASE certainty WHEN 'certain' THEN 0 WHEN 'probable' THEN 1
+                  WHEN 'unknown' THEN 2 WHEN 'uncertain' THEN 3 ELSE 4 END,
+                  parent_id,child_id,kind,id",
     )?;
     let mut rows = links.query([dataset])?;
     while let Some(row) = rows.next()? {
@@ -90,6 +95,7 @@ pub(super) fn graph(db: &Connection, dataset: &str) -> rusqlite::Result<Graph> {
             parent: merges.shown(&parent).into(),
             child: merges.shown(&child).into(),
             kind: row.get(2)?,
+            certainty: row.get(3)?,
         };
         let shown = people.contains_key(&link.parent) && people.contains_key(&link.child);
         let kinds: &mut Vec<ParentKind> = seen

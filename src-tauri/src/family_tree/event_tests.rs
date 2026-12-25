@@ -1,5 +1,5 @@
 use super::{
-    events::{event, timeline, Event, Moment, Timeline},
+    events::{event, places, timeline, Event, Moment, Place, Places, Timeline},
     photo_tests::Album,
     photos::Owner,
     profile_tests::{archive, couple, dump, exact, merge, unmerge, Family},
@@ -294,4 +294,60 @@ fn version_four_trees_gain_events() {
         store.query(structure).unwrap().value,
         fresh.with(|store| store.query(structure)).unwrap().value
     );
+}
+
+#[test]
+fn places_join_facts_and_events_without_guessing() {
+    let family = Family::new();
+    let [avery, copy, casey] = ["Avery", "A.", "Casey"].map(|name| family.person(name));
+    let live = |person: &str, place: &str, date: Value| {
+        let mut change = fact(person, "residence", date);
+        change["place"] = place.into();
+        family.change(change)
+    };
+    live(&avery, "Harbor", exact("1920"));
+    live(&copy, "harbor ", exact("1891-02"));
+    live(&casey, "Harbor, Example", Value::Null);
+    let removed = live(&casey, "Hidden", Value::Null);
+    family.change(archive("fact", &removed, 1, true));
+    family.change(story("A story", Value::Null, &[&casey, &avery]));
+    family.change(fact(&casey, "birth", exact("1900")));
+    family.change(merge(&copy, &avery));
+    let found = || {
+        let reply = family.with(|store| store.query(|db| places(db, &family.dataset)));
+        reply.unwrap().value
+    };
+    let found_places = found();
+    assert_eq!(found_places.total, 2);
+    let [harbor, other] = &found_places.places[..] else {
+        panic!("{found_places:?}")
+    };
+    // The earliest record gives the spelling. The merged person counts once.
+    assert_eq!((harbor.place.as_str(), harbor.records), ("harbor", 3));
+    let names: Vec<_> = harbor.people.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!(names, ["Avery", "Casey"]);
+    let text = |date: &Option<super::date::FamilyDate>| date.as_ref().map(ToString::to_string);
+    assert_eq!(text(&harbor.first).as_deref(), Some("1891-02"));
+    assert_eq!(text(&harbor.last).as_deref(), Some("1920"));
+    assert_eq!(
+        (other.place.as_str(), &other.first),
+        ("Harbor, Example", &None)
+    );
+
+    let sample: Value =
+        serde_json::from_str(include_str!("../../../src/familyTree/records.sample.json")).unwrap();
+    let answer = Places {
+        total: 1,
+        places: vec![Place {
+            place: "Harbor".into(),
+            records: 2,
+            people: vec![super::profiles::Listed {
+                id: "p1".into(),
+                name: "Avery".into(),
+            }],
+            first: serde_json::from_value(json!({"qualifier":"about","start":"1890"})).unwrap(),
+            last: None,
+        }],
+    };
+    assert_eq!(serde_json::to_value(answer).unwrap(), sample["places"]);
 }

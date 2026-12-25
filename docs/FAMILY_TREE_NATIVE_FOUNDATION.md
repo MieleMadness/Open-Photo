@@ -136,7 +136,7 @@ Schema version 4 adds `photo_links`. `photos.rs` makes and reads the links, and 
 - **Merges.** Links do not move. The kept profile shows them with the name they were made for, and undoing the merge returns them.
 - **Snapshots** carry the links. On another computer they show as unresolved until the same folder is in the workspace.
 
-Not covered yet: suggested face matches, choosing a portrait, and showing family members in File Details. Moving a workspace folder leaves links unresolved, and there is no bulk way to point them to the new folder.
+The later parts of F4 are described below.
 
 ## December 25, 2026 — family in numbers (second part of F7)
 
@@ -153,3 +153,63 @@ Schema version 5 adds events with participants, sources and photos. `events.rs` 
 - **Privacy.** There are no medical event types. The form warns that the text is stored and copied into snapshots without encryption.
 
 Not covered yet: suggesting a date or place from photo details, and a privacy review before an export, which belongs with F6.
+
+## December 25, 2026 — GEDCOM import and export (F6)
+
+`gedcom.rs` reads and writes the text format, `gedcom_import.rs` turns a file into a reviewed plan, and `gedcom_export.rs` writes one family. `FamilyFiles.tsx` shows both. The schema is unchanged. The format is GEDCOM 5.5.1, in UTF-8 or UTF-16.
+
+- **Import.** The preview saves nothing. It counts what would be added and names each kind of detail that would be left out. The import is one transaction that adds a new family, and it is refused when the file changed after the preview. Importing the same file twice makes two separate families.
+- **Nothing is guessed.** A date that cannot be kept exactly, such as another calendar or a phrase, keeps its words in the detail text. A parent link of an unsupported kind is left out. A link that does not say how people are related is saved as biological with its certainty not stated, and the preview counts these.
+- **Refused files.** Unreadable text, a file that was cut short, more than 64 MB, and a family where someone is their own ancestor.
+- **Export.** A new file is written, and an existing one is never replaced. Merged people are written once. Certainty, periods of care and shared events use tags that start with `_`, which other programs may ignore. Step-parents are written as an association, because the format has no word for them.
+- **Living people.** By default, anyone without a recorded death or burial is written as "Living person" without details. Events that include them, and sources that support nothing else, are left out. Free text about other people is kept as written.
+- **Health details and identity numbers** are left out of imports by tag and by the name of an event. Text inside notes is not searched. Exports have no fields for them.
+- **Limits.** This app does not record sex, so the husband and wife places are filled in no particular order. Photos are not exported.
+
+Not covered yet: files made by real programs, portable media, GEDCOM 7, and the installed app.
+
+## December 25, 2026 — printable chart, places and uncertain links (third part of F7)
+
+- **Printing.** The tree view has a print button. `PrintChart.tsx` draws the shown tree in black on white and opens the Windows print window, which can also save a PDF. A tree that stays readable fits on one sheet. A larger one continues over several sheets, each with its row and column. Sheets without anyone are skipped. The sheets overlap, so every card is whole on at least one of them. The chart shows the same people as the view, up to the same limit.
+- **Places.** `events.rs` lists where facts and events took place, with the number of records, the people and the first and last dates. Only spacing and capitals are ignored, so different spellings stay apart. Partnerships have no place.
+- **Certainty.** The tree graph now carries the certainty of the best supported record of each parent link. A relationship answer names every link on the way that is uncertain or disputed.
+
+Not covered yet: a map, because places have no recorded coordinates and nothing is looked up online, and printing from the installed app.
+
+## December 25, 2026 — portraits (second part of F4)
+
+Schema version 6 adds `portraits`. A portrait is one of the photos already linked to a person, chosen by hand. The photo is not copied, and faces are not used.
+
+- **Merges.** The choice stays with the person it was made for, so undoing a merge returns it. The kept person's own choice comes first, including the choice of no portrait. Without one, a portrait from a merged person is shown.
+- **Removed links and changed files.** Removing the link hides the portrait, and restoring it brings the portrait back. A changed, missing or excluded file shows initials instead.
+- **Tree.** `family_tree_portraits` returns only the people in the drawing. Initials also stay while a preview loads or when it cannot be made.
+- **Registration.** `family_tree_portraits` joins the unregistered commands.
+
+Not covered yet: cropping to a face, portraits on the printed chart, and use in the installed app.
+
+## December 25, 2026 — following a moved folder (third part of F4)
+
+A profile or event offers "Find its folder" for a linked file that is missing or whose folder left the workspace. `family_tree_relink_photos` then points links to the chosen folder.
+
+- **Reach.** Equal folder names above the old and new place also count as moved. Choosing the new `Trips/2019` therefore finds the rest of `Trips` too. Links of all people and events in this family tree follow, including removed links.
+- **Same content only.** A file must have the size and SHA-256 of the linked one. Its date may differ. A file with other content, a file not found, and a place that is already linked leave the link as it was, and the page says how many.
+- **Limits.** The new folder must be inside the workspace and not excluded. Links that still work, and changed files, are left alone. Files are only read, and all links are saved in one step.
+- **Registration.** `family_tree_relink_photos` joins the unregistered commands.
+
+## December 25, 2026 — suggestions from People (fourth part of F4)
+
+A person's photos can offer "Suggestions from People". Someone chooses which named person in People this is, then links or skips each photo.
+
+- **Nothing by itself.** People is read only when the section is opened. No one is chosen in advance. Named people who are in the most linked photos come first, with the number shown. Each photo needs its own Link, which makes the same checks as any other link.
+- **Separate identities.** Who it was in People is not saved, and nothing in People is renamed, merged or tied to the family tree. A face never adds a relationship. A skipped photo can be offered again next time, but a removed link is not.
+- **No new native code.** It uses the existing `ai_people_groups`, which keeps excluded folders and hidden people out. As on the People page, reading groups can save new unnamed groups there.
+- **For Codex:** give `FamilyTreePage` the workspace's folders as `recognitionRoots` only while face recognition is on. Without it the section is not shown.
+
+## December 25, 2026 — family members in File Details (fifth part of F4)
+
+`FamilyInPhoto.tsx` is one row for the File Details list. `family_tree_photo_people` gives the family members linked to the open file.
+
+- **Only confirmed files.** A changed or excluded file names nobody, and neither does a removed link or an archived person. Merged people appear once, as the person shown.
+- **Separate from People.** The row is called Family Tree. With several families, each name also shows its family.
+- **Quiet.** Without a family tree or a link there is no row, and looking does not create a tree.
+- **For Codex:** register `family_tree_photo_people`, then add `<FamilyInPhoto root path workspace/>` after `PhotoLabels` in the File Details list. Adding it first would show "Could not be read".

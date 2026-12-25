@@ -1,4 +1,4 @@
-import {cleanup,fireEvent,render,screen,within} from "@testing-library/react";
+import {cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import {useState} from "react";
 import {afterEach,expect,it,vi} from "vitest";
 import {FamilyTreeView} from "./FamilyTreeView";
@@ -8,7 +8,7 @@ afterEach(cleanup);
 const person=(id:string,name:string,born:string|null=null)=>({id,name,born:born?{qualifier:"about" as const,start:born}:null,died:null});
 const graph:Graph={
   people:[person("a","Avery Example","1920"),person("p","Pat Example","1890"),person("q","Quinn Example"),person("c","Casey Example"),person("d","Drew Example"),person("s","Sam Example")],
-  parents:[{parent:"p",child:"a",kind:"biological"},{parent:"q",child:"a",kind:"adoptive"},{parent:"a",child:"c",kind:"biological"},{parent:"a",child:"d",kind:"biological"}],
+  parents:[{parent:"p",child:"a",kind:"biological",certainty:"certain"},{parent:"q",child:"a",kind:"adoptive",certainty:"certain"},{parent:"a",child:"c",kind:"biological",certainty:"certain"},{parent:"a",child:"d",kind:"biological",certainty:"certain"}],
   couples:[{people:["a","s"],kind:"marriage",ended:false}],
 };
 function Shown({onOpen=()=>{}}:{onOpen?:(person:string)=>void}){
@@ -65,4 +65,13 @@ it("changes generations, the biological filter and the zoom",()=>{
 it("says when the chosen person is not in the tree",()=>{
   render(<FamilyTreeView graph={graph} focus="gone" onFocus={()=>{}} onOpen={()=>{}}/>);
   expect(screen.getByRole("status").textContent).toContain("This person is not in the tree.");
+});
+
+it("shows a portrait only while its file still matches, and keeps the initials",async()=>{
+  const photo=(state:"available"|"changed")=>({id:"l",owner:"a",folder:"C:\\Pictures",path:"C:\\Pictures\\one.jpg",version:"source-v1:1:2:3:a",state,archived:false,revision:1});
+  const loadPortraits=vi.fn(async()=>new Map([["a",photo("available")],["p",photo("changed")]]));
+  render(<FamilyTreeView graph={graph} focus="a" onFocus={()=>{}} onOpen={()=>{}} loadPortraits={loadPortraits}/>);
+  await waitFor(()=>expect(card(/^Avery Example/).querySelector(".photo-fallback")).toBeTruthy());
+  expect(card(/^Avery Example/).textContent).toContain("AE");expect(card(/^Pat Example/).querySelector(".photo-fallback")).toBeNull();
+  expect(loadPortraits.mock.calls).toEqual([[expect.arrayContaining(["a","p","q","c","d","s"])]]);
 });

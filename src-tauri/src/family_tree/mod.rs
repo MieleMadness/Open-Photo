@@ -8,6 +8,9 @@ pub(crate) mod commands;
 mod date;
 mod error;
 mod events;
+mod gedcom;
+mod gedcom_export;
+mod gedcom_import;
 mod graph;
 mod photos;
 mod profiles;
@@ -17,12 +20,13 @@ mod store;
 use error::{Code, Error};
 
 const APPLICATION_ID: i64 = 0x4f504654; // OPFT
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 const ARCHIVE_PERSONS: &str =
     "ALTER TABLE persons ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1));";
 const PROFILES: &str = include_str!("profiles.sql");
 const PHOTOS: &str = include_str!("photos.sql");
 const EVENTS: &str = include_str!("events.sql");
+const PORTRAITS: &str = include_str!("portraits.sql");
 
 const UNAVAILABLE: Error = Error::new(
     Code::WorkspaceUnavailable,
@@ -142,6 +146,9 @@ fn migrate_schema(tx: &Transaction<'_>, scope: &WorkspaceScope) -> rusqlite::Res
     }
     if version < 5 {
         tx.execute_batch(EVENTS)?;
+    }
+    if version < 6 {
+        tx.execute_batch(PORTRAITS)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
     check_integrity(tx)
@@ -189,6 +196,9 @@ fn check_schema(db: &Connection, version: i64) -> rusqlite::Result<()> {
     }
     if version >= 5 {
         expected.execute_batch(EVENTS)?;
+    }
+    if version >= 6 {
+        expected.execute_batch(PORTRAITS)?;
     }
     if schema(db)? != schema(&expected)? {
         return Err(rusqlite::Error::InvalidQuery);
@@ -265,6 +275,8 @@ fn create_person(
 mod command_tests;
 #[cfg(test)]
 mod event_tests;
+#[cfg(test)]
+mod gedcom_tests;
 #[cfg(test)]
 mod photo_tests;
 #[cfg(test)]

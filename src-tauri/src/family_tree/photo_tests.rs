@@ -1,5 +1,5 @@
 use super::{
-    photos::{Owner, Photos, State},
+    photos::{Moved, Owner, Photos, Portrait, Shown, State},
     profile_tests::{archive, dump, merge, unmerge, Family},
     store::Store,
     store_tests::Fixture,
@@ -84,6 +84,18 @@ impl Album {
             })
             .unwrap()
             .value
+    }
+    fn portraits(&self, people: &[&String]) -> Vec<Portrait> {
+        let people: Vec<String> = people.iter().map(|id| (*id).clone()).collect();
+        self.family
+            .with(|store| store.portraits(&self.excluded, &self.family.dataset, &people))
+            .unwrap()
+            .value
+    }
+    fn relink(&self, dataset: &str, file: &str, to: &str) -> Result<Moved, Error> {
+        self.family
+            .with(|store| store.relink_photos(&self.excluded, dataset, file, to))
+            .map(|all| all.value)
     }
     fn states(&self, person: &str) -> Vec<State> {
         let photos = self.page(person, false, 0).photos;
@@ -317,4 +329,233 @@ fn version_three_trees_gain_photo_links() {
         store.query(structure).unwrap().value,
         fresh.with(|store| store.query(structure)).unwrap().value
     );
+}
+
+#[test]
+fn a_portrait_is_a_linked_photo_that_survives_merges_and_removals() {
+    let mut album = Album::new();
+    let [avery, copy, casey] = ["Avery", "A.", "Casey"].map(|name| album.family.person(name));
+    let one = album.file("Pictures/one.jpg", "first");
+    let two = album.file("Pictures/Trips/two.jpg", "second");
+    let own = album.link(&avery, &one);
+    let other = album.link(&copy, &two);
+    let set = |person: &str, photo: Option<&str>| serde_json::json!({"change":"portrait","person":person,"photo":photo});
+    // A photo of someone else is not a portrait of this person.
+    album.family.refused(set(&avery, Some(&other)));
+    album.family.refused(set(&avery, Some("unknown")));
+    album.family.refused(set("unknown", None));
+    album.family.change(set(&copy, Some(&other)));
+    let shown = |album: &Album| {
+        let found = album.portraits(&[&avery, &copy, &casey]);
+        let found = found.into_iter();
+        found
+            .map(|one| (one.person, one.photo.id))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&album), [(copy.clone(), other.clone())]);
+    assert_eq!(album.portraits(&[&avery]), []);
+
+    // A merge brings the portrait along until the kept person has a choice of their own.
+    album.family.change(merge(&copy, &avery));
+    assert_eq!(shown(&album), [(avery.clone(), other.clone())]);
+    album.family.change(set(&avery, None));
+    assert_eq!(shown(&album), []);
+    album.family.change(set(&avery, Some(&other)));
+    album.family.change(set(&avery, Some(&own)));
+    assert_eq!(shown(&album), [(avery.clone(), own.clone())]);
+    album.family.change(unmerge(&copy));
+    assert_eq!(shown(&album).len(), 2);
+
+    album.family.change(archive("photo", &own, 1, true));
+    assert_eq!(shown(&album), [(copy.clone(), other.clone())]);
+    album.family.change(archive("photo", &own, 2, false));
+    let found = album.portraits(&[&avery]);
+    assert_eq!(
+        (found[0].photo.state, found[0].photo.path.as_str()),
+        (State::Available, one.as_str())
+    );
+    album.file("Pictures/one.jpg", "different content");
+    assert_eq!(album.portraits(&[&avery])[0].photo.state, State::Changed);
+    album.excluded = vec![album.text("Pictures")];
+    assert_eq!(album.portraits(&[&avery])[0].photo.state, State::Excluded);
+}
+
+#[test]
+fn version_five_trees_gain_portraits() {
+    let fixture = Fixture::new();
+    let (settings, root) = (fixture.settings(), fixture.root());
+    let store = Store::new(&root, &settings, "one");
+    fs::create_dir(&root).unwrap();
+    let old = Connection::open(store.path()).unwrap();
+    for step in [
+        include_str!("schema.sql"),
+        ARCHIVE_PERSONS,
+        PROFILES,
+        PHOTOS,
+        EVENTS,
+    ] {
+        old.execute_batch(step).unwrap();
+    }
+    old.pragma_update(None, "application_id", APPLICATION_ID)
+        .unwrap();
+    old.pragma_update(None, "user_version", 5).unwrap();
+    old.execute_batch(
+        "INSERT INTO family_owner VALUES(1,'one');
+         INSERT INTO datasets VALUES('original','Original');
+         INSERT INTO persons(dataset_id,id,display_name) VALUES('original','kept-id','Avery');
+         INSERT INTO photo_links(dataset_id,id,person_id,folder,path,version)
+           VALUES('original','kept-link','kept-id','C:/Gone','a.jpg','source-v1:1:2:3:a');",
+    )
+    .unwrap();
+    drop(old);
+    let change = serde_json::json!({"change":"portrait","person":"kept-id","photo":"kept-link"});
+    store
+        .change("original", &serde_json::from_value(change).unwrap())
+        .unwrap();
+    let found = store
+        .portraits(&[], "original", &["kept-id".into()])
+        .unwrap();
+    assert_eq!(found.value[0].photo.state, State::FolderRemoved);
+    let fresh = Family::new();
+    let structure = |db: &Connection| schema(db);
+    assert_eq!(
+        store.query(structure).unwrap().value,
+        fresh.with(|store| store.query(structure)).unwrap().value
+    );
+}
+
+#[test]
+fn links_follow_a_moved_folder_only_to_the_same_content() {
+    let mut album = Album::new();
+    let [avery, casey] = ["Avery", "Casey"].map(|name| album.family.person(name));
+    fs::create_dir_all(album.at("Pictures/Trips/2019")).unwrap();
+    let one = album.file("Pictures/Trips/2019/one.jpg", "first");
+    let two = album.file("Pictures/Trips/two.jpg", "second");
+    let edited = album.file("Pictures/Trips/edited.jpg", "before");
+    let lost = album.file("Pictures/Trips/lost.jpg", "lost");
+    let stays = album.file("Pictures/stays.jpg", "stays");
+    let portrait = album.link(&avery, &one);
+    for file in [&two, &edited, &lost, &stays] {
+        album.link(&avery, file);
+    }
+    album.link(&casey, &one);
+    let chosen = serde_json::json!({"change":"portrait","person":avery,"photo":portrait});
+    album.family.change(chosen);
+
+    fs::rename(album.at("Pictures/Trips"), album.at("More/Trips")).unwrap();
+    // The same size, so only the content tells them apart.
+    album.file("More/Trips/edited.jpg", "after!");
+    fs::remove_file(album.at("More/Trips/lost.jpg")).unwrap();
+    let dataset = album.family.dataset.clone();
+    let to = album.text("More/Trips/2019");
+    let before = album.family.dump();
+    // Outside the workspace, not a folder, excluded, or another family.
+    fs::create_dir(album.at("Elsewhere")).unwrap();
+    for wrong in ["Elsewhere", "More/Trips/two.jpg", "More/none"] {
+        assert!(album.relink(&dataset, &one, &album.text(wrong)).is_err());
+    }
+    album.excluded = vec![album.text("More")];
+    assert!(album.relink(&dataset, &one, &to).is_err());
+    album.excluded.clear();
+    let nothing = Moved {
+        moved: 0,
+        not_found: 0,
+        kept: 0,
+    };
+    assert_eq!(album.relink("another", &one, &to).unwrap(), nothing);
+    assert_eq!(album.family.dump(), before);
+
+    // Choosing the new 2019 folder also finds its neighbours in Trips.
+    assert_eq!(
+        album.relink(&dataset, &one, &to).unwrap(),
+        Moved {
+            moved: 3,
+            not_found: 1,
+            kept: 1
+        }
+    );
+    assert_eq!(album.states(&casey), [State::Available]);
+    let states = album.states(&avery);
+    let count = |state| states.iter().filter(|one| **one == state).count();
+    assert_eq!((count(State::Available), count(State::Missing)), (3, 2));
+    let shown = album.portraits(&[&avery]);
+    assert_eq!(shown[0].photo.id, portrait);
+    assert_eq!(shown[0].photo.path, album.text("More/Trips/2019/one.jpg"));
+    assert_eq!(shown[0].photo.state, State::Available);
+    assert_eq!(
+        fs::read_to_string(album.at("More/Trips/edited.jpg")).unwrap(),
+        "after!"
+    );
+}
+
+#[test]
+fn a_moved_link_does_not_replace_one_that_is_already_there() {
+    let album = Album::new();
+    let avery = album.family.person("Avery");
+    let old = album.file("Pictures/Trips/one.jpg", "same");
+    album.link(&avery, &old);
+    let new = album.file("More/one.jpg", "same");
+    album.link(&avery, &new);
+    fs::remove_file(&old).unwrap();
+    let before = album.family.dump();
+    let result = album.relink(&album.family.dataset, &old, &album.text("More"));
+    assert_eq!(
+        result.unwrap(),
+        Moved {
+            moved: 0,
+            not_found: 0,
+            kept: 1
+        }
+    );
+    assert_eq!(album.family.dump(), before);
+}
+
+#[test]
+fn a_file_names_the_family_members_confirmed_in_it() {
+    let mut album = Album::new();
+    let [avery, copy, casey] = ["Avery", "A.", "Casey"].map(|name| album.family.person(name));
+    let one = album.file("Pictures/Trips/One.jpg", "first");
+    let two = album.file("More/two.jpg", "second");
+    let link = album.link(&avery, &one);
+    album.link(&copy, &one);
+    album.link(&casey, &two);
+    let shown = |album: &Album, file: &str| -> Vec<String> {
+        let found: Vec<Shown> = album
+            .family
+            .with(|store| store.people_in(&album.excluded, file))
+            .unwrap()
+            .value;
+        assert!(found.iter().all(|one| one.dataset == album.family.dataset));
+        found.into_iter().map(|one| one.name).collect()
+    };
+    assert_eq!(shown(&album, &one), ["A.", "Avery"]);
+    assert_eq!(shown(&album, &two), ["Casey"]);
+    // Merged people are one person, and a removed link or person is not named.
+    album.family.change(merge(&copy, &avery));
+    assert_eq!(shown(&album, &one), ["Avery"]);
+    album.family.change(unmerge(&copy));
+    album.family.change(archive("photo", &link, 1, true));
+    assert_eq!(shown(&album, &one), ["A."]);
+    album.family.change(archive("person", &casey, 1, true));
+    assert_eq!(shown(&album, &two), [""; 0]);
+    // An inner folder added later is the same file.
+    album.folders(&["Pictures", "Pictures/Trips"]);
+    assert_eq!(shown(&album, &one), ["A."]);
+    // A replaced, excluded or outside file names nobody.
+    album.excluded = vec![album.text("Pictures/Trips")];
+    assert_eq!(shown(&album, &one), [""; 0]);
+    album.excluded.clear();
+    album.file("Pictures/Trips/One.jpg", "something else");
+    assert_eq!(shown(&album, &one), [""; 0]);
+    assert_eq!(shown(&album, &two), [""; 0]);
+}
+
+#[test]
+fn a_workspace_without_a_tree_names_nobody() {
+    let fixture = Fixture::new();
+    let (settings, root) = (fixture.settings(), fixture.root());
+    let store = Store::new(&root, &settings, "one");
+    assert_eq!(store.people_in(&[], "C:/any.jpg").unwrap().value, []);
+    // Looking does not create one.
+    assert!(!root.exists());
 }

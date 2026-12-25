@@ -1,10 +1,10 @@
 import {expect,it} from "vitest";
 import {kinship,kinshipText,relationName} from "./kinship";
 import {indexFamily} from "./layout";
-import type {ParentKind} from "./records";
+import type {Certainty,ParentKind} from "./records";
 
 const family=(links:string,couples="")=>{
-  const parents=links.split(" ").filter(Boolean).map(text=>{const [pair,kind="biological"]=text.split(":"),[parent,child]=pair.split(">");return {parent,child,kind:kind as ParentKind};});
+  const parents=links.split(" ").filter(Boolean).map(text=>{const [pair,kind="biological",certainty="certain"]=text.split(":"),[parent,child]=pair.split(">");return {parent,child,kind:kind as ParentKind,certainty:certainty as Certainty};});
   const pairs=couples.split(" ").filter(Boolean).map(text=>({people:text.replace("!","").split("+") as [string,string],kind:"marriage" as const,ended:text.includes("!")}));
   const ids=[...new Set([...parents.flatMap(link=>[link.parent,link.child]),...pairs.flatMap(pair=>pair.people)])];
   return indexFamily({people:ids.map(id=>({id,name:id.toUpperCase(),born:null,died:null})),parents,couples:pairs});
@@ -56,6 +56,16 @@ it("explains partners and relatives by marriage",()=>{
   expect(kinshipText(index,"x","p")).toEqual(["P is a parent of S, a partner of X."]);
   expect(kinshipText(index,"a","x")).toEqual(["X is a partner of S, who is a sibling or half-sibling of A."]);
   expect(kinshipText(index,"a","a")).toEqual(["A is the same person."]);
+});
+
+it("names the links on the way that are not certain",()=>{
+  const index=family("g>m h>m:biological:disputed g>n h>n m>a:adoptive:uncertain n>b n>c:biological:probable z>b:step:disputed","b+x");
+  const warning=(one:string,other:string)=>kinshipText(index,one,other).find(line=>line.startsWith("This depends"));
+  expect(warning("a","b")).toBe("This depends on links that are not certain: M, parent of A (uncertain); H, parent of M (disputed).");
+  expect(warning("h","m")).toBe("This depends on a link that is not certain: H, parent of M (disputed).");
+  expect(warning("b","c")).toBeUndefined();
+  // The doubt stays when the relationship runs through a partner.
+  expect(warning("x","m")).toContain("H, parent of M");
 });
 
 it("answers quickly in a large family and says when it stopped early",()=>{

@@ -2,7 +2,7 @@
 import {invoke} from "@tauri-apps/api/core";
 import {trackProjectWork} from "../projectSession";
 import {flushSettings,readSetting,subscribeSettingChanges} from "../userData";
-import {isDatasets,isEvent,isGraph,isPeople,isPhotos,isProfile,isSources,isTimeline,type Change,type PhotoOwner} from "./records";
+import {isDatasets,isEvent,isGedcomExport,isGedcomPreview,isGraph,isPeople,isPhotos,isMoved,isPlaces,isPortraits,isProfile,isShown,isSources,isTimeline,type Change,type PhotoOwner} from "./records";
 
 const ACTIVE="openphoto.activeWorkspace";
 // Matches `Code` in src-tauri/src/family_tree/error.rs.
@@ -87,14 +87,28 @@ export function openFamilyTree(workspaceId:string){
     sources:(dataset:string)=>request("family_tree_sources",{dataset},isSources),
     /** Up to 200 entries by date, for one person or the family. `archived` lists removed events. */
     timeline:(dataset:string,{person,archived=false,offset=0}:{person?:string;archived?:boolean;offset?:number}={})=>request("family_tree_timeline",{dataset,person:person??null,archived,offset},isTimeline),
+    /** Up to 500 places, those with the most records first. */
+    places:(dataset:string)=>request("family_tree_places",{dataset},isPlaces),
     /** `null` when this dataset has no such event. */
     event:(dataset:string,event:string)=>request("family_tree_event",{dataset,event},isEvent),
     /** Up to 60 linked photos and videos. Looking at them changes no link. */
     photos:(dataset:string,owner:PhotoOwner,{archived=false,offset=0}={})=>request("family_tree_photos",{dataset,owner,archived,offset},isPhotos),
+    /** Empty when nobody is linked, or when there is no family tree. */
+    photoPeople:(root:string,path:string)=>request("family_tree_photo_people",{root,path},isShown),
+    /** Whoever has no portrait is not in the answer. */
+    portraits:(dataset:string,people:string[])=>request("family_tree_portraits",{dataset,people},isPortraits),
     /** Links one chosen file, or confirms its current content. */
     linkPhoto:(dataset:string,owner:PhotoOwner,file:string)=>request("family_tree_link_photo",{dataset,owner,file},isId),
     /** The answer is the ID of the saved record. */
+    /** `file` is a linked file that was not found, and `to` the folder it is in now. */
+    relinkPhotos:(dataset:string,file:string,to:string)=>request("family_tree_relink_photos",{dataset,file,to},isMoved),
     change:(dataset:string,change:Change)=>request("family_tree_change",{dataset,change},isId),
+    /** What the file would add and leave out. Nothing is saved. */
+    previewGedcom:(source:string)=>request("family_tree_gedcom_preview",{source},isGedcomPreview),
+    /** Refused when the file is not the one that was previewed. The answer is the new family's ID. */
+    importGedcom:(source:string,fingerprint:string,name:string)=>request("family_tree_gedcom_import",{source,fingerprint,name},isId),
+    /** `withhold` hides everyone without a recorded death or burial. */
+    exportGedcom:(dataset:string,destination:string,withhold:boolean)=>request("family_tree_gedcom_export",{dataset,destination,withhold},isGedcomExport),
     backup:(destination:string)=>request("family_tree_backup",{destination},isNothing),
     restore:(source:string)=>request("family_tree_restore",{source},isNothing),
   };

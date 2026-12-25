@@ -9,8 +9,9 @@ use super::{
     Code, Error, WorkspaceScope,
 };
 use crate::ai_index::normalized;
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -28,6 +29,14 @@ const EXCLUDED: Error = Error::new(
 const EVENT: Error = Error::new(
     Code::InvalidRecord,
     "Choose an event from this family tree that was not removed.",
+);
+const UNLINKED: Error = Error::new(
+    Code::InvalidRecord,
+    "Link this photo to the person before using it as their portrait.",
+);
+const NEW_FOLDER: Error = Error::new(
+    Code::InvalidRecord,
+    "Choose a folder inside this workspace. If it is not there yet, add it to the workspace first.",
 );
 const UNREAD: Error = Error::new(
     Code::InvalidRecord,
@@ -80,6 +89,13 @@ impl Owner {
             Self::Event(_) => ("event_photos", "event_id"),
         }
     }
+}
+
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct Portrait {
+    /// The person as shown. The photo may have been linked to someone merged into them.
+    pub(super) person: String,
+    pub(super) photo: Photo,
 }
 
 /// What this workspace may show at the moment.
@@ -186,6 +202,153 @@ pub(super) fn link(
     workspace.publish(tx, id)
 }
 
+/// How many links now point to the new place, and how many unresolved ones do not.
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct Moved {
+    pub(super) moved: usize,
+    /// No file at the matching place.
+    pub(super) not_found: usize,
+    /// A file is there, but it is not the linked one, or it is already linked.
+    pub(super) kept: usize,
+}
+
+struct Unresolved {
+    table: &'static str,
+    id: String,
+    revision: i64,
+    version: String,
+    inside: String,
+}
+
+/// Point unresolved links to the place their folder moved to. `file` is one linked file
+/// and `to` is the folder that holds it now. Equal folder names above both also count
+/// as moved, so its neighbours are found as well. Only a file with the same content is
+/// accepted. The record keeps its ID, so a portrait stays.
+pub(super) fn relink(
+    db: &mut Connection,
+    workspace: &WorkspaceScope,
+    scope: &Scope,
+    dataset: &str,
+    file: &str,
+    to: &str,
+) -> Result<Moved, Error> {
+    let target = fs::canonicalize(to).map_err(|_| NEW_FOLDER)?;
+    let known = |folder: &String| fs::canonicalize(folder).is_ok_and(|it| target.starts_with(it));
+    if !target.is_dir() || !scope.folders.iter().any(known) {
+        return Err(NEW_FOLDER);
+    }
+    if scope.excludes(&target) {
+        return Err(EXCLUDED);
+    }
+    let file = file.replace('\\', "/");
+    let mut from = file.rsplit_once('/').ok_or(NEW_FOLDER)?.0;
+    let to = to.replace('\\', "/");
+    let mut to = to.trim_end_matches('/');
+    while let (Some((above, name)), Some((new_above, new_name))) =
+        (from.rsplit_once('/'), to.rsplit_once('/'))
+    {
+        if name.is_empty() || normalized(name) != normalized(new_name) {
+            break;
+        }
+        (from, to) = (above, new_above);
+    }
+
+    let mut links = Vec::new();
+    for table in ["photo_links", "event_photos"] {
+        let mut statement = db.prepare(&format!(
+            "SELECT id,revision,version,folder,path FROM main.{table} WHERE dataset_id=?1"
+        ))?;
+        let mut rows = statement.query([dataset])?;
+        while let Some(row) = rows.next()? {
+            let (folder, path): (String, String) = (row.get(3)?, row.get(4)?);
+            let whole = format!("{}/{path}", folder.replace('\\', "/").trim_end_matches('/'));
+            let Some(inside) = below(&whole, from) else {
+                continue;
+            };
+            let version: String = row.get(2)?;
+            let whole = whole.replace('/', std::path::MAIN_SEPARATOR_STR);
+            if matches!(
+                scope.state(&folder, &whole, &version),
+                State::Missing | State::FolderRemoved
+            ) {
+                links.push(Unresolved {
+                    table,
+                    id: row.get(0)?,
+                    revision: row.get(1)?,
+                    inside: inside.into(),
+                    version,
+                });
+            }
+        }
+    }
+
+    let mut result = Moved {
+        moved: 0,
+        not_found: 0,
+        kept: 0,
+    };
+    let mut found = Vec::new();
+    // Several people can share a file, so read each one once.
+    let mut read = HashMap::<PathBuf, Option<String>>::new();
+    for link in links {
+        let new = format!("{to}/{}", link.inside).replace('/', std::path::MAIN_SEPARATOR_STR);
+        let Ok((folder, path, file)) = scope.locate(&new) else {
+            result.not_found += 1;
+            continue;
+        };
+        // A different size is a different file, so it is not read.
+        let bytes = link
+            .version
+            .split(':')
+            .nth(1)
+            .and_then(|it| it.parse().ok());
+        if bytes != file.metadata().ok().map(|meta| meta.len()) {
+            result.kept += 1;
+            continue;
+        }
+        let version = read
+            .entry(file)
+            .or_insert_with_key(|file| crate::source_version::read(file).ok());
+        let content = crate::source_version::content;
+        match version {
+            Some(new) if content(new).is_some() && content(new) == content(&link.version) => {
+                found.push((link, folder, path, new.clone()));
+            }
+            _ => result.kept += 1,
+        }
+    }
+
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    check_store(&tx, workspace)?;
+    for (link, folder, path, version) in found {
+        // Skips a link that changed meanwhile, or a place this owner is already linked to.
+        let changed = tx.execute(
+            &format!(
+                "UPDATE OR IGNORE main.{} SET folder=?1,path=?2,version=?3,revision=revision+1
+                 WHERE dataset_id=?4 AND id=?5 AND revision=?6",
+                link.table
+            ),
+            rusqlite::params![folder, path, version, dataset, link.id, link.revision],
+        )?;
+        result.moved += changed;
+        result.kept += 1 - changed;
+    }
+    workspace.publish(tx, result)
+}
+
+/// The part of `path` below `folder`, compared as Windows does.
+fn below<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
+    let mut rest = path;
+    for name in folder.split('/') {
+        let (first, after) = rest.split_once('/')?;
+        if first.to_lowercase() != name.to_lowercase() {
+            return None;
+        }
+        rest = after;
+    }
+    Some(rest)
+}
+
 /// Links of an event, or of a person and everyone shown as them. States are filled in later.
 pub(super) fn photos(
     db: &Connection,
@@ -243,9 +406,149 @@ pub(super) fn photos(
     })
 }
 
+impl Editor<'_> {
+    /// Keep the choice with the shown person, so undoing a merge returns the other one.
+    pub(super) fn portrait(&self, person: &str, photo: Option<&str>) -> Result<String, Error> {
+        self.require_person(&None, person)?;
+        if let Some(photo) = photo {
+            let members = serde_json::json!(Merges::load(self.tx, self.dataset)?.members(person));
+            let linked: bool = self.tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM main.photo_links
+                 WHERE dataset_id=?1 AND id=?2 AND archived=0
+                 AND person_id IN (SELECT value FROM json_each(?3)))",
+                [self.dataset, photo, &members.to_string()],
+                |row| row.get(0),
+            )?;
+            if !linked {
+                return Err(UNLINKED);
+            }
+        }
+        self.tx.execute(
+            "INSERT INTO main.portraits VALUES(?1,?2,?3)
+             ON CONFLICT(dataset_id,person_id) DO UPDATE SET photo_id=excluded.photo_id",
+            rusqlite::params![self.dataset, person, photo],
+        )?;
+        Ok(person.into())
+    }
+}
+
+/// Portraits of the wanted people. Someone's own choice comes before one that a merge
+/// brought along. A removed link shows no portrait. States are filled in later.
+pub(super) fn portraits(
+    db: &Connection,
+    dataset: &str,
+    wanted: &[String],
+) -> rusqlite::Result<Vec<Portrait>> {
+    let merges = Merges::load(db, dataset)?;
+    let wanted: HashSet<&str> = wanted.iter().map(String::as_str).collect();
+    let mut found = BTreeMap::<String, (bool, Option<Photo>)>::new();
+    let mut statement = db.prepare(
+        "SELECT p.person_id,l.id,l.person_id,l.folder,l.path,l.version,l.revision
+         FROM main.portraits p LEFT JOIN main.photo_links l
+           ON l.dataset_id=p.dataset_id AND l.id=p.photo_id AND l.archived=0
+         WHERE p.dataset_id=?1 ORDER BY p.person_id",
+    )?;
+    let mut rows = statement.query([dataset])?;
+    while let Some(row) = rows.next()? {
+        let stored: String = row.get(0)?;
+        let shown = merges.shown(&stored);
+        if !wanted.contains(shown) {
+            continue;
+        }
+        let photo = match row.get::<_, Option<String>>(1)? {
+            Some(id) => Some(Photo {
+                id,
+                owner: row.get(2)?,
+                folder: row.get(3)?,
+                path: row.get(4)?,
+                version: row.get(5)?,
+                state: State::Missing,
+                archived: false,
+                revision: row.get(6)?,
+            }),
+            None => None,
+        };
+        let own = stored == shown;
+        let entry = found.entry(shown.to_owned()).or_insert((false, None));
+        if own || (!entry.0 && entry.1.is_none()) {
+            *entry = (own, photo);
+        }
+    }
+    Ok(found
+        .into_iter()
+        .filter_map(|(person, (_, photo))| {
+            Some(Portrait {
+                person,
+                photo: photo?,
+            })
+        })
+        .collect())
+}
+
+/// Someone in a family tree who is linked to one file.
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize)]
+pub struct Shown {
+    pub(super) family: String,
+    pub(super) name: String,
+    pub(super) dataset: String,
+    pub(super) id: String,
+}
+
+/// Everyone linked to this file, in every family of the workspace. A link counts only
+/// while the file is still the confirmed one.
+pub(super) fn people_in(
+    db: &Connection,
+    scope: &Scope,
+    file: &str,
+) -> rusqlite::Result<Vec<Shown>> {
+    let Ok((folder, path, _)) = scope.locate(file) else {
+        return Ok(Vec::new());
+    };
+    let whole = |folder: &str, path: &str| normalized(&format!("{}/{path}", normalized(folder)));
+    let wanted = whole(&folder, &path);
+    let mut links = db.prepare(
+        "SELECT l.dataset_id,l.person_id,l.folder,l.path,l.version,d.name
+         FROM main.photo_links l JOIN main.datasets d ON d.id=l.dataset_id
+         WHERE l.archived=0 ORDER BY l.dataset_id",
+    )?;
+    let mut name = db.prepare(
+        "SELECT display_name FROM main.persons WHERE dataset_id=?1 AND id=?2 AND archived=0",
+    )?;
+    let mut merges = HashMap::<String, Merges>::new();
+    let mut found = BTreeSet::new();
+    let mut rows = links.query([])?;
+    while let Some(row) = rows.next()? {
+        let (stored, inside): (String, String) = (row.get(2)?, row.get(3)?);
+        if whole(&stored, &inside) != wanted {
+            continue;
+        }
+        let version: String = row.get(4)?;
+        if scope.state(&folder, file, &version) != State::Available {
+            continue;
+        }
+        let (dataset, person): (String, String) = (row.get(0)?, row.get(1)?);
+        if !merges.contains_key(&dataset) {
+            merges.insert(dataset.clone(), Merges::load(db, &dataset)?);
+        }
+        let id = merges[&dataset].shown(&person).to_owned();
+        if let Some(name) = name
+            .query_row([&dataset, &id], |row| row.get(0))
+            .optional()?
+        {
+            found.insert(Shown {
+                family: row.get(5)?,
+                name,
+                dataset,
+                id,
+            });
+        }
+    }
+    Ok(found.into_iter().collect())
+}
+
 /// Look at the files after the database is released, because a drive can be slow.
-pub(super) fn resolve(photos: &mut Photos, scope: &Scope) {
-    for photo in &mut photos.photos {
+pub(super) fn resolve<'a>(photos: impl IntoIterator<Item = &'a mut Photo>, scope: &Scope) {
+    for photo in photos {
         photo.path = Path::new(&photo.folder)
             .join(photo.path.replace('/', std::path::MAIN_SEPARATOR_STR))
             .to_string_lossy()

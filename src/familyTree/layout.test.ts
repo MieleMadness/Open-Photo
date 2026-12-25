@@ -5,7 +5,7 @@ import type {FamilyDate,Graph,ParentKind} from "./records";
 
 const person=(id:string,born?:string)=>({id,name:`Person ${id}`,born:born?{qualifier:"exact" as const,start:born}:null,died:null});
 const graph=(ids:string[],parents:[string,string,ParentKind?][],couples:[string,string,boolean?][]=[]):Graph=>({
-  people:ids.map(id=>person(id)),parents:parents.map(([parent,child,kind="biological"])=>({parent,child,kind})),
+  people:ids.map(id=>person(id)),parents:parents.map(([parent,child,kind="biological"])=>({parent,child,kind,certainty:"certain" as const})),
   couples:couples.map(([one,other,ended=false])=>({people:[one,other],kind:"marriage",ended})),
 });
 const tree=(value:Graph,focus:string,generations=3,biological=false)=>layoutTree(indexFamily(value,biological),focus,{generations})!;

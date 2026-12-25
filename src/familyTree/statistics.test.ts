@@ -4,7 +4,7 @@ import {familyStatistics} from "./statistics";
 
 const date=(start:string,qualifier:FamilyDate["qualifier"]="exact"):FamilyDate=>({qualifier,start});
 const person=(id:string,born:FamilyDate|null=null,died:FamilyDate|null=null)=>({id,name:id,born,died});
-const link=(parent:string,child:string,kind:Graph["parents"][number]["kind"]="biological")=>({parent,child,kind});
+const link=(parent:string,child:string,kind:Graph["parents"][number]["kind"]="biological")=>({parent,child,kind,certainty:"certain" as const});
 
 it("reports nothing it does not know",()=>{
   expect(familyStatistics({people:[],parents:[],couples:[]})).toEqual({people:0,couples:0,generations:0,unusable:0,earliest:null,lifespans:null,children:null});

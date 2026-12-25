@@ -954,6 +954,14 @@ fn the_tree_shows_current_people_and_each_link_once() {
         .collect();
     kinds.sort_unstable();
     assert_eq!(kinds, ["Biological", "Guardian"]);
+    let sure = |shown: &super::graph::Graph| {
+        let mut links = shown.parents.iter();
+        links
+            .find(|link| link.kind == ParentKind::Biological)
+            .unwrap()
+            .certainty
+    };
+    assert_eq!(sure(&shown), Certainty::Certain);
     assert_eq!(shown.couples.len(), 1);
     assert!(shown.couples[0].ended);
     // Married again: the couple is current while one period has not ended.

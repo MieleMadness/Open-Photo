@@ -4,9 +4,11 @@
 //! repeats that ID so the view can drop one that arrives after a switch.
 use super::{
     error::{Code, Error},
-    events::{self, Event, Timeline},
+    events::{self, Event, Places, Timeline},
+    gedcom_export::Exported,
+    gedcom_import::Preview,
     graph::{graph, Graph},
-    photos::{Owner, Photos},
+    photos::{Moved, Owner, Photos, Portrait, Shown},
     profiles::{self, Change, Dataset, People, Profile, Source},
     store::{default_root, Delivery, Store},
 };
@@ -148,6 +150,14 @@ pub async fn family_tree_timeline(
     .await
 }
 
+#[tauri::command]
+pub async fn family_tree_places(workspace: String, dataset: String) -> Reply<Places> {
+    deliver(workspace, live, move |store| {
+        store.query(|db| events::places(db, &dataset))
+    })
+    .await
+}
+
 /// `null` when this dataset has no such event.
 #[tauri::command]
 pub async fn family_tree_event(
@@ -179,6 +189,37 @@ pub async fn family_tree_photos(
     .await
 }
 
+/// The portraits of the people in one drawing. Whoever has none is not in the answer.
+#[tauri::command]
+pub async fn family_tree_portraits(
+    workspace: String,
+    dataset: String,
+    people: Vec<String>,
+) -> Reply<Vec<Portrait>> {
+    let requested = workspace.clone();
+    deliver(workspace, live, move |store| {
+        let excluded = crate::ai_index::exclusions(&requested)?;
+        store.portraits(&excluded, &dataset, &people)
+    })
+    .await
+}
+
+/// Family members linked to one library file, for File Details.
+#[tauri::command]
+pub async fn family_tree_photo_people(
+    workspace: String,
+    root: String,
+    path: String,
+) -> Reply<Vec<Shown>> {
+    let requested = workspace.clone();
+    deliver(workspace, live, move |store| {
+        let excluded = crate::ai_index::exclusions(&requested)?;
+        let file = std::path::Path::new(&root).join(&path);
+        store.people_in(&excluded, &file.to_string_lossy())
+    })
+    .await
+}
+
 /// Link one chosen file, or confirm its current content for an existing link.
 #[tauri::command]
 pub async fn family_tree_link_photo(
@@ -195,6 +236,22 @@ pub async fn family_tree_link_photo(
     .await
 }
 
+/// Follow a moved folder. `file` is a linked file and `to` the folder it is in now.
+#[tauri::command]
+pub async fn family_tree_relink_photos(
+    workspace: String,
+    dataset: String,
+    file: String,
+    to: String,
+) -> Reply<Moved> {
+    let requested = workspace.clone();
+    deliver(workspace, live, move |store| {
+        let excluded = crate::ai_index::exclusions(&requested)?;
+        store.relink_photos(&excluded, &dataset, &file, &to)
+    })
+    .await
+}
+
 /// Add, edit, archive, merge or undo a merge. The answer is the record's ID.
 #[tauri::command]
 pub async fn family_tree_change(
@@ -204,6 +261,44 @@ pub async fn family_tree_change(
 ) -> Reply<String> {
     deliver(workspace, live, move |store| {
         store.change(&dataset, &change)
+    })
+    .await
+}
+
+/// What a GEDCOM file holds and what could not be kept. Nothing is saved.
+#[tauri::command]
+pub async fn family_tree_gedcom_preview(workspace: String, source: String) -> Reply<Preview> {
+    deliver(workspace, live, move |store| {
+        store.preview_gedcom(absolute(&source, super::gedcom::UNREADABLE)?)
+    })
+    .await
+}
+
+/// Save a previewed file as a new family. The answer is the family's ID.
+#[tauri::command]
+pub async fn family_tree_gedcom_import(
+    workspace: String,
+    source: String,
+    fingerprint: String,
+    name: String,
+) -> Reply<String> {
+    deliver(workspace, live, move |store| {
+        let source = absolute(&source, super::gedcom::UNREADABLE)?;
+        store.import_gedcom(source, &fingerprint, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn family_tree_gedcom_export(
+    workspace: String,
+    dataset: String,
+    destination: String,
+    withhold: bool,
+) -> Reply<Exported> {
+    deliver(workspace, live, move |store| {
+        let destination = absolute(&destination, Error::DESTINATION)?;
+        store.export_gedcom(&dataset, destination, withhold)
     })
     .await
 }
